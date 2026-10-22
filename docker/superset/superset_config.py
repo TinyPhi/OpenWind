@@ -1451,10 +1451,39 @@ if _OAUTH_CLIENT_ID:
                 log_error_type("tenant lookup failed for org %s", exc, org_id)
                 return None
 
+        def _refresh_profile(self, user, userinfo):
+            """Copy the current name and email from the claims onto the account.
+
+            Flask-AppBuilder sets them only when it creates the account, so a
+            name or email corrected in Zitadel never reached Superset (spec F8,
+            R9: the right to correction). A claim that is missing or empty is
+            not applied, so a thin token cannot blank a field. Email is unique
+            here: if another account already holds the new one, the old email is
+            kept and the clash logged by account id, rather than failing the
+            login. Ids only in the log, never a name or an email.
+            """
+            for field in ("first_name", "last_name"):
+                value = (userinfo.get(field) or "").strip()
+                if value and getattr(user, field, None) != value:
+                    setattr(user, field, value)
+            email = (userinfo.get("email") or "").strip()
+            if email and getattr(user, "email", None) != email:
+                holder = self.find_user(email=email)
+                if holder is not None and holder.id != user.id:
+                    logger.warning(
+                        "login: the email in the claims is already held by account %s; "
+                        "account %s keeps its old email",
+                        holder.id, user.id,
+                    )
+                else:
+                    user.email = email
+
         def auth_user_oauth(self, userinfo):
             user = super().auth_user_oauth(userinfo)
             if user is None:
                 return None
+
+            self._refresh_profile(user, userinfo)
 
             tenant_id = self._tenant_for_org(userinfo.get("org_id"))
 
