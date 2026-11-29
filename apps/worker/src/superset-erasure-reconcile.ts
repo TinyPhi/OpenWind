@@ -319,11 +319,21 @@ export async function runSupersetErasureReconcile(): Promise<ReconcileSweepSumma
   const { mode, overridden } = resolveSupersetErasureMode(localMode, selfcheck);
 
   if (mode !== "full") {
-    logger.debug(
-      { localMode, mode },
-      "superset-erasure-reconcile: skipped because Superset erasure mode is not full",
-    );
-    await writeSupersetUnreconciled(0, []);
+    // Publishing an empty snapshot here would zero every age series and resolve the pending
+    // alerts exactly when the mode drops (a stale self-check, an operator setting `off`) with
+    // erasures still open. The last snapshot is left alone instead.
+    const held = (await readSupersetUnreconciledEntries()) ?? [];
+    if (held.length > 0) {
+      logger.warn(
+        { localMode, mode, pendingErasures: held.length },
+        "superset-erasure-reconcile: mode is not full with erasures still pending; retries are paused and the last snapshot is kept",
+      );
+    } else {
+      logger.debug(
+        { localMode, mode },
+        "superset-erasure-reconcile: skipped because Superset erasure mode is not full",
+      );
+    }
     return {
       tenantCount: 0,
       failedTenantCount: 0,

@@ -198,7 +198,32 @@ beforeEach(() => {
 });
 
 describe("runSupersetErasureReconcile (#1138)", () => {
-  it("skips the sweep when mode is not full and resets unreconciled count", async () => {
+  it.each(["cache-only", "off"] as const)(
+    "keeps the last snapshot and warns when mode is %s with erasures pending",
+    async (mode) => {
+      mockResolveMode.mockReturnValue({
+        mode,
+        verified: true,
+        overridden: false,
+      });
+      mockReadEntries.mockResolvedValue([
+        { tenantId: TENANT_1, subjectHash: "hash-1", createdAt: 1_000 },
+        { tenantId: TENANT_2, subjectHash: "hash-2", createdAt: 2_000 },
+      ]);
+
+      const summary = await runSupersetErasureReconcile();
+
+      expect(summary.skipped).toBe(true);
+      expect(mockListSweepTenants).not.toHaveBeenCalled();
+      expect(mockWriteUnreconciled).not.toHaveBeenCalled();
+      expect(mockLogger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ mode, pendingErasures: 2 }),
+        expect.stringContaining("last snapshot is kept"),
+      );
+    },
+  );
+
+  it("skips quietly without writing when mode is not full and nothing is pending", async () => {
     mockResolveMode.mockReturnValue({
       mode: "cache-only",
       verified: true,
@@ -206,22 +231,12 @@ describe("runSupersetErasureReconcile (#1138)", () => {
     });
 
     const summary = await runSupersetErasureReconcile();
+
     expect(summary.skipped).toBe(true);
     expect(mockListSweepTenants).not.toHaveBeenCalled();
-    expect(mockWriteUnreconciled).toHaveBeenCalledWith(0, []);
-  });
-
-  it("skips the sweep when deployment is off and resets unreconciled count", async () => {
-    mockResolveMode.mockReturnValue({
-      mode: "off",
-      verified: true,
-      overridden: false,
-    });
-
-    const summary = await runSupersetErasureReconcile();
-    expect(summary.skipped).toBe(true);
-    expect(mockListSweepTenants).not.toHaveBeenCalled();
-    expect(mockWriteUnreconciled).toHaveBeenCalledWith(0, []);
+    expect(mockWriteUnreconciled).not.toHaveBeenCalled();
+    expect(mockLogger.warn).not.toHaveBeenCalled();
+    expect(mockLogger.debug).toHaveBeenCalled();
   });
 
   it("sweeps active tenants when mode is full and writes total older than 1h to Redis", async () => {

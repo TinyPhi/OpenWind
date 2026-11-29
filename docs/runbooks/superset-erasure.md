@@ -178,6 +178,13 @@ How the sweep supports them:
   batch and stop newer erasures from being re-queued.
 - A round in which a tenant's sweep failed and no previous snapshot is available publishes nothing; the gauges keep their
   last values until the next clean sweep.
+- A sweep that runs outside `full` mode (the Superset self-check went stale, or `SUPERSET_DEPLOYMENT=off`) publishes
+  nothing and re-queues nothing, so open erasures keep their alerts instead of resolving. The worker logs a warning with the
+  pending count. **Limits:** the snapshot expires after 15 minutes, after which the gauges hold their last values, so a
+  firing alert keeps firing but an erasure younger than the threshold stops ageing toward it. The held series live in each
+  exporter process's memory (API and worker), so they only disappear when those processes restart. Restore `full` mode, or
+  finish the pending erasures by hand (step 3 below), then confirm the alerts clear. To retire Superset on purpose
+  (`SUPERSET_DEPLOYMENT=off`), restart the API and the worker after the change: the restart is what clears the held alerts.
 - Only the oldest 100 erasures carry an age series; `openwind_superset_erasure_unreconciled_older_than_1h` holds the true
   total. An erasure that completes is reported as `0` once, which clears its alert. **Limits:** an erasure that is pushed out
   of the 100 by older ones, or that is older than the 90-day window, also reads `0` although it may still be open. In both

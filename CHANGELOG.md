@@ -79,6 +79,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Fixed
 
 - The OpenTelemetry SDK keeps exporting an observable gauge series at its last value after the callback stops reporting it. A per-erasure series would therefore have stayed at its last age after the erasure completed, and an alert on it could not clear until a restart. The age gauge reports an erasure that leaves the list once as `0`.
+- A reconcile sweep that runs outside `full` mode (a stale Superset self-check, or `SUPERSET_DEPLOYMENT=off`) no longer publishes an empty snapshot. That used to zero every erasure age series and resolve the pending alerts while erasures were still open. The last snapshot is kept, retries stay paused, and the worker logs a warning with the pending count.
 
 ## [Unreleased — reconcile unqueued Superset user erasures (#1138)]
 
