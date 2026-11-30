@@ -41,7 +41,8 @@ creates is the cost, and sweeping the log would not have touched that.
 
 ## Review round 2 (conditions C1 and C2, accepted with the ADR-017 A2 sign-off)
 
-- **C1** The tick logs a warning (`tenantId`, `ruleId`, `floorMinutes`) and counts
+- **C1** The tick logs a warning (`tenantId`, `ruleId`, and how long it held the rule: `heldMinutes` or
+  `thinnedSteps`) and counts
   `openwind_schedule_fires_thinned_total{path}` when the floor holds a rule back: `live` when the next
   fire is later than the cron alone would give, `catch_up` once per step that dropped missed fires. The
   test is "the floored search found a later fire than the plain one", not "the search start is later
@@ -52,3 +53,8 @@ creates is the cost, and sweeping the log would not have touched that.
   expression would pass validation and then fail the insert.
 - Not done, as agreed: the next-fires preview does not apply the floor, and the PATCH check still runs
   before the archived-rule branch (G2, G4: follow-ups).
+- CodeQL then flagged the log payloads (`js/clear-text-logging`: the floor is read from the environment)
+  and my whitespace trim (`js/polynomial-redos`: `/^ +| +$/` backtracks quadratically on a long run of
+  spaces). The floor moved to a counter attribute (`floor_minutes`), the log says what it did instead, and
+  the trim is a loop, with a test that a 200,000-space input is fast. Same call as #1190 made for the
+  retention period.

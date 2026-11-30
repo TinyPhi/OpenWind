@@ -838,15 +838,17 @@ describe("schedulerTick", () => {
       await schedulerTick();
 
       expect(mockScheduleThinnedAdd).toHaveBeenCalledTimes(1);
-      expect(mockScheduleThinnedAdd).toHaveBeenCalledWith(1, { path: "live" });
+      expect(mockScheduleThinnedAdd).toHaveBeenCalledWith(1, {
+        path: "live",
+        floor_minutes: 60,
+      });
       expect(logger.warn).toHaveBeenCalledWith(
         expect.objectContaining({
           tenantId: "tenant-1",
           ruleId: "rule-1",
-          floorMinutes: 60,
           cronExpr: "* * * * *",
-          nextFireAt: "2026-11-30T11:00:00.000Z",
           withoutFloor: "2026-11-30T10:01:00.000Z",
+          heldMinutes: 59,
         }),
         expect.stringContaining("held a rule to the minimum fire interval"),
       );
@@ -882,13 +884,13 @@ describe("schedulerTick", () => {
       expect(mockScheduleThinnedAdd).toHaveBeenCalledTimes(1);
       expect(mockScheduleThinnedAdd).toHaveBeenCalledWith(3, {
         path: "catch_up",
+        floor_minutes: 60,
       });
       expect(logger.warn).toHaveBeenCalledTimes(1);
       expect(logger.warn).toHaveBeenCalledWith(
         expect.objectContaining({
           tenantId: "tenant-1",
           ruleId: "rule-1",
-          floorMinutes: 60,
           thinnedSteps: 3,
         }),
         expect.stringContaining("catch-up dropped missed fires"),
@@ -905,7 +907,19 @@ describe("schedulerTick", () => {
 
       expect(mockScheduleThinnedAdd).toHaveBeenCalledWith(1, {
         path: "catch_up",
+        floor_minutes: 60,
       });
+    });
+
+    it("never puts the configured floor in a log payload (CodeQL js/clear-text-logging)", async () => {
+      configured.SCHEDULE_MIN_INTERVAL_MINUTES = 60;
+      dueAt("2026-11-30T10:00:00Z", "* * * * *");
+
+      await schedulerTick();
+
+      for (const [payload] of vi.mocked(logger.warn).mock.calls) {
+        expect(payload).not.toHaveProperty("floorMinutes");
+      }
     });
 
     it("does not count a catch-up window that dropped nothing", async () => {

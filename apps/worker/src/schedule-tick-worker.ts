@@ -267,15 +267,22 @@ async function claimRule(
         tickTime,
       );
       if (withoutFloor.getTime() < nextFireAt.getTime()) {
-        scheduleFiresThinnedTotal.add(1, { path: "live" });
+        // The floor is a metric attribute, not a log field: it is read from the environment, which
+        // CodeQL treats as sensitive in a log payload (js/clear-text-logging; the same call was made
+        // for the retention period in #1190). The log says what the floor did instead.
+        scheduleFiresThinnedTotal.add(1, {
+          path: "live",
+          floor_minutes: floorMinutes,
+        });
         logger.warn(
           {
             tenantId: rule.tenantId,
             ruleId: rule.id,
-            floorMinutes,
             cronExpr: rule.cronExpr,
-            nextFireAt: nextFireAt.toISOString(),
             withoutFloor: withoutFloor.toISOString(),
+            heldMinutes: Math.round(
+              (nextFireAt.getTime() - withoutFloor.getTime()) / 60_000,
+            ),
           },
           "schedule-tick: held a rule to the minimum fire interval; its next fire is later than its cron says",
         );
@@ -503,12 +510,14 @@ async function handleCatchUp(
     env.SCHEDULE_MIN_INTERVAL_MINUTES,
   );
   if (thinnedSteps > 0) {
-    scheduleFiresThinnedTotal.add(thinnedSteps, { path: "catch_up" });
+    scheduleFiresThinnedTotal.add(thinnedSteps, {
+      path: "catch_up",
+      floor_minutes: env.SCHEDULE_MIN_INTERVAL_MINUTES,
+    });
     logger.warn(
       {
         tenantId: rule.tenantId,
         ruleId: rule.id,
-        floorMinutes: env.SCHEDULE_MIN_INTERVAL_MINUTES,
         thinnedSteps,
       },
       "schedule-tick: catch-up dropped missed fires to keep the rule at the minimum fire interval",

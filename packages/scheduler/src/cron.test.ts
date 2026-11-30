@@ -69,6 +69,17 @@ describe("validateCronExpr", () => {
     );
   });
 
+  it("is linear on a long run of spaces (js/polynomial-redos)", () => {
+    const started = Date.now();
+    expect(() => validateCronExpr(" ".repeat(200_000) + "x")).toThrow(
+      InvalidCronExpressionError,
+    );
+    expect(() =>
+      validateCronExpr("0 9 25 * *" + " ".repeat(200_000)),
+    ).not.toThrow();
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
   it("tolerates whitespace around the expression, as the database constraint does (it trims first)", () => {
     expect(() => validateCronExpr("  0 9 25 * * ")).not.toThrow();
   });

@@ -26,6 +26,19 @@ export class InvalidCronExpressionError extends Error {
 }
 
 /**
+ * Removes leading and trailing spaces, and only spaces, as the database constraint's trim() does.
+ * A loop, not a regular expression: `/^ +| +$/` backtracks quadratically on a long run of spaces, and
+ * this runs on text a caller sends (CodeQL js/polynomial-redos).
+ */
+function trimSpaces(text: string): string {
+  let start = 0;
+  let end = text.length;
+  while (start < end && text[start] === " ") start++;
+  while (end > start && text[end - 1] === " ") end--;
+  return text.slice(start, end);
+}
+
+/**
  * Validates a cron expression, throwing InvalidCronExpressionError if it
  * cannot be parsed, or if it does not have exactly 5 fields separated by
  * single spaces. cron-parser also accepts a 6-field expression with a
@@ -44,9 +57,11 @@ export function validateCronExpr(cronExpr: string): void {
   // whitespace is refused: the constraint counts only spaces, so a tab inside a field passes it,
   // but cron-parser reads that tab as a separator, and `0 0 9 *<tab>* *` is a 6-field expression
   // with a seconds field to it.
-  const trimmed = cronExpr.replace(/^ +| +$/g, "");
-  if (!/^\S+( \S+){4}$/.test(trimmed)) {
-    const found = trimmed.split(/\s+/).filter(Boolean).length;
+  const fields = trimSpaces(cronExpr).split(" ");
+  const valid =
+    fields.length === 5 && fields.every((f) => f.length > 0 && !/\s/.test(f));
+  if (!valid) {
+    const found = cronExpr.split(/\s+/).filter(Boolean).length;
     throw new InvalidCronExpressionError(
       cronExpr,
       new Error(

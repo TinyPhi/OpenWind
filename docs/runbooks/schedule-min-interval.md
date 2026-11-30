@@ -57,7 +57,10 @@ Then either tell the affected tenants their rules will fire at the floor, or set
 
 Thinning is never silent. Whenever the floor holds a rule back, the worker logs a warning
 (`schedule-tick: held a rule to the minimum fire interval ...` or `... catch-up dropped missed fires ...`)
-with `tenantId`, `ruleId` and `floorMinutes`, and increments `openwind_schedule_fires_thinned_total`:
+with `tenantId`, `ruleId` and how long it held the rule back (`heldMinutes` on the live path,
+`thinnedSteps` on the catch-up path), and increments `openwind_schedule_fires_thinned_total`, whose
+`floor_minutes` attribute is the floor in force (the floor is not in the log: it is read from the
+environment, which CodeQL treats as sensitive in a log payload):
 
 | `path`     | Counted when                                                                                                                                             |
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
