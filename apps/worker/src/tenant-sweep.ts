@@ -28,12 +28,18 @@ export class TenantSweepError extends Error {
   }
 }
 
-/** Every tenant that has not been deleted (deleted tenants are handled by tenant-purge). */
-export async function listSweepTenants(): Promise<SweepTenant[]> {
+/**
+ * Every tenant that has not been deleted (deleted tenants are handled by tenant-purge). A sweep whose
+ * work must continue through the deletion grace period, such as an open erasure, passes
+ * `includeDeleted`.
+ */
+export async function listSweepTenants(
+  options: { includeDeleted?: boolean } = {},
+): Promise<SweepTenant[]> {
   return db
     .select({ id: tenants.id, trialEndsAt: tenants.trialEndsAt })
     .from(tenants)
-    .where(ne(tenants.status, "deleted"));
+    .where(options.includeDeleted ? undefined : ne(tenants.status, "deleted"));
 }
 
 export interface TenantSweepResult<T> {

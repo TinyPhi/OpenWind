@@ -113,12 +113,16 @@ async function selectOpenRows(
   terminalFailed: boolean,
   limit: number,
 ): Promise<OpenErasureRow[]> {
+  // Both sibling probes are time-ordered: the resource id of a user is deterministic, so a person who
+  // is removed, re-invited and removed again has two `deleted` rows, and the first episode's
+  // completed or failed row must not hide the second.
   const hasTerminalFailure = sql<boolean>`EXISTS (
     SELECT 1 FROM admin_audit_log failed
     WHERE failed.tenant_id = ${outer("tenant_id")}
       AND failed.resource_type = ${outer("resource_type")}
       AND failed.resource_id = ${outer("resource_id")}
       AND failed.action = 'superset_erasure.failed'
+      AND failed.created_at >= ${outer("created_at")}
       AND (
         failed.metadata->>'status' IS NULL
         OR failed.metadata->>'status' != 'unverified'
@@ -157,6 +161,7 @@ async function selectOpenRows(
               (
                 sibling.resource_type = ${outer("resource_type")}
                 AND sibling.resource_id = ${outer("resource_id")}
+                AND sibling.created_at >= ${outer("created_at")}
               )
               OR (
                 ${outer("resource_type")} = 'user'
@@ -344,7 +349,7 @@ export async function runSupersetErasureReconcile(): Promise<ReconcileSweepSumma
   }
 
   const now = new Date();
-  const sweepTenants = await listSweepTenants();
+  const sweepTenants = await listSweepTenants({ includeDeleted: true });
   const { results, failedTenantIds } = await forEachTenant(
     "superset-erasure-reconcile",
     sweepTenants.map((t) => t.id),

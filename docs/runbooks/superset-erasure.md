@@ -185,22 +185,41 @@ How the sweep supports them:
   exporter process's memory (API and worker), so they only disappear when those processes restart. Restore `full` mode, or
   finish the pending erasures by hand (step 3 below), then confirm the alerts clear. To retire Superset on purpose
   (`SUPERSET_DEPLOYMENT=off`), restart the API and the worker after the change: the restart is what clears the held alerts.
-- Only the oldest 100 erasures carry an age series; `openwind_superset_erasure_unreconciled_older_than_1h` holds the true
-  total. An erasure that completes is reported as `0` once, which clears its alert. **Limits:** an erasure that is pushed out
-  of the 100 by older ones, or that is older than the 90-day window, also reads `0` although it may still be open. In both
-  cases `SupersetErasureUnreconciled` keeps counting it (the first) or the audit-log query above finds it (the second), so
-  an erasure open for 90 days must already have been escalated.
+- The age gauge has one series per tenant, `openwind_superset_erasure_oldest_open_age_seconds{tenant_id}`: the age of that
+  tenant's oldest open erasure. A tenant with nothing left open is reported as `0` once, which clears its alert.
+  `openwind_superset_erasure_unreconciled_older_than_1h` holds the true total. **Limit:** an erasure older than the 90-day
+  window leaves the sweep, so a tenant whose only open erasure is that old also reads `0`; an erasure open for 90 days must
+  already have been escalated, and the audit-log query below still finds it.
+- A person who is removed, re-invited and removed again has two `deleted` rows with the same `resource_id`. A completed or
+  failed row only counts for a `deleted` row that is not newer than it, so the first episode never hides the second.
+- A tenant in its deletion grace period (status `deleted`) is still swept, so its open user erasures keep their alerts and
+  retries until the purge completes.
 
-**Privacy of the alert labels.** The labels are the tenant id and `subject_hash`, the audit `resource_id`: a UUIDv5 of the
-Zitadel id under a namespace constant in `packages/audit/src/resource-id.ts`. It is not the raw identifier, but anyone
-holding a candidate Zitadel id can recompute it, so treat it as **pseudonymous personal data**. It is held in Prometheus
-for its retention period and sent to the Alertmanager receivers. Check that retention against ADR-015 for your deployment.
-No name, email or Zitadel id is ever a label.
+**Privacy of the alert labels.** The only label is `tenant_id`. No identifier of the person, not even the pseudonymous
+`resource_id` (a UUIDv5 of the Zitadel id that anyone holding a candidate id can recompute), is ever exported, so nothing about
+an erased person stays in Prometheus or in the Alertmanager receivers after the erasure. The person is found in the audit log
+(step 1 below).
 
 **When `SupersetErasurePending7d` or `SupersetErasurePending25d` fires:**
 
-1. **Check the audit log.** Query `admin_audit_log` with the alert's `tenant_id` and `resource_id = subject_hash` to find
-   the original `deleted` or `purge.completed` row. For a user, its `metadata.userId` is the Zitadel subject.
+1. **Check the audit log.** The alert names only the tenant. List that tenant's open erasures, oldest first (user rows
+   without a completed row of their own, and tenant purges without one; a completed `tenant` erasure also closes the user rows
+   that came before it):
+   ```sql
+   SELECT d.created_at, d.resource_type, d.resource_id, d.metadata->>'userId' AS zitadel_subject
+   FROM admin_audit_log d
+   WHERE d.tenant_id = '<tenant_id>'
+     AND ((d.resource_type = 'user' AND d.action = 'deleted' AND d.metadata->>'wasMember' = 'true')
+       OR (d.resource_type = 'tenant' AND d.action = 'purge.completed'))
+     AND NOT EXISTS (
+       SELECT 1 FROM admin_audit_log c
+       WHERE c.tenant_id = d.tenant_id AND c.action = 'superset_erasure.completed'
+         AND c.created_at >= d.created_at
+         AND ((c.resource_type = d.resource_type AND c.resource_id = d.resource_id)
+           OR (d.resource_type = 'user' AND c.resource_type = 'tenant')))
+   ORDER BY d.created_at;
+   ```
+   For a user, `zitadel_subject` is the Zitadel subject to pass to the remediation command in step 3.
 2. **Inspect the worker and the queue.** Look for the job (`bull:superset-erasure:*`) and the worker log for a persistent
    failure (authentication, the service account role, Superset being down). If there is a `superset_erasure.failed` row, the
    job spent its retries and will not run again by itself.
@@ -210,7 +229,7 @@ No name, email or Zitadel id is ever a label.
    docker exec ow-superset superset openwind-erase --tenant <tenant-uuid>      # for a tenant purge
    ```
 4. **Verify.** Confirm the account is erased (`erased-<id>`, `active = false`) and that a `superset_erasure.completed` row
-   exists. The age series drops to `0` on the next sweep and the alert resolves.
+   exists. The tenant's age series follows its next-oldest open erasure, or drops to `0` when none is left, on the next sweep, and the alert resolves.
 5. **Escalate.** `SupersetErasurePending25d` is the Day-25 escalation signal: tell the Data Protection Officer and follow
    the [breach notification runbook](breach-notification.md) if the deadline is at risk.
 
