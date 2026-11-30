@@ -145,8 +145,11 @@ export async function openSession(): Promise<SupersetSession> {
 
 export class SupersetRateLimitError extends Error {
   readonly retryAfterSeconds: number;
-  partial?: SupersetErasurePartial;
-  constructor(retryAfterSeconds: number, partial?: SupersetErasurePartial) {
+  partial?: SupersetErasurePartial | undefined;
+  constructor(
+    retryAfterSeconds: number,
+    partial?: SupersetErasurePartial | undefined,
+  ) {
     super(`Superset rate limit exceeded (Retry-After: ${retryAfterSeconds}s)`);
     this.name = "SupersetRateLimitError";
     this.retryAfterSeconds = retryAfterSeconds;
@@ -344,7 +347,7 @@ export async function processSupersetErasure(
         await job.updateData({
           ...data,
           rateLimitedCount: currentDelays,
-          partial,
+          ...(partial !== undefined ? { partial } : {}),
         });
         const delayMs = err.retryAfterSeconds * 1000;
         await job.moveToDelayed(Date.now() + delayMs, job.token);
