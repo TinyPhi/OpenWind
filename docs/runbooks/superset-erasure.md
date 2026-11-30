@@ -32,9 +32,13 @@ it is checked against Superset's (see "Enablement self-check"). The id is OAuth 
 decides whether erasure is enabled. An id set while the deployment is `off` logs a startup warning.
 
 The job logs in to Superset as the service account, calls the endpoint until it reports it has
-finished, and writes one audit row. If a call fails it retries: after 1, 2, 4, 8, 16 and 32 minutes,
-then every hour, for 32 attempts (about 26 hours). Running it again is safe: a finished erasure
-matches nobody.
+finished, and writes one audit row. Erasure endpoints (`/openwind/erasure/{user,tenant,cache}`)
+enforce a per-caller rate limit of 10 requests per minute (`SUPERSET_ERASURE_RATE_LIMIT=10`,
+`SUPERSET_ERASURE_RATE_WINDOW_SECONDS=60`) using a Redis sliding window (`rl:erasure:*`, isolated from
+the `superset_*` cache prefixes). If a call fails (including HTTP 429 rate limit responses) it retries:
+after 1, 2, 4, 8, 16 and 32 minutes, then every hour, for 32 attempts (about 26 hours). The 1-minute
+first retry ensures the 60-second rate-limit window resets before the next attempt. Running it again is safe:
+a finished erasure matches nobody.
 
 ## See that it finished
 

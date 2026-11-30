@@ -284,6 +284,13 @@ describe("calling Superset", () => {
     ).rejects.toThrow("503");
   });
 
+  it("fails when Superset rate-limits with 429, allowing BullMQ backoff retry", async () => {
+    fakeSuperset([{ status: 429, body: { message: "too many requests" } }]);
+    await expect(
+      eraseInSuperset({ kind: "tenant", tenantId: TENANT }),
+    ).rejects.toThrow("429");
+  });
+
   it("fails when Superset is unreachable", async () => {
     vi.stubGlobal(
       "fetch",

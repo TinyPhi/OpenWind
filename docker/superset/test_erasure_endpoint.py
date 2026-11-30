@@ -218,6 +218,82 @@ class ErasureEndpoint(unittest.TestCase):
             erase.assert_not_called()
             flush.assert_not_called()
 
+    def test_rate_limit_allows_up_to_limit_and_blocks_excess_with_429(self):
+        # Test 10 requests allowed, 11th blocked with 429 and Retry-After header
+        results = [
+            (True, 9, 1000 + 60),
+            (True, 8, 1000 + 60),
+            (True, 7, 1000 + 60),
+            (True, 6, 1000 + 60),
+            (True, 5, 1000 + 60),
+            (True, 4, 1000 + 60),
+            (True, 3, 1000 + 60),
+            (True, 2, 1000 + 60),
+            (True, 1, 1000 + 60),
+            (True, 0, 1000 + 60),
+            (False, 0, 1000 + 60),
+        ]
+        with mock.patch.object(self.config, "check_erasure_rate_limit", side_effect=results), \
+                mock.patch("time.time", return_value=1000):
+            erase = mock.Mock(return_value={"matchedUsers": 1, "heldUsers": 0, "deletedRows": 1, "more": False})
+            flush = mock.Mock(return_value=0)
+            with mock.patch("flask_jwt_extended.verify_jwt_in_request", mock.Mock()), \
+                    mock.patch("flask_jwt_extended.current_user", self.SERVICE), \
+                    mock.patch("superset.db", mock.MagicMock()), \
+                    mock.patch.object(self.config, "erase_superset_data", erase), \
+                    mock.patch.object(self.config, "flush_superset_cache", flush):
+                for i in range(10):
+                    res = self.app.test_client().post("/openwind/erasure/user", json={"tenantId": TENANT, "subject": "1"})
+                    self.assertEqual(res.status_code, 200)
+                    self.assertEqual(res.headers.get("X-RateLimit-Limit"), "10")
+                    self.assertEqual(res.headers.get("X-RateLimit-Remaining"), str(9 - i))
+                    self.assertEqual(res.headers.get("X-RateLimit-Reset"), "1060")
+
+                # 11th call gets 429 Too Many Requests
+                res = self.app.test_client().post("/openwind/erasure/user", json={"tenantId": TENANT, "subject": "1"})
+                self.assertEqual(res.status_code, 429)
+                self.assertEqual(json.loads(res.data), {"message": "too many requests"})
+                self.assertEqual(res.headers.get("Retry-After"), "60")
+                self.assertEqual(res.headers.get("X-RateLimit-Limit"), "10")
+                self.assertEqual(res.headers.get("X-RateLimit-Remaining"), "0")
+                self.assertEqual(res.headers.get("X-RateLimit-Reset"), "1060")
+                self.assertEqual(erase.call_count, 10)
+
+    def test_unauthenticated_requests_do_not_check_rate_limit(self):
+        with mock.patch.object(self.config, "check_erasure_rate_limit") as check_mock:
+            status, _, _, _ = self.call("/openwind/erasure/user", None, no_token=True)
+            self.assertEqual(status, 401)
+            check_mock.assert_not_called()
+
+    def test_forbidden_requests_do_not_check_rate_limit(self):
+        with mock.patch.object(self.config, "check_erasure_rate_limit") as check_mock:
+            status, _, _, _ = self.call(
+                "/openwind/erasure/user", User(["Admin"], username="admin"), {"tenantId": TENANT, "subject": "1"}
+            )
+            self.assertEqual(status, 403)
+            check_mock.assert_not_called()
+
+    def test_rate_limit_applies_to_cache_flush_endpoint(self):
+        with mock.patch.object(self.config, "check_erasure_rate_limit", return_value=(False, 0, 1060)), \
+                mock.patch("time.time", return_value=1000):
+            erase = mock.Mock()
+            flush = mock.Mock()
+            with mock.patch("flask_jwt_extended.verify_jwt_in_request", mock.Mock()), \
+                    mock.patch("flask_jwt_extended.current_user", self.SERVICE), \
+                    mock.patch.object(self.config, "erase_superset_data", erase), \
+                    mock.patch.object(self.config, "flush_superset_cache", flush):
+                res = self.app.test_client().post("/openwind/erasure/cache")
+                self.assertEqual(res.status_code, 429)
+                self.assertEqual(json.loads(res.data), {"message": "too many requests"})
+                self.assertEqual(res.headers.get("Retry-After"), "60")
+                flush.assert_not_called()
+
+    def test_status_endpoint_is_unthrottled_when_erasure_rate_limit_exceeded(self):
+        with mock.patch.object(self.config, "check_erasure_rate_limit", return_value=(False, 0, 1060)):
+            status, body, _, _ = self.get("/openwind/erasure/status", self.SERVICE)
+            self.assertEqual(status, 200)
+            self.assertTrue(body["erasure"])
+
 
 if __name__ == "__main__":
     unittest.main()

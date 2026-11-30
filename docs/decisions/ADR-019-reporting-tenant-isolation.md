@@ -433,8 +433,9 @@ subject}` in Redis for at most a documented, short period (default: 24 hours aft
     recorded request from outside that is refused. (H) _Evidence:_ the rule text and the recorded
     request in the sign-off record. The repository holds no such rule.
 18. **Erasure endpoints are rate-limited.** A per-caller limit on `_erasure_blueprint()` routes
-    (10 requests per minute, confirmed by the owner (2026-11-02)). _Evidence:_ test in `test_abuse_st17.py` or
-    `test_erasure_endpoint.py` (#1081, which says it should be in place before Stage 2 goes live).
+    (10 requests per minute, confirmed by the owner (2026-11-02)). Keyed in Redis as `rl:erasure:<caller_id>`
+    outside cache prefixes with fail-open resilience. _Evidence:_ unit and endpoint tests in
+    `docker/superset/test_erasure_rate_limit_unit.py` and `docker/superset/test_erasure_endpoint.py` (#1081).
 
 ### E. Decisions only a human can make (H)
 

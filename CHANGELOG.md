@@ -3,6 +3,16 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — rate limiting on Superset erasure endpoints (#1081)]
+
+### Added
+
+- Added per-caller sliding-window rate limiting on Superset erasure endpoints (`/openwind/erasure/{user,tenant,cache}`) in `docker/superset/superset_config.py` (default 10 requests per minute, configured via `SUPERSET_ERASURE_RATE_LIMIT` and `SUPERSET_ERASURE_RATE_WINDOW_SECONDS`), fulfilling ADR-019 Stage 2 Criterion 18 (#1081).
+- Implemented Redis sorted set rate tracking under `rl:erasure:<caller_id>`, isolated from Superset's `superset_*` cache prefixes to ensure cache flushes do not clear rate limit state (#1081).
+- Added fail-open error handling for Redis connection timeouts/errors to ensure GDPR erasure pipelines never stall due to transient Redis glitches (#1081).
+- Added RFC 6585 rate limit response headers (`Retry-After`, `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`) on HTTP 429 and successful 200 responses (#1081).
+- Added worker retry test asserting BullMQ backoff behavior when encountering HTTP 429 rate limit responses (#1081).
+
 ## [Unreleased — tenant default timezone, atomic roster patch, and DST calendar arithmetic (#1158, #1161, #1162)]
 
 ### Added

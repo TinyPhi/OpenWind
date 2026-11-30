@@ -1,0 +1,276 @@
+"""Unit tests for the Superset erasure endpoint rate limiter (#1081, ADR-019 criterion 18).
+
+Tests `check_erasure_rate_limit` logic, sliding-window sorted set semantics,
+fail-open resilience, and key prefix isolation outside `superset_*` cache keys.
+Runs directly on any standard Python 3 runtime without requiring Flask or a real Redis server:
+    python -m unittest docker/superset/test_erasure_rate_limit_unit.py
+"""
+
+import os
+import shutil
+import sys
+import tempfile
+import time
+import types
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+
+GOOD_CORE = """
+class Database:
+    def get_sqla_engine(self, catalog=None, schema=None, nullpool: bool = True, source=None):
+        return self._get_sqla_engine(nullpool=nullpool)
+
+    def _get_sqla_engine(
+        self,
+        catalog=None,
+        schema=None,
+        nullpool: bool = True,
+        source=None,
+    ):
+        engine_kwargs = {}
+        if nullpool:
+            engine_kwargs["poolclass"] = NullPool
+        return engine_kwargs
+
+    def get_raw_connection(self, catalog=None, schema=None, nullpool: bool = True):
+        return self.get_sqla_engine(nullpool=nullpool)
+"""
+
+
+class FakeRedisPipeline:
+    def __init__(self, store):
+        self.store = store
+        self.ops = []
+
+    def zremrangebyscore(self, key, min_s, max_s):
+        self.ops.append(("zrem", key, min_s, max_s))
+        return self
+
+    def zadd(self, key, mapping):
+        self.ops.append(("zadd", key, mapping))
+        return self
+
+    def zcard(self, key):
+        self.ops.append(("zcard", key))
+        return self
+
+    def expire(self, key, seconds):
+        self.ops.append(("expire", key, seconds))
+        return self
+
+    def execute(self):
+        res = []
+        for op in self.ops:
+            if op[0] == "zrem":
+                key, min_s, max_s = op[1], op[2], op[3]
+                members = self.store.setdefault(key, [])
+                self.store[key] = [m for m in members if not (min_s <= m[1] <= max_s)]
+                res.append(0)
+            elif op[0] == "zadd":
+                key, mapping = op[1], op[2]
+                members = self.store.setdefault(key, [])
+                for mem, score in mapping.items():
+                    members.append((mem, score))
+                res.append(len(mapping))
+            elif op[0] == "zcard":
+                key = op[1]
+                res.append(len(self.store.get(key, [])))
+            elif op[0] == "expire":
+                res.append(True)
+        return res
+
+
+class FakeRedis:
+    def __init__(self):
+        self.store = {}
+
+    def pipeline(self):
+        return FakeRedisPipeline(self.store)
+
+
+class ErasureRateLimitUnitTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._scratch = Path(tempfile.mkdtemp())
+        root = cls._scratch / "superset"
+        (root / "models").mkdir(parents=True)
+        (root / "__init__.py").write_text("")
+        (root / "models" / "core.py").write_text(GOOD_CORE)
+
+        cls._saved_env = {
+            k: os.environ.get(k)
+            for k in (
+                "SUPERSET_SECRET_KEY",
+                "SUPERSET_GUEST_TOKEN_SECRET",
+                "DATABASE_URL",
+                "REDIS_URL",
+                "REPORTING_BINDING_SECRET",
+                "SUPERSET_ERASURE_RATE_LIMIT",
+                "SUPERSET_ERASURE_RATE_WINDOW_SECONDS",
+            )
+        }
+        os.environ.update({
+            "SUPERSET_SECRET_KEY": "x",
+            "SUPERSET_GUEST_TOKEN_SECRET": "y",
+            "DATABASE_URL": "postgresql://u:p@localhost/db",
+            "REDIS_URL": "redis://localhost:6379/0",
+            "REPORTING_BINDING_SECRET": "z" * 32,
+            "SUPERSET_ERASURE_RATE_LIMIT": "10",
+            "SUPERSET_ERASURE_RATE_WINDOW_SECONDS": "60",
+        })
+
+        stub = types.ModuleType("superset.config")
+        stub.TALISMAN_CONFIG = {
+            "content_security_policy": {"frame-ancestors": ["'self'"]},
+            "frame_options": "SAMEORIGIN",
+        }
+        sys.modules["superset.config"] = stub
+        sys.path.insert(0, str(HERE))
+        sys.path.insert(0, str(cls._scratch))
+        import importlib
+
+        sys.modules.pop("superset_config", None)
+        cls.config = importlib.import_module("superset_config")
+
+    @classmethod
+    def tearDownClass(cls):
+        sys.modules.pop("superset_config", None)
+        sys.modules.pop("superset.config", None)
+        sys.modules.pop("superset", None)
+        for p in (str(HERE), str(cls._scratch)):
+            if p in sys.path:
+                sys.path.remove(p)
+        shutil.rmtree(cls._scratch, ignore_errors=True)
+        for k, v in cls._saved_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    def test_allows_up_to_configured_limit(self):
+        fake_redis = FakeRedis()
+        caller = "worker_sa"
+
+        for i in range(1, 11):
+            allowed, remaining, reset_at = self.config.check_erasure_rate_limit(
+                redis_client=fake_redis,
+                caller_id=caller,
+                limit=10,
+                window_seconds=60,
+            )
+            self.assertTrue(allowed, f"Request {i} should be allowed")
+            self.assertEqual(remaining, 10 - i)
+            self.assertGreater(reset_at, int(time.time()))
+
+        # 11th request is refused
+        allowed, remaining, reset_at = self.config.check_erasure_rate_limit(
+            redis_client=fake_redis,
+            caller_id=caller,
+            limit=10,
+            window_seconds=60,
+        )
+        self.assertFalse(allowed, "11th request should be rejected")
+        self.assertEqual(remaining, 0)
+
+    def test_sliding_window_eviction(self):
+        fake_redis = FakeRedis()
+        caller = "worker_sa"
+        now = 1000.0
+
+        with mock.patch("time.time", return_value=now):
+            for _ in range(10):
+                allowed, _, _ = self.config.check_erasure_rate_limit(
+                    redis_client=fake_redis,
+                    caller_id=caller,
+                    limit=10,
+                    window_seconds=60,
+                )
+                self.assertTrue(allowed)
+
+            # At now, 11th call fails
+            allowed, _, _ = self.config.check_erasure_rate_limit(
+                redis_client=fake_redis,
+                caller_id=caller,
+                limit=10,
+                window_seconds=60,
+            )
+            self.assertFalse(allowed)
+
+        # Advance time by 61 seconds (past the window)
+        with mock.patch("time.time", return_value=now + 61.0):
+            allowed, remaining, _ = self.config.check_erasure_rate_limit(
+                redis_client=fake_redis,
+                caller_id=caller,
+                limit=10,
+                window_seconds=60,
+            )
+            self.assertTrue(allowed, "Request after window expiry should be allowed")
+            self.assertEqual(remaining, 9)
+
+    def test_per_caller_isolation(self):
+        fake_redis = FakeRedis()
+
+        # Caller A spends all 10 requests
+        for _ in range(10):
+            self.config.check_erasure_rate_limit(
+                redis_client=fake_redis,
+                caller_id="caller_A",
+                limit=10,
+                window_seconds=60,
+            )
+
+        allowed_a, _, _ = self.config.check_erasure_rate_limit(
+            redis_client=fake_redis,
+            caller_id="caller_A",
+            limit=10,
+            window_seconds=60,
+        )
+        self.assertFalse(allowed_a)
+
+        # Caller B is unaffected
+        allowed_b, remaining_b, _ = self.config.check_erasure_rate_limit(
+            redis_client=fake_redis,
+            caller_id="caller_B",
+            limit=10,
+            window_seconds=60,
+        )
+        self.assertTrue(allowed_b)
+        self.assertEqual(remaining_b, 9)
+
+    def test_fails_open_on_redis_error(self):
+        mock_redis = mock.Mock()
+        mock_redis.pipeline.side_effect = RuntimeError("Redis connection lost")
+
+        with self.assertLogs(self.config.logger, level="WARNING") as logs:
+            allowed, remaining, reset_at = self.config.check_erasure_rate_limit(
+                redis_client=mock_redis,
+                caller_id="worker_sa",
+                limit=10,
+                window_seconds=60,
+            )
+            self.assertTrue(allowed)
+            self.assertEqual(remaining, 10)
+            self.assertGreater(reset_at, int(time.time()))
+            self.assertTrue(any("failing open" in line for line in logs.output))
+
+    def test_rate_limit_key_isolation_from_cache_prefixes(self):
+        fake_redis = FakeRedis()
+        self.config.check_erasure_rate_limit(
+            redis_client=fake_redis,
+            caller_id="worker_sa",
+            limit=10,
+            window_seconds=60,
+        )
+        keys = list(fake_redis.store.keys())
+        self.assertEqual(keys, ["rl:erasure:worker_sa"])
+        # Must not start with superset_ or superset_data_ so flush_superset_cache does not delete it
+        for k in keys:
+            self.assertFalse(k.startswith("superset_"))
+            self.assertFalse(k.startswith("superset_data_"))
+
+
+if __name__ == "__main__":
+    unittest.main()
