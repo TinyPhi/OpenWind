@@ -151,12 +151,12 @@ describe("enqueueSupersetCacheFlush", () => {
     expect(mockWarn).toHaveBeenCalledTimes(1);
   });
 
-  it("configures BullMQ limiter on superset-cache-flush worker to throttle client requests", () => {
+  it("runs with concurrency 1 and no client limiter since it talks to Redis directly (G-R2-3)", () => {
     expect(capturedWorkerOpts[0]).toMatchObject({
-      limiter: {
-        max: 8,
-        duration: 60_000,
-      },
+      concurrency: 1,
     });
+    expect(
+      (capturedWorkerOpts[0] as { limiter?: unknown })?.limiter,
+    ).toBeUndefined();
   });
 });

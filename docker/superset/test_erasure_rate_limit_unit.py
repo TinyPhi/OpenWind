@@ -10,9 +10,11 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
@@ -98,9 +100,37 @@ class FakeRedisPipeline:
 class FakeRedis:
     def __init__(self):
         self.store = {}
+        self.lock = threading.Lock()
 
     def pipeline(self):
         return FakeRedisPipeline(self.store)
+
+    def eval(self, script, numkeys, key, now, window_start, limit, window_seconds, member, ttl):
+        with self.lock:
+            now_f = float(now)
+            window_start_f = float(window_start)
+            limit_i = int(limit)
+            window_sec_i = int(window_seconds)
+
+            members = self.store.setdefault(key, [])
+            # Evict entries <= window_start
+            self.store[key] = [m for m in members if m[1] > window_start_f]
+            members = self.store[key]
+
+            count = len(members)
+            oldest_ts = now_f
+            if members:
+                oldest_entry = min(members, key=lambda x: x[1])
+                oldest_ts = oldest_entry[1]
+
+            reset_at = int(oldest_ts + window_sec_i)
+
+            if count < limit_i:
+                self.store[key].append((member, now_f))
+                remaining = limit_i - count - 1
+                return [1, remaining, reset_at]
+            else:
+                return [0, 0, reset_at]
 
 
 class ErasureRateLimitUnitTests(unittest.TestCase):
@@ -390,6 +420,49 @@ class ErasureRateLimitUnitTests(unittest.TestCase):
         keys = list(fake_redis.store.keys())
         self.assertEqual(len(keys), 1)
         self.assertEqual(keys[0], "rl:erasure:evil__SET_bad_key_1_____")
+
+    def test_concurrent_checks_atomic_at_boundary(self):
+        # G-R2-1: Verify that two concurrent checks at limit - 1 (e.g. 9/10) execute atomically via Lua:
+        # exactly one request is allowed, and the other is rejected (429), leaving exactly 10 in Redis.
+        fake_redis = FakeRedis()
+        caller = "concurrent_caller"
+
+        # Prime with 9 requests
+        for _ in range(9):
+            allowed, _, _ = self.config.check_erasure_rate_limit(
+                redis_client=fake_redis,
+                caller_id=caller,
+                limit=10,
+                window_seconds=60,
+            )
+            self.assertTrue(allowed)
+
+        # Run 2 concurrent calls simultaneously
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            f1 = executor.submit(
+                self.config.check_erasure_rate_limit,
+                redis_client=fake_redis,
+                caller_id=caller,
+                limit=10,
+                window_seconds=60,
+            )
+            f2 = executor.submit(
+                self.config.check_erasure_rate_limit,
+                redis_client=fake_redis,
+                caller_id=caller,
+                limit=10,
+                window_seconds=60,
+            )
+            res1 = f1.result()
+            res2 = f2.result()
+
+        results = [res1[0], res2[0]]
+        self.assertEqual(results.count(True), 1, "Exactly one concurrent request should be allowed")
+        self.assertEqual(results.count(False), 1, "The second concurrent request should be rejected (429)")
+
+        # Ensure total entries in Redis is capped at 10, not 11
+        key = f"rl:erasure:{caller}"
+        self.assertEqual(len(fake_redis.store[key]), 10)
 
 
 if __name__ == "__main__":

@@ -1973,6 +1973,35 @@ _erasure_redis_client = None
 _last_fail_open_warning = 0.0
 
 
+_ERASURE_RATE_LIMIT_LUA = """
+local key = KEYS[1]
+local now = tonumber(ARGV[1])
+local window_start = tonumber(ARGV[2])
+local limit = tonumber(ARGV[3])
+local window_seconds = tonumber(ARGV[4])
+local member = ARGV[5]
+local ttl = tonumber(ARGV[6])
+
+redis.call('ZREMRANGEBYSCORE', key, 0, window_start)
+local count = redis.call('ZCARD', key)
+local oldest = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')
+local oldest_ts = now
+if oldest and #oldest >= 2 then
+    oldest_ts = tonumber(oldest[2])
+end
+local reset_at = math.floor(oldest_ts + window_seconds)
+
+if count < limit then
+    redis.call('ZADD', key, now, member)
+    redis.call('EXPIRE', key, ttl)
+    local remaining = limit - count - 1
+    return {1, remaining, reset_at}
+else
+    return {0, 0, reset_at}
+end
+"""
+
+
 def _get_erasure_redis_client():
     global _erasure_redis_client
     if _erasure_redis_client is None:
@@ -2034,8 +2063,23 @@ def check_erasure_rate_limit(
 
         window_start = now - window_seconds
         key = f"rl:erasure:{safe_caller_id}"
+        member = f"{now:.6f}:{time.time_ns()}"
 
-        # 1. Evict expired entries, get active count, and inspect oldest active entry
+        if hasattr(redis_client, "eval"):
+            res = redis_client.eval(
+                _ERASURE_RATE_LIMIT_LUA,
+                1,
+                key,
+                str(now),
+                str(window_start),
+                str(limit),
+                str(window_seconds),
+                member,
+                str(window_seconds * 2),
+            )
+            return bool(res[0]), int(res[1]), int(res[2])
+
+        # Fallback for clients without eval
         pipe = redis_client.pipeline()
         pipe.zremrangebyscore(key, 0, window_start)
         pipe.zcard(key)
@@ -2044,23 +2088,17 @@ def check_erasure_rate_limit(
 
         count = int(results[1]) if len(results) > 1 else 0
         oldest_entries = results[2] if len(results) > 2 else []
+        oldest_ts = oldest_entries[0][1] if oldest_entries else now
+        reset_at = int(oldest_ts + window_seconds)
 
         if count < limit:
-            # Under limit: add this request member and refresh key TTL
-            member = f"{now:.6f}:{time.time_ns()}"
             pipe2 = redis_client.pipeline()
             pipe2.zadd(key, {member: now})
             pipe2.expire(key, window_seconds * 2)
             pipe2.execute()
-
             remaining = limit - count - 1
-            oldest_ts = oldest_entries[0][1] if oldest_entries else now
-            reset_at = int(oldest_ts + window_seconds)
             return True, remaining, reset_at
         else:
-            # Over limit: do NOT add member (G1) so repeated 429s don't extend lockout
-            oldest_ts = oldest_entries[0][1] if oldest_entries else now
-            reset_at = int(oldest_ts + window_seconds)
             return False, 0, reset_at
     except Exception as exc:  # noqa: BLE001
         _log_fail_open_warning(exc)

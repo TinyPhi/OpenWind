@@ -8,11 +8,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Added
 
 - Added per-caller sliding-window rate limiting on Superset erasure endpoints (`/openwind/erasure/{user,tenant,cache}`) in `docker/superset/superset_config.py` (default 10 requests per minute, configured via `SUPERSET_ERASURE_RATE_LIMIT` and `SUPERSET_ERASURE_RATE_WINDOW_SECONDS`), bounding operational load on Superset and its metadata database and fulfilling ADR-019 Stage 2 Criterion 18 (#1081).
-- Implemented Redis sorted set rate tracking under `rl:erasure:<caller_id>`, isolated from Superset's `superset_*` cache prefixes to ensure cache flushes do not clear rate limit state (#1081).
+- Implemented Redis sorted set rate tracking under `rl:erasure:<caller_id>` using an atomic Lua script for eviction, counting, and conditional `ZADD`, isolated from Superset's `superset_*` cache prefixes (#1081).
 - Added fail-open error handling for Redis connection timeouts/errors omitting unverified quota headers, with warning logging throttled to at most once per minute (#1081).
 - Added RFC 6585 `Retry-After` header on HTTP 429 rejections along with standard convention headers `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset` on verified responses (#1081).
-- Added BullMQ client limiter (`max: 8, duration: 60_000`) on `superset-erasure` and `superset-cache-flush` workers to pace client requests below the server rate limit across worker replicas (#1081).
-- Added non-destructive 429 delay handling in `superset-erasure` worker using `job.moveToDelayed` and BullMQ `DelayedError`, avoiding burning retry attempts on rate limits (#1081).
+- Added BullMQ client limiter (`max: 8, duration: 60_000`) on `superset-erasure` worker to pace job execution below the server rate limit across worker replicas (#1081).
+- Added bounded 429 delay handling in `superset-erasure` worker using `job.moveToDelayed` and BullMQ `DelayedError` (tracking `rateLimitedCount` with fallthrough after 60 delays and capping `Retry-After` at 300s) (#1081).
 - Added telemetry metric outcome `superset_erasure_total{outcome="rate_limited"}` (#1081).
 
 ## [Unreleased — reporting retention follow-ups from the #1184 review (#1190)]

@@ -93,6 +93,8 @@ const {
   eraseInSuperset,
   supersetErasureJobId,
   MAX_CALLS_PER_ATTEMPT,
+  MAX_RATE_LIMIT_DELAYS,
+  MAX_RETRY_AFTER_SECONDS,
   stopSupersetErasureWorker,
 } = await import("./superset-erasure.js");
 
@@ -339,6 +341,50 @@ describe("calling Superset", () => {
     expect(mockWrite).not.toHaveBeenCalled();
     // attemptsMade is not consumed
     expect(j.attemptsMade).toBe(0);
+    // rateLimitedCount is updated on job
+    expect(j.updateData).toHaveBeenCalledWith(
+      expect.objectContaining({ rateLimitedCount: 1 }),
+    );
+  });
+
+  it("caps Retry-After header at MAX_RETRY_AFTER_SECONDS (300s)", async () => {
+    fakeSuperset([
+      {
+        status: 429,
+        headers: { "retry-after": "999999" },
+        body: { message: "too many requests" },
+      },
+    ]);
+    await expect(
+      eraseInSuperset({ kind: "tenant", tenantId: TENANT }),
+    ).rejects.toMatchObject({
+      name: "SupersetRateLimitError",
+      retryAfterSeconds: MAX_RETRY_AFTER_SECONDS,
+    });
+  });
+
+  it("persists rateLimitedCount and falls through to normal failure path after MAX_RATE_LIMIT_DELAYS", async () => {
+    fakeSuperset([
+      {
+        status: 429,
+        headers: { "retry-after": "30" },
+        body: { message: "too many requests" },
+      },
+    ]);
+    const j = job({
+      kind: "tenant",
+      tenantId: TENANT,
+      rateLimitedCount: MAX_RATE_LIMIT_DELAYS,
+    });
+    await expect(processSupersetErasure(j)).rejects.toMatchObject({
+      name: "SupersetRateLimitError",
+    });
+    // moveToDelayed is NOT called when falling through
+    expect(j.moveToDelayed).not.toHaveBeenCalled();
+    expect(mockError).toHaveBeenCalledWith(
+      expect.objectContaining({ rateLimitedCount: MAX_RATE_LIMIT_DELAYS + 1 }),
+      expect.stringContaining("exceeded maximum rate-limit delays"),
+    );
   });
 
   it("fails when Superset is unreachable", async () => {

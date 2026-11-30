@@ -35,6 +35,8 @@ export { SUPERSET_ERASURE_ATTEMPTS, supersetErasureBackoff };
 // Superset's own limits: a call does about 20 s of work and returns `more` until it is finished, so
 // this only stops a job that is not making progress from looping for ever.
 export const MAX_CALLS_PER_ATTEMPT = 500;
+export const MAX_RATE_LIMIT_DELAYS = 60; // G-R2-2: cap sustained 429 delays to about 1 hour before falling through to failure
+export const MAX_RETRY_AFTER_SECONDS = 300; // G-R2-2: cap Retry-After at 5 minutes against rogue headers
 const LOGIN_TIMEOUT_MS = 15_000;
 const ERASE_TIMEOUT_MS = 60_000;
 
@@ -54,6 +56,7 @@ const JobSchema = z
     kind: z.enum(["user", "tenant"]),
     tenantId: z.guid(),
     subject: z.string().regex(SUBJECT_PATTERN).optional(),
+    rateLimitedCount: z.number().int().nonnegative().optional(),
     // Kept on the job once Superset has answered, so a retry after a failed audit write reuses the
     // counts instead of recording the zero a second run reports.
     result: SummarySchema.optional(),
@@ -159,7 +162,11 @@ export async function eraseOnce(
   );
   if (res.status === 429) {
     const rawRetry = res.headers.get("retry-after");
-    const retryAfterSeconds = Math.max(1, parseInt(rawRetry ?? "60", 10) || 60);
+    const parsedRetry = parseInt(rawRetry ?? "60", 10) || 60;
+    const retryAfterSeconds = Math.min(
+      MAX_RETRY_AFTER_SECONDS,
+      Math.max(1, parsedRetry),
+    );
     throw new SupersetRateLimitError(retryAfterSeconds);
   }
   if (!res.ok) throw new Error(`Superset erase call failed with ${res.status}`);
@@ -289,19 +296,30 @@ export async function processSupersetErasure(
   } catch (err) {
     if (err instanceof SupersetRateLimitError) {
       supersetErasureTotal.add(1, { outcome: "rate_limited" });
-      logger.warn(
-        {
-          tenantId: data.tenantId,
-          kind: data.kind,
-          retryAfterSeconds: err.retryAfterSeconds,
-        },
-        "superset erasure rate-limited; delaying job without consuming attempt",
-      );
-      if (job.moveToDelayed) {
+      const currentDelays = (data.rateLimitedCount ?? 0) + 1;
+      if (currentDelays <= MAX_RATE_LIMIT_DELAYS && job.moveToDelayed) {
+        logger.warn(
+          {
+            tenantId: data.tenantId,
+            kind: data.kind,
+            rateLimitedCount: currentDelays,
+            retryAfterSeconds: err.retryAfterSeconds,
+          },
+          "superset erasure rate-limited; delaying job without consuming attempt",
+        );
+        await job.updateData({ ...data, rateLimitedCount: currentDelays });
         const delayMs = err.retryAfterSeconds * 1000;
         await job.moveToDelayed(Date.now() + delayMs, job.token);
         throw new DelayedError();
       }
+      logger.error(
+        {
+          tenantId: data.tenantId,
+          kind: data.kind,
+          rateLimitedCount: currentDelays,
+        },
+        "superset erasure exceeded maximum rate-limit delays; falling through to standard retry/failure path",
+      );
     }
     throw err;
   }
@@ -332,6 +350,9 @@ export const supersetErasureWorker = new Worker<SupersetErasureJob>(
   {
     connection,
     concurrency: 1,
+    // S-R2-1: The limiter paces jobs (max 8 jobs per 60s), not individual HTTP calls.
+    // A single erasure job with `more: true` may make multiple HTTP calls;
+    // bounded 429 delay handling (MAX_RATE_LIMIT_DELAYS) provides backpressure.
     limiter: {
       max: 8,
       duration: 60_000,
