@@ -237,6 +237,31 @@ describe("unreconciled snapshot in Redis (#1138, #1141)", () => {
     );
   });
 
+  it("never drops a tenant's oldest entry when the cap is exceeded by older entries elsewhere (#1195)", async () => {
+    const { getRedis } = await import("./index.js");
+    const client = getRedis();
+    const { pipeline, sets } = fakeMulti();
+    client.multi = vi.fn().mockReturnValue(pipeline) as never;
+
+    const flood = Array.from(
+      { length: SUPERSET_UNRECONCILED_ENTRY_CAP + 10 },
+      (_, i) => entry("busy", `h${i}`, 1_000 + i),
+    );
+    const youngest = entry("quiet", "only", 9_999_999);
+    await writeSupersetUnreconciled(flood.length + 1, [...flood, youngest]);
+
+    const stored = JSON.parse(String(sets[1]?.[1])) as {
+      tenantId: string;
+      subjectHash: string;
+    }[];
+    expect(stored).toHaveLength(SUPERSET_UNRECONCILED_ENTRY_CAP + 1);
+    expect(stored.at(-1)).toMatchObject({
+      tenantId: "quiet",
+      subjectHash: "only",
+    });
+    expect(stored[0]).toMatchObject({ tenantId: "busy", subjectHash: "h0" });
+  });
+
   it("lists a subject once, with its oldest row", async () => {
     const { getRedis } = await import("./index.js");
     const client = getRedis();

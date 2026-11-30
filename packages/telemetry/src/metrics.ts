@@ -483,55 +483,53 @@ supersetErasureUnreconciledGauge.addCallback(async (observableResult) => {
   }
 });
 
-// #1141: how long each of the oldest unreconciled erasures has gone without a completed record.
+// #1141, #1195: how long a tenant's oldest unreconciled erasure has gone without a completed record.
 // The age is read from the audit row's created_at (stored with the entry) and evaluated at scrape
 // time, so it keeps growing between sweeps and does not depend on how long the series has existed:
-// a missed sweep or a Prometheus restart delays an alert on it but cannot reset it. Capped to the
-// oldest SUPERSET_UNRECONCILED_ENTRY_CAP entries; the count gauge above carries the true total.
-// Labels are the tenant id and the audit resource id (a pseudonymous UUIDv5), never a raw subject.
+// a missed sweep or a Prometheus restart delays an alert on it but cannot reset it.
+// The only label is the tenant id. A per-erasure label would keep publishing a pseudonymous
+// identifier of an erased person for as long as the process lives, so the subject is found in the
+// audit log (runbook), not here.
 //
 // The SDK keeps exporting an observable gauge series at its last observed value after the callback
-// stops observing it (cumulative temporality, verified on sdk-metrics 2.10), so a completed erasure
-// would stay frozen at its last age and an alert on it could never clear. An entry that leaves the
-// list is therefore observed once as 0, which the exporter then holds. Only the previous scrape's
-// entries are tracked, so that set is bounded by the entry cap; the exporter itself keeps each
-// zeroed series until the process restarts, so the series count grows with the erasures that were
-// open for over an hour in this process. An entry also leaves the list when it is pushed out by
-// 100 older ones or passes the sweep's 90-day window: it then reads 0 although it may still be
-// open, and the count gauge (SupersetErasureUnreconciled) is what keeps reporting it.
-const supersetErasureUnreconciledAgeGauge = meter.createObservableGauge(
-  "openwind_superset_erasure_unreconciled_age_seconds",
+// stops observing it (cumulative temporality, verified on sdk-metrics 2.10), so a tenant whose last
+// erasure completed would stay frozen at its last age and an alert on it could never clear. A tenant
+// that leaves the list is therefore observed once as 0, which the exporter then holds until the
+// process restarts. The series count is bounded by the number of tenants.
+const supersetErasureOldestOpenAgeGauge = meter.createObservableGauge(
+  "openwind_superset_erasure_oldest_open_age_seconds",
   {
     description:
-      "Seconds since the audit row of an unreconciled Superset erasure (oldest entries, capped); 0 once it is reconciled",
+      "Seconds since the audit row of the oldest unreconciled Superset erasure of a tenant; 0 once the tenant has none open",
   },
 );
 
-type AgeSeriesLabels = { tenant_id: string; subject_hash: string };
-let observedAgeSeries = new Map<string, AgeSeriesLabels>();
+let observedErasureTenants = new Set<string>();
 
-supersetErasureUnreconciledAgeGauge.addCallback(async (observableResult) => {
+supersetErasureOldestOpenAgeGauge.addCallback(async (observableResult) => {
   try {
     const entries = await readSupersetUnreconciledEntries();
     // No data (Redis down, or the snapshot expired): leave every series where it is.
     if (entries === null) return;
     const nowMs = Date.now();
-    const current = new Map<string, AgeSeriesLabels>();
+    const oldestByTenant = new Map<string, number>();
     for (const entry of entries) {
-      const labels = {
-        tenant_id: entry.tenantId,
-        subject_hash: entry.subjectHash,
-      };
-      current.set(`${entry.tenantId}:${entry.subjectHash}`, labels);
-      observableResult.observe(
-        Math.max(0, (nowMs - entry.createdAt) / 1000),
-        labels,
-      );
+      const seen = oldestByTenant.get(entry.tenantId);
+      if (seen === undefined || entry.createdAt < seen) {
+        oldestByTenant.set(entry.tenantId, entry.createdAt);
+      }
     }
-    for (const [key, labels] of observedAgeSeries) {
-      if (!current.has(key)) observableResult.observe(0, labels);
+    for (const [tenantId, createdAt] of oldestByTenant) {
+      observableResult.observe(Math.max(0, (nowMs - createdAt) / 1000), {
+        tenant_id: tenantId,
+      });
     }
-    observedAgeSeries = current;
+    for (const tenantId of observedErasureTenants) {
+      if (!oldestByTenant.has(tenantId)) {
+        observableResult.observe(0, { tenant_id: tenantId });
+      }
+    }
+    observedErasureTenants = new Set(oldestByTenant.keys());
   } catch {
     // Ignore redis/telemetry errors during scrape callbacks
   }

@@ -47,6 +47,7 @@ vi.mock("../../src/superset-erasure.js", () => ({
 
 const { reconcileTenantSupersetErasure } =
   await import("../../src/superset-erasure-reconcile.js");
+const { listSweepTenants } = await import("../../src/tenant-sweep.js");
 
 const TENANT_A = "ffffffff-c000-4000-a000-0000000011a1";
 const TENANT_B = "ffffffff-c000-4000-a000-0000000011b1";
@@ -328,6 +329,122 @@ describe("terminally failed rows do not starve the rest (#1141)", () => {
     );
     // Each read is capped at 2: the two oldest failed rows and the retryable one.
     expect(hashes(result.entries)).toEqual(["f1", "f2", "retry"]);
+  });
+});
+
+describe("a subject erased, re-added and erased again (#1195 G-N2)", () => {
+  it("lists and re-enqueues the second deletion although the first episode completed", async () => {
+    await seed(
+      deleted(TENANT_A, "again", ago(10 * DAY)),
+      erasure(
+        TENANT_A,
+        "user",
+        "again",
+        "superset_erasure.completed",
+        ago(9 * DAY),
+      ),
+      deleted(TENANT_A, "again", ago(3 * DAY)),
+    );
+
+    const result = await reconcileTenantSupersetErasure(TENANT_A, NOW);
+
+    expect(result.entries.map((e) => e.createdAt)).toEqual([
+      ago(3 * DAY).getTime(),
+    ]);
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    expect(enqueue).toHaveBeenCalledWith(
+      { kind: "user", tenantId: TENANT_A, subject: "zitadel-again" },
+      {},
+    );
+  });
+
+  it("does not let a terminal failure of the first episode mark the second as terminal", async () => {
+    await seed(
+      deleted(TENANT_A, "again", ago(10 * DAY)),
+      erasure(
+        TENANT_A,
+        "user",
+        "again",
+        "superset_erasure.failed",
+        ago(9 * DAY),
+      ),
+      deleted(TENANT_A, "again", ago(3 * DAY)),
+    );
+
+    const result = await reconcileTenantSupersetErasure(TENANT_A, NOW);
+
+    expect(result.entries.map((e) => e.createdAt)).toEqual([
+      ago(10 * DAY).getTime(),
+      ago(3 * DAY).getTime(),
+    ]);
+    expect(enqueue).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes both episodes once each has its own completed row", async () => {
+    await seed(
+      deleted(TENANT_A, "twice", ago(10 * DAY)),
+      erasure(
+        TENANT_A,
+        "user",
+        "twice",
+        "superset_erasure.completed",
+        ago(9 * DAY),
+      ),
+      deleted(TENANT_A, "twice", ago(3 * DAY)),
+      erasure(
+        TENANT_A,
+        "user",
+        "twice",
+        "superset_erasure.completed",
+        ago(2 * DAY),
+      ),
+    );
+
+    const result = await reconcileTenantSupersetErasure(TENANT_A, NOW);
+    expect(result.entries).toEqual([]);
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+});
+
+describe("a tenant in its deletion grace period (#1195 G-N3)", () => {
+  it("is listed for the reconcile sweep, and left out of the default sweep list", async () => {
+    await db
+      .update(tenants)
+      .set({ status: "deleted" })
+      .where(inArray(tenants.id, [TENANT_B]));
+    try {
+      const ids = (list: { id: string }[]): string[] => list.map((t) => t.id);
+      expect(ids(await listSweepTenants())).not.toContain(TENANT_B);
+      expect(ids(await listSweepTenants({ includeDeleted: true }))).toContain(
+        TENANT_B,
+      );
+      expect(ids(await listSweepTenants({ includeDeleted: true }))).toContain(
+        TENANT_A,
+      );
+    } finally {
+      await db
+        .update(tenants)
+        .set({ status: "active" })
+        .where(inArray(tenants.id, [TENANT_B]));
+    }
+  });
+
+  it("still sees the open user erasures of a deleted tenant", async () => {
+    await seed(deleted(TENANT_B, "grace", ago(5 * DAY)));
+    await db
+      .update(tenants)
+      .set({ status: "deleted" })
+      .where(inArray(tenants.id, [TENANT_B]));
+    try {
+      const result = await reconcileTenantSupersetErasure(TENANT_B, NOW);
+      expect(hashes(result.entries)).toEqual(["grace"]);
+      expect(enqueue).toHaveBeenCalledTimes(1);
+    } finally {
+      await db
+        .update(tenants)
+        .set({ status: "active" })
+        .where(inArray(tenants.id, [TENANT_B]));
+    }
   });
 });
 

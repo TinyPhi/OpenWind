@@ -15,6 +15,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Added bounded 429 delay handling in `superset-erasure` worker using `job.moveToDelayed` and BullMQ `DelayedError` (tracking `rateLimitedCount` with fallthrough after 60 delays and capping `Retry-After` at 300s) (#1081).
 - Added telemetry metric outcome `superset_erasure_total{outcome="rate_limited"}` (#1081).
 
+## [Unreleased — partial index for the reporting audit retention sweep (#1190 G3)]
+
+### Changed
+
+- Migration `0167_reporting_audit_retention_index.sql` adds `admin_audit_log_reporting_created_idx`, a partial index on `admin_audit_log (created_at) WHERE action LIKE 'reporting.%'`. The reporting audit retention sweep filtered on the action after an index scan over every audit row; each batch now reads only reporting rows, in order. It is a plain `CREATE INDEX` (the migration runner wraps migrations in a transaction), so it blocks writes to `admin_audit_log` for the length of one table scan; on a large deployment create it first with `CREATE INDEX CONCURRENTLY IF NOT EXISTS` (the statement is in the migration header) and the migration becomes a no-op.
+
 ## [Unreleased — reporting retention follow-ups from the #1184 review (#1190)]
 
 ### Fixed
@@ -112,6 +118,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Changed
 
 - Non-English locale bundles are now separate on-demand chunks (`loadLocale` in `apps/admin-ui/src/i18n.ts`) instead of one all-locales chunk preloaded on every page load. Initial-load JS drops from about 431 kB to 205 kB gzip; the entry chunk is unchanged. Only English is bundled up front, and a saved non-English language is loaded before first render (#1120, #200).
+
+## [Unreleased — Superset erasure monitoring follow-ups from the #1182 re-review (#1195)]
+
+### Changed
+
+- The Superset erasure age gauge no longer carries a subject label. `openwind_superset_erasure_unreconciled_age_seconds{tenant_id, subject_hash}` is replaced by `openwind_superset_erasure_oldest_open_age_seconds{tenant_id}`, the age of each tenant's oldest open erasure, and `SupersetErasurePending7d` and `SupersetErasurePending25d` read it. The old gauge kept publishing a pseudonymous identifier of an erased person at `0` on every scrape until the process restarted. The alerts now name only the tenant; runbook step 1 gives the audit-log query that lists the tenant's open erasures. The Redis snapshot cap now always keeps each tenant's oldest entry, so a tenant cannot be pushed out by older entries elsewhere.
+- The reconcile sweep now also covers tenants in their deletion grace period (status `deleted`), so their open user erasures keep their alerts and retries until the purge completes.
+
+### Fixed
+
+- A user who is removed, re-invited and removed again is no longer hidden by the first episode's `superset_erasure.completed` or terminal `superset_erasure.failed` row. A sibling row now only counts for a `deleted` row that is not newer than it.
 
 ## [Unreleased — define and monitor Superset erasure completion target (#1141)]
 

@@ -167,10 +167,12 @@ function isUnreconciledEntry(
 }
 
 /**
- * Stores the unreconciled Superset erasures older than 1 hour for Prometheus scrape (#1138, #1141):
- * the true `count`, and the oldest `entries` (one labelled age series each, capped at
- * SUPERSET_UNRECONCILED_ENTRY_CAP). Both keys are written in one MULTI so a scrape never sees a
- * count and a list from different sweeps. A subject listed twice keeps its oldest row.
+ * Stores the unreconciled Superset erasures older than 1 hour for Prometheus scrape (#1138, #1141,
+ * #1195): the true `count`, and the oldest `entries`, capped at SUPERSET_UNRECONCILED_ENTRY_CAP. Both
+ * keys are written in one MULTI so a scrape never sees a count and a list from different sweeps. A
+ * subject listed twice keeps its oldest row. The cap never drops a tenant's oldest entry: the age
+ * gauge reads only that one per tenant, so a tenant pushed out by older entries elsewhere would read
+ * as having no open erasure. The list is therefore bounded by the cap plus one entry per tenant.
  */
 export async function writeSupersetUnreconciled(
   count: number,
@@ -182,9 +184,18 @@ export async function writeSupersetUnreconciled(
     const seen = oldest.get(key);
     if (!seen || entry.createdAt < seen.createdAt) oldest.set(key, entry);
   }
-  const kept = [...oldest.values()]
-    .sort((a, b) => a.createdAt - b.createdAt)
-    .slice(0, SUPERSET_UNRECONCILED_ENTRY_CAP);
+  const sorted = [...oldest.values()].sort((a, b) => a.createdAt - b.createdAt);
+  const tenantOldest = new Set<UnreconciledErasureEntry>();
+  const tenantsSeen = new Set<string>();
+  for (const entry of sorted) {
+    if (tenantsSeen.has(entry.tenantId)) continue;
+    tenantsSeen.add(entry.tenantId);
+    tenantOldest.add(entry);
+  }
+  const kept = sorted.filter(
+    (entry, i) =>
+      i < SUPERSET_UNRECONCILED_ENTRY_CAP || tenantOldest.has(entry),
+  );
 
   const results = await getRedis()
     .multi()

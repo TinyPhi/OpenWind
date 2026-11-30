@@ -42,7 +42,7 @@ await import("./instrumentation.js");
 const { getSerializedMetrics } = await import("./metrics.js");
 
 const COUNT = "openwind_superset_erasure_unreconciled_older_than_1h";
-const AGE = "openwind_superset_erasure_unreconciled_age_seconds";
+const AGE = "openwind_superset_erasure_oldest_open_age_seconds";
 
 interface Sample {
   labels: Record<string, string>;
@@ -64,14 +64,6 @@ function samples(text: string, name: string): Sample[] {
   return out;
 }
 
-/** The labels this feature sets, ignoring the exporter's own scope label. */
-function ours(s: Sample): Record<string, string> {
-  const { tenant_id, subject_hash } = s.labels;
-  return tenant_id === undefined
-    ? {}
-    : { tenant_id, subject_hash: subject_hash ?? "" };
-}
-
 afterEach(() => {
   vi.useRealTimers();
   redisReads.count.mockReset();
@@ -79,15 +71,12 @@ afterEach(() => {
 });
 
 // The SDK keeps every series it has exported for the life of the process, so each test uses its
-// own tenant and subject ids and looks only at its own series.
-function ageOf(text: string, tenantId: string, subjectHash: string) {
-  return samples(text, AGE).find(
-    (s) =>
-      ours(s).tenant_id === tenantId && ours(s).subject_hash === subjectHash,
-  );
+// own tenant ids and looks only at its own series.
+function ageOf(text: string, tenantId: string) {
+  return samples(text, AGE).find((s) => s.labels["tenant_id"] === tenantId);
 }
 
-describe("Superset erasure gauges (#1138, #1141)", () => {
+describe("Superset erasure gauges (#1138, #1141, #1195)", () => {
   it("reports the true count as one unlabelled series, whatever the entry cap kept", async () => {
     redisReads.count.mockResolvedValue(450);
     redisReads.entries.mockResolvedValue([
@@ -97,7 +86,7 @@ describe("Superset erasure gauges (#1138, #1141)", () => {
     const found = samples(await getSerializedMetrics(), COUNT);
     expect(found).toHaveLength(1);
     expect(found[0]?.value).toBe(450);
-    expect(ours(found[0] as Sample)).toEqual({});
+    expect(found[0]?.labels["tenant_id"]).toBeUndefined();
 
     redisReads.count.mockResolvedValue(0);
     redisReads.entries.mockResolvedValue([]);
@@ -116,13 +105,39 @@ describe("Superset erasure gauges (#1138, #1141)", () => {
     expect(found.map((s) => s.value)).toEqual([7]);
   });
 
-  it("derives each age from the audit row's createdAt at scrape time", async () => {
+  it("exports the tenant id only, never a subject identifier", async () => {
+    redisReads.count.mockResolvedValue(1);
+    redisReads.entries.mockResolvedValue([
+      {
+        tenantId: "p1",
+        subjectHash: "11111111-2222-5333-8444-555555555555",
+        createdAt: Date.now() - 86_400_000,
+      },
+    ]);
+
+    const text = await getSerializedMetrics();
+    expect(text).not.toContain("11111111-2222-5333-8444-555555555555");
+    expect(text).not.toContain("subject_hash");
+    const found = ageOf(text, "p1");
+    expect(found).toBeDefined();
+    expect(
+      Object.keys(found?.labels ?? {}).filter(
+        (k) =>
+          k !== "otel_scope_name" &&
+          k !== "otel_scope_version" &&
+          k !== "otel_scope_schema_url",
+      ),
+    ).toEqual(["tenant_id"]);
+  });
+
+  it("reports each tenant's oldest open erasure, derived from createdAt at scrape time", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-11-24T12:00:00Z"));
     const day = 86_400_000;
-    redisReads.count.mockResolvedValue(2);
+    redisReads.count.mockResolvedValue(3);
     redisReads.entries.mockResolvedValue([
       { tenantId: "a1", subjectHash: "old", createdAt: Date.now() - 8 * day },
+      { tenantId: "a1", subjectHash: "newer", createdAt: Date.now() - 2 * day },
       {
         tenantId: "a2",
         subjectHash: "young",
@@ -131,48 +146,36 @@ describe("Superset erasure gauges (#1138, #1141)", () => {
     ]);
 
     const text = await getSerializedMetrics();
-    expect(ageOf(text, "a1", "old")?.value).toBe(8 * 86_400);
-    expect(ageOf(text, "a2", "young")?.value).toBe(7_200);
+    expect(ageOf(text, "a1")?.value).toBe(8 * 86_400);
+    expect(ageOf(text, "a2")?.value).toBe(7_200);
 
     // The same stored entries five minutes later: the age grew, nothing was rewritten.
     vi.setSystemTime(new Date("2026-11-24T12:05:00Z"));
     const later = await getSerializedMetrics();
-    expect(ageOf(later, "a1", "old")?.value).toBe(8 * 86_400 + 300);
+    expect(ageOf(later, "a1")?.value).toBe(8 * 86_400 + 300);
   });
 
-  it("drops a reconciled erasure to 0 and keeps it there (the exporter would otherwise freeze its last age)", async () => {
-    const created = Date.now() - 9 * 86_400_000;
+  it("follows a tenant's oldest erasure when it completes, and drops the tenant to 0 once none is left (the exporter would otherwise freeze its last age)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-24T12:00:00Z"));
+    const day = 86_400_000;
     redisReads.count.mockResolvedValue(2);
     redisReads.entries.mockResolvedValue([
-      { tenantId: "r1", subjectHash: "done", createdAt: created },
-      { tenantId: "r1", subjectHash: "stuck", createdAt: created },
+      { tenantId: "r1", subjectHash: "done", createdAt: Date.now() - 9 * day },
+      { tenantId: "r1", subjectHash: "stuck", createdAt: Date.now() - 3 * day },
     ]);
-    const before = await getSerializedMetrics();
-    expect(ageOf(before, "r1", "done")?.value).toBeGreaterThan(8 * 86_400);
+    expect(ageOf(await getSerializedMetrics(), "r1")?.value).toBe(9 * 86_400);
 
     redisReads.count.mockResolvedValue(1);
     redisReads.entries.mockResolvedValue([
-      { tenantId: "r1", subjectHash: "stuck", createdAt: created },
+      { tenantId: "r1", subjectHash: "stuck", createdAt: Date.now() - 3 * day },
     ]);
-    const after = await getSerializedMetrics();
-    expect(ageOf(after, "r1", "done")?.value).toBe(0);
-    expect(ageOf(after, "r1", "stuck")?.value).toBeGreaterThan(8 * 86_400);
-
-    const again = await getSerializedMetrics();
-    expect(ageOf(again, "r1", "done")?.value).toBe(0);
-  });
-
-  it("drops every series to 0 when the list becomes empty", async () => {
-    redisReads.count.mockResolvedValue(1);
-    redisReads.entries.mockResolvedValue([
-      { tenantId: "e1", subjectHash: "h", createdAt: Date.now() - 86_400_000 },
-    ]);
-    await getSerializedMetrics();
+    expect(ageOf(await getSerializedMetrics(), "r1")?.value).toBe(3 * 86_400);
 
     redisReads.count.mockResolvedValue(0);
     redisReads.entries.mockResolvedValue([]);
-    const text = await getSerializedMetrics();
-    expect(ageOf(text, "e1", "h")?.value).toBe(0);
+    expect(ageOf(await getSerializedMetrics(), "r1")?.value).toBe(0);
+    expect(ageOf(await getSerializedMetrics(), "r1")?.value).toBe(0);
   });
 
   it("keeps the last ages when Redis has no snapshot, rather than resetting them", async () => {
@@ -182,17 +185,17 @@ describe("Superset erasure gauges (#1138, #1141)", () => {
       { tenantId: "k1", subjectHash: "h", createdAt: created },
     ]);
     const before = await getSerializedMetrics();
-    const seen = ageOf(before, "k1", "h")?.value as number;
+    const seen = ageOf(before, "k1")?.value as number;
     expect(seen).toBeGreaterThan(9 * 86_400);
 
     redisReads.count.mockResolvedValue(null);
     redisReads.entries.mockResolvedValue(null);
     const during = await getSerializedMetrics();
-    expect(ageOf(during, "k1", "h")?.value).toBeGreaterThanOrEqual(seen);
+    expect(ageOf(during, "k1")?.value).toBeGreaterThanOrEqual(seen);
 
     redisReads.entries.mockRejectedValue(new Error("redis down"));
     const down = await getSerializedMetrics();
-    expect(ageOf(down, "k1", "h")?.value).toBeGreaterThanOrEqual(seen);
+    expect(ageOf(down, "k1")?.value).toBeGreaterThanOrEqual(seen);
   });
 
   it("never reports a negative age for a createdAt slightly ahead of this clock", async () => {
@@ -202,6 +205,6 @@ describe("Superset erasure gauges (#1138, #1141)", () => {
     ]);
 
     const text = await getSerializedMetrics();
-    expect(ageOf(text, "n1", "h")?.value).toBe(0);
+    expect(ageOf(text, "n1")?.value).toBe(0);
   });
 });
