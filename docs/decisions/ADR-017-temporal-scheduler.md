@@ -265,8 +265,9 @@ sweeping the log would not touch it. This ADR already scopes the scheduler to ad
 (report preparation, review kickoffs) and says it is not for fine-grained timing, so the floor is
 consistent with Decision 4's stance.
 
-- **The floor.** `SCHEDULE_MIN_INTERVAL_MINUTES` (`@platform/config`), an integer from 1 to 1440,
-  default 60. A rule's fires may never be closer together than this.
+- **The floor.** `SCHEDULE_MIN_INTERVAL_MINUTES` (`@platform/config`), an integer from 1 to 1380,
+  default 60. A rule's fires may never be closer together than this. The cap is 23 hours so that a
+  daily rule is never refused or thinned by a 23-hour daylight-saving day.
 - **At write time**, creating a rule or changing its `cron_expr` is rejected with `422` on `cronExpr`
   when the closest pair of fires in a sample is nearer than the floor. The sample is the next 200
   fires or 400 days, whichever ends first, so an irregular expression such as `0,5 * * * *` is caught,
@@ -278,7 +279,11 @@ consistent with Decision 4's stance.
   before the floor existed and rules left below it when the setting is raised. Such a rule is thinned,
   not paused or failed. It bounds the rate, not the wall-clock gap: a late tick (a worker outage, a
   slow tick) can still run two slots closer together in real time, and catch-up already caps that
-  burst at `SCHEDULE_CATCH_UP_MAX`.
+  burst at `SCHEDULE_CATCH_UP_MAX`. A resume or a timezone change computes the next fire from now and
+  is not spaced from the rule's last fire; the tick thins every fire after it.
+- **Seconds-level expressions.** cron-parser accepts a 6-field expression, which Decision 2 and the
+  spec never supported (5-field, minute-level), so `* * * * * *` was a legal rule. The floor refuses it
+  at write time even at its smallest value, and thins an existing one to one fire a minute.
 - **Out of scope.** A per-tenant fire-rate cap, and partitioning the log by month.
 
 Rejected alternatives: a per-tenant rate cap (treats the symptom and adds state to track) and
