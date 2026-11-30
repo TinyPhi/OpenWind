@@ -1177,6 +1177,20 @@
       "when": 1793923200000,
       "tag": "0167_reporting_audit_retention_index",
       "breakpoints": false
+    },
+    {
+      "idx": 168,
+      "version": "7",
+      "when": 1794009600000,
+      "tag": "0168_superset_erasure_breached_action",
+      "breakpoints": false
+    },
+    {
+      "idx": 169,
+      "version": "7",
+      "when": 1794096000000,
+      "tag": "0169_superset_erasure_sweep_indexes",
+      "breakpoints": false
     }
   ]
 }
