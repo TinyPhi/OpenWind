@@ -7,11 +7,35 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
-- Added per-caller sliding-window rate limiting on Superset erasure endpoints (`/openwind/erasure/{user,tenant,cache}`) in `docker/superset/superset_config.py` (default 10 requests per minute, configured via `SUPERSET_ERASURE_RATE_LIMIT` and `SUPERSET_ERASURE_RATE_WINDOW_SECONDS`), fulfilling ADR-019 Stage 2 Criterion 18 (#1081).
+- Added per-caller sliding-window rate limiting on Superset erasure endpoints (`/openwind/erasure/{user,tenant,cache}`) in `docker/superset/superset_config.py` (default 10 requests per minute, configured via `SUPERSET_ERASURE_RATE_LIMIT` and `SUPERSET_ERASURE_RATE_WINDOW_SECONDS`), bounding operational load on Superset and its metadata database and fulfilling ADR-019 Stage 2 Criterion 18 (#1081).
 - Implemented Redis sorted set rate tracking under `rl:erasure:<caller_id>`, isolated from Superset's `superset_*` cache prefixes to ensure cache flushes do not clear rate limit state (#1081).
-- Added fail-open error handling for Redis connection timeouts/errors to ensure GDPR erasure pipelines never stall due to transient Redis glitches (#1081).
-- Added RFC 6585 rate limit response headers (`Retry-After`, `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`) on HTTP 429 and successful 200 responses (#1081).
-- Added worker retry test asserting BullMQ backoff behavior when encountering HTTP 429 rate limit responses (#1081).
+- Added fail-open error handling for Redis connection timeouts/errors omitting unverified quota headers, with warning logging throttled to at most once per minute (#1081).
+- Added RFC 6585 `Retry-After` header on HTTP 429 rejections along with standard convention headers `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset` on verified responses (#1081).
+- Added BullMQ client limiter (`max: 8, duration: 60_000`) on `superset-erasure` and `superset-cache-flush` workers to pace client requests below the server rate limit across worker replicas (#1081).
+- Added non-destructive 429 delay handling in `superset-erasure` worker using `job.moveToDelayed` and BullMQ `DelayedError`, avoiding burning retry attempts on rate limits (#1081).
+- Added telemetry metric outcome `superset_erasure_total{outcome="rate_limited"}` (#1081).
+
+## [Unreleased — reporting retention follow-ups from the #1184 review (#1190)]
+
+### Fixed
+
+- The access-log retention job now runs its two sweeps independently. A failure in one no longer skips the other, each failure is logged under its own name (`access-log detail sweep failed`, `reporting audit sweep failed`), and the job still fails afterwards so BullMQ records it. Both sweeps log a warning when they stop at their batch cap with a full last batch, which means a backlog is waiting for the next run.
+- A tenant purge now strips audit SQL text (`metadata - 'sql'`) in batches of 1000 instead of one `UPDATE` over every such row of the tenant, so one large purge no longer holds row locks on all of them at once.
+
+### Changed
+
+- The per-user erasure's switch to `tenant_purge_role` for the reporting actor pseudonym now goes through a new `@platform/db` helper, `withTenantPurgeRoleSavepoint`, instead of inline `SET LOCAL ROLE` statements.
+- The erase audit row (`resource_type: user`, `action: deleted`) now records `reportingAuditRowsPseudonymised` in its metadata, and `eraseUserFromTenant` returns the same count, as evidence for ADR-019 Stage 2 criterion 21.
+- `docker/superset/test_audit_mapping.py` removes its fake `superset` package when the module finishes, so it cannot be found by other test modules in the same process.
+
+### Documentation
+
+- `docs/runbooks/superset-erasure.md` records that audit rows written before #1184 keep raw SQL until the retention sweep, and lists the redactor's known limits.
+
+### Not included
+
+- G3 of #1190 (a partial index for the reporting retention query) needs a migration and waits until #1187 has taken its migration number.
+  > > > > > > > origin/main
 
 ## [Unreleased — tenant default timezone, atomic roster patch, and DST calendar arithmetic (#1158, #1161, #1162)]
 
@@ -88,6 +112,26 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Changed
 
 - Non-English locale bundles are now separate on-demand chunks (`loadLocale` in `apps/admin-ui/src/i18n.ts`) instead of one all-locales chunk preloaded on every page load. Initial-load JS drops from about 431 kB to 205 kB gzip; the entry chunk is unchanged. Only English is bundled up front, and a saved non-English language is loaded before first render (#1120, #200).
+
+## [Unreleased — define and monitor Superset erasure completion target (#1141)]
+
+### Added
+
+- The 30-day completion target for Superset erasures (GDPR Article 17: a `superset_erasure.completed` row within 30 days of the user `deleted` or tenant `purge.completed` row) is written down in `docs/runbooks/superset-erasure.md`, with the escalation steps.
+- Two alerts on the age of an open erasure, `SupersetErasurePending7d` (warning) and `SupersetErasurePending25d` (critical, the Day-25 escalation). They read the new gauge `openwind_superset_erasure_unreconciled_age_seconds{tenant_id,subject_hash}`, whose value is the age of the audit row, so a missed sweep, a failed tenant sweep or a Prometheus restart delays an alert but cannot reset it. They name the tenant and the pseudonymous subject hash, never a raw subject.
+- The reconcile sweep now covers tenant `purge.completed` rows as well as user deletions, looks back **90 days** (was 7), reads oldest first, and lists an erasure until it completes, so it does not drop out at day 30. A terminally failed erasure is still listed, and is still not re-queued. A completed tenant erasure closes that tenant's earlier pending user rows.
+- The first full-mode sweep after Stage 2 is enabled re-checks every tenant purge of the last 90 days (purge rows have no Stage 2 marker). Superset erasure is idempotent, so this is a one-off burst of `reconciled` counts; it is intended and documented in the runbook.
+
+### Changed
+
+- `openwind_superset_erasure_unreconciled_older_than_1h` is again one unlabelled series holding the true count, so `SupersetErasureUnreconciled` and its `{{ $value }}` read the real number; its text now says erasures (user deletions or tenant purges).
+- `@platform/redis`: `writeSupersetUnreconciled(count, entries)` replaces `writeSupersetUnreconciledCount` and `writeSupersetUnreconciledEntries`. It writes both keys in one `MULTI`, de-duplicates a subject, and keeps the oldest 100 entries. Each entry now carries the audit row's `createdAt`. The reader validates the payload and returns `null` for an older or malformed one.
+- A tenant whose sweep fails in a round keeps its previous entries, and the published count never drops below the previous one; with no previous snapshot nothing is published that round. Terminally failed rows are read apart from rows that still need a retry, so they cannot fill the 500-row batch.
+
+### Fixed
+
+- The OpenTelemetry SDK keeps exporting an observable gauge series at its last value after the callback stops reporting it. A per-erasure series would therefore have stayed at its last age after the erasure completed, and an alert on it could not clear until a restart. The age gauge reports an erasure that leaves the list once as `0`.
+- A reconcile sweep that runs outside `full` mode (a stale Superset self-check, or `SUPERSET_DEPLOYMENT=off`) no longer publishes an empty snapshot. That used to zero every erasure age series and resolve the pending alerts while erasures were still open. The last snapshot is kept, retries stay paused, and the worker logs a warning with the pending count.
 
 ## [Unreleased — reconcile unqueued Superset user erasures (#1138)]
 
