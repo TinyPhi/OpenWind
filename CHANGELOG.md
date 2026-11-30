@@ -100,6 +100,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Non-English locale bundles are now separate on-demand chunks (`loadLocale` in `apps/admin-ui/src/i18n.ts`) instead of one all-locales chunk preloaded on every page load. Initial-load JS drops from about 431 kB to 205 kB gzip; the entry chunk is unchanged. Only English is bundled up front, and a saved non-English language is loaded before first render (#1120, #200).
 
+## [Unreleased — Superset erasure monitoring follow-ups from the #1182 re-review (#1195)]
+
+### Changed
+
+- The Superset erasure age gauge no longer carries a subject label. `openwind_superset_erasure_unreconciled_age_seconds{tenant_id, subject_hash}` is replaced by `openwind_superset_erasure_oldest_open_age_seconds{tenant_id}`, the age of each tenant's oldest open erasure, and `SupersetErasurePending7d` and `SupersetErasurePending25d` read it. The old gauge kept publishing a pseudonymous identifier of an erased person at `0` on every scrape until the process restarted. The alerts now name only the tenant; runbook step 1 gives the audit-log query that lists the tenant's open erasures. The Redis snapshot cap now always keeps each tenant's oldest entry, so a tenant cannot be pushed out by older entries elsewhere.
+- The reconcile sweep now also covers tenants in their deletion grace period (status `deleted`), so their open user erasures keep their alerts and retries until the purge completes.
+
+### Fixed
+
+- A user who is removed, re-invited and removed again is no longer hidden by the first episode's `superset_erasure.completed` or terminal `superset_erasure.failed` row. A sibling row now only counts for a `deleted` row that is not newer than it.
+
 ## [Unreleased — define and monitor Superset erasure completion target (#1141)]
 
 ### Added
