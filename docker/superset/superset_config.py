@@ -1734,8 +1734,14 @@ ERASURE_PROTECTED_ROLES = ("Admin", "ReportingServiceAccount")
 ERASURE_CALLER_ROLE = "ReportingServiceAccount"
 _ERASURE_BATCH = 5000
 _ERASURE_BUDGET_SECONDS = 20
-ERASURE_RATE_LIMIT = int(os.environ.get("SUPERSET_ERASURE_RATE_LIMIT", "10"))
-ERASURE_RATE_WINDOW_SECONDS = int(os.environ.get("SUPERSET_ERASURE_RATE_WINDOW_SECONDS", "60"))
+try:
+    ERASURE_RATE_LIMIT = max(0, int(os.environ.get("SUPERSET_ERASURE_RATE_LIMIT", "10")))
+except (ValueError, TypeError):
+    ERASURE_RATE_LIMIT = 10
+try:
+    ERASURE_RATE_WINDOW_SECONDS = max(1, int(os.environ.get("SUPERSET_ERASURE_RATE_WINDOW_SECONDS", "60")))
+except (ValueError, TypeError):
+    ERASURE_RATE_WINDOW_SECONDS = 60
 
 
 def _erasure_targets(conn, tenant_id, subject):
@@ -1970,13 +1976,17 @@ def check_erasure_rate_limit(
     reset_at = int(now + window_seconds)
 
     try:
+        import re
+
+        safe_caller_id = re.sub(r"[^a-zA-Z0-9_.-]", "_", str(caller_id))[:64] or "service_account"
+
         if redis_client is None:
             import redis as _redis
 
             redis_client = _redis.Redis.from_url(_REDIS_URL, socket_timeout=1.0)
 
         window_start = now - window_seconds
-        key = f"rl:erasure:{caller_id}"
+        key = f"rl:erasure:{safe_caller_id}"
         member = f"{now:.6f}:{time.time_ns()}"
 
         pipe = redis_client.pipeline()

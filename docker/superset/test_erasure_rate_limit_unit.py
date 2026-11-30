@@ -271,6 +271,18 @@ class ErasureRateLimitUnitTests(unittest.TestCase):
             self.assertFalse(k.startswith("superset_"))
             self.assertFalse(k.startswith("superset_data_"))
 
+    def test_caller_id_sanitization_prevents_injection(self):
+        fake_redis = FakeRedis()
+        self.config.check_erasure_rate_limit(
+            redis_client=fake_redis,
+            caller_id="evil\r\nSET bad_key 1\r\n*?~",
+            limit=10,
+            window_seconds=60,
+        )
+        keys = list(fake_redis.store.keys())
+        self.assertEqual(len(keys), 1)
+        self.assertEqual(keys[0], "rl:erasure:evil__SET_bad_key_1_____")
+
 
 if __name__ == "__main__":
     unittest.main()
