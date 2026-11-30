@@ -1,4 +1,4 @@
-# 2026-12-01 — Superset erasure monitor: counts, staleness, logging (#1195 G-N5, S-N1, S-N2)
+# 2026-11-30 — Superset erasure monitor: counts, staleness, logging (#1195 G-N5, S-N1, S-N2)
 
 The last three items of #1195, in one PR with no migration: they all concern the Redis snapshot and
 the gauges that read it. (G-N4 and S-N3 are in their own PR with the migrations.)
