@@ -210,3 +210,64 @@ to pause manually if the failure is persistent.
 2. Begin Phase 1 (DB migrations 0100–0102) once the ADR is accepted.
    (Migrations 0090–0091 are already occupied; 3E on-call routing takes 0092–0099;
    3F therefore starts at 0100 — see `docs/temporal-scheduler-design.md` §7.)
+
+---
+
+## Addendum 2026-11-30 — Retention of `schedule_executions`
+
+**Status:** Proposed. Source: #1044 (split out of #636); `docs/specs/retention-classes.md` item 7.
+
+### Context
+
+The execution log is append-only for the app role: `app_user` holds `SELECT, INSERT` on
+`schedule_executions` and nothing else (migration 0102), and the spec says its rows are never updated
+or deleted. The daily retention sweep (#1027) now covers `notification_recipients`, `notifications`,
+`connector_delivery_attempts`, `dead_letter_events` and `idempotency_keys`, but not this table,
+because sweeping it needs a `GRANT DELETE` migration and an amendment to this ADR. The question this
+addendum answers: do aged execution rows need sweeping at all?
+
+### Decision A1 — Aged `schedule_executions` rows are not swept; the table stays append-only
+
+A row is `id`, `tenant_id`, `rule_id`, `scheduled_at`, `fired_at`, `status`, `entity_instance_id`,
+a sanitized `error_code` and `created_at`. On those facts:
+
+- **It holds no personal data.** Anything that names a person lives in the ticket the fire created
+  and in the audit log, and those have their own retention and erasure paths. Per-user erasure
+  needs nothing from this table.
+- **Nothing depends on old rows.** The tick decides what is due from `next_fire_at` on the rule;
+  there is no unique constraint on `(rule_id, scheduled_at)` and no code reads the log to decide a
+  fire. Only the execution-history endpoint and its UI read it.
+- **Tenant purge already removes it** (`docs/specs/gdpr-erasure-coverage.md`, the privileged
+  pre-step), as does a sandbox reset (`apps/worker/src/sandbox-reset-worker.ts`), so the one
+  erasure obligation that touches it is met.
+- **Reads stay cheap at any size.** The history list is cursor-paginated over
+  `schedule_executions_rule_idx (rule_id, scheduled_at)`; `schedule_executions_tenant_idx` covers the
+  per-tenant read.
+- **Growth is one row per fire.** A daily rule adds about 365 rows a year. Cron is 5-field and
+  minute-level, and is validated only for parseability, so there is no frequency floor: the worst
+  case is one row a minute per rule, about 525,600 rows a year. That is pathological, and visible in
+  the history UI long before it matters.
+- **Sweeping costs more than it protects.** It needs a narrow retention role with an RLS policy
+  confined to this table, a grant migration, a sweep step and an isolation test (the pattern of
+  `0164_reporting_audit_retention_role`), and it ends the append-only guarantee on a log that
+  exists to answer "did this fire, and what happened".
+
+Rejected alternative: sweep rows past the noise window (default 90 days) through a narrow retention
+role, as above. It is small to add and the pattern exists, so it stays available if a trigger below
+fires; it is not worth the loss of append-only today.
+
+### Consequences
+
+- #1044 closes without code. `docs/specs/retention-classes.md` item 7 now says the table is outside
+  the sweep by decision, not by omission.
+- The table grows without bound. A deployment that wants it bounded earlier than a trigger below
+  fires can delete by hand as the table owner; the app cannot.
+
+### Revisit triggers
+
+| Trigger                                                                             | Why it matters                                                        |
+| ----------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| A measured row count or size that slows the history list or weighs on backups       | The reads and storage are the only costs of keeping the rows          |
+| A customer or regulator requires a retention limit on execution history             | The decision above is about cost, not a policy that history must stay |
+| A column that can carry personal data is added (for example free text in the error) | Fact 1 above would no longer hold                                     |
+| A minimum fire interval is introduced for rules                                     | It would put a bound on the worst case and change the growth estimate |
