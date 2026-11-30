@@ -12,7 +12,8 @@ const {
   mockResolveMode,
   mockWriteUnreconciled,
   mockReadEntries,
-  mockReadCount,
+  mockReadTenantCounts,
+  mockClearSweptAt,
   mockEnqueueErasure,
   mockJobId,
   mockEnv,
@@ -40,7 +41,8 @@ const {
     mockResolveMode: vi.fn(),
     mockWriteUnreconciled: vi.fn(),
     mockReadEntries: vi.fn(),
-    mockReadCount: vi.fn(),
+    mockReadTenantCounts: vi.fn(),
+    mockClearSweptAt: vi.fn(),
     mockEnqueueErasure: vi.fn(),
     mockJobId: vi.fn(),
     mockEnv: {
@@ -98,7 +100,8 @@ vi.mock("@platform/redis", () => ({
   resolveSupersetErasureMode: mockResolveMode,
   writeSupersetUnreconciled: mockWriteUnreconciled,
   readSupersetUnreconciledEntries: mockReadEntries,
-  readSupersetUnreconciledCount: mockReadCount,
+  readSupersetUnreconciledTenantCounts: mockReadTenantCounts,
+  clearSupersetSweptAt: mockClearSweptAt,
 }));
 
 vi.mock("./queues.js", () => ({
@@ -194,7 +197,8 @@ beforeEach(() => {
   mockEnqueueErasure.mockResolvedValue(true);
   mockWriteUnreconciled.mockResolvedValue(undefined);
   mockReadEntries.mockResolvedValue(null);
-  mockReadCount.mockResolvedValue(null);
+  mockReadTenantCounts.mockResolvedValue(null);
+  mockClearSweptAt.mockResolvedValue(undefined);
 });
 
 describe("runSupersetErasureReconcile (#1138)", () => {
@@ -222,6 +226,48 @@ describe("runSupersetErasureReconcile (#1138)", () => {
       );
     },
   );
+
+  // #1195 S-N1: an operator who sets `off` retires Superset on purpose; a stale self-check or a
+  // cache-only worker is a fault the stalled-monitor alert should show.
+  it("forgets the last sweep time when the operator sets SUPERSET_DEPLOYMENT=off, and only then", async () => {
+    mockEnv.SUPERSET_DEPLOYMENT = "off";
+    mockResolveMode.mockReturnValue({
+      mode: "off",
+      verified: true,
+      overridden: false,
+    });
+    await runSupersetErasureReconcile();
+    expect(mockClearSweptAt).toHaveBeenCalledTimes(1);
+
+    mockClearSweptAt.mockClear();
+    mockEnv.SUPERSET_DEPLOYMENT = "on";
+    mockEnv.SUPERSET_OAUTH_CLIENT_ID = undefined;
+    mockResolveMode.mockReturnValue({
+      mode: "cache-only",
+      verified: false,
+      overridden: false,
+    });
+    await runSupersetErasureReconcile();
+    expect(mockClearSweptAt).not.toHaveBeenCalled();
+  });
+
+  it("logs a failure to forget the sweep time and still returns skipped", async () => {
+    mockEnv.SUPERSET_DEPLOYMENT = "off";
+    mockResolveMode.mockReturnValue({
+      mode: "off",
+      verified: true,
+      overridden: false,
+    });
+    mockClearSweptAt.mockRejectedValueOnce(new Error("redis down"));
+
+    const summary = await runSupersetErasureReconcile();
+
+    expect(summary.skipped).toBe(true);
+    expect(mockLogger.error).toHaveBeenCalledWith(
+      expect.objectContaining({ err: expect.stringContaining("redis down") }),
+      expect.stringContaining("could not clear the last-sweep time"),
+    );
+  });
 
   it("skips quietly without writing when mode is not full and nothing is pending", async () => {
     mockResolveMode.mockReturnValue({
@@ -273,10 +319,14 @@ describe("runSupersetErasureReconcile (#1138)", () => {
       expect.any(Function),
     );
     const createdAt = now.getTime() - 2 * 60 * 60 * 1000;
-    expect(mockWriteUnreconciled).toHaveBeenCalledWith(2, [
-      { tenantId: TENANT_1, subjectHash: "res-1", createdAt },
-      { tenantId: TENANT_2, subjectHash: "res-1", createdAt },
-    ]);
+    expect(mockWriteUnreconciled).toHaveBeenCalledWith(
+      2,
+      [
+        { tenantId: TENANT_1, subjectHash: "res-1", createdAt },
+        { tenantId: TENANT_2, subjectHash: "res-1", createdAt },
+      ],
+      { [TENANT_1]: 1, [TENANT_2]: 1 },
+    );
     expect(mockLogger.info).toHaveBeenCalledWith(
       expect.objectContaining({
         tenantCount: 2,
@@ -685,25 +735,62 @@ describe("a sweep with a failed tenant (#1141)", () => {
 
     await runSupersetErasureReconcile();
 
-    expect(mockWriteUnreconciled).toHaveBeenCalledWith(2, [
-      { tenantId: TENANT_2, subjectHash: "kept-1", createdAt: created },
-      { tenantId: TENANT_2, subjectHash: "kept-2", createdAt: created + 1 },
-    ]);
+    expect(mockWriteUnreconciled).toHaveBeenCalledWith(
+      2,
+      [
+        { tenantId: TENANT_2, subjectHash: "kept-1", createdAt: created },
+        { tenantId: TENANT_2, subjectHash: "kept-2", createdAt: created + 1 },
+      ],
+      { [TENANT_2]: 2 },
+    );
   });
 
-  it("never publishes a count below the previous one while a tenant is failing (the stored list is capped)", async () => {
+  it("carries the failed tenant's own previous count, not the stored list's length (the list is capped)", async () => {
     failTenant2();
     mockReadEntries.mockResolvedValue([
       { tenantId: TENANT_2, subjectHash: "kept-1", createdAt: created },
     ]);
-    mockReadCount.mockResolvedValue(450);
+    mockReadTenantCounts.mockResolvedValue({ [TENANT_2]: 450 });
     mockDbRows([]);
 
     await runSupersetErasureReconcile();
 
-    expect(mockWriteUnreconciled).toHaveBeenCalledWith(450, [
+    expect(mockWriteUnreconciled).toHaveBeenCalledWith(
+      450,
+      [{ tenantId: TENANT_2, subjectHash: "kept-1", createdAt: created }],
+      { [TENANT_2]: 450 },
+    );
+  });
+
+  // #1195 G-N5: the old global floor, max(current + carried, previous total), could never go down
+  // while any tenant kept failing, so completions in healthy tenants were never reflected.
+  it("lets completions in healthy tenants lower the total while another tenant keeps failing", async () => {
+    failTenant2();
+    mockReadEntries.mockResolvedValue([
       { tenantId: TENANT_2, subjectHash: "kept-1", createdAt: created },
     ]);
+    // Last sweep: tenant 1 had 5 open, tenant 2 had 3. Tenant 1 has since finished all of them.
+    mockReadTenantCounts.mockResolvedValue({ [TENANT_1]: 5, [TENANT_2]: 3 });
+    mockDbRows([]);
+
+    await runSupersetErasureReconcile();
+
+    expect(mockWriteUnreconciled).toHaveBeenCalledWith(
+      3,
+      [{ tenantId: TENANT_2, subjectHash: "kept-1", createdAt: created }],
+      { [TENANT_2]: 3 },
+    );
+  });
+
+  it("carries nothing for a failed tenant that had nothing open", async () => {
+    failTenant2();
+    mockReadEntries.mockResolvedValue([]);
+    mockReadTenantCounts.mockResolvedValue({ [TENANT_1]: 2 });
+    mockDbRows([]);
+
+    await runSupersetErasureReconcile();
+
+    expect(mockWriteUnreconciled).toHaveBeenCalledWith(0, [], {});
   });
 
   it("publishes nothing when a tenant failed and there is no previous snapshot to carry", async () => {

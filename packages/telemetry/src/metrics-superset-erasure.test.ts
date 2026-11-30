@@ -6,7 +6,18 @@ const mockEnv = {
 };
 vi.mock("@platform/config", () => ({ env: mockEnv }));
 
+const mockLogDebug = vi.fn();
+vi.mock("@platform/logger", () => ({
+  logger: {
+    debug: (...args: unknown[]) => mockLogDebug(...args),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+  },
+}));
+
 const redisReads = {
+  sweptAt: vi.fn<() => Promise<number | null>>(),
   count: vi.fn<() => Promise<number | null>>(),
   entries:
     vi.fn<
@@ -25,6 +36,7 @@ vi.mock("@platform/redis", () => ({
     get: vi.fn().mockResolvedValue(null),
   }),
   readSupersetSelfcheck: vi.fn().mockResolvedValue(null),
+  readSupersetSweptAt: () => redisReads.sweptAt(),
   readSupersetUnreconciledCount: () => redisReads.count(),
   readSupersetUnreconciledEntries: () => redisReads.entries(),
 }));
@@ -43,6 +55,7 @@ const { getSerializedMetrics } = await import("./metrics.js");
 
 const COUNT = "openwind_superset_erasure_unreconciled_older_than_1h";
 const AGE = "openwind_superset_erasure_oldest_open_age_seconds";
+const SWEPT = "openwind_superset_erasure_last_sweep_timestamp_seconds";
 
 interface Sample {
   labels: Record<string, string>;
@@ -66,6 +79,8 @@ function samples(text: string, name: string): Sample[] {
 
 afterEach(() => {
   vi.useRealTimers();
+  mockLogDebug.mockClear();
+  redisReads.sweptAt.mockReset();
   redisReads.count.mockReset();
   redisReads.entries.mockReset();
 });
@@ -206,5 +221,41 @@ describe("Superset erasure gauges (#1138, #1141, #1195)", () => {
 
     const text = await getSerializedMetrics();
     expect(ageOf(text, "n1")?.value).toBe(0);
+  });
+});
+
+describe("last sweep time gauge and callback errors (#1195 S-N1, S-N2)", () => {
+  it("reports when the sweep last published, and holds that value when Redis has none", async () => {
+    redisReads.sweptAt.mockResolvedValue(1_800_000_000);
+    const first = samples(await getSerializedMetrics(), SWEPT);
+    expect(first.map((s) => s.value)).toEqual([1_800_000_000]);
+
+    // The exporter keeps a series at its last value once the callback stops observing it, which is
+    // what makes a stopped monitor read as stale: time() - this keeps growing.
+    redisReads.sweptAt.mockResolvedValue(null);
+    const held = samples(await getSerializedMetrics(), SWEPT);
+    expect(held.map((s) => s.value)).toEqual([1_800_000_000]);
+  });
+
+  it("logs a failing callback at debug instead of swallowing it, and the scrape still works", async () => {
+    redisReads.sweptAt.mockRejectedValue(new Error("redis down"));
+    redisReads.count.mockRejectedValue(new Error("redis down"));
+    redisReads.entries.mockRejectedValue(new Error("redis down"));
+
+    const text = await getSerializedMetrics();
+
+    expect(text).toContain("openwind_");
+    const messages = mockLogDebug.mock.calls.map((c) => String(c[1]));
+    expect(messages).toEqual(
+      expect.arrayContaining([
+        "superset erasure last-sweep gauge callback failed",
+        "superset erasure unreconciled count gauge callback failed",
+        "superset erasure oldest-open-age gauge callback failed",
+      ]),
+    );
+    expect(mockLogDebug).toHaveBeenCalledWith(
+      expect.objectContaining({ err: expect.stringContaining("redis down") }),
+      expect.any(String),
+    );
   });
 });

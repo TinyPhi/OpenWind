@@ -3,10 +3,12 @@ import { Queue } from "./bullmq.js";
 import {
   getRedis,
   readSupersetSelfcheck,
+  readSupersetSweptAt,
   readSupersetUnreconciledCount,
   readSupersetUnreconciledEntries,
 } from "@platform/redis";
 import { env } from "@platform/config";
+import { logger } from "@platform/logger";
 import { prometheusExporter } from "./instrumentation.js";
 import { PrometheusSerializer } from "@opentelemetry/exporter-prometheus";
 import { SCHEDULE_DURATION_BUCKETS_MS } from "./schedule-duration-buckets.js";
@@ -457,8 +459,12 @@ supersetErasureConfigMismatchGauge.addCallback(async (observableResult) => {
   try {
     const check = await readSupersetSelfcheck();
     if (check) observableResult.observe(check.mismatch ? 1 : 0);
-  } catch {
-    // Ignore redis/telemetry errors during scrape callbacks
+  } catch (err) {
+    // A scrape must not fail on a Redis error, but a broken callback should be diagnosable.
+    logger.debug(
+      { err: String(err) },
+      "superset erasure config mismatch gauge callback failed",
+    );
   }
 });
 
@@ -478,8 +484,11 @@ supersetErasureUnreconciledGauge.addCallback(async (observableResult) => {
   try {
     const count = await readSupersetUnreconciledCount();
     if (count !== null) observableResult.observe(count);
-  } catch {
-    // Ignore redis/telemetry errors during scrape callbacks
+  } catch (err) {
+    logger.debug(
+      { err: String(err) },
+      "superset erasure unreconciled count gauge callback failed",
+    );
   }
 });
 
@@ -530,8 +539,36 @@ supersetErasureOldestOpenAgeGauge.addCallback(async (observableResult) => {
       }
     }
     observedErasureTenants = new Set(oldestByTenant.keys());
-  } catch {
-    // Ignore redis/telemetry errors during scrape callbacks
+  } catch (err) {
+    logger.debug(
+      { err: String(err) },
+      "superset erasure oldest-open-age gauge callback failed",
+    );
+  }
+});
+
+// #1195 S-N1: when the reconcile sweep last published a snapshot, in epoch seconds. A stopped or
+// failing monitor leaves this where it was, so `time() - this` grows and SupersetErasureMonitorStalled
+// fires: otherwise a dead sweep would freeze the age gauges and no alert on them could ever fire.
+// Read from Redis (the key outlives the snapshot), so the API and the worker report the same value;
+// absent when nothing has been published, or after an operator set SUPERSET_DEPLOYMENT=off.
+const supersetErasureLastSweepGauge = meter.createObservableGauge(
+  "openwind_superset_erasure_last_sweep_timestamp_seconds",
+  {
+    description:
+      "Unix time, in seconds, at which the Superset erasure reconcile sweep last published a snapshot",
+  },
+);
+
+supersetErasureLastSweepGauge.addCallback(async (observableResult) => {
+  try {
+    const sweptAt = await readSupersetSweptAt();
+    if (sweptAt !== null) observableResult.observe(sweptAt);
+  } catch (err) {
+    logger.debug(
+      { err: String(err) },
+      "superset erasure last-sweep gauge callback failed",
+    );
   }
 });
 

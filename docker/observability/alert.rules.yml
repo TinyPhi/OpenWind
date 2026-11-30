@@ -154,6 +154,23 @@ groups:
           summary: "Superset erasure pending for more than 25 days"
           description: "The oldest Superset erasure for tenant {{ $labels.tenant_id }} has had no completed record for more than 25 days. The 30-day target under GDPR Article 17 is less than 5 days away, or has passed if this has been firing for longer. Escalate per docs/runbooks/superset-erasure.md."
 
+      # #1195 S-N1: the reconcile sweep has not published a snapshot for 30 minutes (it runs every 5, and
+      # the snapshot itself expires after 15). Everything above reads that snapshot, and a stopped
+      # monitor leaves the age gauges frozen where they were, so an erasure at day 6 would stay at
+      # day 6 and SupersetErasurePending7d would never fire. This is the alert for that blind spot.
+      # max(): the API and the worker report the same value from Redis. The series is absent before the
+      # first publish and after an operator sets SUPERSET_DEPLOYMENT=off on purpose, so a deployment
+      # without Superset never raises it. Runbook: docs/runbooks/superset-erasure.md.
+      - alert: SupersetErasureMonitorStalled
+        expr: time() - max(openwind_superset_erasure_last_sweep_timestamp_seconds) > 30 * 60
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "The Superset erasure monitor has stopped publishing"
+          description: "The Superset erasure reconcile sweep has not published a snapshot for more than 30 minutes, so the pending-erasure alerts cannot be trusted and nothing is being re-queued. Check the worker and the sweep's mode (docs/runbooks/superset-erasure.md)."
+
       # #1137: the worker's self-check (a repeatable job, 15 minutes by default) found Superset and the platform disagreeing on
       # whether Stage 2 is on. Superset on with the id missing here is the dangerous direction: erasure
       # would only flush the cache (the API and purge override it while the check is fresh). max(): the

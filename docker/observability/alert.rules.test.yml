@@ -436,6 +436,45 @@ tests:
         alertname: SupersetErasurePending25d
         exp_alerts: []
 
+  # #1195 S-N1: the gauge value is a unix time, so these inputs are the sample time itself while the
+  # sweep publishes (60 s per 1-minute sample) and then freeze when it stops.
+  - name: a sweep that stops publishing raises SupersetErasureMonitorStalled, and it clears when the sweep resumes
+    interval: 1m
+    input_series:
+      - series: 'openwind_superset_erasure_last_sweep_timestamp_seconds{instance="api"}'
+        values: "0+60x20 1200x40 2460+60x40"
+      - series: 'openwind_superset_erasure_last_sweep_timestamp_seconds{instance="worker"}'
+        values: "0+60x20 1200x40 2460+60x40"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: SupersetErasureMonitorStalled
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: SupersetErasureMonitorStalled
+        exp_alerts: []
+      - eval_time: 58m
+        alertname: SupersetErasureMonitorStalled
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              team: platform
+            exp_annotations:
+              summary: "The Superset erasure monitor has stopped publishing"
+              description: "The Superset erasure reconcile sweep has not published a snapshot for more than 30 minutes, so the pending-erasure alerts cannot be trusted and nothing is being re-queued. Check the worker and the sweep's mode (docs/runbooks/superset-erasure.md)."
+      - eval_time: 90m
+        alertname: SupersetErasureMonitorStalled
+        exp_alerts: []
+
+  - name: SupersetErasureMonitorStalled stays quiet when nothing has ever been published
+    interval: 1m
+    input_series:
+      - series: 'openwind_superset_erasure_unreconciled_older_than_1h{instance="worker"}'
+        values: "0x120"
+    alert_rule_test:
+      - eval_time: 100m
+        alertname: SupersetErasureMonitorStalled
+        exp_alerts: []
+
   - name: a slow tick raises ScheduleTickDurationSLOBreach
     interval: 1m
     input_series:

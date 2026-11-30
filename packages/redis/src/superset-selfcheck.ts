@@ -16,7 +16,17 @@ export const SUPERSET_UNRECONCILED_KEY =
   "ops:superset-erasure:unreconciled-older-1h";
 export const SUPERSET_UNRECONCILED_ENTRIES_KEY =
   "ops:superset-erasure:unreconciled-entries";
+export const SUPERSET_UNRECONCILED_TENANT_COUNTS_KEY =
+  "ops:superset-erasure:unreconciled-tenant-counts";
+export const SUPERSET_SWEPT_AT_KEY = "ops:superset-erasure:swept-at";
 export const SUPERSET_UNRECONCILED_TTL_SECONDS = 15 * 60;
+/**
+ * How long the time of the last published sweep is kept. Far longer than the snapshot: a stopped
+ * monitor must still read as stale (#1195 S-N1) well after the snapshot itself has expired. The
+ * exporter holds the series at its last value while a process lives, and this key decides what a
+ * restarted process reports: a monitor dead for longer than this reads as never published.
+ */
+export const SUPERSET_SWEPT_AT_TTL_SECONDS = 30 * 24 * 60 * 60;
 /**
  * Most per-erasure entries kept for the age gauge: the oldest ones, so a backlog during an outage
  * cannot grow the label set without bound. The count key still holds the true total.
@@ -168,8 +178,11 @@ function isUnreconciledEntry(
 
 /**
  * Stores the unreconciled Superset erasures older than 1 hour for Prometheus scrape (#1138, #1141,
- * #1195): the true `count`, and the oldest `entries`, capped at SUPERSET_UNRECONCILED_ENTRY_CAP. Both
- * keys are written in one MULTI so a scrape never sees a count and a list from different sweeps. A
+ * #1195): the true `count`, the count `tenantCounts` per tenant (so a tenant whose sweep failed can
+ * carry only its own previous count), the oldest `entries`, capped at SUPERSET_UNRECONCILED_ENTRY_CAP,
+ * and the time of this sweep (`sweptAtMs`, which outlives the snapshot, for the stalled-monitor
+ * alert). All keys are written in one MULTI so a scrape never sees a count and a list from different
+ * sweeps. A
  * subject listed twice keeps its oldest row. The cap never drops a tenant's oldest entry: the age
  * gauge reads only that one per tenant, so a tenant pushed out by older entries elsewhere would read
  * as having no open erasure. The list is therefore bounded by the cap plus one entry per tenant.
@@ -177,6 +190,8 @@ function isUnreconciledEntry(
 export async function writeSupersetUnreconciled(
   count: number,
   entries: readonly UnreconciledErasureEntry[],
+  tenantCounts: Readonly<Record<string, number>>,
+  sweptAtMs: number = Date.now(),
 ): Promise<void> {
   const oldest = new Map<string, UnreconciledErasureEntry>();
   for (const entry of entries) {
@@ -210,6 +225,18 @@ export async function writeSupersetUnreconciled(
       JSON.stringify(kept),
       "EX",
       SUPERSET_UNRECONCILED_TTL_SECONDS,
+    )
+    .set(
+      SUPERSET_UNRECONCILED_TENANT_COUNTS_KEY,
+      JSON.stringify(tenantCounts),
+      "EX",
+      SUPERSET_UNRECONCILED_TTL_SECONDS,
+    )
+    .set(
+      SUPERSET_SWEPT_AT_KEY,
+      String(Math.floor(sweptAtMs / 1000)),
+      "EX",
+      SUPERSET_SWEPT_AT_TTL_SECONDS,
     )
     .exec();
   const failed = results?.find(([err]) => err !== null);
@@ -253,4 +280,68 @@ export async function readSupersetUnreconciledCount(): Promise<number | null> {
     logger.warn({ err }, "superset unreconciled count could not be read");
     return null;
   }
+}
+
+/**
+ * Reads the per-tenant counts stored with the last published snapshot (#1195 G-N5). Returns null if
+ * absent (the snapshot expired, or it was written before this key existed), malformed, or on Redis
+ * failure; a tenant with no open erasure has no entry.
+ */
+export async function readSupersetUnreconciledTenantCounts(): Promise<Record<
+  string,
+  number
+> | null> {
+  try {
+    const raw = await getRedis().get(SUPERSET_UNRECONCILED_TENANT_COUNTS_KEY);
+    if (raw === null) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      Array.isArray(parsed)
+    ) {
+      logger.warn("superset unreconciled tenant counts are malformed");
+      return null;
+    }
+    const counts: Record<string, number> = {};
+    for (const [tenantId, value] of Object.entries(parsed)) {
+      if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
+        // Distinct from an absent key (an expired snapshot), which is silent.
+        logger.warn("superset unreconciled tenant counts are malformed");
+        return null;
+      }
+      counts[tenantId] = value;
+    }
+    return counts;
+  } catch (err) {
+    logger.warn(
+      { err },
+      "superset unreconciled tenant counts could not be read",
+    );
+    return null;
+  }
+}
+
+/**
+ * Reads when the last sweep published a snapshot, in epoch seconds (#1195 S-N1). Returns null if
+ * absent or on Redis failure.
+ */
+export async function readSupersetSweptAt(): Promise<number | null> {
+  try {
+    const raw = await getRedis().get(SUPERSET_SWEPT_AT_KEY);
+    if (raw === null) return null;
+    const n = parseInt(raw, 10);
+    return Number.isFinite(n) ? n : null;
+  } catch (err) {
+    logger.warn({ err }, "superset sweep time could not be read");
+    return null;
+  }
+}
+
+/**
+ * Forgets when the last sweep published. Used when an operator sets SUPERSET_DEPLOYMENT=off on
+ * purpose, so a retired Superset does not read as a stalled monitor (#1195 S-N1).
+ */
+export async function clearSupersetSweptAt(): Promise<void> {
+  await getRedis().del(SUPERSET_SWEPT_AT_KEY);
 }

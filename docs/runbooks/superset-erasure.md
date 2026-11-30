@@ -157,10 +157,11 @@ days** of the request. For Superset the target is: **a `superset_erasure.complet
 scrape), not on how long an alert has been pending, so a missed sweep or a Prometheus restart delays them but cannot reset
 them:
 
-| Alert                       | Fires when                                      | Severity   |
-| --------------------------- | ----------------------------------------------- | ---------- |
-| `SupersetErasurePending7d`  | an erasure has had no completed row for 7 days  | `warning`  |
-| `SupersetErasurePending25d` | an erasure has had no completed row for 25 days | `critical` |
+| Alert                           | Fires when                                            | Severity   |
+| ------------------------------- | ----------------------------------------------------- | ---------- |
+| `SupersetErasurePending7d`      | an erasure has had no completed row for 7 days        | `warning`  |
+| `SupersetErasurePending25d`     | an erasure has had no completed row for 25 days       | `critical` |
+| `SupersetErasureMonitorStalled` | the sweep has not published a snapshot for 30 minutes | `warning`  |
 
 How the sweep supports them:
 
@@ -170,7 +171,10 @@ How the sweep supports them:
 - A row that spent its retries is still listed; it only stops being re-queued.
 - A completed **tenant** erasure closes that tenant's earlier pending **user** rows, because it removes all of the tenant's
   Superset accounts.
-- A tenant whose sweep failed in a round keeps its previous entries, so one transient error does not clear its alerts.
+- A tenant whose sweep failed in a round keeps its previous entries and **its own previous count**, so one transient error
+  does not clear its alerts, and completions in the healthy tenants still lower the total while it keeps failing. (Before
+  this, the total could never go down while any tenant kept failing.) A snapshot written before per-tenant counts existed
+  falls back to the length of the carried entries for one round.
 - The first sweep after Stage 2 is enabled re-checks every tenant `purge.completed` row of the last 90 days: purges have no
   Stage 2 marker, so a purge that ran with Stage 2 off is queued too. Superset erasure is idempotent, so this is a one-off
   burst of `reconciled` counts and log lines, not a problem. It is intended.
@@ -194,6 +198,18 @@ How the sweep supports them:
   failed row only counts for a `deleted` row that is not newer than it, so the first episode never hides the second.
 - A tenant in its deletion grace period (status `deleted`) is still swept, so its open user erasures keep their alerts and
   retries until the purge completes.
+
+**When `SupersetErasureMonitorStalled` fires.** Everything above reads the snapshot the sweep publishes every 5 minutes
+(it expires after 15), and a stopped monitor leaves the age gauges frozen, so an erasure at day 6 stays at day 6 and
+`SupersetErasurePending7d` never fires. This alert is the signal for that blind spot. The gauge behind it,
+`openwind_superset_erasure_last_sweep_timestamp_seconds`, is set whenever the sweep publishes and kept for 30 days: a restarted API or worker reports the last publish time
+until then, so a monitor that has been dead longer than that reads as never published. Check, in
+order: the worker is running and its `superset-erasure-reconcile` job is repeating; the worker log for "tenants failed and
+no previous snapshot to carry" (the sweep then publishes nothing); the sweep's mode (a stale Superset self-check, or a worker
+without `SUPERSET_OAUTH_CLIENT_ID`, makes it skip, with a warning that names the pending count). It is **not** raised when an
+operator sets `SUPERSET_DEPLOYMENT=off`: the sweep forgets its last publish time then, so a retired Superset does not alert
+(restart the API and the worker, as above, to clear the held age series). A deployment that has never published has no
+series and no alert.
 
 **Privacy of the alert labels.** The only label is `tenant_id`. No identifier of the person, not even the pseudonymous
 `resource_id` (a UUIDv5 of the Zitadel id that anyone holding a candidate id can recompute), is ever exported, so nothing about
