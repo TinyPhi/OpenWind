@@ -14,6 +14,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `POST /admin/schedule-rules`, and `PATCH` when `cronExpr` changes, answer `422` on `cronExpr` when the closest fires in a sample (the next 200 fires or 400 days) are nearer than the floor, for example `* * * * *`, `*/15 * * * *` or `0,5 * * * *`. The message names the closest gap and the minimum. A `PATCH` that leaves `cronExpr` alone is not blocked.
 - The scheduler tick thins every rule to the floor, whatever its expression: the next fire is computed from `max(tick time, scheduled slot + floor - 1 ms)`, and a catch-up window thins missed fires the same way. Rules that already fire more often than the floor keep running, at the floor, and are not paused or failed. A floor of 1 minute behaves as before for 5-field expressions; a 6-field (seconds) expression, which the spec never supported but the parser accepted, is now refused at write time and thinned to one fire a minute at runtime. **Action:** a deployment that relies on a sub-hourly rule must set `SCHEDULE_MIN_INTERVAL_MINUTES` to its interval before upgrading, or the rule fires hourly.
 
+## [Unreleased — partial index for the reporting audit retention sweep (#1190 G3)]
+
+### Changed
+
+- Migration `0167_reporting_audit_retention_index.sql` adds `admin_audit_log_reporting_created_idx`, a partial index on `admin_audit_log (created_at) WHERE action LIKE 'reporting.%'`. The reporting audit retention sweep filtered on the action after an index scan over every audit row; each batch now reads only reporting rows, in order. It is a plain `CREATE INDEX` (the migration runner wraps migrations in a transaction), so it blocks writes to `admin_audit_log` for the length of one table scan; on a large deployment create it first with `CREATE INDEX CONCURRENTLY IF NOT EXISTS` (the statement is in the migration header) and the migration becomes a no-op.
+
 ## [Unreleased — reporting retention follow-ups from the #1184 review (#1190)]
 
 ### Fixed
@@ -110,6 +116,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Changed
 
 - Non-English locale bundles are now separate on-demand chunks (`loadLocale` in `apps/admin-ui/src/i18n.ts`) instead of one all-locales chunk preloaded on every page load. Initial-load JS drops from about 431 kB to 205 kB gzip; the entry chunk is unchanged. Only English is bundled up front, and a saved non-English language is loaded before first render (#1120, #200).
+
+## [Unreleased — Superset erasure monitoring follow-ups from the #1182 re-review (#1195)]
+
+### Changed
+
+- The Superset erasure age gauge no longer carries a subject label. `openwind_superset_erasure_unreconciled_age_seconds{tenant_id, subject_hash}` is replaced by `openwind_superset_erasure_oldest_open_age_seconds{tenant_id}`, the age of each tenant's oldest open erasure, and `SupersetErasurePending7d` and `SupersetErasurePending25d` read it. The old gauge kept publishing a pseudonymous identifier of an erased person at `0` on every scrape until the process restarted. The alerts now name only the tenant; runbook step 1 gives the audit-log query that lists the tenant's open erasures. The Redis snapshot cap now always keeps each tenant's oldest entry, so a tenant cannot be pushed out by older entries elsewhere.
+- The reconcile sweep now also covers tenants in their deletion grace period (status `deleted`), so their open user erasures keep their alerts and retries until the purge completes.
+
+### Fixed
+
+- A user who is removed, re-invited and removed again is no longer hidden by the first episode's `superset_erasure.completed` or terminal `superset_erasure.failed` row. A sibling row now only counts for a `deleted` row that is not newer than it.
 
 ## [Unreleased — define and monitor Superset erasure completion target (#1141)]
 

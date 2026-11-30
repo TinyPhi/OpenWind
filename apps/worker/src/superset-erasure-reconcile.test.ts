@@ -239,6 +239,16 @@ describe("runSupersetErasureReconcile (#1138)", () => {
     expect(mockLogger.debug).toHaveBeenCalled();
   });
 
+  it("includes tenants in their deletion grace period, so their open erasures stay monitored (#1195)", async () => {
+    mockDbRows([]);
+
+    await runSupersetErasureReconcile();
+
+    expect(mockListSweepTenants).toHaveBeenCalledWith({
+      includeDeleted: true,
+    });
+  });
+
   it("sweeps active tenants when mode is full and writes total older than 1h to Redis", async () => {
     const now = new Date();
     vi.useFakeTimers({ toFake: ["Date"] });
