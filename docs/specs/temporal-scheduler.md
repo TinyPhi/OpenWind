@@ -23,20 +23,20 @@ logged. Missed fires during worker downtime are skipped by default (not doubled 
 
 ## §C Constraints
 
-| constraint           | value                                                                                                |
-| -------------------- | ---------------------------------------------------------------------------------------------------- |
-| stack                | TypeScript · Hono · Drizzle · BullMQ (existing worker) · pino · Vitest · `cron-parser` · `cronstrue` |
-| auth                 | Zitadel JWT; admin role required for all schedule rule writes                                        |
-| execution engine     | DB-polling approach (same as SLA scheduler); no new external scheduler dependency                    |
-| schedule granularity | Minute-level (5-field cron); second-level not supported                                              |
-| timezone             | IANA timezone per rule; stored and evaluated in UTC; display in user's timezone                      |
-| missed fires         | Skipped by default (`catch_up: false`); `catch_up: true` available, capped at 24 fires               |
-| ticket template      | Validated against entity type schema at rule creation **and** at fire time                           |
-| title templating     | `{{variable}}` whitelist substitution only — no template engine (SSTI risk)                          |
-| out of scope         | One-shot (non-recurring) scheduled tickets; external calendar sync; sub-minute cron                  |
-| out of scope         | Auto-creation of any entity type other than ticket (entity_type.slug = 'ticket')                     |
-| out of scope         | Scheduling workflow transitions or automation rules — only ticket creation                           |
-| performance          | Scheduler tick ≤ 5 s for up to 500 concurrently due rules across all tenants                         |
+| constraint           | value                                                                                                                                                     |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| stack                | TypeScript · Hono · Drizzle · BullMQ (existing worker) · pino · Vitest · `cron-parser` · `cronstrue`                                                      |
+| auth                 | Zitadel JWT; admin role required for all schedule rule writes                                                                                             |
+| execution engine     | DB-polling approach (same as SLA scheduler); no new external scheduler dependency                                                                         |
+| schedule granularity | Minute-level (5-field cron); second-level not supported; fires closer than `SCHEDULE_MIN_INTERVAL_MINUTES` (default 60) are rejected or thinned (R1, R2a) |
+| timezone             | IANA timezone per rule; stored and evaluated in UTC; display in user's timezone                                                                           |
+| missed fires         | Skipped by default (`catch_up: false`); `catch_up: true` available, capped at 24 fires                                                                    |
+| ticket template      | Validated against entity type schema at rule creation **and** at fire time                                                                                |
+| title templating     | `{{variable}}` whitelist substitution only — no template engine (SSTI risk)                                                                               |
+| out of scope         | One-shot (non-recurring) scheduled tickets; external calendar sync; sub-minute cron                                                                       |
+| out of scope         | Auto-creation of any entity type other than ticket (entity_type.slug = 'ticket')                                                                          |
+| out of scope         | Scheduling workflow transitions or automation rules — only ticket creation                                                                                |
+| performance          | Scheduler tick ≤ 5 s for up to 500 concurrently due rules across all tenants                                                                              |
 
 ---
 
@@ -110,8 +110,16 @@ Unknown `{{tokens}}` are left as-is (not an error).
 **R1** — Admin can create a schedule rule with a cron expression, IANA timezone, and ticket template.
 ✓ `POST /admin/schedule-rules` with valid body → `201` rule created, `next_fire_at` computed
 ✓ Invalid cron expression → `422` with `fields.cron_expr` error
+✓ A cron expression whose closest sampled fires are nearer than `SCHEDULE_MIN_INTERVAL_MINUTES` (1 to 1380, default 60; ADR-017 addendum 2026-11-30, Decision A2) → `422` with `fields.cronExpr` error; the same on `PATCH` when `cronExpr` changes (a `PATCH` that leaves it alone is not blocked)
 ✓ Invalid IANA timezone → `422` with `fields.timezone` error
 ✓ `entity_type_id` not a ticket type → `422`
+
+**R2a** — No rule's scheduled fires are closer together than `SCHEDULE_MIN_INTERVAL_MINUTES`, whatever its expression.
+✓ The tick computes the next fire from `max(tick time, scheduled slot + floor − 1 ms)`, and a catch-up window thins missed fires the same way, so a rule created before the floor existed, or left below it when the setting is raised, is thinned, not paused or failed
+✓ It bounds the rate of scheduled slots, not the wall-clock gap: a late tick can still run two slots closer together, capped by `SCHEDULE_CATCH_UP_MAX`
+✓ A resume or a timezone change computes the next fire from now, so it is not spaced from the rule's last fire; the tick thins every fire after it
+✓ Thinning is never silent (C1): the tick logs a warning (`tenantId`, `ruleId`, `heldMinutes` or `thinnedSteps`) and counts `openwind_schedule_fires_thinned_total{path, floor_minutes}` whenever the floor holds a rule back; `pnpm --filter @platform/scheduler rules:below-floor` lists the active rules a floor would thin, before an upgrade (`docs/runbooks/schedule-min-interval.md`)
+✓ Only 5-field cron is accepted (C2): `validateCronExpr` requires exactly 5 fields separated by single spaces, mirroring the database constraint `schedule_rules_cron_expr_five_fields` (migration 0101). cron-parser would also accept a leading seconds field and `@macros`; such an expression could never be stored, and now gets a `422` instead of failing at the insert
 
 **R2** — The system auto-creates a ticket within 90 seconds of a rule's `next_fire_at`.
 ✓ Rule with `next_fire_at = now()` → ticket created, execution logged as `success` within 90 s

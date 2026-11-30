@@ -33,6 +33,9 @@ export default defineConfig({
       DATABASE_URL:
         process.env["DATABASE_URL"] ??
         "postgresql://platform:platform_test_password@localhost:5432/platform_test",
+      // The scheduler's tests create per-minute rules; the minimum-interval floor (default 60) has its
+      // own tests that set it explicitly.
+      SCHEDULE_MIN_INTERVAL_MINUTES: "1",
       DATABASE_POOL_MIN: "1",
       DATABASE_POOL_MAX: "3",
       REDIS_URL: "redis://localhost:6379",

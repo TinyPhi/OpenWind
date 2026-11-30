@@ -14,6 +14,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - An erasure with a breach marker and no completed record stays in the sweep, listed and retried (unless terminally failed), past the 90-day window, so `SupersetErasurePending25d` no longer resolves at day 90. Erasures without a marker still leave the sweep at day 90. The first sweep after this ships marks every erasure already between 30 and 90 days open; one already older than 90 days has no marker and is not picked up.
 - Migration `0169` adds two partial indexes on `admin_audit_log` for the sweep, holding only the rows it reads. With 1M `user`-typed audit rows the sweep's query fell back to a parallel seq scan and took 1214 ms per tenant per 5-minute sweep; with the index it takes 2.5 ms (index size 32 kB). Like `0167`, they are plain `CREATE INDEX`: they block writes to `admin_audit_log` for one table scan each; on a large deployment create them first with `CREATE INDEX CONCURRENTLY IF NOT EXISTS` (the same names and definitions are in the migration) and the migration becomes a no-op.
 
+## [Unreleased — minimum fire interval for schedule rules (#1044, ADR-017 Decision A2)]
+
+### Added
+
+- `SCHEDULE_MIN_INTERVAL_MINUTES` (default 60, 1 to 1380): the closest two scheduled fires of one schedule rule may be. Each fire creates a ticket, which costs far more than its execution-log row, so a rule that fired every minute (about 525,600 tickets a year) is now refused.
+
+### Changed
+
+- `POST /admin/schedule-rules`, and `PATCH` when `cronExpr` changes, answer `422` on `cronExpr` when the closest fires in a sample (the next 200 fires or 400 days) are nearer than the floor, for example `* * * * *`, `*/15 * * * *` or `0,5 * * * *`. The message names the closest gap and the minimum. A `PATCH` that leaves `cronExpr` alone is not blocked.
+- The scheduler tick thins every rule to the floor, whatever its expression: the next fire is computed from `max(tick time, scheduled slot + floor - 1 ms)`, and a catch-up window thins missed fires the same way. Rules that already fire more often than the floor keep running, at the floor, and are not paused or failed. A floor of 1 minute behaves as before.
+- **Thinning is never silent.** Whenever the floor holds a rule back, the tick logs a warning with `tenantId`, `ruleId` and how long it held the rule back (`heldMinutes`; a catch-up warning gives `thinnedSteps`), and counts `openwind_schedule_fires_thinned_total` with the `floor_minutes` in force as an attribute (`path="live"`: the next fire is later than the cron says; `path="catch_up"`: one per step of a catch-up window that dropped missed fires). A rule whose search start merely lands past the tick on the same slot is not counted.
+- `validateCronExpr` now requires exactly 5 fields separated by single spaces, so a 6-field (seconds) expression or an `@daily`-style macro is refused with a `422` that says what is expected. Neither could ever be stored: the database constraint `schedule_rules_cron_expr_five_fields` (migration `0101`) has always required 5 fields, but the API let one through to the insert, where it failed as an unexplained `500`. The check mirrors the constraint, so a doubled space is refused too.
+- **Action before upgrading:** a deployment that relies on a rule firing more often than every `SCHEDULE_MIN_INTERVAL_MINUTES` must either set the variable to that interval or accept that the rule fires at the floor. List the rules affected first: `DATABASE_URL=... pnpm --filter @platform/scheduler rules:below-floor [--floor N]` (read-only; runbook `docs/runbooks/schedule-min-interval.md`).
+
 ## [Unreleased — partial index for the reporting audit retention sweep (#1190 G3)]
 
 ### Changed

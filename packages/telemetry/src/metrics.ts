@@ -381,6 +381,17 @@ export const scheduleExecutionTotal = meter.createCounter(
       "Outcomes of individual schedule_rule fires (success/failed, with error_code)",
   },
 );
+// ADR-017 addendum 2026-11-30, condition C1: every time the minimum fire interval held a schedule rule
+// back, so thinning is never silent. path="live": the tick pushed a rule's next fire later than its
+// cron would have; path="catch_up": missed fires dropped to keep a catch-up window at the floor (one
+// per step that skipped slots). No tenant or rule label (cardinality); the warning log has the ids.
+export const scheduleFiresThinnedTotal = meter.createCounter(
+  "openwind_schedule_fires_thinned_total",
+  {
+    description:
+      "Times the schedule minimum fire interval held a rule back (live) or dropped missed fires (catch_up)",
+  },
+);
 export const scheduleCatchUpTotal = meter.createCounter(
   "openwind_schedule_catch_up_total",
   {

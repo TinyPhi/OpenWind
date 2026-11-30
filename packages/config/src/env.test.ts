@@ -197,6 +197,34 @@ describe("retention bounds and the shorten confirmation (#637)", () => {
   });
 });
 
+describe("SCHEDULE_MIN_INTERVAL_MINUTES (ADR-017 Decision A2)", () => {
+  it("defaults to 60", () => {
+    expect(
+      EnvSchema.parse(MINIMAL_VALID_ENV).SCHEDULE_MIN_INTERVAL_MINUTES,
+    ).toBe(60);
+  });
+
+  it("accepts a whole number of minutes from 1 to 1380 (23 hours)", () => {
+    for (const value of ["1", "15", "1380"]) {
+      expect(
+        EnvSchema.parse({
+          ...MINIMAL_VALID_ENV,
+          SCHEDULE_MIN_INTERVAL_MINUTES: value,
+        }).SCHEDULE_MIN_INTERVAL_MINUTES,
+      ).toBe(Number(value));
+    }
+  });
+
+  it.each(["0", "-5", "1381", "1440", "1.5", "abc"])("rejects %s", (value) => {
+    expect(
+      EnvSchema.safeParse({
+        ...MINIMAL_VALID_ENV,
+        SCHEDULE_MIN_INTERVAL_MINUTES: value,
+      }).success,
+    ).toBe(false);
+  });
+});
+
 describe("RATE_LIMIT_TENANT_PER_MIN", () => {
   it("defaults to 600 when absent from the environment", () => {
     const parsed = EnvSchema.parse(MINIMAL_VALID_ENV);

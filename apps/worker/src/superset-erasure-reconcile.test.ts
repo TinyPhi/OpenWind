@@ -500,12 +500,15 @@ describe("monitoring what stays open (#1141)", () => {
 
   describe("breach records (#1195 G-N4)", () => {
     const DAYS = 24 * HOUR;
+    // One clock for the rows and for the sweep: building a row from Date.now() after taking `now`
+    // let the age floor to 30 instead of 31 whenever the millisecond ticked over in between.
+    const NOW = new Date();
     const openRow = (ageDays: number, extra: object = {}) => ({
       id: `row-${ageDays}`,
       resourceType: "user",
       resourceId: `res-${ageDays}`,
       metadata: { userId: `u-${ageDays}`, wasMember: true },
-      createdAt: new Date(Date.now() - ageDays * DAYS),
+      createdAt: new Date(NOW.getTime() - ageDays * DAYS - 60_000),
       terminalFailed: false,
       breached: false,
       ...extra,
@@ -516,10 +519,9 @@ describe("monitoring what stays open (#1141)", () => {
     });
 
     it("writes one breached audit row for an erasure open past 30 days, and counts it", async () => {
-      const now = new Date();
       mockDbRows([openRow(31), openRow(10)]);
 
-      await reconcileTenantSupersetErasure(TENANT_1, now);
+      await reconcileTenantSupersetErasure(TENANT_1, NOW);
 
       expect(mockWriteAudit).toHaveBeenCalledTimes(1);
       expect(mockWriteAudit).toHaveBeenCalledWith(
@@ -545,7 +547,7 @@ describe("monitoring what stays open (#1141)", () => {
     it("does not write again for a row that already has a marker, or for one under 30 days", async () => {
       mockDbRows([openRow(45, { breached: true }), openRow(29)]);
 
-      await reconcileTenantSupersetErasure(TENANT_1, new Date());
+      await reconcileTenantSupersetErasure(TENANT_1, NOW);
 
       expect(mockWriteAudit).not.toHaveBeenCalled();
     });
@@ -553,7 +555,7 @@ describe("monitoring what stays open (#1141)", () => {
     it("keeps a marked row older than the window in the entries and re-queues it", async () => {
       mockDbRows([], [openRow(120, { breached: true })]);
 
-      const result = await reconcileTenantSupersetErasure(TENANT_1, new Date());
+      const result = await reconcileTenantSupersetErasure(TENANT_1, NOW);
 
       expect(result.entries).toHaveLength(1);
       expect(result.olderThan1h).toBe(1);
@@ -563,7 +565,7 @@ describe("monitoring what stays open (#1141)", () => {
     it("keeps a terminally failed marked row in the entries without re-queueing it", async () => {
       mockDbRows([], [openRow(120, { breached: true, terminalFailed: true })]);
 
-      const result = await reconcileTenantSupersetErasure(TENANT_1, new Date());
+      const result = await reconcileTenantSupersetErasure(TENANT_1, NOW);
 
       expect(result.entries).toHaveLength(1);
       expect(mockEnqueueErasure).not.toHaveBeenCalled();
@@ -573,7 +575,7 @@ describe("monitoring what stays open (#1141)", () => {
       mockWriteAudit.mockRejectedValueOnce(new Error("db down"));
       mockDbRows([openRow(40)]);
 
-      const result = await reconcileTenantSupersetErasure(TENANT_1, new Date());
+      const result = await reconcileTenantSupersetErasure(TENANT_1, NOW);
 
       expect(result.reconciled).toBe(1);
       expect(mockLogger.error).toHaveBeenCalledWith(

@@ -27,6 +27,7 @@ import { createEntity, DEFAULT_TICKET_SEVERITY } from "@platform/entity-engine";
 import type { EntityError, ValidationError } from "@platform/entity-engine";
 import {
   computeNextFireAt,
+  fireSearchStart,
   buildTemplateVariables,
   renderTemplate,
   validateScheduleRuleRefs,
@@ -42,6 +43,7 @@ import {
   scheduleTickTotal,
   scheduleExecutionTotal,
   scheduleCatchUpTotal,
+  scheduleFiresThinnedTotal,
   scheduleTickDurationMs,
   scheduleExecutionDurationMs,
 } from "@platform/telemetry";
@@ -156,19 +158,46 @@ function getMissedFires(
   afterExclusive: Date,
   beforeExclusive: Date,
   maxFires: number,
-): { recentFires: Date[]; totalCount: number } {
+  minIntervalMinutes: number,
+): { recentFires: Date[]; totalCount: number; thinnedSteps: number } {
   const recentFires: Date[] = [];
   let totalCount = 0;
-  let cursor = afterExclusive;
+  // Steps at which the floor skipped at least one slot the cron would have fired (condition C1:
+  // thinning is never silent). Only counted when the floor is above one minute, where it can differ
+  // from the plain cron at all.
+  let thinnedSteps = 0;
+  let anchor = afterExclusive;
+  // Missed fires are thinned to the minimum interval, as the tick thins live ones (ADR-017
+  // addendum, Decision A2): each search starts one floor after the previous fire, less 1 ms
+  // because computeNextFireAt is strictly-after. For a floor of one minute that is the plain
+  // next slot.
+  const stepMs = Math.max(minIntervalMinutes * 60_000 - 1, 0);
+  let cursor = new Date(afterExclusive.getTime() + stepMs);
   for (;;) {
     const next = computeNextFireAt(cronExpr, timezone, cursor);
     if (next.getTime() >= beforeExclusive.getTime()) break;
+    if (
+      minIntervalMinutes > 1 &&
+      computeNextFireAt(cronExpr, timezone, anchor).getTime() < next.getTime()
+    ) {
+      thinnedSteps++;
+    }
     totalCount++;
     recentFires.push(next);
     if (recentFires.length > maxFires) recentFires.shift();
-    cursor = next;
+    anchor = next;
+    cursor = new Date(next.getTime() + stepMs);
   }
-  return { recentFires, totalCount };
+  // The stretch between the last fire kept and the end of the window: the floor drops slots there
+  // too, and a window that kept nothing (a rule only a little late) would otherwise count nothing.
+  if (
+    minIntervalMinutes > 1 &&
+    computeNextFireAt(cronExpr, timezone, anchor).getTime() <
+      beforeExclusive.getTime()
+  ) {
+    thinnedSteps++;
+  }
+  return { recentFires, totalCount, thinnedSteps };
 }
 
 /**
@@ -216,11 +245,49 @@ async function claimRule(
     const claimedRow = rows[0];
     if (!claimedRow) return null;
 
+    // Read at call time, not import time, so the setting is the one in force when the rule fires.
+    const floorMinutes = env.SCHEDULE_MIN_INTERVAL_MINUTES;
+    const searchFrom = fireSearchStart(
+      tickTime,
+      claimedRow.nextFireAt ?? tickTime,
+      floorMinutes,
+    );
     const nextFireAt = computeNextFireAt(
       rule.cronExpr,
       rule.timezone,
-      tickTime,
+      searchFrom,
     );
+    // Condition C1: thinning is never silent. The floor held this rule back only if the cron alone
+    // (searching from the tick) would have fired it sooner; a search start a few seconds past the
+    // tick that lands on the same slot is not thinning.
+    if (searchFrom.getTime() > tickTime.getTime()) {
+      const withoutFloor = computeNextFireAt(
+        rule.cronExpr,
+        rule.timezone,
+        tickTime,
+      );
+      if (withoutFloor.getTime() < nextFireAt.getTime()) {
+        // The floor is a metric attribute, not a log field: it is read from the environment, which
+        // CodeQL treats as sensitive in a log payload (js/clear-text-logging; the same call was made
+        // for the retention period in #1190). The log says what the floor did instead.
+        scheduleFiresThinnedTotal.add(1, {
+          path: "live",
+          floor_minutes: floorMinutes,
+        });
+        logger.warn(
+          {
+            tenantId: rule.tenantId,
+            ruleId: rule.id,
+            cronExpr: rule.cronExpr,
+            withoutFloor: withoutFloor.toISOString(),
+            heldMinutes: Math.round(
+              (nextFireAt.getTime() - withoutFloor.getTime()) / 60_000,
+            ),
+          },
+          "schedule-tick: held a rule to the minimum fire interval; its next fire is later than its cron says",
+        );
+      }
+    }
     await tx
       .update(scheduleRules)
       .set({ nextFireAt, lastFiredAt: tickTime, updatedAt: tickTime })
@@ -430,13 +497,32 @@ async function handleCatchUp(
   originalScheduledAt: Date,
   now: Date,
 ): Promise<{ skipped: number; failed: number }> {
-  const { recentFires, totalCount: laterCount } = getMissedFires(
+  const {
+    recentFires,
+    totalCount: laterCount,
+    thinnedSteps,
+  } = getMissedFires(
     rule.cronExpr,
     rule.timezone,
     originalScheduledAt,
     now,
     CATCH_UP_MAX,
+    env.SCHEDULE_MIN_INTERVAL_MINUTES,
   );
+  if (thinnedSteps > 0) {
+    scheduleFiresThinnedTotal.add(thinnedSteps, {
+      path: "catch_up",
+      floor_minutes: env.SCHEDULE_MIN_INTERVAL_MINUTES,
+    });
+    logger.warn(
+      {
+        tenantId: rule.tenantId,
+        ruleId: rule.id,
+        thinnedSteps,
+      },
+      "schedule-tick: catch-up dropped missed fires to keep the rule at the minimum fire interval",
+    );
+  }
   // recentFires is already windowed to the last CATCH_UP_MAX later fires;
   // prepending originalScheduledAt can push this to CATCH_UP_MAX + 1, so the
   // final .slice(-CATCH_UP_MAX) below still trims to exactly the cap.

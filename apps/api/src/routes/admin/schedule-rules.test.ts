@@ -359,6 +359,36 @@ describe("POST /admin/schedule-rules", () => {
     expect(json.fields[0].field).toBe("cronExpr");
   });
 
+  // ADR-017 addendum, Decision A2: the minimum fire interval (default 60 minutes).
+  it.each(["* * * * *", "*/15 * * * *", "0,5 * * * *"])(
+    "returns 422 on cronExpr when %s fires more often than the minimum interval",
+    async (cronExpr) => {
+      const res = await makeApp().request("/admin/schedule-rules", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...validBody, cronExpr }),
+      });
+      expect(res.status).toBe(422);
+      const json = await res.json();
+      expect(json.fields[0].field).toBe("cronExpr");
+      expect(json.fields[0].message).toMatch(
+        /the minimum interval is 60 minutes/,
+      );
+    },
+  );
+
+  it.each(["0 * * * *", "0 9 * * *", "0 9 25 * *"])(
+    "returns 201 when %s is at or above the minimum interval",
+    async (cronExpr) => {
+      const res = await makeApp().request("/admin/schedule-rules", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...validBody, cronExpr }),
+      });
+      expect(res.status).toBe(201);
+    },
+  );
+
   it("returns 422 when cross-tenant refs are invalid", async () => {
     refsValid = false;
     const res = await makeApp().request("/admin/schedule-rules", {
@@ -511,6 +541,45 @@ describe("PATCH /admin/schedule-rules/:id — status transitions", () => {
       expect(res.status).toBe(400);
     },
   );
+
+  it("returns 422 on cronExpr when a PATCH moves the rule below the minimum interval", async () => {
+    const res = await makeApp().request(
+      `/admin/schedule-rules/${mockRuleRow.id}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cronExpr: "*/5 * * * *" }),
+      },
+    );
+    expect(res.status).toBe(422);
+    const json = await res.json();
+    expect(json.fields[0].field).toBe("cronExpr");
+    expect(json.fields[0].message).toMatch(
+      /fires every 5 minutes at its closest/,
+    );
+  });
+
+  it("accepts a PATCH to an hourly expression, and one that leaves cronExpr alone", async () => {
+    const hourly = await makeApp().request(
+      `/admin/schedule-rules/${mockRuleRow.id}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cronExpr: "0 * * * *" }),
+      },
+    );
+    expect(hourly.status).toBe(200);
+
+    const unrelated = await makeApp().request(
+      `/admin/schedule-rules/${mockRuleRow.id}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "Renamed" }),
+      },
+    );
+    expect(unrelated.status).toBe(200);
+  });
 
   it("accepts a template switched to a Zitadel user id, registering the member first", async () => {
     mockEnsureTenantMembers.mockClear();
