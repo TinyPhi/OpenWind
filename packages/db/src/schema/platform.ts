@@ -401,6 +401,11 @@ export const adminAuditLog = pgTable(
       t.createdAt,
     ),
     createdAtIdx: index("admin_audit_log_created_at_idx").on(t.createdAt),
+    // Migration 0167 (#1190 G3): serves the reporting audit retention batch query. The predicate
+    // must stay textually equal to the sweep's `action LIKE 'reporting.%'` for the planner to use it.
+    reportingCreatedIdx: index("admin_audit_log_reporting_created_idx")
+      .on(t.createdAt)
+      .where(sql`${t.action} LIKE 'reporting.%'`),
   }),
 );
 

@@ -3,6 +3,12 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — partial index for the reporting audit retention sweep (#1190 G3)]
+
+### Changed
+
+- Migration `0167_reporting_audit_retention_index.sql` adds `admin_audit_log_reporting_created_idx`, a partial index on `admin_audit_log (created_at) WHERE action LIKE 'reporting.%'`. The reporting audit retention sweep filtered on the action after an index scan over every audit row; each batch now reads only reporting rows, in order. It is a plain `CREATE INDEX` (the migration runner wraps migrations in a transaction), so it blocks writes to `admin_audit_log` for the length of one table scan; on a large deployment create it first with `CREATE INDEX CONCURRENTLY IF NOT EXISTS` (the statement is in the migration header) and the migration becomes a no-op.
+
 ## [Unreleased — reporting retention follow-ups from the #1184 review (#1190)]
 
 ### Fixed
