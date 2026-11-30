@@ -5,7 +5,7 @@ addendum for the owner to accept.
 
 ## Done
 
-- ADR-017 addendum 2026-11-30 (Status: Proposed): aged `schedule_executions` rows are not swept and
+- ADR-017 addendum 2026-11-30 (Status: Accepted 2026-11-30 by PrabhuVijit; A1 unconditionally, A2 with conditions C1 and C2): aged `schedule_executions` rows are not swept and
   the table stays append-only, with the reasons, the rejected alternative (a narrow retention role on
   the 90-day noise window) and the triggers that would reopen it.
 - `docs/specs/retention-classes.md` item 7 now says the table is outside the sweep by decision.

@@ -215,7 +215,7 @@ to pause manually if the failure is persistent.
 
 ## Addendum 2026-11-30 — Retention of `schedule_executions`
 
-**Status:** Accepted 2026-11-30 by Abhinav Mishra (owner), covering Decisions A1 and A2. Source: #1044 (split out of #636); `docs/specs/retention-classes.md` item 7.
+**Status:** Accepted 2026-11-30 by PrabhuVijit (owner): Decision A1 unconditionally; Decision A2 with the two conditions recorded under it. Source: #1044 (split out of #636); `docs/specs/retention-classes.md` item 7.
 
 ### Context
 
@@ -283,9 +283,18 @@ consistent with Decision 4's stance.
   slow tick) can still run two slots closer together in real time, and catch-up already caps that
   burst at `SCHEDULE_CATCH_UP_MAX`. A resume or a timezone change computes the next fire from now and
   is not spaced from the rule's last fire; the tick thins every fire after it.
-- **Seconds-level expressions.** cron-parser accepts a 6-field expression, which Decision 2 and the
-  spec never supported (5-field, minute-level), so `* * * * * *` was a legal rule. The floor refuses it
-  at write time even at its smallest value, and thins an existing one to one fire a minute.
+- **Accepted with conditions** (PrabhuVijit, 2026-11-30; the default stays at 60):
+  - **C1, thinning is visible.** Whenever the floor holds a rule back, the tick logs a warning with
+    `tenantId`, `ruleId` and the floor, and increments `openwind_schedule_fires_thinned_total` (live,
+    and catch-up when missed fires are dropped). The runbook
+    (`docs/runbooks/schedule-min-interval.md`) gives a pre-upgrade way to list the active rules whose
+    closest fires are below the floor.
+  - **C2, only 5-field cron is accepted.** `validateCronExpr` requires exactly 5 fields separated by
+    single spaces. cron-parser would also read a leading seconds field or an `@macro`; neither can be
+    stored (the database constraint `schedule_rules_cron_expr_five_fields`, migration 0101, has always
+    required exactly 5), but the API let one through to the insert, where it failed as an unexplained 500. C2 makes that a clear 422, so "6-field is refused" holds at any floor value.
+  - Follow-up, not a condition: the next-fires preview should apply the floor, by thinning the listed
+    slots or by flagging the rule as thinned.
 - **Out of scope.** A per-tenant fire-rate cap, and partitioning the log by month.
 
 Rejected alternatives: a per-tenant rate cap (treats the symptom and adds state to track) and
