@@ -12,6 +12,7 @@
     "lint:fix": "eslint . --fix",
     "test": "vitest run",
     "test:watch": "vitest",
+    "rules:below-floor": "tsx src/list-rules-below-floor.ts",
     "clean": "rm -rf dist"
   },
   "dependencies": {
@@ -22,6 +23,7 @@
     "cron-parser": "^5.10.0",
     "cronstrue": "^2.51.0",
     "drizzle-orm": "^0.45.2",
+    "postgres": "^3.4.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

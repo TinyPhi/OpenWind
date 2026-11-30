@@ -7,7 +7,7 @@
  * tick.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import { inArray, eq } from "drizzle-orm";
 import {
   db,
@@ -22,6 +22,7 @@ import {
 } from "@platform/db";
 import { createEntityType } from "@platform/entity-engine";
 import type { EntityType } from "@platform/entity-engine";
+import { env } from "@platform/config";
 import { schedulerTick } from "../../src/schedule-tick-worker.js";
 
 const TENANT_A = "aaaaaaaa-2222-4000-a000-000000000001";
@@ -187,5 +188,80 @@ describe("schedulerTick — tenant isolation", () => {
     expect(executionsB).toHaveLength(1);
     expect(executionsB[0]?.tenantId).toBe(TENANT_B);
     expect(executionsB[0]?.status).toBe("success");
+  });
+});
+
+// ADR-017 addendum 2026-11-30, Decision A2: the minimum fire interval. Rule A is "* * * * *", which
+// the floor must thin; the file's own config runs with a floor of one minute.
+describe("schedulerTick — minimum fire interval (ADR-017 Decision A2)", () => {
+  const MINUTE = 60_000;
+  const HOUR = 60 * MINUTE;
+
+  async function makeRuleADue(slot: Date, catchUp = false): Promise<void> {
+    await db
+      .delete(scheduleExecutions)
+      .where(eq(scheduleExecutions.ruleId, ruleAId));
+    await db
+      .update(scheduleRules)
+      .set({ nextFireAt: slot, catchUp, status: "active" })
+      .where(eq(scheduleRules.id, ruleAId));
+  }
+
+  async function nextFireOfRuleA(): Promise<Date> {
+    const [row] = await db
+      .select({ nextFireAt: scheduleRules.nextFireAt })
+      .from(scheduleRules)
+      .where(eq(scheduleRules.id, ruleAId));
+    return row!.nextFireAt!;
+  }
+
+  afterEach(() => {
+    env.SCHEDULE_MIN_INTERVAL_MINUTES = 1;
+  });
+
+  it("pushes a per-minute rule's next fire out by the floor, not by a minute", async () => {
+    env.SCHEDULE_MIN_INTERVAL_MINUTES = 60;
+    const slot = new Date(Math.floor(Date.now() / MINUTE) * MINUTE - MINUTE);
+    await makeRuleADue(slot);
+
+    await schedulerTick();
+
+    const next = await nextFireOfRuleA();
+    expect(next.getTime()).toBeGreaterThanOrEqual(slot.getTime() + HOUR);
+    expect(next.getTime()).toBeLessThan(slot.getTime() + HOUR + 2 * MINUTE);
+  });
+
+  it("is unchanged for a floor of one minute (control)", async () => {
+    env.SCHEDULE_MIN_INTERVAL_MINUTES = 1;
+    const slot = new Date(Math.floor(Date.now() / MINUTE) * MINUTE - MINUTE);
+    await makeRuleADue(slot);
+
+    await schedulerTick();
+
+    const next = await nextFireOfRuleA();
+    expect(next.getTime()).toBeLessThan(slot.getTime() + 5 * MINUTE);
+  });
+
+  it("thins a catch-up window to the floor: three hours missed is a few fires, not the cap", async () => {
+    const slot = new Date(Math.floor(Date.now() / MINUTE) * MINUTE - 3 * HOUR);
+
+    env.SCHEDULE_MIN_INTERVAL_MINUTES = 60;
+    await makeRuleADue(slot);
+    await schedulerTick();
+    const thinned = await db
+      .select({ id: scheduleExecutions.id })
+      .from(scheduleExecutions)
+      .where(eq(scheduleExecutions.ruleId, ruleAId));
+
+    env.SCHEDULE_MIN_INTERVAL_MINUTES = 1;
+    await makeRuleADue(slot);
+    await schedulerTick();
+    const plain = await db
+      .select({ id: scheduleExecutions.id })
+      .from(scheduleExecutions)
+      .where(eq(scheduleExecutions.ruleId, ruleAId));
+
+    expect(thinned.length).toBeLessThanOrEqual(4);
+    expect(plain.length).toBeGreaterThan(10);
   });
 });

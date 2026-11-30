@@ -1,10 +1,12 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { z } from "zod";
+import type * as Scheduler from "@platform/scheduler";
 
 vi.mock("@platform/config", () => ({
   env: {
     SCHEDULE_TICK_INTERVAL_SECONDS: 60,
     SCHEDULE_CATCH_UP_MAX: 24,
+    SCHEDULE_MIN_INTERVAL_MINUTES: 1,
   },
 }));
 
@@ -20,6 +22,7 @@ vi.mock("@platform/audit", () => ({
 const mockScheduleTickAdd = vi.fn();
 const mockScheduleExecutionAdd = vi.fn();
 const mockScheduleCatchUpAdd = vi.fn();
+const mockScheduleThinnedAdd = vi.fn();
 const mockTickDurationRecord = vi.fn();
 const mockExecutionDurationRecord = vi.fn();
 vi.mock("@platform/telemetry", () => ({
@@ -32,6 +35,9 @@ vi.mock("@platform/telemetry", () => ({
   scheduleTickTotal: { add: (...a: unknown[]) => mockScheduleTickAdd(...a) },
   scheduleExecutionTotal: {
     add: (...a: unknown[]) => mockScheduleExecutionAdd(...a),
+  },
+  scheduleFiresThinnedTotal: {
+    add: (...a: unknown[]) => mockScheduleThinnedAdd(...a),
   },
   scheduleCatchUpTotal: {
     add: (...a: unknown[]) => mockScheduleCatchUpAdd(...a),
@@ -47,10 +53,9 @@ vi.mock("@platform/entity-engine", () => ({
 const mockValidateScheduleRuleRefs = vi.fn().mockResolvedValue([]);
 // computeNextFireAt: fixed 1-hour-ahead stub — the tests never depend on the
 // real cron math, only on the claim/catch-up/fire control flow it feeds into.
-const mockComputeNextFireAt = vi.fn(
-  (_cronExpr: string, _tz: string, from: Date) =>
-    new Date(from.getTime() + 3_600_000),
-);
+const stubComputeNextFireAt = (_cronExpr: string, _tz: string, from: Date) =>
+  new Date(from.getTime() + 3_600_000);
+const mockComputeNextFireAt = vi.fn(stubComputeNextFireAt);
 // Real schema (not a stub) -- G3's TemplateSchema.safeParse call in
 // validateTemplate needs an actual zod object to parse against, not an
 // undefined export, or every fireRule call throws a TypeError that gets
@@ -70,7 +75,9 @@ const mockTemplateSchema = z.object({
   fields: z.record(z.string(), z.unknown()).optional(),
 });
 const mockPostScheduleRemarkComment = vi.fn().mockResolvedValue(undefined);
-vi.mock("@platform/scheduler", () => ({
+vi.mock("@platform/scheduler", async (importOriginal) => ({
+  // The real fireSearchStart: it is pure date arithmetic, and the tick's clamp is built on it.
+  fireSearchStart: (await importOriginal<typeof Scheduler>()).fireSearchStart,
   computeNextFireAt: (...args: [string, string, Date]) =>
     mockComputeNextFireAt(...args),
   buildTemplateVariables: () => ({}),
@@ -162,6 +169,7 @@ vi.mock("@platform/db", () => ({
 
 const { schedulerTick } = await import("./schedule-tick-worker.js");
 const { logger } = await import("@platform/logger");
+const { env } = await import("@platform/config");
 
 function makeRule(overrides: Partial<Record<string, unknown>> = {}) {
   return {
@@ -784,6 +792,152 @@ describe("schedulerTick", () => {
         skipped: 0,
         skippedIneligible: 2,
       });
+    });
+  });
+
+  // ADR-017 addendum 2026-11-30, condition C1: thinning must be visible. These use the real cron
+  // math (the rest of the suite stubs it), because whether a rule was held back depends on it.
+  describe("a rule held to the minimum fire interval is never silent (C1)", () => {
+    const configured = env as unknown as {
+      SCHEDULE_MIN_INTERVAL_MINUTES: number;
+    };
+    const AT = new Date("2026-11-30T10:00:20Z");
+
+    beforeEach(async () => {
+      const real = await vi.importActual<typeof Scheduler>(
+        "@platform/scheduler",
+      );
+      mockComputeNextFireAt.mockImplementation(real.computeNextFireAt);
+      mockScheduleThinnedAdd.mockClear();
+      vi.mocked(logger.warn).mockClear();
+      mockCreateEntity.mockResolvedValue({ id: "ticket-1" });
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(AT);
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      mockComputeNextFireAt.mockImplementation(stubComputeNextFireAt);
+      configured.SCHEDULE_MIN_INTERVAL_MINUTES = 1;
+    });
+
+    function dueAt(slot: string, cronExpr: string, extra: object = {}) {
+      const rule = makeRule({
+        cronExpr,
+        nextFireAt: new Date(slot),
+        ...extra,
+      });
+      dueRules = [rule];
+      claimRows = [rule];
+    }
+
+    it("counts and warns when a per-minute rule is pushed out to the floor", async () => {
+      configured.SCHEDULE_MIN_INTERVAL_MINUTES = 60;
+      dueAt("2026-11-30T10:00:00Z", "* * * * *");
+
+      await schedulerTick();
+
+      expect(mockScheduleThinnedAdd).toHaveBeenCalledTimes(1);
+      expect(mockScheduleThinnedAdd).toHaveBeenCalledWith(1, {
+        path: "live",
+        floor_minutes: 60,
+      });
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tenantId: "tenant-1",
+          ruleId: "rule-1",
+          cronExpr: "* * * * *",
+          withoutFloor: "2026-11-30T10:01:00.000Z",
+          heldMinutes: 59,
+        }),
+        expect.stringContaining("held a rule to the minimum fire interval"),
+      );
+    });
+
+    it("stays quiet for a rule that already fires no more often than the floor", async () => {
+      configured.SCHEDULE_MIN_INTERVAL_MINUTES = 60;
+      dueAt("2026-11-30T10:00:00Z", "0 * * * *");
+
+      await schedulerTick();
+
+      expect(mockScheduleThinnedAdd).not.toHaveBeenCalled();
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("stays quiet at a one-minute floor, where a search start past the tick lands on the same slot", async () => {
+      configured.SCHEDULE_MIN_INTERVAL_MINUTES = 1;
+      dueAt("2026-11-30T10:00:00Z", "* * * * *");
+
+      await schedulerTick();
+
+      expect(mockScheduleThinnedAdd).not.toHaveBeenCalled();
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("counts the steps at which a catch-up window dropped missed fires, and warns once", async () => {
+      configured.SCHEDULE_MIN_INTERVAL_MINUTES = 60;
+      dueAt("2026-11-30T07:00:00Z", "* * * * *");
+
+      await schedulerTick();
+
+      // Missed fires are 08:00, 09:00 and 10:00; each step skipped the minutes before it.
+      expect(mockScheduleThinnedAdd).toHaveBeenCalledTimes(1);
+      expect(mockScheduleThinnedAdd).toHaveBeenCalledWith(3, {
+        path: "catch_up",
+        floor_minutes: 60,
+      });
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tenantId: "tenant-1",
+          ruleId: "rule-1",
+          thinnedSteps: 3,
+        }),
+        expect.stringContaining("catch-up dropped missed fires"),
+      );
+    });
+
+    it("counts the tail of a catch-up window the floor emptied, even when no fire was kept", async () => {
+      configured.SCHEDULE_MIN_INTERVAL_MINUTES = 60;
+      vi.setSystemTime(new Date("2026-11-30T10:59:30Z"));
+      // Overdue (more than two tick intervals), but the next fire the floor allows is 11:00.
+      dueAt("2026-11-30T10:00:00Z", "* * * * *");
+
+      await schedulerTick();
+
+      expect(mockScheduleThinnedAdd).toHaveBeenCalledWith(1, {
+        path: "catch_up",
+        floor_minutes: 60,
+      });
+    });
+
+    it("never puts the configured floor in a log payload (CodeQL js/clear-text-logging)", async () => {
+      configured.SCHEDULE_MIN_INTERVAL_MINUTES = 60;
+      dueAt("2026-11-30T10:00:00Z", "* * * * *");
+
+      await schedulerTick();
+
+      for (const [payload] of vi.mocked(logger.warn).mock.calls) {
+        expect(payload).not.toHaveProperty("floorMinutes");
+      }
+    });
+
+    it("does not count a catch-up window that dropped nothing", async () => {
+      configured.SCHEDULE_MIN_INTERVAL_MINUTES = 60;
+      dueAt("2026-11-30T07:00:00Z", "0 * * * *");
+
+      await schedulerTick();
+
+      expect(mockScheduleThinnedAdd).not.toHaveBeenCalled();
+    });
+
+    it("does not count a catch-up window at a one-minute floor", async () => {
+      configured.SCHEDULE_MIN_INTERVAL_MINUTES = 1;
+      dueAt("2026-11-30T09:55:00Z", "* * * * *");
+
+      await schedulerTick();
+
+      expect(mockScheduleThinnedAdd).not.toHaveBeenCalled();
     });
   });
 });
