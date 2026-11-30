@@ -1,4 +1,4 @@
-# 2026-12-01 — Superset erasure: breach record and sweep indexes (#1195 G-N4, S-N3)
+# 2026-11-30 — Superset erasure: breach record and sweep indexes (#1195 G-N4, S-N3)
 
 Two of the items left in #1195 after #1198, done together because the breach marker makes the sweep
 read from marker rows, which is only cheap with the index S-N3 asks about.
