@@ -35,8 +35,11 @@ export { SUPERSET_ERASURE_ATTEMPTS, supersetErasureBackoff };
 // Superset's own limits: a call does about 20 s of work and returns `more` until it is finished, so
 // this only stops a job that is not making progress from looping for ever.
 export const MAX_CALLS_PER_ATTEMPT = 500;
-export const MAX_RATE_LIMIT_DELAYS = 60; // G-R2-2: cap sustained 429 delays to about 1 hour before falling through to failure
-export const MAX_RETRY_AFTER_SECONDS = 300; // G-R2-2: cap Retry-After at 5 minutes against rogue headers
+// Maximum consecutive rate-limit delays before falling back to the standard retry/failure path.
+// 60 delays of 60s to 300s gives a backoff ceiling of 1 to 5 hours, ensuring prolonged throttling
+// alerts operators via SupersetErasureFailed rather than stalling indefinitely.
+export const MAX_RATE_LIMIT_DELAYS = 60;
+export const MAX_RETRY_AFTER_SECONDS = 300; // Cap Retry-After at 5 minutes against rogue headers
 const LOGIN_TIMEOUT_MS = 15_000;
 const ERASE_TIMEOUT_MS = 60_000;
 
@@ -51,12 +54,23 @@ const SummarySchema = z.object({
 });
 export type SupersetErasureSummary = z.infer<typeof SummarySchema>;
 
+const PartialSchema = z.object({
+  matchedUsers: z.number().int().nonnegative(),
+  heldUsers: z.number().int().nonnegative(),
+  deletedRows: z.number().int().nonnegative(),
+  cacheKeysRemoved: z.number().int().nonnegative(),
+  calls: z.number().int().nonnegative(),
+});
+export type SupersetErasurePartial = z.infer<typeof PartialSchema>;
+
 const JobSchema = z
   .object({
     kind: z.enum(["user", "tenant"]),
     tenantId: z.guid(),
     subject: z.string().regex(SUBJECT_PATTERN).optional(),
     rateLimitedCount: z.number().int().nonnegative().optional(),
+    // Running counts saved across rate-limit delays so a multi-call erasure preserves its sum
+    partial: PartialSchema.optional(),
     // Kept on the job once Superset has answered, so a retry after a failed audit write reuses the
     // counts instead of recording the zero a second run reports.
     result: SummarySchema.optional(),
@@ -131,10 +145,12 @@ export async function openSession(): Promise<SupersetSession> {
 
 export class SupersetRateLimitError extends Error {
   readonly retryAfterSeconds: number;
-  constructor(retryAfterSeconds: number) {
+  partial?: SupersetErasurePartial;
+  constructor(retryAfterSeconds: number, partial?: SupersetErasurePartial) {
     super(`Superset rate limit exceeded (Retry-After: ${retryAfterSeconds}s)`);
     this.name = "SupersetRateLimitError";
     this.retryAfterSeconds = retryAfterSeconds;
+    this.partial = partial;
   }
 }
 
@@ -162,6 +178,8 @@ export async function eraseOnce(
   );
   if (res.status === 429) {
     const rawRetry = res.headers.get("retry-after");
+    // Parsed as an integer number of seconds; if absent, unparseable, or an HTTP-date string,
+    // deliberately fall back to 60s per RFC 6585 defaults.
     const parsedRetry = parseInt(rawRetry ?? "60", 10) || 60;
     const retryAfterSeconds = Math.min(
       MAX_RETRY_AFTER_SECONDS,
@@ -179,25 +197,40 @@ export async function eraseInSuperset(
 ): Promise<SupersetErasureSummary> {
   const session = await openSession();
   const total = {
-    matchedUsers: 0,
-    heldUsers: 0,
-    deletedRows: 0,
-    cacheKeysRemoved: 0,
-    calls: 0,
+    matchedUsers: job.partial?.matchedUsers ?? 0,
+    heldUsers: job.partial?.heldUsers ?? 0,
+    deletedRows: job.partial?.deletedRows ?? 0,
+    cacheKeysRemoved: job.partial?.cacheKeysRemoved ?? 0,
+    calls: job.partial?.calls ?? 0,
   };
-  for (;;) {
-    const reply = await eraseOnce(session, job);
-    total.calls += 1;
-    total.matchedUsers = Math.max(total.matchedUsers, reply.matchedUsers);
-    total.heldUsers = Math.max(total.heldUsers, reply.heldUsers);
-    total.deletedRows += reply.deletedRows;
-    total.cacheKeysRemoved += reply.cacheKeysRemoved;
-    if (!reply.more) return total;
-    if (total.calls >= MAX_CALLS_PER_ATTEMPT) {
-      throw new Error(
-        `Superset erasure did not finish within ${MAX_CALLS_PER_ATTEMPT} calls`,
-      );
+  try {
+    for (;;) {
+      const reply = await eraseOnce(session, job);
+      total.calls += 1;
+      total.matchedUsers = Math.max(total.matchedUsers, reply.matchedUsers);
+      total.heldUsers = Math.max(total.heldUsers, reply.heldUsers);
+      total.deletedRows += reply.deletedRows;
+      total.cacheKeysRemoved += reply.cacheKeysRemoved;
+      if (!reply.more) {
+        return {
+          matchedUsers: total.matchedUsers,
+          heldUsers: total.heldUsers,
+          deletedRows: total.deletedRows,
+          cacheKeysRemoved: total.cacheKeysRemoved,
+          calls: Math.max(1, total.calls),
+        };
+      }
+      if (total.calls >= MAX_CALLS_PER_ATTEMPT) {
+        throw new Error(
+          `Superset erasure did not finish within ${MAX_CALLS_PER_ATTEMPT} calls`,
+        );
+      }
     }
+  } catch (err) {
+    if (err instanceof SupersetRateLimitError) {
+      err.partial = total;
+    }
+    throw err;
   }
 }
 
@@ -297,6 +330,7 @@ export async function processSupersetErasure(
     if (err instanceof SupersetRateLimitError) {
       supersetErasureTotal.add(1, { outcome: "rate_limited" });
       const currentDelays = (data.rateLimitedCount ?? 0) + 1;
+      const partial = err.partial ?? data.partial;
       if (currentDelays <= MAX_RATE_LIMIT_DELAYS && job.moveToDelayed) {
         logger.warn(
           {
@@ -307,7 +341,11 @@ export async function processSupersetErasure(
           },
           "superset erasure rate-limited; delaying job without consuming attempt",
         );
-        await job.updateData({ ...data, rateLimitedCount: currentDelays });
+        await job.updateData({
+          ...data,
+          rateLimitedCount: currentDelays,
+          partial,
+        });
         const delayMs = err.retryAfterSeconds * 1000;
         await job.moveToDelayed(Date.now() + delayMs, job.token);
         throw new DelayedError();

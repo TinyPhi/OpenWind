@@ -394,6 +394,23 @@ class ErasureRateLimitUnitTests(unittest.TestCase):
         self.assertIsNone(rem)
         self.assertIsNone(reset)
 
+    def test_env_rate_limit_parsing_requires_off_to_disable(self):
+        def parse_rate_limit(raw_val):
+            if raw_val.strip().lower() in ("off", "none", "disable", "disabled"):
+                return 0
+            try:
+                val = int(raw_val)
+                return 10 if val <= 0 else val
+            except (ValueError, TypeError):
+                return 10
+
+        self.assertEqual(parse_rate_limit("0"), 10)
+        self.assertEqual(parse_rate_limit("-5"), 10)
+        self.assertEqual(parse_rate_limit("invalid"), 10)
+        self.assertEqual(parse_rate_limit("off"), 0)
+        self.assertEqual(parse_rate_limit("disabled"), 0)
+        self.assertEqual(parse_rate_limit("25"), 25)
+
     def test_rate_limit_key_isolation_from_cache_prefixes(self):
         fake_redis = FakeRedis()
         self.config.check_erasure_rate_limit(

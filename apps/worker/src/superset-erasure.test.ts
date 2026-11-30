@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { DelayedError } from "bullmq";
+import type { SupersetErasureJob } from "./superset-erasure.js";
 
 const {
   mockAdd,
@@ -384,6 +385,97 @@ describe("calling Superset", () => {
     expect(mockError).toHaveBeenCalledWith(
       expect.objectContaining({ rateLimitedCount: MAX_RATE_LIMIT_DELAYS + 1 }),
       expect.stringContaining("exceeded maximum rate-limit delays"),
+    );
+  });
+
+  it("preserves partial counts when 429 occurs mid-erasure and sums them upon retry completion", async () => {
+    // Attempt 1: Call 1 succeeds with more: true (deletes 10 rows), Call 2 gets 429
+    fakeSuperset([
+      {
+        body: {
+          matchedUsers: 5,
+          heldUsers: 0,
+          deletedRows: 10,
+          cacheKeysRemoved: 2,
+          more: true,
+        },
+      },
+      {
+        status: 429,
+        headers: { "retry-after": "30" },
+        body: { message: "too many requests" },
+      },
+    ]);
+
+    const initialData: SupersetErasureJob = {
+      kind: "tenant",
+      tenantId: TENANT,
+    };
+    let currentJobData: SupersetErasureJob = { ...initialData };
+    const j = {
+      data: currentJobData,
+      attemptsMade: 0,
+      token: "test-tok",
+      updateData: vi.fn(async (updated: SupersetErasureJob) => {
+        currentJobData = updated;
+      }),
+      moveToDelayed: vi.fn(async () => {}),
+    };
+
+    // First execution: should delay and save running partial totals
+    await expect(processSupersetErasure(j)).rejects.toThrow(DelayedError);
+    expect(j.moveToDelayed).toHaveBeenCalledTimes(1);
+    expect(j.updateData).toHaveBeenCalledWith(
+      expect.objectContaining({
+        rateLimitedCount: 1,
+        partial: expect.objectContaining({
+          matchedUsers: 5,
+          deletedRows: 10,
+          cacheKeysRemoved: 2,
+          calls: 1,
+        }),
+      }),
+    );
+
+    // Attempt 2 (resuming after delay): Call 3 finishes with more: false (deletes 5 more rows)
+    fakeSuperset([
+      {
+        body: {
+          matchedUsers: 0,
+          heldUsers: 0,
+          deletedRows: 5,
+          cacheKeysRemoved: 1,
+          more: false,
+        },
+      },
+    ]);
+
+    const retryJob = {
+      data: currentJobData,
+      attemptsMade: 0, // not consumed
+      token: "test-tok",
+      updateData: vi.fn(async (updated: SupersetErasureJob) => {
+        currentJobData = updated;
+      }),
+      moveToDelayed: vi.fn(async () => {}),
+    };
+
+    await processSupersetErasure(retryJob);
+
+    // Assert the audit row carries the sum across both attempts
+    expect(mockWrite).toHaveBeenCalledTimes(1);
+    expect(mockWrite).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        action: "superset_erasure.completed",
+        metadata: expect.objectContaining({
+          kind: "tenant",
+          matchedUsers: 5,
+          deletedRows: 15,
+          cacheKeysRemoved: 3,
+          calls: 2,
+        }),
+      }),
     );
   });
 

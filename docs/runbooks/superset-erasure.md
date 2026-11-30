@@ -37,12 +37,17 @@ enforce a per-caller rate limit of 10 requests per minute (`SUPERSET_ERASURE_RAT
 `SUPERSET_ERASURE_RATE_WINDOW_SECONDS=60`) using a Redis sliding window (`rl:erasure:*`, isolated from
 the `superset_*` cache prefixes). The rate limit bounds operational load on Superset and its metadata database
 rather than acting as a destructive-action guard against leaked credentials (since legitimate callers must hold
-`ReportingServiceAccount`).
+`ReportingServiceAccount`). `POST /openwind/erasure/cache` is rate limited under this policy for operator maintenance;
+the worker's routine privacy cache flush connects directly to Redis via `ioredis` instead.
 To protect against throttling legitimate operations under multi-worker or bulk-erasure load, the worker paces client
 requests using a BullMQ limiter (`limiter: { max: 8, duration: 60_000 }`), keeping client throughput below the server threshold.
+The client limiter and server rate limit are paired and must be tuned together if operators adjust either threshold.
 If an endpoint returns HTTP 429 Too Many Requests, the worker inspects the `Retry-After` header (RFC 6585)
 and delays the job non-destructively using BullMQ `moveToDelayed` without burning a retry attempt or pushing
-the job onto exponential backoff. Verified requests also return de facto rate limit headers (`X-RateLimit-Limit`,
+the job onto exponential backoff. Running totals (`partial`) are preserved on the job across delays so multi-call
+erasures accurately sum deleted rows and users upon retry completion. Delays are bounded up to 60 consecutive
+occurrences (a backoff ceiling of 1 to 5 hours with `Retry-After` capped at 300s) before falling through to alert operators.
+Verified requests also return de facto rate limit headers (`X-RateLimit-Limit`,
 `X-RateLimit-Remaining`, `X-RateLimit-Reset`). Running it again is safe: a finished erasure matches nobody.
 
 ## See that it finished

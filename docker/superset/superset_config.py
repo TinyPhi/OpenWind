@@ -1735,18 +1735,28 @@ ERASURE_CALLER_ROLE = "ReportingServiceAccount"
 _ERASURE_BATCH = 5000
 _ERASURE_BUDGET_SECONDS = 20
 _raw_rate_limit = os.environ.get("SUPERSET_ERASURE_RATE_LIMIT", "10")
-try:
-    ERASURE_RATE_LIMIT = int(_raw_rate_limit)
-    if ERASURE_RATE_LIMIT <= 0:
-        logger.warning(
-            "SUPERSET_ERASURE_RATE_LIMIT is %d: erasure rate limiting is disabled (off)",
-            ERASURE_RATE_LIMIT,
-        )
-except (ValueError, TypeError):
+if _raw_rate_limit.strip().lower() in ("off", "none", "disable", "disabled"):
     logger.warning(
-        "Invalid SUPERSET_ERASURE_RATE_LIMIT %r; defaulting to 10", _raw_rate_limit
+        "SUPERSET_ERASURE_RATE_LIMIT is %r: erasure rate limiting is disabled (off)",
+        _raw_rate_limit,
     )
-    ERASURE_RATE_LIMIT = 10
+    ERASURE_RATE_LIMIT = 0
+else:
+    try:
+        _parsed_limit = int(_raw_rate_limit)
+        if _parsed_limit <= 0:
+            logger.warning(
+                "SUPERSET_ERASURE_RATE_LIMIT %r is <= 0; defaulting to 10 (use 'off' to disable)",
+                _raw_rate_limit,
+            )
+            ERASURE_RATE_LIMIT = 10
+        else:
+            ERASURE_RATE_LIMIT = _parsed_limit
+    except (ValueError, TypeError):
+        logger.warning(
+            "Invalid SUPERSET_ERASURE_RATE_LIMIT %r; defaulting to 10", _raw_rate_limit
+        )
+        ERASURE_RATE_LIMIT = 10
 
 _raw_window = os.environ.get("SUPERSET_ERASURE_RATE_WINDOW_SECONDS", "60")
 try:
@@ -2065,41 +2075,18 @@ def check_erasure_rate_limit(
         key = f"rl:erasure:{safe_caller_id}"
         member = f"{now:.6f}:{time.time_ns()}"
 
-        if hasattr(redis_client, "eval"):
-            res = redis_client.eval(
-                _ERASURE_RATE_LIMIT_LUA,
-                1,
-                key,
-                str(now),
-                str(window_start),
-                str(limit),
-                str(window_seconds),
-                member,
-                str(window_seconds * 2),
-            )
-            return bool(res[0]), int(res[1]), int(res[2])
-
-        # Fallback for clients without eval
-        pipe = redis_client.pipeline()
-        pipe.zremrangebyscore(key, 0, window_start)
-        pipe.zcard(key)
-        pipe.zrange(key, 0, 0, withscores=True)
-        results = pipe.execute()
-
-        count = int(results[1]) if len(results) > 1 else 0
-        oldest_entries = results[2] if len(results) > 2 else []
-        oldest_ts = oldest_entries[0][1] if oldest_entries else now
-        reset_at = int(oldest_ts + window_seconds)
-
-        if count < limit:
-            pipe2 = redis_client.pipeline()
-            pipe2.zadd(key, {member: now})
-            pipe2.expire(key, window_seconds * 2)
-            pipe2.execute()
-            remaining = limit - count - 1
-            return True, remaining, reset_at
-        else:
-            return False, 0, reset_at
+        res = redis_client.eval(
+            _ERASURE_RATE_LIMIT_LUA,
+            1,
+            key,
+            str(now),
+            str(window_start),
+            str(limit),
+            str(window_seconds),
+            member,
+            str(window_seconds * 2),
+        )
+        return bool(res[0]), int(res[1]), int(res[2])
     except Exception as exc:  # noqa: BLE001
         _log_fail_open_warning(exc)
         return True, None, None
