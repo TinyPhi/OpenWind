@@ -27,11 +27,33 @@ export class InvalidCronExpressionError extends Error {
 
 /**
  * Validates a cron expression, throwing InvalidCronExpressionError if it
- * cannot be parsed. Callers at the route layer catch this and map it to a
+ * cannot be parsed, or if it does not have exactly 5 fields separated by
+ * single spaces. cron-parser also accepts a 6-field expression with a
+ * leading seconds field, and `@daily`-style macros, which the spec and
+ * ADR-017 Decision 2 never supported (minute-level, 5-field only; ADR-017
+ * addendum 2026-11-30, C2). The field check mirrors the database constraint
+ * `schedule_rules_cron_expr_five_fields` (migration 0101), which splits the
+ * trimmed text on single spaces: an expression that passed here but not
+ * there reached the insert and failed as an unexplained 500.
+ * Callers at the route layer catch this and map it to a
  * 422 with a human-readable message (docs/temporal-scheduler-design.md
  * §2.1's POST /admin/schedule-rules error contract).
  */
 export function validateCronExpr(cronExpr: string): void {
+  // Leading and trailing spaces are tolerated, as the constraint's trim() does. Any other
+  // whitespace is refused: the constraint counts only spaces, so a tab inside a field passes it,
+  // but cron-parser reads that tab as a separator, and `0 0 9 *<tab>* *` is a 6-field expression
+  // with a seconds field to it.
+  const trimmed = cronExpr.replace(/^ +| +$/g, "");
+  if (!/^\S+( \S+){4}$/.test(trimmed)) {
+    const found = trimmed.split(/\s+/).filter(Boolean).length;
+    throw new InvalidCronExpressionError(
+      cronExpr,
+      new Error(
+        `expected 5 fields separated by single spaces (minute hour day-of-month month day-of-week) but found ${found}, or whitespace other than single spaces; seconds-level expressions and @macros are not supported`,
+      ),
+    );
+  }
   try {
     CronExpressionParser.parse(cronExpr);
   } catch (err) {

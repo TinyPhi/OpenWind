@@ -22,6 +22,57 @@ describe("validateCronExpr", () => {
     );
   });
 
+  // ADR-017 addendum 2026-11-30, condition C2: cron-parser accepts a leading seconds field and
+  // @macros, which the spec never supported. Anything but exactly 5 fields is refused, at any floor.
+  it.each([
+    [
+      "0 0 * * * *",
+      "a 6-field expression that fires hourly, so it passes a 60-minute floor",
+    ],
+    ["* * * * * *", "every second"],
+    ["*/30 * * * * *", "every 30 seconds"],
+    ["0 0 9 * * *", "daily at 09:00:00"],
+    ["@daily", "a macro"],
+    ["@hourly", "a macro"],
+    ["* * * *", "only four fields"],
+    ["", "an empty string"],
+    // The database constraint (migration 0101) splits on single spaces, so these would reach the
+    // insert and fail there as a 500.
+    ["0  9 25 * *", "a doubled space between fields"],
+    ["0\t9 25 * *", "a tab between fields"],
+    [
+      "0 0 9 *\t* *",
+      "a tab inside what looks like one field (cron-parser reads it as a seconds field)",
+    ],
+    ["0 9 25 * *\n", "a trailing newline"],
+    [
+      "0 9 25 * * \n",
+      "a trailing space and newline, which the database constraint would not trim",
+    ],
+  ])("rejects %s (%s)", (expr) => {
+    expect(() => validateCronExpr(expr)).toThrow(InvalidCronExpressionError);
+  });
+
+  it("says what is expected when the field count is wrong", () => {
+    expect(() => validateCronExpr("0 0 * * * *")).toThrow(
+      /expected 5 fields separated by single spaces .* but found 6, or whitespace other than single spaces; seconds-level expressions and @macros are not supported/,
+    );
+  });
+
+  it("refuses a 6-field hourly expression at validation although the interval check lets it through", () => {
+    // The point of C2: assertMinFireInterval alone would store `0 0 * * * *` at a 60-minute floor.
+    expect(() =>
+      assertMinFireInterval("0 0 * * * *", "UTC", 60, FROM),
+    ).not.toThrow();
+    expect(() => validateCronExpr("0 0 * * * *")).toThrow(
+      InvalidCronExpressionError,
+    );
+  });
+
+  it("tolerates whitespace around the expression, as the database constraint does (it trims first)", () => {
+    expect(() => validateCronExpr("  0 9 25 * * ")).not.toThrow();
+  });
+
   it("throws for a six-field expression with an out-of-range field", () => {
     expect(() => validateCronExpr("99 99 99 99 99")).toThrow(
       InvalidCronExpressionError,
@@ -145,8 +196,9 @@ describe("assertMinFireInterval", () => {
     );
   });
 
-  // cron-parser accepts a 6-field (seconds) expression although the spec says 5-field only; the
-  // floor refuses it, even at the smallest floor.
+  // cron-parser accepts a 6-field (seconds) expression although the spec says 5-field only. Such a
+  // rule cannot be stored (the database requires 5 fields), but the interval check refuses an
+  // over-frequent one on its own terms, even at the smallest floor.
   it("rejects a seconds-level expression, even when the floor is one minute", () => {
     expect(() => assertMinFireInterval("* * * * * *", "UTC", 1, FROM)).toThrow(
       /fires every 1 second at its closest; the minimum interval is 1 minute/,
