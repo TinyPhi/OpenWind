@@ -243,10 +243,11 @@ a sanitized `error_code` and `created_at`. On those facts:
 - **Reads stay cheap at any size.** The history list is cursor-paginated over
   `schedule_executions_rule_idx (rule_id, scheduled_at)`; `schedule_executions_tenant_idx` covers the
   per-tenant read.
-- **Growth is one row per fire.** A daily rule adds about 365 rows a year. Cron is 5-field and
-  minute-level, and is validated only for parseability, so there is no frequency floor: the worst
-  case is one row a minute per rule, about 525,600 rows a year. That is pathological, and visible in
-  the history UI long before it matters.
+- **Growth is one row per fire, and Decision A2 bounds the fires.** A daily rule adds about 365 rows
+  a year. Cron is 5-field and minute-level and was validated only for parseability, so a rule could
+  fire every minute: about 525,600 rows a year, and, worse, about 525,600 tickets, each far heavier
+  than its log row. Decision A2 puts a floor under the fire rate; with the default 60-minute floor
+  the worst case is 8,760 rows a year per rule.
 - **Sweeping costs more than it protects.** It needs a narrow retention role with an RLS policy
   confined to this table, a grant migration, a sweep step and an isolation test (the pattern of
   `0164_reporting_audit_retention_role`), and it ends the append-only guarantee on a log that
@@ -256,18 +257,46 @@ Rejected alternative: sweep rows past the noise window (default 90 days) through
 role, as above. It is small to add and the pattern exists, so it stays available if a trigger below
 fires; it is not worth the loss of append-only today.
 
+### Decision A2 — A minimum fire interval, 60 minutes by default
+
+The execution log is the cheapest part of a fire. The cost of an abusive rule is the ticket it creates
+every time (entity row, workflow events, audit rows, SLA timers, notifications, on-call routing), and
+sweeping the log would not touch it. This ADR already scopes the scheduler to administrative workflows
+(report preparation, review kickoffs) and says it is not for fine-grained timing, so the floor is
+consistent with Decision 4's stance.
+
+- **The floor.** `SCHEDULE_MIN_INTERVAL_MINUTES` (`@platform/config`), an integer from 1 to 1440,
+  default 60. A rule's fires may never be closer together than this.
+- **At write time**, creating a rule or changing its `cron_expr` is rejected with `422` on `cronExpr`
+  when the closest pair of fires in a sample is nearer than the floor. The sample is the next 200
+  fires or 400 days, whichever ends first, so an irregular expression such as `0,5 * * * *` is caught,
+  not only a plain `* * * * *`. The sample can miss a sub-floor pair that only occurs beyond it, so the
+  write-time check gives early feedback; it is not the guarantee.
+- **At fire time** the tick computes the next fire from `max(tick time, scheduled slot + floor - 1 ms)`,
+  and the catch-up window thins missed fires the same way. This is the guarantee: **scheduled slots**
+  of a rule are never closer together than the floor, whatever its expression, including rules created
+  before the floor existed and rules left below it when the setting is raised. Such a rule is thinned,
+  not paused or failed. It bounds the rate, not the wall-clock gap: a late tick (a worker outage, a
+  slow tick) can still run two slots closer together in real time, and catch-up already caps that
+  burst at `SCHEDULE_CATCH_UP_MAX`.
+- **Out of scope.** A per-tenant fire-rate cap, and partitioning the log by month.
+
+Rejected alternatives: a per-tenant rate cap (treats the symptom and adds state to track) and
+partitioning `schedule_executions` (a heavy migration on a table with foreign keys, for a cost that
+the floor removes).
+
 ### Consequences
 
-- #1044 closes without code. `docs/specs/retention-classes.md` item 7 now says the table is outside
+- #1044 closes without code from this addendum alone; Decision A2 is implemented separately. `docs/specs/retention-classes.md` item 7 now says the table is outside
   the sweep by decision, not by omission.
 - The table grows without bound. A deployment that wants it bounded earlier than a trigger below
   fires can delete by hand as the table owner; the app cannot.
 
 ### Revisit triggers
 
-| Trigger                                                                             | Why it matters                                                        |
-| ----------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| A measured row count or size that slows the history list or weighs on backups       | The reads and storage are the only costs of keeping the rows          |
-| A customer or regulator requires a retention limit on execution history             | The decision above is about cost, not a policy that history must stay |
-| A column that can carry personal data is added (for example free text in the error) | Fact 1 above would no longer hold                                     |
-| A minimum fire interval is introduced for rules                                     | It would put a bound on the worst case and change the growth estimate |
+| Trigger                                                                              | Why it matters                                                        |
+| ------------------------------------------------------------------------------------ | --------------------------------------------------------------------- |
+| A measured row count or size that slows the history list or weighs on backups        | The reads and storage are the only costs of keeping the rows          |
+| A customer or regulator requires a retention limit on execution history              | The decision above is about cost, not a policy that history must stay |
+| A column that can carry personal data is added (for example free text in the error)  | Fact 1 above would no longer hold                                     |
+| The floor is lowered below 15 minutes, or a use case needs sub-hourly rules at scale | The growth bound and the ticket-volume argument in A2 would change    |
