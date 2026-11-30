@@ -1170,6 +1170,13 @@
       "when": 1793836800000,
       "tag": "0166_tenant_settings",
       "breakpoints": false
+    },
+    {
+      "idx": 167,
+      "version": "7",
+      "when": 1793923200000,
+      "tag": "0167_reporting_audit_retention_index",
+      "breakpoints": false
     }
   ]
 }
