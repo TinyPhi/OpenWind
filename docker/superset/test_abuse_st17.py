@@ -52,10 +52,12 @@ class Role:
 
 class User:
     is_authenticated = True
+    is_active = True
 
-    def __init__(self, username, roles):
+    def __init__(self, username, roles, active=True):
         self.username = username
         self.roles = [Role(r) for r in roles]
+        self.is_active = active
 
 
 class Unauthenticated:

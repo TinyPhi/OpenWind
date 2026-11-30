@@ -21,8 +21,11 @@
   - **Configuration**: Defaults to 10 requests per minute (`SUPERSET_ERASURE_RATE_LIMIT=10`, `SUPERSET_ERASURE_RATE_WINDOW_SECONDS=60`), configurable via environment variables.
   - **Fail-Open Policy**: Consistent with OpenWind's platform rate limiting design (`@platform/redis`), if Redis times out or is unreachable, the check logs a warning and allows the request, preventing an external Redis hiccup from stalling GDPR compliance pipelines.
   - **Endpoint Scoping**: Applied to heavy mutating endpoints (`POST /openwind/erasure/user`, `POST /openwind/erasure/tenant`, `POST /openwind/erasure/cache`). The read-only healthcheck `GET /openwind/erasure/status` remains unthrottled so periodic worker self-checks (every 15 minutes) are never starved during erasure bursts.
-  - **RFC 6585 Headers**: Returns standard headers `Retry-After`, `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset` on 429 rejections as well as 200 successes.
-  - **Worker Backoff Integration**: Verified that `apps/worker/src/superset-erasure.ts` throws on 429, triggering BullMQ custom backoff (`supersetErasureBackoff`), whose first retry delay is 1 minute, matching the 60-second rate limit reset window.
+  - **Threat Model & Purpose**: The rate limiter bounds operational load on Superset and its metadata database during bursts, rather than acting as a destructive-action guard against leaked credentials (callers are already authenticated to `ReportingServiceAccount`).
+  - **Worker Client Throttling**: Added BullMQ limiter (`limiter: { max: 8, duration: 60_000 }`) on `superset-erasure` and `superset-cache-flush` workers, keeping worker client request rates below the 10 req/min server ceiling across replicas.
+  - **Non-Destructive 429 Delay Handling**: When encountering 429 Too Many Requests, worker reads `Retry-After` (RFC 6585) and calls `job.moveToDelayed(Date.now() + retryAfterMs, job.token)` throwing `DelayedError` instead of burning retry attempts or pushing onto exponential backoff.
+  - **Header Behavior**: Returns RFC 6585 `Retry-After` on 429, and de facto convention headers `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset` on verified responses. When failing open or unverified, quota headers are omitted.
+  - **Operator Visibility**: Superset logs rate limit rejections with caller and route path, throttles fail-open warnings to 1/min, and worker counts `superset_erasure_total{outcome="rate_limited"}`.
 
 ---
 

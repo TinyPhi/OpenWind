@@ -35,10 +35,15 @@ The job logs in to Superset as the service account, calls the endpoint until it 
 finished, and writes one audit row. Erasure endpoints (`/openwind/erasure/{user,tenant,cache}`)
 enforce a per-caller rate limit of 10 requests per minute (`SUPERSET_ERASURE_RATE_LIMIT=10`,
 `SUPERSET_ERASURE_RATE_WINDOW_SECONDS=60`) using a Redis sliding window (`rl:erasure:*`, isolated from
-the `superset_*` cache prefixes). If a call fails (including HTTP 429 rate limit responses) it retries:
-after 1, 2, 4, 8, 16 and 32 minutes, then every hour, for 32 attempts (about 26 hours). The 1-minute
-first retry ensures the 60-second rate-limit window resets before the next attempt. Running it again is safe:
-a finished erasure matches nobody.
+the `superset_*` cache prefixes). The rate limit bounds operational load on Superset and its metadata database
+rather than acting as a destructive-action guard against leaked credentials (since legitimate callers must hold
+`ReportingServiceAccount`).
+To protect against throttling legitimate operations under multi-worker or bulk-erasure load, the worker paces client
+requests using a BullMQ limiter (`limiter: { max: 8, duration: 60_000 }`), keeping client throughput below the server threshold.
+If an endpoint returns HTTP 429 Too Many Requests, the worker inspects the `Retry-After` header (RFC 6585)
+and delays the job non-destructively using BullMQ `moveToDelayed` without burning a retry attempt or pushing
+the job onto exponential backoff. Verified requests also return de facto rate limit headers (`X-RateLimit-Limit`,
+`X-RateLimit-Remaining`, `X-RateLimit-Reset`). Running it again is safe: a finished erasure matches nobody.
 
 ## See that it finished
 

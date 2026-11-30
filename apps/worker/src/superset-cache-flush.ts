@@ -114,7 +114,14 @@ export const supersetCacheFlushWorker = new Worker<SupersetCacheFlushJob>(
       redis.disconnect();
     }
   },
-  { connection, concurrency: 1 },
+  {
+    connection,
+    concurrency: 1,
+    limiter: {
+      max: 8,
+      duration: 60_000,
+    },
+  },
 );
 
 supersetCacheFlushWorker.on("failed", (job, err) => {

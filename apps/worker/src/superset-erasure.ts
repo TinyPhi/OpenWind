@@ -18,7 +18,7 @@
  */
 
 import { z } from "zod";
-import { UnrecoverableError } from "bullmq";
+import { UnrecoverableError, DelayedError } from "bullmq";
 import { Worker, supersetErasureTotal } from "@platform/telemetry";
 import { env, supersetErasureMode } from "@platform/config";
 import { logger } from "@platform/logger";
@@ -126,6 +126,15 @@ export async function openSession(): Promise<SupersetSession> {
   return { accessToken, csrfToken, cookie };
 }
 
+export class SupersetRateLimitError extends Error {
+  readonly retryAfterSeconds: number;
+  constructor(retryAfterSeconds: number) {
+    super(`Superset rate limit exceeded (Retry-After: ${retryAfterSeconds}s)`);
+    this.name = "SupersetRateLimitError";
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
 export async function eraseOnce(
   session: SupersetSession,
   job: SupersetErasureJob,
@@ -148,6 +157,11 @@ export async function eraseOnce(
       signal: AbortSignal.timeout(ERASE_TIMEOUT_MS),
     },
   );
+  if (res.status === 429) {
+    const rawRetry = res.headers.get("retry-after");
+    const retryAfterSeconds = Math.max(1, parseInt(rawRetry ?? "60", 10) || 60);
+    throw new SupersetRateLimitError(retryAfterSeconds);
+  }
   if (!res.ok) throw new Error(`Superset erase call failed with ${res.status}`);
   return ReplySchema.parse(await res.json());
 }
@@ -232,11 +246,19 @@ async function recordFailed(
   );
 }
 
-export async function processSupersetErasure(job: {
+export interface ProcessSupersetErasureJobContext {
   data: unknown;
   attemptsMade: number;
   updateData: (data: SupersetErasureJob) => Promise<void>;
-}): Promise<void> {
+  moveToDelayed?:
+    | ((timestamp: number, token?: string) => Promise<void>)
+    | undefined;
+  token?: string | undefined;
+}
+
+export async function processSupersetErasure(
+  job: ProcessSupersetErasureJobContext,
+): Promise<void> {
   const parsed = JobSchema.safeParse(job.data);
   // A malformed job can never succeed, so it is not retried.
   if (!parsed.success) {
@@ -246,22 +268,42 @@ export async function processSupersetErasure(job: {
   }
   const data = parsed.data;
 
-  let summary = data.result;
-  if (!summary) {
-    summary = await eraseInSuperset(data);
-    await job.updateData({ ...data, result: summary });
-  }
-  await recordCompleted(data, summary, job.attemptsMade + 1);
-  supersetErasureTotal.add(1, { outcome: "completed" });
-  logger.info(
-    { tenantId: data.tenantId, kind: data.kind, ...summary },
-    "superset erasure completed",
-  );
-  if (summary.heldUsers > 0) {
-    logger.warn(
-      { tenantId: data.tenantId, heldUsers: summary.heldUsers },
-      "superset erasure left accounts the subject holds in another tenant; they were not erased",
+  try {
+    let summary = data.result;
+    if (!summary) {
+      summary = await eraseInSuperset(data);
+      await job.updateData({ ...data, result: summary });
+    }
+    await recordCompleted(data, summary, job.attemptsMade + 1);
+    supersetErasureTotal.add(1, { outcome: "completed" });
+    logger.info(
+      { tenantId: data.tenantId, kind: data.kind, ...summary },
+      "superset erasure completed",
     );
+    if (summary.heldUsers > 0) {
+      logger.warn(
+        { tenantId: data.tenantId, heldUsers: summary.heldUsers },
+        "superset erasure left accounts the subject holds in another tenant; they were not erased",
+      );
+    }
+  } catch (err) {
+    if (err instanceof SupersetRateLimitError) {
+      supersetErasureTotal.add(1, { outcome: "rate_limited" });
+      logger.warn(
+        {
+          tenantId: data.tenantId,
+          kind: data.kind,
+          retryAfterSeconds: err.retryAfterSeconds,
+        },
+        "superset erasure rate-limited; delaying job without consuming attempt",
+      );
+      if (job.moveToDelayed) {
+        const delayMs = err.retryAfterSeconds * 1000;
+        await job.moveToDelayed(Date.now() + delayMs, job.token);
+        throw new DelayedError();
+      }
+    }
+    throw err;
   }
 }
 
@@ -271,21 +313,29 @@ supersetErasureTotal.add(0, { outcome: "completed" });
 supersetErasureTotal.add(0, { outcome: "failed" });
 supersetErasureTotal.add(0, { outcome: "not_queued" });
 supersetErasureTotal.add(0, { outcome: "reconciled" });
+supersetErasureTotal.add(0, { outcome: "rate_limited" });
 
 // Failure audit writes still running, so a shutdown waits for them instead of losing the row.
 const pendingFailureAudits = new Set<Promise<void>>();
 
 export const supersetErasureWorker = new Worker<SupersetErasureJob>(
   "superset-erasure",
-  (job) =>
+  (job, token) =>
     processSupersetErasure({
       data: job.data,
       attemptsMade: job.attemptsMade,
       updateData: (data) => job.updateData(data),
+      moveToDelayed: (timestamp, tok) =>
+        job.moveToDelayed(timestamp, tok ?? token),
+      token,
     }),
   {
     connection,
     concurrency: 1,
+    limiter: {
+      max: 8,
+      duration: 60_000,
+    },
     settings: {
       backoffStrategy: (attemptsMade) => supersetErasureBackoff(attemptsMade),
     },

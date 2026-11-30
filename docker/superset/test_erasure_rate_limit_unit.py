@@ -57,6 +57,10 @@ class FakeRedisPipeline:
         self.ops.append(("zcard", key))
         return self
 
+    def zrange(self, key, start, stop, withscores=False):
+        self.ops.append(("zrange", key, start, stop, withscores))
+        return self
+
     def expire(self, key, seconds):
         self.ops.append(("expire", key, seconds))
         return self
@@ -78,6 +82,14 @@ class FakeRedisPipeline:
             elif op[0] == "zcard":
                 key = op[1]
                 res.append(len(self.store.get(key, [])))
+            elif op[0] == "zrange":
+                key, start, stop, withscores = op[1], op[2], op[3], op[4]
+                members = sorted(self.store.get(key, []), key=lambda x: x[1])
+                sliced = members[start : stop + 1] if stop >= 0 else members[start:]
+                if withscores:
+                    res.append([(m[0], m[1]) for m in sliced])
+                else:
+                    res.append([m[0] for m in sliced])
             elif op[0] == "expire":
                 res.append(True)
         return res
@@ -138,8 +150,12 @@ class ErasureRateLimitUnitTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         sys.modules.pop("superset_config", None)
-        sys.modules.pop("superset.config", None)
-        sys.modules.pop("superset", None)
+        to_pop = [k for k in list(sys.modules.keys()) if k == "superset" or k.startswith("superset.")]
+        for k in to_pop:
+            sys.modules.pop(k, None)
+        import importlib
+
+        importlib.invalidate_caches()
         for p in (str(HERE), str(cls._scratch)):
             if p in sys.path:
                 sys.path.remove(p)
@@ -252,9 +268,101 @@ class ErasureRateLimitUnitTests(unittest.TestCase):
                 window_seconds=60,
             )
             self.assertTrue(allowed)
-            self.assertEqual(remaining, 10)
-            self.assertGreater(reset_at, int(time.time()))
+            self.assertIsNone(remaining)
+            self.assertIsNone(reset_at)
             self.assertTrue(any("failing open" in line for line in logs.output))
+
+    def test_rejected_requests_do_not_consume_quota_or_extend_lockout(self):
+        fake_redis = FakeRedis()
+        caller = "worker_sa"
+        now = 1000.0
+
+        with mock.patch("time.time", return_value=now):
+            # Exhaust quota of 10 requests
+            for _ in range(10):
+                allowed, _, _ = self.config.check_erasure_rate_limit(
+                    redis_client=fake_redis,
+                    caller_id=caller,
+                    limit=10,
+                    window_seconds=60,
+                )
+                self.assertTrue(allowed)
+
+            # Active entries in redis is exactly 10
+            key = f"rl:erasure:{caller}"
+            self.assertEqual(len(fake_redis.store[key]), 10)
+
+            # Multiple rejected requests do NOT add members to redis (G1)
+            for _ in range(5):
+                allowed, remaining, reset_at = self.config.check_erasure_rate_limit(
+                    redis_client=fake_redis,
+                    caller_id=caller,
+                    limit=10,
+                    window_seconds=60,
+                )
+                self.assertFalse(allowed)
+                self.assertEqual(remaining, 0)
+                self.assertEqual(reset_at, int(now + 60))
+
+            # Still exactly 10 entries in redis, not 15
+            self.assertEqual(len(fake_redis.store[key]), 10)
+
+        # 61 seconds later, quota has completely reset
+        with mock.patch("time.time", return_value=now + 61.0):
+            allowed, remaining, _ = self.config.check_erasure_rate_limit(
+                redis_client=fake_redis,
+                caller_id=caller,
+                limit=10,
+                window_seconds=60,
+            )
+            self.assertTrue(allowed)
+            self.assertEqual(remaining, 9)
+
+    def test_sliding_window_boundary_exact_second(self):
+        fake_redis = FakeRedis()
+        caller = "worker_sa"
+        start = 1000.0
+
+        with mock.patch("time.time", return_value=start):
+            for _ in range(10):
+                self.config.check_erasure_rate_limit(
+                    redis_client=fake_redis,
+                    caller_id=caller,
+                    limit=10,
+                    window_seconds=60,
+                )
+
+        # At exactly start + 60.0 (window boundary):
+        # window_start = (start + 60.0) - 60 = start.
+        # zremrangebyscore removes [0, window_start], which includes start.
+        with mock.patch("time.time", return_value=start + 60.0):
+            allowed, remaining, _ = self.config.check_erasure_rate_limit(
+                redis_client=fake_redis,
+                caller_id=caller,
+                limit=10,
+                window_seconds=60,
+            )
+            self.assertTrue(allowed, "Boundary at window_seconds should evict and allow")
+            self.assertEqual(remaining, 9)
+
+    def test_config_parsing_values(self):
+        fake_redis = FakeRedis()
+        caller = "worker_sa"
+
+        # Limit <= 0 disables rate limiting
+        allowed, rem, reset = self.config.check_erasure_rate_limit(
+            redis_client=fake_redis, caller_id=caller, limit=0, window_seconds=60
+        )
+        self.assertTrue(allowed)
+        self.assertIsNone(rem)
+        self.assertIsNone(reset)
+
+        allowed, rem, reset = self.config.check_erasure_rate_limit(
+            redis_client=fake_redis, caller_id=caller, limit=-1, window_seconds=60
+        )
+        self.assertTrue(allowed)
+        self.assertIsNone(rem)
+        self.assertIsNone(reset)
 
     def test_rate_limit_key_isolation_from_cache_prefixes(self):
         fake_redis = FakeRedis()

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { DelayedError } from "bullmq";
 
 const {
   mockAdd,
@@ -21,7 +22,10 @@ const {
   mockInfo: vi.fn(),
   mockWrite: vi.fn(),
   mockCount: vi.fn(),
-  workers: [] as Array<{ handlers: Record<string, (...a: unknown[]) => void> }>,
+  workers: [] as Array<{
+    handlers: Record<string, (...a: unknown[]) => void>;
+    opts?: unknown;
+  }>,
   mockEnv: {
     SUPERSET_INTERNAL_URL: "http://superset:8088",
     SUPERSET_SERVICE_ACCOUNT_USER: "service_account",
@@ -34,7 +38,9 @@ const {
 vi.mock("@platform/telemetry", () => ({
   Worker: class {
     handlers: Record<string, (...a: unknown[]) => void> = {};
-    constructor() {
+    opts?: unknown;
+    constructor(_name: string, _processor: unknown, opts?: unknown) {
+      this.opts = opts;
       workers.push(this);
     }
     on(event: string, fn: (...a: unknown[]) => void): void {
@@ -98,6 +104,7 @@ const RESOURCE_ID = `res-${[...SUBJECT].reverse().join("")}`;
 interface Reply {
   status?: number;
   body?: unknown;
+  headers?: Record<string, string>;
 }
 
 /** A fake Superset: login, CSRF token, then one scripted reply per erase call. */
@@ -140,8 +147,10 @@ function fakeSuperset(erase: Reply[]): {
         }
         const reply = erase[Math.min(i, erase.length - 1)] ?? { status: 200 };
         i += 1;
+        const headers = new Headers(reply.headers ?? {});
         return new Response(JSON.stringify(reply.body ?? {}), {
           status: reply.status ?? 200,
+          headers,
         });
       },
     ),
@@ -165,8 +174,15 @@ function job(
   attemptsMade = 0,
 ): Parameters<typeof processSupersetErasure>[0] & {
   updateData: ReturnType<typeof vi.fn>;
+  moveToDelayed: ReturnType<typeof vi.fn>;
 } {
-  return { data, attemptsMade, updateData: vi.fn(async () => {}) };
+  return {
+    data,
+    attemptsMade,
+    updateData: vi.fn(async () => {}),
+    moveToDelayed: vi.fn(async () => {}),
+    token: "mock-token",
+  };
 }
 
 beforeEach(() => {
@@ -284,11 +300,45 @@ describe("calling Superset", () => {
     ).rejects.toThrow("503");
   });
 
-  it("fails when Superset rate-limits with 429, allowing BullMQ backoff retry", async () => {
-    fakeSuperset([{ status: 429, body: { message: "too many requests" } }]);
+  it("fails when Superset rate-limits with 429, raising SupersetRateLimitError with Retry-After", async () => {
+    fakeSuperset([
+      {
+        status: 429,
+        headers: { "retry-after": "45" },
+        body: { message: "too many requests" },
+      },
+    ]);
     await expect(
       eraseInSuperset({ kind: "tenant", tenantId: TENANT }),
-    ).rejects.toThrow("429");
+    ).rejects.toMatchObject({
+      name: "SupersetRateLimitError",
+      retryAfterSeconds: 45,
+    });
+  });
+
+  it("delays the job on 429 without burning an attempt, recording rate_limited outcome", async () => {
+    fakeSuperset([
+      {
+        status: 429,
+        headers: { "retry-after": "45" },
+        body: { message: "too many requests" },
+      },
+    ]);
+    const j = job({ kind: "tenant", tenantId: TENANT });
+    const before = Date.now();
+    await expect(processSupersetErasure(j)).rejects.toThrow(DelayedError);
+    expect(j.moveToDelayed).toHaveBeenCalledTimes(1);
+    const [delayedTimestamp, token] = j.moveToDelayed.mock.calls[0] as [
+      number,
+      string,
+    ];
+    expect(delayedTimestamp).toBeGreaterThanOrEqual(before + 45_000);
+    expect(delayedTimestamp).toBeLessThanOrEqual(before + 50_000);
+    expect(token).toBe("mock-token");
+    expect(mockCount).toHaveBeenCalledWith(1, { outcome: "rate_limited" });
+    expect(mockWrite).not.toHaveBeenCalled();
+    // attemptsMade is not consumed
+    expect(j.attemptsMade).toBe(0);
   });
 
   it("fails when Superset is unreachable", async () => {
@@ -412,6 +462,18 @@ describe("metrics", () => {
     expect(initialCounts).toContainEqual([0, { outcome: "completed" }]);
     expect(initialCounts).toContainEqual([0, { outcome: "not_queued" }]);
     expect(initialCounts).toContainEqual([0, { outcome: "reconciled" }]);
+    expect(initialCounts).toContainEqual([0, { outcome: "rate_limited" }]);
+  });
+});
+
+describe("worker options", () => {
+  it("configures BullMQ limiter on superset-erasure worker to throttle client requests", () => {
+    expect(workers[0]?.opts).toMatchObject({
+      limiter: {
+        max: 8,
+        duration: 60_000,
+      },
+    });
   });
 });
 
