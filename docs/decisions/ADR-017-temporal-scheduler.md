@@ -215,7 +215,7 @@ to pause manually if the failure is persistent.
 
 ## Addendum 2026-11-30 — Retention of `schedule_executions`
 
-**Status:** Proposed. Source: #1044 (split out of #636); `docs/specs/retention-classes.md` item 7.
+**Status:** Accepted 2026-11-30 by Abhinav Mishra (owner), covering Decisions A1 and A2. Source: #1044 (split out of #636); `docs/specs/retention-classes.md` item 7.
 
 ### Context
 
@@ -294,12 +294,12 @@ the floor removes).
 
 ### Consequences
 
-- #1044 stays open until this addendum is marked Accepted, by whom and on what date; it needs no
-  code of its own. Decision A2 is implemented separately. `docs/specs/retention-classes.md` item 7
-  says the table is outside the sweep by decision, not by omission.
+- #1044 closes with this addendum's acceptance and needs no code of its own. Decision A2 is
+  implemented separately (#1202). `docs/specs/retention-classes.md` item 7 says the table is outside
+  the sweep by decision, not by omission.
 - The table grows without bound, and nothing measures its size today. The first revisit trigger
-  below is the bound, so accepting this addendum should add the table's size to the database
-  dashboard. There is no supported manual delete: an unscoped owner-role `DELETE` bypasses row-level
+  below is the bound, so its acceptance carries a follow-up, #1205, to add the table's size
+  to the database dashboard. There is no supported manual delete: an unscoped owner-role `DELETE` bypasses row-level
   security, writes no audit row and breaks the "did this fire" guarantee this decision defends. If
   one is ever needed, it should look like the sweep would have: batched, scoped by `tenant_id`, older
   than a stated age, with an `admin_audit_log` entry, and written up as a runbook step first.
