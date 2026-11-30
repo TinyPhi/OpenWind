@@ -3,7 +3,11 @@ export {
   computeNextFireAt,
   getNextFires,
   describeCronExpr,
+  minimumFireGapMs,
+  assertMinFireInterval,
+  fireSearchStart,
   InvalidCronExpressionError,
+  CronIntervalTooShortError,
 } from "./cron.js";
 export { isValidTimezone } from "./timezone.js";
 export {

@@ -4,7 +4,11 @@ import {
   computeNextFireAt,
   getNextFires,
   describeCronExpr,
+  minimumFireGapMs,
+  assertMinFireInterval,
+  fireSearchStart,
   InvalidCronExpressionError,
+  CronIntervalTooShortError,
 } from "./cron.js";
 
 describe("validateCronExpr", () => {
@@ -59,5 +63,155 @@ describe("describeCronExpr", () => {
 
   it("returns null for an invalid expression instead of throwing", () => {
     expect(describeCronExpr("not a cron")).toBeNull();
+  });
+});
+
+const MIN = 60_000;
+const FROM = new Date("2026-11-30T10:00:00Z");
+
+describe("minimumFireGapMs (ADR-017 Decision A2)", () => {
+  it.each([
+    ["* * * * *", 1],
+    ["*/5 * * * *", 5],
+    ["*/15 9-17 * * 1-5", 15],
+    ["0 * * * *", 60],
+    ["0 9 * * *", 24 * 60],
+  ])("reads the closest gap of %s as %i minutes", (expr, minutes) => {
+    expect(minimumFireGapMs(expr, "UTC", FROM)).toBe(minutes * MIN);
+  });
+
+  it("finds a close pair inside an irregular expression, not just the first gap", () => {
+    expect(minimumFireGapMs("0,5 * * * *", "UTC", FROM)).toBe(5 * MIN);
+    expect(minimumFireGapMs("0,59 0,23 * * *", "UTC", FROM)).toBe(1 * MIN);
+  });
+
+  it("finds a close pair across midnight", () => {
+    expect(minimumFireGapMs("30 23,0 * * *", "UTC", FROM)).toBe(60 * MIN);
+    expect(minimumFireGapMs("55 23 * * *", "UTC", FROM)).toBe(24 * 60 * MIN);
+    expect(minimumFireGapMs("55 23,0 * * *", "UTC", FROM)).toBe(60 * MIN);
+  });
+
+  it("finds a burst that only occurs on some days of a sparse expression", () => {
+    expect(minimumFireGapMs("*/10 9 1 1 *", "UTC", FROM)).toBe(10 * MIN);
+  });
+
+  it("does not see a close pair that only occurs beyond the 400-day sample (the tick's thinning covers it)", () => {
+    // The next 29 February is more than 400 days after FROM.
+    expect(minimumFireGapMs("0,5 9 29 2 *", "UTC", FROM)).toBeNull();
+  });
+
+  it("returns null when the sample holds fewer than two fires", () => {
+    expect(minimumFireGapMs("0 9 29 2 *", "UTC", FROM)).toBeNull();
+  });
+
+  it("reads gaps as real time across a daylight-saving change", () => {
+    const before = new Date("2026-03-07T00:00:00Z");
+    expect(minimumFireGapMs("0 2,3 * * *", "America/New_York", before)).toBe(
+      60 * MIN,
+    );
+  });
+
+  it("throws InvalidCronExpressionError for an expression that does not parse", () => {
+    expect(() => minimumFireGapMs("not a cron", "UTC", FROM)).toThrow(
+      InvalidCronExpressionError,
+    );
+  });
+});
+
+describe("assertMinFireInterval", () => {
+  it("accepts an expression at or above the floor", () => {
+    expect(() =>
+      assertMinFireInterval("0 * * * *", "UTC", 60, FROM),
+    ).not.toThrow();
+    expect(() =>
+      assertMinFireInterval("0 9 * * *", "UTC", 60, FROM),
+    ).not.toThrow();
+  });
+
+  it("rejects every minute and every 15 minutes under a 60-minute floor", () => {
+    expect(() => assertMinFireInterval("* * * * *", "UTC", 60, FROM)).toThrow(
+      CronIntervalTooShortError,
+    );
+    expect(() =>
+      assertMinFireInterval("*/15 * * * *", "UTC", 60, FROM),
+    ).toThrow(
+      /fires every 15 minutes at its closest; the minimum interval is 60 minutes/,
+    );
+  });
+
+  it("rejects an irregular expression with one close pair", () => {
+    expect(() => assertMinFireInterval("0,5 * * * *", "UTC", 60, FROM)).toThrow(
+      CronIntervalTooShortError,
+    );
+  });
+
+  // cron-parser accepts a 6-field (seconds) expression although the spec says 5-field only; the
+  // floor refuses it, even at the smallest floor.
+  it("rejects a seconds-level expression, even when the floor is one minute", () => {
+    expect(() => assertMinFireInterval("* * * * * *", "UTC", 1, FROM)).toThrow(
+      /fires every 1 second at its closest; the minimum interval is 1 minute/,
+    );
+    expect(() =>
+      assertMinFireInterval("*/30 * * * * *", "UTC", 60, FROM),
+    ).toThrow(/fires every 30 seconds at its closest/);
+  });
+
+  it("allows every minute when the floor is one minute", () => {
+    expect(() =>
+      assertMinFireInterval("* * * * *", "UTC", 1, FROM),
+    ).not.toThrow();
+  });
+
+  it("carries a stable code and the numbers", () => {
+    try {
+      assertMinFireInterval("*/10 * * * *", "UTC", 30, FROM);
+      expect.unreachable();
+    } catch (err) {
+      expect(err).toBeInstanceOf(CronIntervalTooShortError);
+      expect((err as CronIntervalTooShortError).code).toBe(
+        "CRON_INTERVAL_TOO_SHORT",
+      );
+      expect((err as CronIntervalTooShortError).gapMs).toBe(10 * MIN);
+      expect((err as CronIntervalTooShortError).minMinutes).toBe(30);
+    }
+  });
+});
+
+describe("fireSearchStart", () => {
+  const slot = new Date("2026-11-30T10:00:00Z");
+
+  it("starts at the tick when it is later than slot + floor", () => {
+    const tick = new Date("2026-11-30T12:30:00Z");
+    expect(fireSearchStart(tick, slot, 60)).toEqual(tick);
+  });
+
+  it("starts 1 ms before slot + floor when the tick is earlier, so the next slot at that time is found", () => {
+    const tick = new Date("2026-11-30T10:00:20Z");
+    const start = fireSearchStart(tick, slot, 60);
+    expect(start.toISOString()).toBe("2026-11-30T10:59:59.999Z");
+    expect(computeNextFireAt("0 * * * *", "UTC", start).toISOString()).toBe(
+      "2026-11-30T11:00:00.000Z",
+    );
+  });
+
+  it("thins a per-minute rule to the floor", () => {
+    const tick = new Date("2026-11-30T10:00:20Z");
+    const next = computeNextFireAt(
+      "* * * * *",
+      "UTC",
+      fireSearchStart(tick, slot, 60),
+    );
+    expect(next.toISOString()).toBe("2026-11-30T11:00:00.000Z");
+  });
+
+  it("finds the same next fire as searching from the tick when the floor is one minute", () => {
+    const tick = new Date("2026-11-30T10:00:20Z");
+    const plain = computeNextFireAt("* * * * *", "UTC", tick);
+    const floored = computeNextFireAt(
+      "* * * * *",
+      "UTC",
+      fireSearchStart(tick, slot, 1),
+    );
+    expect(floored).toEqual(plain);
   });
 });

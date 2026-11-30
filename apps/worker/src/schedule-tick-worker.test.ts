@@ -1,10 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { z } from "zod";
+import type * as Scheduler from "@platform/scheduler";
 
 vi.mock("@platform/config", () => ({
   env: {
     SCHEDULE_TICK_INTERVAL_SECONDS: 60,
     SCHEDULE_CATCH_UP_MAX: 24,
+    SCHEDULE_MIN_INTERVAL_MINUTES: 1,
   },
 }));
 
@@ -70,7 +72,9 @@ const mockTemplateSchema = z.object({
   fields: z.record(z.string(), z.unknown()).optional(),
 });
 const mockPostScheduleRemarkComment = vi.fn().mockResolvedValue(undefined);
-vi.mock("@platform/scheduler", () => ({
+vi.mock("@platform/scheduler", async (importOriginal) => ({
+  // The real fireSearchStart: it is pure date arithmetic, and the tick's clamp is built on it.
+  fireSearchStart: (await importOriginal<typeof Scheduler>()).fireSearchStart,
   computeNextFireAt: (...args: [string, string, Date]) =>
     mockComputeNextFireAt(...args),
   buildTemplateVariables: () => ({}),

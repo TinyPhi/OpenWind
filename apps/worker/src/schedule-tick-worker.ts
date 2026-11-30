@@ -27,6 +27,7 @@ import { createEntity, DEFAULT_TICKET_SEVERITY } from "@platform/entity-engine";
 import type { EntityError, ValidationError } from "@platform/entity-engine";
 import {
   computeNextFireAt,
+  fireSearchStart,
   buildTemplateVariables,
   renderTemplate,
   validateScheduleRuleRefs,
@@ -156,17 +157,23 @@ function getMissedFires(
   afterExclusive: Date,
   beforeExclusive: Date,
   maxFires: number,
+  minIntervalMinutes: number,
 ): { recentFires: Date[]; totalCount: number } {
   const recentFires: Date[] = [];
   let totalCount = 0;
-  let cursor = afterExclusive;
+  // Missed fires are thinned to the minimum interval, as the tick thins live ones (ADR-017
+  // addendum, Decision A2): each search starts one floor after the previous fire, less 1 ms
+  // because computeNextFireAt is strictly-after. For a floor of one minute that is the plain
+  // next slot.
+  const stepMs = Math.max(minIntervalMinutes * 60_000 - 1, 0);
+  let cursor = new Date(afterExclusive.getTime() + stepMs);
   for (;;) {
     const next = computeNextFireAt(cronExpr, timezone, cursor);
     if (next.getTime() >= beforeExclusive.getTime()) break;
     totalCount++;
     recentFires.push(next);
     if (recentFires.length > maxFires) recentFires.shift();
-    cursor = next;
+    cursor = new Date(next.getTime() + stepMs);
   }
   return { recentFires, totalCount };
 }
@@ -216,10 +223,15 @@ async function claimRule(
     const claimedRow = rows[0];
     if (!claimedRow) return null;
 
+    // Read at call time, not import time, so the setting is the one in force when the rule fires.
     const nextFireAt = computeNextFireAt(
       rule.cronExpr,
       rule.timezone,
-      tickTime,
+      fireSearchStart(
+        tickTime,
+        claimedRow.nextFireAt ?? tickTime,
+        env.SCHEDULE_MIN_INTERVAL_MINUTES,
+      ),
     );
     await tx
       .update(scheduleRules)
@@ -436,6 +448,7 @@ async function handleCatchUp(
     originalScheduledAt,
     now,
     CATCH_UP_MAX,
+    env.SCHEDULE_MIN_INTERVAL_MINUTES,
   );
   // recentFires is already windowed to the last CATCH_UP_MAX later fires;
   // prepending originalScheduledAt can push this to CATCH_UP_MAX + 1, so the

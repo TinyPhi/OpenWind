@@ -37,8 +37,10 @@ import {
 } from "@platform/db";
 import type { DbOrTx } from "@platform/db";
 import { writeAuditEntry } from "@platform/audit";
+import { env } from "@platform/config";
 import {
   validateCronExpr,
+  assertMinFireInterval,
   computeNextFireAt,
   getNextFires,
   describeCronExpr,
@@ -46,6 +48,7 @@ import {
   TemplateSchema,
   validateScheduleRuleRefs,
   InvalidCronExpressionError,
+  CronIntervalTooShortError,
 } from "@platform/scheduler";
 import { logger } from "@platform/logger";
 import { ensureTenantMembers } from "../../lib/ensure-user-refs.js";
@@ -333,9 +336,17 @@ router.post(
     let nextFireAt: Date;
     try {
       validateCronExpr(input.cronExpr);
+      assertMinFireInterval(
+        input.cronExpr,
+        input.timezone,
+        env.SCHEDULE_MIN_INTERVAL_MINUTES,
+      );
       nextFireAt = computeNextFireAt(input.cronExpr, input.timezone);
     } catch (err) {
-      if (err instanceof InvalidCronExpressionError) {
+      if (
+        err instanceof InvalidCronExpressionError ||
+        err instanceof CronIntervalTooShortError
+      ) {
         return c.json(
           {
             error: "VALIDATION_ERROR",
@@ -525,6 +536,26 @@ router.patch(
           )
           .limit(1);
         if (!existing) return { status: "not_found" as const };
+
+        // Checked here, not before the transaction, so it uses the stored timezone when the
+        // request does not change it. The tick's own thinning is the guarantee; this is feedback.
+        if (input.cronExpr !== undefined) {
+          try {
+            assertMinFireInterval(
+              input.cronExpr,
+              input.timezone ?? existing.timezone,
+              env.SCHEDULE_MIN_INTERVAL_MINUTES,
+            );
+          } catch (err) {
+            if (err instanceof CronIntervalTooShortError) {
+              return {
+                status: "invalid" as const,
+                refErrors: [{ field: "cronExpr", message: err.message }],
+              };
+            }
+            throw err;
+          }
+        }
 
         if (existing.status === "archived" && input.status !== undefined) {
           return { status: "archived_terminal" as const };

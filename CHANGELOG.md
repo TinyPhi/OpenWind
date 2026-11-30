@@ -3,6 +3,17 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — minimum fire interval for schedule rules (#1044, ADR-017 Decision A2)]
+
+### Added
+
+- `SCHEDULE_MIN_INTERVAL_MINUTES` (default 60, 1 to 1380): the closest two scheduled fires of one schedule rule may be. Each fire creates a ticket, which costs far more than its execution-log row, so a rule that fired every minute (about 525,600 tickets a year) is now refused.
+
+### Changed
+
+- `POST /admin/schedule-rules`, and `PATCH` when `cronExpr` changes, answer `422` on `cronExpr` when the closest fires in a sample (the next 200 fires or 400 days) are nearer than the floor, for example `* * * * *`, `*/15 * * * *` or `0,5 * * * *`. The message names the closest gap and the minimum. A `PATCH` that leaves `cronExpr` alone is not blocked.
+- The scheduler tick thins every rule to the floor, whatever its expression: the next fire is computed from `max(tick time, scheduled slot + floor - 1 ms)`, and a catch-up window thins missed fires the same way. Rules that already fire more often than the floor keep running, at the floor, and are not paused or failed. A floor of 1 minute behaves as before for 5-field expressions; a 6-field (seconds) expression, which the spec never supported but the parser accepted, is now refused at write time and thinned to one fire a minute at runtime. **Action:** a deployment that relies on a sub-hourly rule must set `SCHEDULE_MIN_INTERVAL_MINUTES` to its interval before upgrading, or the rule fires hourly.
+
 ## [Unreleased — reporting retention follow-ups from the #1184 review (#1190)]
 
 ### Fixed
