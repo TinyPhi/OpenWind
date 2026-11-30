@@ -220,6 +220,7 @@ class LoginAndStamp(unittest.TestCase):
         with mock.patch.object(self.config, "check_erasure_rate_limit", side_effect=rates), \
                 mock.patch("flask_jwt_extended.verify_jwt_in_request", mock.Mock()), \
                 mock.patch("flask_jwt_extended.current_user", User("service_account", ["ReportingServiceAccount"])), \
+                mock.patch("superset.db", mock.MagicMock()), \
                 mock.patch.object(self.config, "erase_superset_data", mock.Mock(return_value={"matchedUsers": 1, "heldUsers": 0, "deletedRows": 0, "more": False})), \
                 mock.patch.object(self.config, "flush_superset_cache", mock.Mock(return_value=0)):
             client = app.test_client()
