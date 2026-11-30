@@ -233,7 +233,9 @@ a sanitized `error_code` and `created_at`. On those facts:
 
 - **It holds no personal data.** Anything that names a person lives in the ticket the fire created
   and in the audit log, and those have their own retention and erasure paths. Per-user erasure
-  needs nothing from this table.
+  needs nothing from this table. The invariant is that `error_code` is a classified code, never a
+  raw message (`classifyScheduleError` in `apps/worker/src/schedule-tick-worker.ts`); the third
+  revisit trigger below is that invariant breaking.
 - **Nothing depends on old rows.** The tick decides what is due from `next_fire_at` on the rule;
   there is no unique constraint on `(rule_id, scheduled_at)` and no code reads the log to decide a
   fire. Only the execution-history endpoint and its UI read it.
@@ -292,16 +294,21 @@ the floor removes).
 
 ### Consequences
 
-- #1044 closes without code from this addendum alone; Decision A2 is implemented separately. `docs/specs/retention-classes.md` item 7 now says the table is outside
-  the sweep by decision, not by omission.
-- The table grows without bound. A deployment that wants it bounded earlier than a trigger below
-  fires can delete by hand as the table owner; the app cannot.
+- #1044 stays open until this addendum is marked Accepted, by whom and on what date; it needs no
+  code of its own. Decision A2 is implemented separately. `docs/specs/retention-classes.md` item 7
+  says the table is outside the sweep by decision, not by omission.
+- The table grows without bound, and nothing measures its size today. The first revisit trigger
+  below is the bound, so accepting this addendum should add the table's size to the database
+  dashboard. There is no supported manual delete: an unscoped owner-role `DELETE` bypasses row-level
+  security, writes no audit row and breaks the "did this fire" guarantee this decision defends. If
+  one is ever needed, it should look like the sweep would have: batched, scoped by `tenant_id`, older
+  than a stated age, with an `admin_audit_log` entry, and written up as a runbook step first.
 
 ### Revisit triggers
 
-| Trigger                                                                              | Why it matters                                                        |
-| ------------------------------------------------------------------------------------ | --------------------------------------------------------------------- |
-| A measured row count or size that slows the history list or weighs on backups        | The reads and storage are the only costs of keeping the rows          |
-| A customer or regulator requires a retention limit on execution history              | The decision above is about cost, not a policy that history must stay |
-| A column that can carry personal data is added (for example free text in the error)  | Fact 1 above would no longer hold                                     |
-| The floor is lowered below 15 minutes, or a use case needs sub-hourly rules at scale | The growth bound and the ticket-volume argument in A2 would change    |
+| Trigger                                                                                                                          | Why it matters                                                        |
+| -------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| More than 50 million rows or 10 GB (`pg_total_relation_size('schedule_executions')`), or a measured slowdown of the history list | The reads and storage are the only costs of keeping the rows          |
+| A customer or regulator requires a retention limit on execution history                                                          | The decision above is about cost, not a policy that history must stay |
+| A column that can carry personal data is added (for example free text in the error)                                              | Fact 1 above would no longer hold                                     |
+| The floor is lowered below 15 minutes, or a use case needs sub-hourly rules at scale                                             | The growth bound and the ticket-volume argument in A2 would change    |
