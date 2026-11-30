@@ -50,8 +50,9 @@ deleted case history by age alone.
    from expiry, not creation). They use the same hold, batching and
    `openwind_retention_deleted_rows_total{table,class="noise"}` conventions. `app_user` already holds
    DELETE on all five (migrations 0022, 0040, 0057, 0082), so no migration was needed. **Out of scope:**
-   `schedule_executions` is append-only; sweeping it needs a `GRANT DELETE` migration and a human
-   ADR-017 amendment, so it is not touched.
+   `schedule_executions` is append-only and is not swept, by decision (ADR-017 addendum 2026-11-30,
+   #1044): its rows hold no personal data, nothing reads them to decide a fire, and tenant purge
+   and sandbox reset remove them.
 
 8. **Data-subject export files (#642).** The same daily sweep also deletes a tenant's
    `userdata-*.json` export files older than `USER_EXPORT_TTL_DAYS` (default 7)
