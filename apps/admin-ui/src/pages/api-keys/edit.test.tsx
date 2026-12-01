@@ -23,6 +23,12 @@ const { EditApiKeyModal } = await import("./edit.js");
 const mockOnClose = vi.fn();
 const mockOnSaved = vi.fn();
 
+// A key that stays active whatever day the suite runs: a fixed date here stopped the suite passing
+// when it went by.
+const FAR_FUTURE = new Date(
+  Date.now() + 2 * 365 * 24 * 60 * 60 * 1000,
+).toISOString();
+
 const KEY: ApiKeyRow = {
   id: "key-1",
   name: "acme-key",
@@ -34,7 +40,7 @@ const KEY: ApiKeyRow = {
   rotatedFrom: null,
   createdAt: "2026-01-01T00:00:00Z",
   createdBy: "admin-1",
-  expiresAt: "2027-01-01T00:00:00Z",
+  expiresAt: FAR_FUTURE,
   revokedAt: null,
 };
 
