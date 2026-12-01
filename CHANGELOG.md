@@ -15,6 +15,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Added bounded 429 delay handling in `superset-erasure` worker using `job.moveToDelayed` and BullMQ `DelayedError` (tracking `rateLimitedCount` with fallthrough after 60 delays, persisting running partial totals after each intermediate `more: true` call and across delays/failures, and capping `Retry-After` at 300s) (#1081).
 - Added telemetry metric outcome `superset_erasure_total{outcome="rate_limited"}` and warning alert `SupersetErasureRateLimited` for sustained HTTP 429 throttling (#1081).
 
+## [Unreleased — Superset erasure: record a missed 30-day target, keep it visible, index the sweep (#1195 G-N4, S-N3)]
+
+### Added
+
+- A new audit action, `superset_erasure.breached` (migration `0168`), written once, as the system, when a Superset erasure is still open 30 days after the user `deleted` or tenant `purge.completed` row that owed it (GDPR Article 17). It is the durable record that the target was missed. The sweep counts `openwind_superset_erasure_total{outcome="breached"}`, which raises the new critical alert `SupersetErasureBreached` (once per breach, for an hour).
+
+### Changed
+
+- An erasure with a breach marker and no completed record stays in the sweep, listed and retried (unless terminally failed), past the 90-day window, so `SupersetErasurePending25d` no longer resolves at day 90. Erasures without a marker still leave the sweep at day 90. The first sweep after this ships marks every erasure already between 30 and 90 days open; one already older than 90 days has no marker and is not picked up.
+- Migration `0169` adds two partial indexes on `admin_audit_log` for the sweep, holding only the rows it reads. With 1M `user`-typed audit rows the sweep's query fell back to a parallel seq scan and took 1214 ms per tenant per 5-minute sweep; with the index it takes 2.5 ms (index size 32 kB). Like `0167`, they are plain `CREATE INDEX`: they block writes to `admin_audit_log` for one table scan each; on a large deployment create them first with `CREATE INDEX CONCURRENTLY IF NOT EXISTS` (the same names and definitions are in the migration) and the migration becomes a no-op.
+
 ## [Unreleased — minimum fire interval for schedule rules (#1044, ADR-017 Decision A2)]
 
 ### Added
