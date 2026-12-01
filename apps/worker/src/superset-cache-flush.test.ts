@@ -2,24 +2,33 @@ import type * as RedisModule from "@platform/redis";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type Redis from "ioredis";
 
-const { mockAdd, mockWarn, mockInfo, mockEnv, mockReadSelfcheck } = vi.hoisted(
-  () => ({
-    mockAdd: vi.fn(),
-    mockWarn: vi.fn(),
-    mockInfo: vi.fn(),
-    mockReadSelfcheck: vi.fn(),
-    mockEnv: {
-      SUPERSET_REDIS_URL: undefined as string | undefined,
-      SUPERSET_OAUTH_CLIENT_ID: undefined as string | undefined,
-      SUPERSET_DEPLOYMENT: "on" as "on" | "off",
-      SUPERSET_SELFCHECK_TTL_MINUTES: 30,
-    },
-  }),
-);
+const {
+  mockAdd,
+  mockWarn,
+  mockInfo,
+  mockEnv,
+  mockReadSelfcheck,
+  capturedWorkerOpts,
+} = vi.hoisted(() => ({
+  mockAdd: vi.fn(),
+  mockWarn: vi.fn(),
+  mockInfo: vi.fn(),
+  mockReadSelfcheck: vi.fn(),
+  capturedWorkerOpts: [] as unknown[],
+  mockEnv: {
+    SUPERSET_REDIS_URL: undefined as string | undefined,
+    SUPERSET_OAUTH_CLIENT_ID: undefined as string | undefined,
+    SUPERSET_DEPLOYMENT: "on" as "on" | "off",
+    SUPERSET_SELFCHECK_TTL_MINUTES: 30,
+  },
+}));
 vi.mock("@platform/telemetry", () => ({
   Worker: class {
     on = vi.fn();
     close = vi.fn();
+    constructor(_name: string, _processor: unknown, opts?: unknown) {
+      capturedWorkerOpts.push(opts);
+    }
   },
 }));
 vi.mock("@platform/config", () => ({
@@ -140,5 +149,14 @@ describe("enqueueSupersetCacheFlush", () => {
       enqueueSupersetCacheFlush("t1", "tenant_purged"),
     ).resolves.toBe(false);
     expect(mockWarn).toHaveBeenCalledTimes(1);
+  });
+
+  it("runs with concurrency 1 and no client limiter since it talks to Redis directly (G-R2-3)", () => {
+    expect(capturedWorkerOpts[0]).toMatchObject({
+      concurrency: 1,
+    });
+    expect(
+      (capturedWorkerOpts[0] as { limiter?: unknown })?.limiter,
+    ).toBeUndefined();
   });
 });

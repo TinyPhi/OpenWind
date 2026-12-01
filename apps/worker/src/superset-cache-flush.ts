@@ -114,6 +114,8 @@ export const supersetCacheFlushWorker = new Worker<SupersetCacheFlushJob>(
       redis.disconnect();
     }
   },
+  // G-R2-3: The cache flush worker connects directly to Superset's Redis (SUPERSET_REDIS_URL),
+  // not HTTP endpoints, so it does not consume HTTP erasure rate limits and requires no client limiter.
   { connection, concurrency: 1 },
 );
 

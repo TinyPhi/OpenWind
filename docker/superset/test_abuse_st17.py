@@ -52,10 +52,12 @@ class Role:
 
 class User:
     is_authenticated = True
+    is_active = True
 
-    def __init__(self, username, roles):
+    def __init__(self, username, roles, active=True):
         self.username = username
         self.roles = [Role(r) for r in roles]
+        self.is_active = active
 
 
 class Unauthenticated:
@@ -205,6 +207,31 @@ class LoginAndStamp(unittest.TestCase):
                      f"tenant:{TENANT_A} ", "tenant:not-a-uuid", f"Tenant:{TENANT_A}"):
             with self.subTest(role=role):
                 self.assertNotIn("app.tenant_id=", self.stamp(User("ana", ["ReportingAnalyst", role])))
+
+    # ── T9 / ADR-019 Criterion 18: Erasure endpoint abuse rate limit guard ───
+    def test_erasure_endpoint_burst_is_rate_limited(self):
+        """ADR-019 criterion 18: erasure endpoints rate limit bursts to 10 req/min."""
+        from flask import Flask
+
+        app = Flask(__name__)
+        app.register_blueprint(self.config._erasure_blueprint())
+
+        rates = [(True, 9 - i, 1060) for i in range(10)] + [(False, 0, 1060)]
+        with mock.patch.object(self.config, "check_erasure_rate_limit", side_effect=rates), \
+                mock.patch("flask_jwt_extended.verify_jwt_in_request", mock.Mock()), \
+                mock.patch("flask_jwt_extended.current_user", User("service_account", ["ReportingServiceAccount"])), \
+                mock.patch("superset.db", mock.MagicMock()), \
+                mock.patch.object(self.config, "erase_superset_data", mock.Mock(return_value={"matchedUsers": 1, "heldUsers": 0, "deletedRows": 0, "more": False})), \
+                mock.patch.object(self.config, "flush_superset_cache", mock.Mock(return_value=0)):
+            client = app.test_client()
+            for _ in range(10):
+                res = client.post("/openwind/erasure/user", json={"tenantId": TENANT_A, "subject": "sub1"})
+                self.assertEqual(res.status_code, 200)
+            res = client.post("/openwind/erasure/user", json={"tenantId": TENANT_A, "subject": "sub1"})
+            self.assertEqual(res.status_code, 429)
+            self.assertEqual(res.get_json(), {"message": "too many requests"})
+            self.assertEqual(res.headers.get("X-RateLimit-Limit"), "10")
+            self.assertEqual(res.headers.get("X-RateLimit-Remaining"), "0")
 
 
 @unittest.skipUnless(

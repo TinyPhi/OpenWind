@@ -231,6 +231,20 @@ groups:
           summary: "A failed Superset erasure job is waiting in the queue"
           description: '{{ $value | printf "%.0f" }} superset-erasure job(s) are in the failed state. Personal data may remain in Superset; follow docs/runbooks/superset-erasure.md.'
 
+      # #1081: sustained HTTP 429 rate limiting on Superset erasure calls. Occasional 429s during a
+      # multi-call tenant purge are delayed without consuming retry attempts, but repeated delays
+      # across an hour signal misconfigured server/client limits or an upstream proxy answering 429
+      # long before MAX_RATE_LIMIT_DELAYS (up to 5 hours) is exhausted.
+      - alert: SupersetErasureRateLimited
+        expr: sum(increase(openwind_superset_erasure_total{outcome="rate_limited"}[1h])) > 10
+        for: 15m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Superset erasure jobs are frequently rate-limited"
+          description: '{{ $value | printf "%.0f" }} Superset erasure call(s) were rate-limited (HTTP 429) in the last hour. Erasure jobs are being delayed; check SUPERSET_ERASURE_RATE_LIMIT against the worker limiter and follow docs/runbooks/superset-erasure.md.'
+
       - alert: ScheduleTickDurationSLOBreach
         expr: histogram_quantile(0.99, sum by (le) (rate(openwind_schedule_tick_duration_ms_bucket[5m]))) > 5000
         for: 5m
