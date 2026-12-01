@@ -100,6 +100,28 @@ tests:
               summary: "A Superset erasure did not complete (not_queued)"
               description: "1 Superset erasure(s) with outcome not_queued in the last hour (failed: ran out of retries; not_queued: could not be queued; unverified: the Stage 2 state of Superset could not be confirmed). Personal data may remain in Superset; follow docs/runbooks/superset-erasure.md."
 
+  - name: an erasure that passed its 30-day target raises SupersetErasureBreached once, and clears
+    interval: 1m
+    input_series:
+      - series: 'openwind_superset_erasure_total{outcome="breached"}'
+        values: "0x10 1x120"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: SupersetErasureBreached
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: SupersetErasureBreached
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              team: platform
+            exp_annotations:
+              summary: "A Superset erasure passed its 30-day target"
+              description: "1 Superset erasure(s) were still open 30 days after they were owed (GDPR Article 17). Tell the Data Protection Officer and follow docs/runbooks/superset-erasure.md."
+      - eval_time: 100m
+        alertname: SupersetErasureBreached
+        exp_alerts: []
+
   - name: an unverified erasure raises SupersetErasureFailed (#1137)
     interval: 1m
     input_series:

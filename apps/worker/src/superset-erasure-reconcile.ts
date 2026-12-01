@@ -28,7 +28,12 @@
  *    Idempotency is guaranteed by `supersetErasureJobId()`: a job that is active/waiting is not
  *    re-enqueued.
  * 4. Increment `openwind_superset_erasure_total{outcome="reconciled"}` for newly re-queued jobs.
- * 5. Store, for Prometheus, the count of rows older than 1 hour and the oldest of them with their
+ * 5. Write one `superset_erasure.breached` audit row, once, when an erasure is still open
+ *    BREACH_AFTER_DAYS (30, the GDPR Article 17 target) after the row that owed it (#1195). The row is
+ *    a durable record that the deadline was missed, and it keeps the erasure in the sweep past the
+ *    90-day window: a row older than the window is still listed (and retried unless terminal) while
+ *    it has a breach marker and no completed record.
+ * 6. Store, for Prometheus, the count of rows older than 1 hour and the oldest of them with their
  *    audit `created_at`. A terminally failed row is still counted: it has no `completed` record,
  *    and the age alerts (SupersetErasurePending7d, SupersetErasurePending25d) track it to the
  *    30-day target. A tenant whose sweep failed this round keeps its previous entries, so one
@@ -38,8 +43,9 @@
 import { Queue, Worker, supersetErasureTotal } from "@platform/telemetry";
 import { env, supersetErasureMode } from "@platform/config";
 import { logger } from "@platform/logger";
+import { writeAuditEntry } from "@platform/audit";
 import { adminAuditLog, withTenantContext } from "@platform/db";
-import { and, asc, eq, gte, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, gte, lt, or, sql, type SQL } from "drizzle-orm";
 import {
   readSupersetSelfcheck,
   readSupersetUnreconciledCount,
@@ -70,6 +76,9 @@ export const BATCH_LIMIT = 500;
  */
 export const MONITOR_WINDOW_DAYS = 90;
 
+/** The completion target (GDPR Article 17): an erasure still open this long after its row is a breach. */
+export const BREACH_AFTER_DAYS = 30;
+
 /**
  * A column of the outer admin_audit_log row, qualified by name. The correlated subqueries below alias
  * the same table, and drizzle renders an interpolated column in a select list without its table, so
@@ -98,6 +107,7 @@ type OpenErasureRow = {
   metadata: unknown;
   createdAt: Date;
   terminalFailed: boolean;
+  breached: boolean;
 };
 
 type TenantTx = Parameters<Parameters<typeof withTenantContext>[1]>[0];
@@ -112,6 +122,7 @@ async function selectOpenRows(
   cutoffWindow: Date,
   terminalFailed: boolean,
   limit: number,
+  scope: "window" | "beyondWindow",
 ): Promise<OpenErasureRow[]> {
   // Both sibling probes are time-ordered: the resource id of a user is deterministic, so a person who
   // is removed, re-invited and removed again has two `deleted` rows, and the first episode's
@@ -128,6 +139,17 @@ async function selectOpenRows(
         OR failed.metadata->>'status' != 'unverified'
       )
   )`;
+  // A marker names the row it was written for (metadata.sourceAuditId), not just its resource and
+  // time. Time order alone would let the marker of an older open episode cover a later one that
+  // was created before the marker was written, and that episode would never get its own.
+  const hasBreachMarker = sql<boolean>`EXISTS (
+    SELECT 1 FROM admin_audit_log breach
+    WHERE breach.tenant_id = ${outer("tenant_id")}
+      AND breach.resource_type = ${outer("resource_type")}
+      AND breach.resource_id = ${outer("resource_id")}
+      AND breach.action = 'superset_erasure.breached'
+      AND breach.metadata->>'sourceAuditId' = ${outer("id")}::text
+  )`;
   return tx
     .select({
       id: adminAuditLog.id,
@@ -136,12 +158,17 @@ async function selectOpenRows(
       metadata: adminAuditLog.metadata,
       createdAt: adminAuditLog.createdAt,
       terminalFailed: hasTerminalFailure,
+      breached: hasBreachMarker,
     })
     .from(adminAuditLog)
     .where(
       and(
         eq(adminAuditLog.tenantId, tenantId),
-        gte(adminAuditLog.createdAt, cutoffWindow),
+        // Inside the window every open row is read. Older than it, only a row that already has a
+        // breach marker is: that is what keeps a missed deadline visible after day 90.
+        scope === "window"
+          ? gte(adminAuditLog.createdAt, cutoffWindow)
+          : and(lt(adminAuditLog.createdAt, cutoffWindow), hasBreachMarker),
         or(
           and(
             eq(adminAuditLog.resourceType, "user"),
@@ -178,6 +205,49 @@ async function selectOpenRows(
 }
 
 /**
+ * Writes one `superset_erasure.breached` audit row for each erasure that is still open past the
+ * 30-day target (#1195), as the system, with the same tenant, resource type and resource id as the
+ * row that owed it. A single transaction, so the first sweep after this ships (every open row between
+ * 30 and 90 days old has no marker yet) is one write. Single sweeper (the repeatable job runs one at
+ * a time), so two sweeps do not race to mark the same row; a duplicate marker would be harmless, as
+ * the sweep only asks whether one exists.
+ */
+async function recordBreaches(
+  tenantId: string,
+  rows: readonly OpenErasureRow[],
+  now: Date,
+): Promise<void> {
+  await withTenantContext(tenantId, async (tx) => {
+    for (const row of rows) {
+      await writeAuditEntry(tx, {
+        tenantId,
+        actorId: "system",
+        actorType: "system",
+        resourceType: row.resourceType,
+        resourceId: row.resourceId,
+        action: "superset_erasure.breached",
+        metadata: {
+          sourceAuditId: row.id,
+          kind: row.resourceType === "tenant" ? "tenant" : "user",
+          targetDays: BREACH_AFTER_DAYS,
+          ageDays: Math.floor(
+            (now.getTime() - row.createdAt.getTime()) / (24 * 60 * 60 * 1000),
+          ),
+          terminalFailed: row.terminalFailed,
+        },
+      });
+    }
+  });
+  for (const _row of rows) {
+    supersetErasureTotal.add(1, { outcome: "breached" });
+  }
+  logger.warn(
+    { tenantId, breached: rows.length },
+    "superset-erasure-reconcile: erasures still open past the 30-day target; recorded as breached",
+  );
+}
+
+/**
  * Sweeps a single tenant's audit log for unreconciled deleted user or tenant purge rows and re-enqueues them (#1138, #1141).
  * Reads are executed inside withTenantContext(tenantId) to respect ADR-001 RLS without BYPASSRLS.
  */
@@ -195,36 +265,52 @@ export async function reconcileTenantSupersetErasure(
   // 1. Fetch unreconciled user deletion or tenant purge audit rows under tenant context.
   // Terminally failed rows are never re-queued but stay for the whole window, so they are read
   // separately: a pile of them must not fill the batch and starve the rows that still need a retry.
+  // The same two reads are made again for rows older than the window that carry a breach marker.
   const rows = await withTenantContext(tenantId, async (tx) => {
-    const retryable = await selectOpenRows(
-      tx,
-      tenantId,
-      cutoffWindow,
-      false,
-      batchLimit,
-    );
-    const terminal = await selectOpenRows(
-      tx,
-      tenantId,
-      cutoffWindow,
-      true,
-      batchLimit,
-    );
-    for (const [kind, found] of [
-      ["retryable", retryable],
-      ["terminally failed", terminal],
-    ] as const) {
-      if (found.length === batchLimit) {
-        logger.warn(
-          { tenantId, kind, batchLimit },
-          "superset-erasure-reconcile: batch limit reached; the oldest rows were processed first and the count may undercount",
+    const found: OpenErasureRow[] = [];
+    for (const scope of ["window", "beyondWindow"] as const) {
+      for (const terminalFailed of [false, true]) {
+        const part = await selectOpenRows(
+          tx,
+          tenantId,
+          cutoffWindow,
+          terminalFailed,
+          batchLimit,
+          scope,
         );
+        if (part.length === batchLimit) {
+          logger.warn(
+            {
+              tenantId,
+              kind: terminalFailed ? "terminally failed" : "retryable",
+              scope,
+              batchLimit,
+            },
+            "superset-erasure-reconcile: batch limit reached; the oldest rows were processed first and the count may undercount",
+          );
+        }
+        found.push(...part);
       }
     }
-    return [...retryable, ...terminal].sort(
-      (a, b) => a.createdAt.getTime() - b.createdAt.getTime(),
-    );
+    return found.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
   });
+
+  // 1b. Record, once, that the 30-day target was missed. A failure here is logged and retried by
+  // the next sweep; it must not stop the erasures below from being re-queued.
+  const cutoffBreach = new Date(
+    now.getTime() - BREACH_AFTER_DAYS * 24 * 60 * 60 * 1000,
+  );
+  const toMark = rows.filter((r) => !r.breached && r.createdAt < cutoffBreach);
+  if (toMark.length > 0) {
+    try {
+      await recordBreaches(tenantId, toMark, now);
+    } catch (err) {
+      logger.error(
+        { tenantId, rows: toMark.length, err: String(err) },
+        "superset-erasure-reconcile: could not record breached erasures; will retry next sweep",
+      );
+    }
+  }
 
   let reconciled = 0;
   let olderThan1h = 0;

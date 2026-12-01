@@ -439,7 +439,7 @@ export const supersetErasureTotal = meter.createCounter(
   "openwind_superset_erasure_total",
   {
     description:
-      "Superset erasure jobs by outcome (completed, or failed after the last retry)",
+      "Superset erasure jobs by outcome (completed, failed after the last retry, not_queued, unverified, reconciled, or breached: still open 30 days after it was owed)",
   },
 );
 

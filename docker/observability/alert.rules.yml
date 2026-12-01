@@ -108,6 +108,20 @@ groups:
           summary: "A Superset erasure did not complete ({{ $labels.outcome }})"
           description: '{{ $value | printf "%.0f" }} Superset erasure(s) with outcome {{ $labels.outcome }} in the last hour (failed: ran out of retries; not_queued: could not be queued; unverified: the Stage 2 state of Superset could not be confirmed). Personal data may remain in Superset; follow docs/runbooks/superset-erasure.md.'
 
+      # #1195 G-N4: an erasure was still open 30 days after the row that owed it, the GDPR Article 17
+      # target. The reconcile sweep writes one superset_erasure.breached audit row and counts it once
+      # (outcome="breached"), so this fires once per breach, for an hour. The erasure itself stays in
+      # SupersetErasurePending25d, which keeps firing past the 90-day window while the marker exists.
+      # Runbook: docs/runbooks/superset-erasure.md.
+      - alert: SupersetErasureBreached
+        expr: sum(increase(openwind_superset_erasure_total{outcome="breached"}[1h])) > 0
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "A Superset erasure passed its 30-day target"
+          description: '{{ $value | printf "%.0f" }} Superset erasure(s) were still open 30 days after they were owed (GDPR Article 17). Tell the Data Protection Officer and follow docs/runbooks/superset-erasure.md.'
+
       # #1138: Superset erasures (a deleted user or a purged tenant) committed in OpenWind that have
       # not completed in Superset after 1 hour. Unlike the 1h increase() alert above, this gauge alert
       # stays firing as long as personal data remains in Superset with no completion record. The
