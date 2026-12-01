@@ -11,6 +11,8 @@ const {
   mockInfo,
   mockEnv,
   mockWrite,
+  mockClose,
+  mockFail,
   mockCount,
   workers,
 } = vi.hoisted(() => ({
@@ -22,6 +24,8 @@ const {
   mockError: vi.fn(),
   mockInfo: vi.fn(),
   mockWrite: vi.fn(),
+  mockClose: vi.fn(),
+  mockFail: vi.fn(),
   mockCount: vi.fn(),
   workers: [] as Array<{
     handlers: Record<string, (...a: unknown[]) => void>;
@@ -71,6 +75,8 @@ vi.mock("@platform/logger", () => ({
 vi.mock("@platform/db", () => ({
   withTenantContext: (_tenant: string, fn: (tx: unknown) => unknown) =>
     fn({ tx: true }),
+  closeSupersetErasureRequests: mockClose,
+  failSupersetErasureRequest: mockFail,
 }));
 vi.mock("@platform/audit", () => ({
   writeAuditEntry: mockWrite,
@@ -649,6 +655,63 @@ describe("the job", () => {
     expect(mockWarn).toHaveBeenCalled();
   });
 
+  describe("the erasure request (#1212)", () => {
+    it("closes the user's request in the same transaction as the completed row, for requests up to when Superset finished", async () => {
+      fakeSuperset([done()]);
+      const before = Date.now();
+      await processSupersetErasure(
+        job({ kind: "user", tenantId: TENANT, subject: SUBJECT }),
+      );
+      expect(mockClose).toHaveBeenCalledTimes(1);
+      const [tx, input] = mockClose.mock.calls[0] ?? [];
+      expect(tx).toEqual({ tx: true });
+      expect(input).toMatchObject({
+        tenantId: TENANT,
+        target: { kind: "user", subject: SUBJECT, subjectHash: RESOURCE_ID },
+        summary: { kind: "user", attempts: 1, deletedRows: 18 },
+      });
+      expect(input.erasedAt.getTime()).toBeGreaterThanOrEqual(before);
+      expect(input.erasedAt.getTime()).toBeLessThanOrEqual(Date.now());
+      expect(mockWrite.mock.invocationCallOrder[0]).toBeLessThan(
+        mockClose.mock.invocationCallOrder[0] ?? 0,
+      );
+    });
+
+    it("closes the tenant's request for a tenant job", async () => {
+      fakeSuperset([done()]);
+      await processSupersetErasure(job({ kind: "tenant", tenantId: TENANT }));
+      expect(mockClose.mock.calls[0]?.[1]).toMatchObject({
+        tenantId: TENANT,
+        target: { kind: "tenant" },
+      });
+    });
+
+    it("uses the time Superset finished on a retry, not the time of the retry", async () => {
+      fakeSuperset([done()]);
+      mockWrite.mockRejectedValueOnce(new Error("db down"));
+      const first = job({ kind: "tenant", tenantId: TENANT });
+      await expect(processSupersetErasure(first)).rejects.toThrow("db down");
+      const saved = first.updateData.mock.calls.at(-1)?.[0] as {
+        erasedAt: string;
+      };
+      expect(mockClose).not.toHaveBeenCalled();
+
+      await processSupersetErasure(job(saved, 1));
+      expect(mockClose.mock.calls[0]?.[1].erasedAt).toEqual(
+        new Date(saved.erasedAt),
+      );
+    });
+
+    it("closes nothing when the audit row cannot be written", async () => {
+      fakeSuperset([done()]);
+      mockWrite.mockRejectedValueOnce(new Error("db down"));
+      await expect(
+        processSupersetErasure(job({ kind: "tenant", tenantId: TENANT })),
+      ).rejects.toThrow("db down");
+      expect(mockClose).not.toHaveBeenCalled();
+    });
+  });
+
   it("links a tenant job to the tenant's purge row", async () => {
     fakeSuperset([done()]);
     await processSupersetErasure(job({ kind: "tenant", tenantId: TENANT }));
@@ -759,6 +822,41 @@ describe("failure handling", () => {
     expect(JSON.stringify(mockWrite.mock.calls[0]?.[1])).not.toContain("503");
     expect(mockCount).toHaveBeenCalledWith(1, { outcome: "failed" });
     expect(mockError).toHaveBeenCalled();
+  });
+
+  it("marks the request failed in the same transaction as the audit row (#1212)", async () => {
+    mockFail.mockResolvedValueOnce(1);
+    failed()(queued(SUPERSET_ERASURE_ATTEMPTS), new Error("503"));
+    await vi.waitFor(() => expect(mockFail).toHaveBeenCalledTimes(1));
+    expect(mockFail.mock.calls[0]?.[0]).toEqual({ tx: true });
+    expect(mockFail.mock.calls[0]?.[1]).toMatchObject({
+      tenantId: TENANT,
+      target: { kind: "user", subject: SUBJECT, subjectHash: RESOURCE_ID },
+      failedAt: expect.any(Date),
+    });
+    expect(mockWrite.mock.invocationCallOrder[0]).toBeLessThan(
+      mockFail.mock.invocationCallOrder[0] ?? 0,
+    );
+    expect(mockWarn).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.stringContaining("no open request"),
+    );
+  });
+
+  it("says so, and creates nothing, when no open request was recorded (#1212)", async () => {
+    mockFail.mockResolvedValueOnce(0);
+    failed()(queued(SUPERSET_ERASURE_ATTEMPTS), new Error("503"));
+    await vi.waitFor(() =>
+      expect(mockWarn).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.stringContaining("no open request"),
+      ),
+    );
+  });
+
+  it("does not mark the request failed while attempts remain (#1212)", () => {
+    failed()(queued(1), new Error("503"));
+    expect(mockFail).not.toHaveBeenCalled();
   });
 
   it("treats an unrecoverable job as final straight away", async () => {

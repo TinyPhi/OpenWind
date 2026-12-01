@@ -10,3 +10,4 @@ export * from "./labels.js";
 export * from "./notification-policies.js";
 export * from "./schedules.js";
 export * from "./org-directory.js";
+export * from "./superset-erasure-requests.js";

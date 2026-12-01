@@ -3,6 +3,20 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — Superset erasure requests: a durable record of what Superset still owes (#1212, part 1 of 2)]
+
+### Added
+
+- Table `superset_erasure_requests` (migration 0170, row-level security, `app_user` can read and insert, and update only the columns a request's life changes, but not delete). A request is written when Superset owes an erasure and kept until Superset has finished, so an erasure that stays open past the 90-day audit retention is no longer lost from the record. A completed request holds counts only: a database CHECK forbids a user id on it. One request is owed per person or tenant at a time (partial unique index).
+- The API writes a request in the same transaction as the `deleted` audit row when an admin erases a member and Superset could hold their data; the tenant purge writes one in the same transaction as `purge.completed`. Nothing is written when Superset is off, confirmed Stage 2 off, or the person was not a member.
+- The Superset erasure worker closes the requests a finished job covers in the same transaction as `superset_erasure.completed` (a tenant job also closes the tenant's user requests), only those made before Superset finished, and marks a request failed with the `superset_erasure.failed` row (it never creates one: a closed request holds no identifier, so a late failure of a duplicate job could not tell that the debt was paid). A request asked for again while still owed keeps its first `requested_at` (the 30-day clock does not restart) and gets `renewed_at`, so the job already running cannot close an erasure it did not cover. The job now records when Superset finished (`erasedAt`) so a retry closes the right set.
+- Migration 0171 opens a request for every erasure the audit log shows as unfinished, on deployments that have used Superset.
+- `supersetErasureOwed` in `@platform/redis`, the one rule for when a request is owed.
+
+### Notes
+
+- The reconcile sweep, the gauges and the alerts still read the audit log in this release; part 2 switches them to the table. The 90-day audit retention is unchanged.
+
 ## [Unreleased — Superset erasure monitor: per-tenant counts, a stalled-monitor alert, callback logging (#1195 G-N5, S-N1, S-N2)]
 
 ### Added

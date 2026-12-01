@@ -1,6 +1,12 @@
 import { Hono } from "hono";
 import { requireAuth, requireRole } from "@platform/auth";
-import { db, tenantUsers, withTenantContext } from "@platform/db";
+import {
+  db,
+  tenantUsers,
+  withTenantContext,
+  openSupersetErasureRequest,
+} from "@platform/db";
+import { supersetErasureOwed } from "@platform/redis";
 import { eq } from "drizzle-orm";
 import {
   listOrgUsers,
@@ -13,7 +19,10 @@ import { writeAuditEntry, auditResourceId } from "@platform/audit";
 import { logger } from "@platform/logger";
 import { eraseUserFromTenant } from "../../services/user-erasure.js";
 import { enqueueSupersetCacheFlush } from "../../lib/superset-cache-flush-queue.js";
-import { eraseUserInSuperset } from "../../lib/superset-erasure-queue.js";
+import {
+  eraseUserInSuperset,
+  resolveSupersetErasureState,
+} from "../../lib/superset-erasure-queue.js";
 import { resolveTenantMembers } from "../../lib/ensure-user-refs.js";
 import { enforceErasureRateLimit } from "../../lib/rate-limit-tiers.js";
 import { userExportRouter } from "./user-export.js";
@@ -189,6 +198,10 @@ usersRouter.delete(
       );
     }
 
+    // Decided before the transaction so the request below commits with the erasure (#1212).
+    const supersetState = await resolveSupersetErasureState();
+    const supersetOwed = supersetErasureOwed(supersetState);
+
     let wasMember = false;
     let reportingAuditRowsPseudonymised = 0;
     await withTenantContext(tenantId, async (tx) => {
@@ -236,6 +249,21 @@ usersRouter.delete(
           reportingAuditRowsPseudonymised,
         },
       });
+
+      // #1212: what Superset still owes is recorded with the erasure itself, so a crash between
+      // this commit and the enqueue below cannot leave an erasure that nothing tracks. Only for a
+      // member, and only when Superset could hold their data.
+      if (wasMember && supersetOwed) {
+        await openSupersetErasureRequest(tx, {
+          tenantId,
+          target: {
+            kind: "user",
+            subject: targetUserId,
+            subjectHash: auditResourceId(targetUserId),
+          },
+          requestedAt: new Date(),
+        });
+      }
     });
 
     // Zitadel account erasure (Finding 7 & Finding 9). The data above is already erased; if the
@@ -273,6 +301,7 @@ usersRouter.delete(
       tenantId,
       subject: targetUserId,
       wasMember,
+      state: supersetState,
     });
 
     if (!signInRemoved) {

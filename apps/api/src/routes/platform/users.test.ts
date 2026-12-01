@@ -27,12 +27,24 @@ const { mockEnqueueFlush } = vi.hoisted(() => ({ mockEnqueueFlush: vi.fn() }));
 vi.mock("../../lib/superset-cache-flush-queue.js", () => ({
   enqueueSupersetCacheFlush: mockEnqueueFlush,
 }));
-const { mockEnqueueErasure } = vi.hoisted(() => ({
+const { mockEnqueueErasure, mockResolveState } = vi.hoisted(() => ({
   mockEnqueueErasure: vi.fn(),
+  mockResolveState: vi.fn(),
 }));
 vi.mock("../../lib/superset-erasure-queue.js", () => ({
   eraseUserInSuperset: mockEnqueueErasure,
+  resolveSupersetErasureState: mockResolveState,
 }));
+// The rule itself is unit-tested in packages/redis; here only that the route obeys it (#1212).
+const { mockOwed } = vi.hoisted(() => ({ mockOwed: vi.fn() }));
+vi.mock("@platform/redis", () => ({ supersetErasureOwed: mockOwed }));
+const { mockOpenRequest } = vi.hoisted(() => ({ mockOpenRequest: vi.fn() }));
+const SUPERSET_STATE = {
+  localMode: "full",
+  mode: "full",
+  verified: true,
+  overridden: false,
+};
 // What eraseUserInSuperset (unit-tested in superset-erasure-queue.test.ts) answers here.
 const QUEUED = {
   status: "queued",
@@ -69,6 +81,7 @@ vi.mock("@platform/audit", async (importOriginal) => {
 vi.mock("@platform/db", () => ({
   db: {},
   withTenantContext: (...args: unknown[]) => mockWithTenantContext(...args),
+  openSupersetErasureRequest: (...args: unknown[]) => mockOpenRequest(...args),
   tenantUsers: {
     tenantId: "tenantId",
     userId: "userId",
@@ -199,6 +212,9 @@ describe("GET /users", () => {
         reportingAuditRowsPseudonymised: 3,
       });
       mockEnqueueErasure.mockResolvedValue(QUEUED);
+      mockResolveState.mockResolvedValue(SUPERSET_STATE);
+      mockOwed.mockReturnValue(false);
+      mockOpenRequest.mockResolvedValue(undefined);
       mockDeleteUser.mockResolvedValue(true);
       mockErasureRateLimit.mockResolvedValue({
         allowed: true,
@@ -441,8 +457,71 @@ describe("GET /users", () => {
         tenantId: tenantIdArg,
         subject: "target-user-123",
         wasMember: true,
+        state: SUPERSET_STATE,
       });
       expect(body.superset).toEqual(QUEUED);
+    });
+
+    describe("the Superset erasure request (#1212)", () => {
+      const erase = (wasMember: boolean) => {
+        mockEraseUserFromTenant.mockResolvedValueOnce({
+          rotatedApiKeys: [],
+          wasMember,
+          reportingAuditRowsPseudonymised: 0,
+        });
+        const mockTx = { marker: "tx" };
+        mockWithTenantContext.mockImplementationOnce((_t, cb) => cb(mockTx));
+        return { mockTx };
+      };
+
+      it("opens the request in the erasure transaction, after the audit row, for a member", async () => {
+        mockOwed.mockReturnValue(true);
+        const { mockTx } = erase(true);
+        await makeApp().request("/users/target-user-123", { method: "DELETE" });
+        expect(mockOwed).toHaveBeenCalledWith(SUPERSET_STATE);
+        expect(mockOpenRequest).toHaveBeenCalledTimes(1);
+        expect(mockOpenRequest).toHaveBeenCalledWith(
+          mockTx,
+          expect.objectContaining({
+            target: {
+              kind: "user",
+              subject: "target-user-123",
+              subjectHash: auditResourceId("target-user-123"),
+            },
+            requestedAt: expect.any(Date),
+          }),
+        );
+        const deletedAudit =
+          mockWriteAuditEntry.mock.invocationCallOrder.at(-1);
+        expect(mockOpenRequest.mock.invocationCallOrder[0]).toBeGreaterThan(
+          deletedAudit ?? 0,
+        );
+      });
+
+      it("opens no request for someone who was not a member", async () => {
+        mockOwed.mockReturnValue(true);
+        erase(false);
+        await makeApp().request("/users/target-user-123", { method: "DELETE" });
+        expect(mockOpenRequest).not.toHaveBeenCalled();
+      });
+
+      it("opens no request when Superset owes nothing", async () => {
+        mockOwed.mockReturnValue(false);
+        erase(true);
+        await makeApp().request("/users/target-user-123", { method: "DELETE" });
+        expect(mockOpenRequest).not.toHaveBeenCalled();
+      });
+
+      it("fails the erasure, and does not queue Superset, when the request cannot be written", async () => {
+        mockOwed.mockReturnValue(true);
+        erase(true);
+        mockOpenRequest.mockRejectedValueOnce(new Error("db down"));
+        const res = await makeApp().request("/users/target-user-123", {
+          method: "DELETE",
+        });
+        expect(res.status).toBe(500);
+        expect(mockEnqueueErasure).not.toHaveBeenCalled();
+      });
     });
 
     it("queues no Superset erasure when the platform erasure fails (#728)", async () => {

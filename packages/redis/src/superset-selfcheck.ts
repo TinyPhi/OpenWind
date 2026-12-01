@@ -162,6 +162,21 @@ export function resolveSupersetErasureMode(
   };
 }
 
+/**
+ * Whether a platform erasure leaves Superset owing one (#1212): Superset could hold the data (mode
+ * "full"), or this service says Stage 2 is off but Superset has not confirmed it, so nothing is known
+ * to be clean. Off, or cache-only confirmed by Superset, owes nothing; a request there would hold a
+ * user id for no purpose. The one place that decides it, for the user route and the tenant purge.
+ */
+export function supersetErasureOwed(
+  resolved: Pick<ResolvedSupersetErasureMode, "mode" | "verified">,
+): boolean {
+  return (
+    resolved.mode === "full" ||
+    (resolved.mode === "cache-only" && !resolved.verified)
+  );
+}
+
 function isUnreconciledEntry(
   value: unknown,
 ): value is UnreconciledErasureEntry {

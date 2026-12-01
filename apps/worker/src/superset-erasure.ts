@@ -22,7 +22,12 @@ import { UnrecoverableError, DelayedError } from "bullmq";
 import { Worker, supersetErasureTotal } from "@platform/telemetry";
 import { env, supersetErasureMode } from "@platform/config";
 import { logger } from "@platform/logger";
-import { withTenantContext } from "@platform/db";
+import {
+  withTenantContext,
+  closeSupersetErasureRequests,
+  failSupersetErasureRequest,
+  type SupersetErasureRequestTarget,
+} from "@platform/db";
 import { writeAuditEntry, auditResourceId } from "@platform/audit";
 import { connection, supersetErasureQueue } from "./queues.js";
 import {
@@ -74,6 +79,9 @@ const JobSchema = z
     // Kept on the job once Superset has answered, so a retry after a failed audit write reuses the
     // counts instead of recording the zero a second run reports.
     result: SummarySchema.optional(),
+    // When Superset finished (set with `result`). Requests made after it stay open when the job
+    // closes the ones it covered (#1212); absent on a job queued before this field existed.
+    erasedAt: z.iso.datetime().optional(),
   })
   .refine((j) => (j.kind === "user") === (j.subject !== undefined), {
     message: "a user job needs a subject and a tenant job must not have one",
@@ -253,15 +261,28 @@ function auditTarget(job: SupersetErasureJob): {
     : { resourceType: "tenant", resourceId: job.tenantId };
 }
 
+// The request this job covers, as the helpers in @platform/db take it.
+function requestTarget(job: SupersetErasureJob): SupersetErasureRequestTarget {
+  return job.kind === "user"
+    ? {
+        kind: "user",
+        subject: job.subject as string,
+        subjectHash: auditResourceId(job.subject as string),
+      }
+    : { kind: "tenant" };
+}
+
 async function recordCompleted(
   job: SupersetErasureJob,
   summary: SupersetErasureSummary,
   attempts: number,
 ): Promise<void> {
   const { resourceType, resourceId } = auditTarget(job);
-  // Inside the tenant context: on plain `db` RLS rejects the insert for app_user.
-  await withTenantContext(job.tenantId, (tx) =>
-    writeAuditEntry(tx, {
+  const completedAt = new Date();
+  // Inside the tenant context: on plain `db` RLS rejects the insert for app_user. The audit row and
+  // the requests it finishes commit together (#1212): a closed request always has its trail row.
+  await withTenantContext(job.tenantId, async (tx) => {
+    await writeAuditEntry(tx, {
       tenantId: job.tenantId,
       actorId: "system",
       actorType: "system",
@@ -269,8 +290,15 @@ async function recordCompleted(
       resourceId,
       action: "superset_erasure.completed",
       metadata: { kind: job.kind, attempts, ...summary },
-    }),
-  );
+    });
+    await closeSupersetErasureRequests(tx, {
+      tenantId: job.tenantId,
+      target: requestTarget(job),
+      erasedAt: job.erasedAt ? new Date(job.erasedAt) : completedAt,
+      completedAt,
+      summary: { kind: job.kind, attempts, ...summary },
+    });
+  });
 }
 
 async function recordFailed(
@@ -278,8 +306,8 @@ async function recordFailed(
   attempts: number,
 ): Promise<void> {
   const { resourceType, resourceId } = auditTarget(job);
-  await withTenantContext(job.tenantId, (tx) =>
-    writeAuditEntry(tx, {
+  await withTenantContext(job.tenantId, async (tx) => {
+    await writeAuditEntry(tx, {
       tenantId: job.tenantId,
       actorId: "system",
       actorType: "system",
@@ -287,8 +315,19 @@ async function recordFailed(
       resourceId,
       action: "superset_erasure.failed",
       metadata: { kind: job.kind, attempts },
-    }),
-  );
+    });
+    const marked = await failSupersetErasureRequest(tx, {
+      tenantId: job.tenantId,
+      target: requestTarget(job),
+      failedAt: new Date(),
+    });
+    if (marked === 0) {
+      logger.warn(
+        { tenantId: job.tenantId, kind: job.kind },
+        "superset erasure failed but no open request was recorded for it",
+      );
+    }
+  });
 }
 
 export interface ProcessSupersetErasureJobContext {
@@ -320,7 +359,11 @@ export async function processSupersetErasure(
         latestData = { ...latestData, partial };
         await job.updateData(latestData);
       });
-      latestData = { ...latestData, result: summary };
+      latestData = {
+        ...latestData,
+        result: summary,
+        erasedAt: new Date().toISOString(),
+      };
       await job.updateData(latestData);
     }
     await recordCompleted(latestData, summary, job.attemptsMade + 1);
