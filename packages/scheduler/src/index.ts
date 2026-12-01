@@ -3,8 +3,20 @@ export {
   computeNextFireAt,
   getNextFires,
   describeCronExpr,
+  minimumFireGapMs,
+  assertMinFireInterval,
+  fireSearchStart,
   InvalidCronExpressionError,
+  CronIntervalTooShortError,
 } from "./cron.js";
+export {
+  findRulesBelowFloor,
+  parseFloorArgs,
+  DEFAULT_FLOOR_MINUTES,
+  MAX_FLOOR_MINUTES,
+  type RuleForFloorCheck,
+  type RuleBelowFloor,
+} from "./rules-below-floor.js";
 export { isValidTimezone } from "./timezone.js";
 export {
   TemplateSchema,

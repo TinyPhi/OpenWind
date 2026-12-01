@@ -5,6 +5,7 @@ export {
   scheduleTickTotal,
   scheduleExecutionTotal,
   scheduleCatchUpTotal,
+  scheduleFiresThinnedTotal,
   scheduleTickDurationMs,
   scheduleExecutionDurationMs,
   oncallResolutionsTotal,
