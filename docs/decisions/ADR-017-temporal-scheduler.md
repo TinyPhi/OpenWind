@@ -210,3 +210,114 @@ to pause manually if the failure is persistent.
 2. Begin Phase 1 (DB migrations 0100–0102) once the ADR is accepted.
    (Migrations 0090–0091 are already occupied; 3E on-call routing takes 0092–0099;
    3F therefore starts at 0100 — see `docs/temporal-scheduler-design.md` §7.)
+
+---
+
+## Addendum 2026-11-30 — Retention of `schedule_executions`
+
+**Status:** Accepted 2026-11-30 by PrabhuVijit (owner): Decision A1 unconditionally; Decision A2 with the two conditions recorded under it. Source: #1044 (split out of #636); `docs/specs/retention-classes.md` item 7.
+
+### Context
+
+The execution log is append-only for the app role: `app_user` holds `SELECT, INSERT` on
+`schedule_executions` and nothing else (migration 0102), and the spec says its rows are never updated
+or deleted. The daily retention sweep (#1027) now covers `notification_recipients`, `notifications`,
+`connector_delivery_attempts`, `dead_letter_events` and `idempotency_keys`, but not this table,
+because sweeping it needs a `GRANT DELETE` migration and an amendment to this ADR. The question this
+addendum answers: do aged execution rows need sweeping at all?
+
+### Decision A1 — Aged `schedule_executions` rows are not swept; the table stays append-only
+
+A row is `id`, `tenant_id`, `rule_id`, `scheduled_at`, `fired_at`, `status`, `entity_instance_id`,
+a sanitized `error_code` and `created_at`. On those facts:
+
+- **It holds no personal data.** Anything that names a person lives in the ticket the fire created
+  and in the audit log, and those have their own retention and erasure paths. Per-user erasure
+  needs nothing from this table. The invariant is that `error_code` is a classified code, never a
+  raw message (`classifyScheduleError` in `apps/worker/src/schedule-tick-worker.ts`); the third
+  revisit trigger below is that invariant breaking.
+- **Nothing depends on old rows.** The tick decides what is due from `next_fire_at` on the rule;
+  there is no unique constraint on `(rule_id, scheduled_at)` and no code reads the log to decide a
+  fire. Only the execution-history endpoint and its UI read it.
+- **Tenant purge already removes it** (`docs/specs/gdpr-erasure-coverage.md`, the privileged
+  pre-step), as does a sandbox reset (`apps/worker/src/sandbox-reset-worker.ts`), so the one
+  erasure obligation that touches it is met.
+- **Reads stay cheap at any size.** The history list is cursor-paginated over
+  `schedule_executions_rule_idx (rule_id, scheduled_at)`; `schedule_executions_tenant_idx` covers the
+  per-tenant read.
+- **Growth is one row per fire, and Decision A2 bounds the fires.** A daily rule adds about 365 rows
+  a year. Cron is 5-field and minute-level and was validated only for parseability, so a rule could
+  fire every minute: about 525,600 rows a year, and, worse, about 525,600 tickets, each far heavier
+  than its log row. Decision A2 puts a floor under the fire rate; with the default 60-minute floor
+  the worst case is 8,760 rows a year per rule.
+- **Sweeping costs more than it protects.** It needs a narrow retention role with an RLS policy
+  confined to this table, a grant migration, a sweep step and an isolation test (the pattern of
+  `0164_reporting_audit_retention_role`), and it ends the append-only guarantee on a log that
+  exists to answer "did this fire, and what happened".
+
+Rejected alternative: sweep rows past the noise window (default 90 days) through a narrow retention
+role, as above. It is small to add and the pattern exists, so it stays available if a trigger below
+fires; it is not worth the loss of append-only today.
+
+### Decision A2 — A minimum fire interval, 60 minutes by default
+
+The execution log is the cheapest part of a fire. The cost of an abusive rule is the ticket it creates
+every time (entity row, workflow events, audit rows, SLA timers, notifications, on-call routing), and
+sweeping the log would not touch it. This ADR already scopes the scheduler to administrative workflows
+(report preparation, review kickoffs) and says it is not for fine-grained timing, so the floor is
+consistent with Decision 4's stance.
+
+- **The floor.** `SCHEDULE_MIN_INTERVAL_MINUTES` (`@platform/config`), an integer from 1 to 1380,
+  default 60. A rule's fires may never be closer together than this. The cap is 23 hours so that a
+  daily rule is never refused or thinned by a 23-hour daylight-saving day.
+- **At write time**, creating a rule or changing its `cron_expr` is rejected with `422` on `cronExpr`
+  when the closest pair of fires in a sample is nearer than the floor. The sample is the next 200
+  fires or 400 days, whichever ends first, so an irregular expression such as `0,5 * * * *` is caught,
+  not only a plain `* * * * *`. The sample can miss a sub-floor pair that only occurs beyond it, so the
+  write-time check gives early feedback; it is not the guarantee.
+- **At fire time** the tick computes the next fire from `max(tick time, scheduled slot + floor - 1 ms)`,
+  and the catch-up window thins missed fires the same way. This is the guarantee: **scheduled slots**
+  of a rule are never closer together than the floor, whatever its expression, including rules created
+  before the floor existed and rules left below it when the setting is raised. Such a rule is thinned,
+  not paused or failed. It bounds the rate, not the wall-clock gap: a late tick (a worker outage, a
+  slow tick) can still run two slots closer together in real time, and catch-up already caps that
+  burst at `SCHEDULE_CATCH_UP_MAX`. A resume or a timezone change computes the next fire from now and
+  is not spaced from the rule's last fire; the tick thins every fire after it.
+- **Accepted with conditions** (PrabhuVijit, 2026-11-30; the default stays at 60):
+  - **C1, thinning is visible.** Whenever the floor holds a rule back, the tick logs a warning with
+    `tenantId`, `ruleId` and the floor, and increments `openwind_schedule_fires_thinned_total` (live,
+    and catch-up when missed fires are dropped). The runbook
+    (`docs/runbooks/schedule-min-interval.md`) gives a pre-upgrade way to list the active rules whose
+    closest fires are below the floor.
+  - **C2, only 5-field cron is accepted.** `validateCronExpr` requires exactly 5 fields separated by
+    single spaces. cron-parser would also read a leading seconds field or an `@macro`; neither can be
+    stored (the database constraint `schedule_rules_cron_expr_five_fields`, migration 0101, has always
+    required exactly 5), but the API let one through to the insert, where it failed as an unexplained 500. C2 makes that a clear 422, so "6-field is refused" holds at any floor value.
+  - Follow-up, not a condition: the next-fires preview should apply the floor, by thinning the listed
+    slots or by flagging the rule as thinned.
+- **Out of scope.** A per-tenant fire-rate cap, and partitioning the log by month.
+
+Rejected alternatives: a per-tenant rate cap (treats the symptom and adds state to track) and
+partitioning `schedule_executions` (a heavy migration on a table with foreign keys, for a cost that
+the floor removes).
+
+### Consequences
+
+- #1044 closes with this addendum's acceptance and needs no code of its own. Decision A2 is
+  implemented separately (#1202). `docs/specs/retention-classes.md` item 7 says the table is outside
+  the sweep by decision, not by omission.
+- The table grows without bound, and nothing measures its size today. The first revisit trigger
+  below is the bound, so its acceptance carries a follow-up, #1205, to add the table's size
+  to the database dashboard. There is no supported manual delete: an unscoped owner-role `DELETE` bypasses row-level
+  security, writes no audit row and breaks the "did this fire" guarantee this decision defends. If
+  one is ever needed, it should look like the sweep would have: batched, scoped by `tenant_id`, older
+  than a stated age, with an `admin_audit_log` entry, and written up as a runbook step first.
+
+### Revisit triggers
+
+| Trigger                                                                                                                          | Why it matters                                                        |
+| -------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| More than 50 million rows or 10 GB (`pg_total_relation_size('schedule_executions')`), or a measured slowdown of the history list | The reads and storage are the only costs of keeping the rows          |
+| A customer or regulator requires a retention limit on execution history                                                          | The decision above is about cost, not a policy that history must stay |
+| A column that can carry personal data is added (for example free text in the error)                                              | Fact 1 above would no longer hold                                     |
+| The floor is lowered below 15 minutes, or a use case needs sub-hourly rules at scale                                             | The growth bound and the ticket-volume argument in A2 would change    |

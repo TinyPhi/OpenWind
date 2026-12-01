@@ -221,7 +221,9 @@ export type AuditAction =
   // row, so one search shows who asked and when Superset was cleaned. Migration
   // 0156_superset_erasure_audit_actions.sql extends the DB CHECK constraint in the same commit.
   | "superset_erasure.completed"
-  | "superset_erasure.failed";
+  | "superset_erasure.failed"
+  // 0168: written once when an erasure is still open 30 days after the row that owed it (#1195).
+  | "superset_erasure.breached";
 
 export type AuditEntryInput = {
   tenantId: string;

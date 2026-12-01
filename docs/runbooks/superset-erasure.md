@@ -168,6 +168,12 @@ How the sweep supports them:
 - It looks back **90 days**, so an erasure that missed day 30 stays in the sweep and keeps being retried, and
   `SupersetErasurePending25d` keeps firing instead of resolving at the breach. A firing 25-day alert older than 5 days
   means the target has passed: tell the DPO.
+- When an erasure is still open 30 days after the row that owed it, the sweep writes **one `superset_erasure.breached`
+  audit row** for it (as the system, same tenant, resource type and resource id) and counts
+  `openwind_superset_erasure_total{outcome="breached"}`, which raises `SupersetErasureBreached` (critical, for an hour).
+  That row is the durable record that the target was missed, and it keeps the erasure in the sweep beyond the 90-day
+  window: a row older than the window is still listed and retried (unless terminally failed) while it has a marker and no
+  completed record. The first sweep after this shipped marks every erasure that is already between 30 and 90 days open.
 - A row that spent its retries is still listed; it only stops being re-queued.
 - A completed **tenant** erasure closes that tenant's earlier pending **user** rows, because it removes all of the tenant's
   Superset accounts.
@@ -192,8 +198,8 @@ How the sweep supports them:
 - The age gauge has one series per tenant, `openwind_superset_erasure_oldest_open_age_seconds{tenant_id}`: the age of that
   tenant's oldest open erasure. A tenant with nothing left open is reported as `0` once, which clears its alert.
   `openwind_superset_erasure_unreconciled_older_than_1h` holds the true total. **Limit:** an erasure older than the 90-day
-  window leaves the sweep, so a tenant whose only open erasure is that old also reads `0`; an erasure open for 90 days must
-  already have been escalated, and the audit-log query below still finds it.
+  window leaves the sweep unless it has a breach marker. One that was already past 90 days when markers shipped has none,
+  so a tenant whose only open erasure is that old reads `0`; the audit-log query below still finds it.
 - A person who is removed, re-invited and removed again has two `deleted` rows with the same `resource_id`. A completed or
   failed row only counts for a `deleted` row that is not newer than it, so the first episode never hides the second.
 - A tenant in its deletion grace period (status `deleted`) is still swept, so its open user erasures keep their alerts and

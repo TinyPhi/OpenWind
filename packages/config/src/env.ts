@@ -220,6 +220,16 @@ const EnvSchema = z
       .positive()
       .default(60),
     SCHEDULE_CATCH_UP_MAX: z.coerce.number().int().min(1).max(100).default(24),
+    // ADR-017 addendum 2026-11-30, Decision A2 -- the closest two scheduled fires of one rule may
+    // be. Creating or re-timing a rule below it is a 422; the tick thins an existing one to it.
+    // Each fire creates a ticket, which costs far more than its execution-log row. At most 23
+    // hours, so a daily rule is never refused or thinned by a 23-hour daylight-saving day.
+    SCHEDULE_MIN_INTERVAL_MINUTES: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(1380)
+      .default(60),
     // docs/specs/oncall-team-rotation.md R6 -- how often the recurring-roster worker polls for
     // rotations whose next window is due; a window is created at most one interval late, and
     // the 2-day notice lead leaves ample room for that lag.

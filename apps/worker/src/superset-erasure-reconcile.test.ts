@@ -18,6 +18,7 @@ const {
   mockJobId,
   mockEnv,
   mockTxSelect,
+  mockWriteAudit,
   fakeTx,
 } = vi.hoisted(() => {
   const mockTxSelect = vi.fn();
@@ -50,6 +51,7 @@ const {
       SUPERSET_OAUTH_CLIENT_ID: "client-id" as string | undefined,
     },
     mockTxSelect,
+    mockWriteAudit: vi.fn(),
     fakeTx,
   };
 });
@@ -80,6 +82,10 @@ vi.mock("@platform/config", () => ({
 
 vi.mock("@platform/logger", () => ({
   logger: mockLogger,
+}));
+
+vi.mock("@platform/audit", () => ({
+  writeAuditEntry: mockWriteAudit,
 }));
 
 vi.mock("@platform/db", () => ({
@@ -130,6 +136,7 @@ const {
   RECONCILE_START_JOB_ID,
   BATCH_LIMIT,
   MONITOR_WINDOW_DAYS,
+  BREACH_AFTER_DAYS,
 } = await import("./superset-erasure-reconcile.js");
 
 const TENANT_1 = "aaaaaaaa-1111-4000-a000-000000000001";
@@ -137,20 +144,27 @@ const TENANT_2 = "bbbbbbbb-2222-4000-b000-000000000002";
 const SUBJECT = "393014043322875906";
 
 /**
- * The sweep reads twice per tenant: retryable rows first, then terminally failed ones. A row's
- * `terminalFailed` flag decides which read returns it.
+ * The sweep reads four times per tenant: retryable then terminally failed rows inside the window,
+ * then the same two for rows older than the window that carry a breach marker (#1195). A row's
+ * `terminalFailed` flag decides which read of a pair returns it; `beyondWindow` rows are returned
+ * only by the last two reads.
  */
-function mockDbRows(rows: { terminalFailed?: boolean }[]) {
+function mockDbRows(
+  rows: { terminalFailed?: boolean }[],
+  beyondWindow: { terminalFailed?: boolean }[] = [],
+) {
   let call = 0;
   const chain = {
     from: vi.fn().mockReturnThis(),
     where: vi.fn().mockReturnThis(),
     orderBy: vi.fn().mockReturnThis(),
     limit: vi.fn().mockImplementation(() => {
+      // Four reads per tenant, repeating for each tenant swept.
+      const source = call % 4 < 2 ? rows : beyondWindow;
       const wantTerminal = call % 2 === 1;
       call += 1;
       return Promise.resolve(
-        rows.filter((r) => Boolean(r.terminalFailed) === wantTerminal),
+        source.filter((r) => Boolean(r.terminalFailed) === wantTerminal),
       );
     }),
   };
@@ -199,6 +213,7 @@ beforeEach(() => {
   mockReadEntries.mockResolvedValue(null);
   mockReadTenantCounts.mockResolvedValue(null);
   mockClearSweptAt.mockResolvedValue(undefined);
+  mockWriteAudit.mockResolvedValue(undefined);
 });
 
 describe("runSupersetErasureReconcile (#1138)", () => {
@@ -522,14 +537,102 @@ describe("monitoring what stays open (#1141)", () => {
   const HOUR = 60 * 60 * 1000;
   const DAY = 24 * HOUR;
 
-  it("reads retryable and terminally failed rows separately, oldest first, with a batch limit each", async () => {
+  it("reads retryable and terminally failed rows separately, in the window and beyond it, oldest first, with a batch limit each", async () => {
     const chain = mockDbRows([]);
     await reconcileTenantSupersetErasure(TENANT_1, new Date());
-    expect(chain.orderBy).toHaveBeenCalledTimes(2);
-    expect(chain.limit).toHaveBeenCalledTimes(2);
-    expect(chain.limit).toHaveBeenNthCalledWith(1, BATCH_LIMIT);
-    expect(chain.limit).toHaveBeenNthCalledWith(2, BATCH_LIMIT);
+    expect(chain.orderBy).toHaveBeenCalledTimes(4);
+    expect(chain.limit).toHaveBeenCalledTimes(4);
+    for (const n of [1, 2, 3, 4]) {
+      expect(chain.limit).toHaveBeenNthCalledWith(n, BATCH_LIMIT);
+    }
     expect(MONITOR_WINDOW_DAYS).toBe(90);
+  });
+
+  describe("breach records (#1195 G-N4)", () => {
+    const DAYS = 24 * HOUR;
+    // One clock for the rows and for the sweep: building a row from Date.now() after taking `now`
+    // let the age floor to 30 instead of 31 whenever the millisecond ticked over in between.
+    const NOW = new Date();
+    const openRow = (ageDays: number, extra: object = {}) => ({
+      id: `row-${ageDays}`,
+      resourceType: "user",
+      resourceId: `res-${ageDays}`,
+      metadata: { userId: `u-${ageDays}`, wasMember: true },
+      createdAt: new Date(NOW.getTime() - ageDays * DAYS - 60_000),
+      terminalFailed: false,
+      breached: false,
+      ...extra,
+    });
+
+    it("pins the target at 30 days", () => {
+      expect(BREACH_AFTER_DAYS).toBe(30);
+    });
+
+    it("writes one breached audit row for an erasure open past 30 days, and counts it", async () => {
+      mockDbRows([openRow(31), openRow(10)]);
+
+      await reconcileTenantSupersetErasure(TENANT_1, NOW);
+
+      expect(mockWriteAudit).toHaveBeenCalledTimes(1);
+      expect(mockWriteAudit).toHaveBeenCalledWith(
+        fakeTx,
+        expect.objectContaining({
+          tenantId: TENANT_1,
+          actorType: "system",
+          resourceType: "user",
+          resourceId: "res-31",
+          action: "superset_erasure.breached",
+          metadata: expect.objectContaining({
+            sourceAuditId: "row-31",
+            kind: "user",
+            targetDays: 30,
+            ageDays: 31,
+            terminalFailed: false,
+          }),
+        }),
+      );
+      expect(mockCount).toHaveBeenCalledWith(1, { outcome: "breached" });
+    });
+
+    it("does not write again for a row that already has a marker, or for one under 30 days", async () => {
+      mockDbRows([openRow(45, { breached: true }), openRow(29)]);
+
+      await reconcileTenantSupersetErasure(TENANT_1, NOW);
+
+      expect(mockWriteAudit).not.toHaveBeenCalled();
+    });
+
+    it("keeps a marked row older than the window in the entries and re-queues it", async () => {
+      mockDbRows([], [openRow(120, { breached: true })]);
+
+      const result = await reconcileTenantSupersetErasure(TENANT_1, NOW);
+
+      expect(result.entries).toHaveLength(1);
+      expect(result.olderThan1h).toBe(1);
+      expect(mockEnqueueErasure).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps a terminally failed marked row in the entries without re-queueing it", async () => {
+      mockDbRows([], [openRow(120, { breached: true, terminalFailed: true })]);
+
+      const result = await reconcileTenantSupersetErasure(TENANT_1, NOW);
+
+      expect(result.entries).toHaveLength(1);
+      expect(mockEnqueueErasure).not.toHaveBeenCalled();
+    });
+
+    it("logs a failed marker write and still re-queues the erasures", async () => {
+      mockWriteAudit.mockRejectedValueOnce(new Error("db down"));
+      mockDbRows([openRow(40)]);
+
+      const result = await reconcileTenantSupersetErasure(TENANT_1, NOW);
+
+      expect(result.reconciled).toBe(1);
+      expect(mockLogger.error).toHaveBeenCalledWith(
+        expect.objectContaining({ tenantId: TENANT_1, rows: 1 }),
+        expect.stringContaining("could not record breached erasures"),
+      );
+    });
   });
 
   it("warns when the batch limit is reached, for either kind of row", async () => {

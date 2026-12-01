@@ -16,8 +16,8 @@ import {
   beforeEach,
   vi,
 } from "vitest";
-import { createHash } from "node:crypto";
-import { inArray } from "drizzle-orm";
+import { createHash, randomUUID } from "node:crypto";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { db, tenants, adminAuditLog } from "@platform/db";
 
 vi.mock("bullmq", () => ({
@@ -78,8 +78,10 @@ function deleted(
   resourceId: string,
   createdAt: Date,
   wasMember = true,
+  id: string = randomUUID(),
 ): AuditRow {
   return {
+    id,
     tenantId,
     actorId: "admin",
     actorType: "user",
@@ -95,7 +97,10 @@ function erasure(
   tenantId: string,
   resourceType: "user" | "tenant",
   resourceId: string,
-  action: "superset_erasure.completed" | "superset_erasure.failed",
+  action:
+    | "superset_erasure.completed"
+    | "superset_erasure.failed"
+    | "superset_erasure.breached",
   createdAt: Date,
 ): AuditRow {
   return {
@@ -107,6 +112,25 @@ function erasure(
     action,
     metadata: { kind: resourceType, attempts: 1 },
     createdAt,
+  };
+}
+
+/** A breach marker, tied to the audit row it was written for the way the sweep writes it. */
+function breachMarker(
+  tenantId: string,
+  resourceId: string,
+  sourceAuditId: string,
+  createdAt: Date,
+): AuditRow {
+  return {
+    ...erasure(
+      tenantId,
+      "user",
+      resourceId,
+      "superset_erasure.breached",
+      createdAt,
+    ),
+    metadata: { sourceAuditId, kind: "user", targetDays: 30 },
   };
 }
 
@@ -445,6 +469,219 @@ describe("a tenant in its deletion grace period (#1195 G-N3)", () => {
         .set({ status: "active" })
         .where(inArray(tenants.id, [TENANT_B]));
     }
+  });
+});
+
+describe("a missed 30-day target is recorded and stays visible (#1195 G-N4)", () => {
+  const breachRows = async (resourceId: string) =>
+    db
+      .select({
+        action: adminAuditLog.action,
+        actorType: adminAuditLog.actorType,
+        resourceType: adminAuditLog.resourceType,
+        metadata: adminAuditLog.metadata,
+        createdAt: adminAuditLog.createdAt,
+      })
+      .from(adminAuditLog)
+      .where(
+        and(
+          eq(adminAuditLog.tenantId, TENANT_A),
+          eq(adminAuditLog.resourceId, rid(resourceId)),
+          eq(adminAuditLog.action, "superset_erasure.breached"),
+        ),
+      );
+
+  it("writes no marker at 29 days, one at 31 naming its row, and does not write it again", async () => {
+    const d31 = deleted(TENANT_A, "d31", ago(31 * DAY));
+    await seed(deleted(TENANT_A, "d29", ago(29 * DAY)), d31);
+
+    await reconcileTenantSupersetErasure(TENANT_A, NOW);
+    await reconcileTenantSupersetErasure(TENANT_A, NOW);
+
+    expect(await breachRows("d29")).toEqual([]);
+    const marks = await breachRows("d31");
+    expect(marks).toHaveLength(1);
+    expect(marks[0]).toMatchObject({
+      actorType: "system",
+      resourceType: "user",
+      metadata: {
+        sourceAuditId: d31.id,
+        kind: "user",
+        targetDays: 30,
+        ageDays: 31,
+      },
+    });
+  });
+
+  it("marks a terminally failed row too, and a tenant purge", async () => {
+    await seed(
+      deleted(TENANT_A, "failed", ago(40 * DAY)),
+      erasure(
+        TENANT_A,
+        "user",
+        "failed",
+        "superset_erasure.failed",
+        ago(39 * DAY),
+      ),
+      purged(TENANT_A, ago(35 * DAY)),
+    );
+
+    await reconcileTenantSupersetErasure(TENANT_A, NOW);
+
+    expect(await breachRows("failed")).toHaveLength(1);
+    expect(
+      (
+        await db
+          .select({ id: adminAuditLog.id })
+          .from(adminAuditLog)
+          .where(
+            and(
+              eq(adminAuditLog.tenantId, TENANT_A),
+              eq(adminAuditLog.resourceType, "tenant"),
+              eq(adminAuditLog.action, "superset_erasure.breached"),
+            ),
+          )
+      ).length,
+    ).toBe(1);
+  });
+
+  it("keeps a marked row listed and retried past the 90-day window, and drops an unmarked one", async () => {
+    const marked = deleted(TENANT_A, "marked", ago(120 * DAY));
+    await seed(
+      marked,
+      breachMarker(TENANT_A, "marked", marked.id!, ago(89 * DAY)),
+      deleted(TENANT_A, "unmarked", ago(120 * DAY)),
+    );
+
+    const result = await reconcileTenantSupersetErasure(TENANT_A, NOW);
+
+    expect(hashes(result.entries)).toEqual(["marked"]);
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    expect(enqueue).toHaveBeenCalledWith(
+      { kind: "user", tenantId: TENANT_A, subject: "zitadel-marked" },
+      {},
+    );
+  });
+
+  it("lists a marked terminally failed row beyond the window without re-queueing it", async () => {
+    const stuck = deleted(TENANT_A, "stuck", ago(150 * DAY));
+    await seed(
+      stuck,
+      erasure(
+        TENANT_A,
+        "user",
+        "stuck",
+        "superset_erasure.failed",
+        ago(149 * DAY),
+      ),
+      breachMarker(TENANT_A, "stuck", stuck.id!, ago(100 * DAY)),
+    );
+
+    const result = await reconcileTenantSupersetErasure(TENANT_A, NOW);
+
+    expect(hashes(result.entries)).toEqual(["stuck"]);
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  it("drops a marked row once its completed record exists", async () => {
+    const late = deleted(TENANT_A, "late", ago(120 * DAY));
+    await seed(
+      late,
+      breachMarker(TENANT_A, "late", late.id!, ago(89 * DAY)),
+      erasure(
+        TENANT_A,
+        "user",
+        "late",
+        "superset_erasure.completed",
+        ago(10 * DAY),
+      ),
+    );
+
+    const result = await reconcileTenantSupersetErasure(TENANT_A, NOW);
+
+    expect(result.entries).toEqual([]);
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  it("treats a re-deletion after a completed breach as a new episode with no marker of its own", async () => {
+    const first = deleted(TENANT_A, "again", ago(100 * DAY));
+    await seed(
+      first,
+      breachMarker(TENANT_A, "again", first.id!, ago(60 * DAY)),
+      erasure(
+        TENANT_A,
+        "user",
+        "again",
+        "superset_erasure.completed",
+        ago(50 * DAY),
+      ),
+      deleted(TENANT_A, "again", ago(5 * DAY)),
+    );
+
+    const result = await reconcileTenantSupersetErasure(TENANT_A, NOW);
+
+    expect(result.entries.map((e) => e.createdAt)).toEqual([
+      ago(5 * DAY).getTime(),
+    ]);
+    expect(await breachRows("again")).toHaveLength(1);
+  });
+
+  // Episode A is still open and already marked when episode B (same person) is created, so A's marker
+  // is newer than B. B has its own 30-day clock and needs its own marker.
+  it("gives an overlapping later episode its own marker, not the older episode's", async () => {
+    const a = deleted(TENANT_A, "overlap", ago(60 * DAY));
+    const b = deleted(TENANT_A, "overlap", ago(31 * DAY));
+    await seed(a, breachMarker(TENANT_A, "overlap", a.id!, ago(10 * DAY)), b);
+
+    await reconcileTenantSupersetErasure(TENANT_A, NOW);
+
+    const marks = await breachRows("overlap");
+    expect(marks).toHaveLength(2);
+    expect(
+      marks
+        .map((m) => (m.metadata as { sourceAuditId: string }).sourceAuditId)
+        .sort(),
+    ).toEqual([a.id, b.id].sort());
+  });
+});
+
+describe("the sweep's partial indexes (#1195 S-N3)", () => {
+  it("exist with the predicates the sweep writes", async () => {
+    const rows = await db.execute<{ indexname: string; indexdef: string }>(sql`
+      SELECT indexname, indexdef FROM pg_indexes
+      WHERE tablename = 'admin_audit_log'
+        AND indexname IN ('admin_audit_log_erasure_source_idx', 'admin_audit_log_superset_breached_idx')
+    `);
+    const byName = new Map(rows.map((r) => [r.indexname, r.indexdef]));
+
+    expect(byName.size).toBe(2);
+    expect(byName.get("admin_audit_log_erasure_source_idx")).toMatch(
+      /tenant_id, created_at/,
+    );
+    expect(byName.get("admin_audit_log_superset_breached_idx")).toContain(
+      "superset_erasure.breached",
+    );
+  });
+
+  // The sweep sends its values as bound parameters (unnamed statements, `prepare: false`), which
+  // the planner sees as constants; the plan check uses the same shape, with a seq scan disabled
+  // because a small test table would otherwise scan whatever indexes exist.
+  it("serves the sweep's source read with bound parameters", async () => {
+    const plan = await db.transaction(async (tx) => {
+      await tx.execute(sql`SET LOCAL enable_seqscan = off`);
+      const rows = await tx.execute<{ "QUERY PLAN": unknown }>(sql`
+        EXPLAIN (FORMAT JSON)
+        SELECT id FROM admin_audit_log
+        WHERE tenant_id = ${TENANT_A}::uuid
+          AND created_at >= now() - interval '90 days'
+          AND ((resource_type = ${"user"} AND action = ${"deleted"} AND metadata->>'wasMember' = ${"true"})
+            OR (resource_type = ${"tenant"} AND action = ${"purge.completed"}))
+        ORDER BY created_at ASC LIMIT 500
+      `);
+      return JSON.stringify(rows[0]?.["QUERY PLAN"]);
+    });
+
+    expect(plan).toContain("admin_audit_log_erasure_source_idx");
   });
 });
 
