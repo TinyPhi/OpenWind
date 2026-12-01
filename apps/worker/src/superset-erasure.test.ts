@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { DelayedError } from "bullmq";
+import type { SupersetErasureJob } from "./superset-erasure.js";
 
 const {
   mockAdd,
@@ -21,7 +23,10 @@ const {
   mockInfo: vi.fn(),
   mockWrite: vi.fn(),
   mockCount: vi.fn(),
-  workers: [] as Array<{ handlers: Record<string, (...a: unknown[]) => void> }>,
+  workers: [] as Array<{
+    handlers: Record<string, (...a: unknown[]) => void>;
+    opts?: unknown;
+  }>,
   mockEnv: {
     SUPERSET_INTERNAL_URL: "http://superset:8088",
     SUPERSET_SERVICE_ACCOUNT_USER: "service_account",
@@ -34,7 +39,9 @@ const {
 vi.mock("@platform/telemetry", () => ({
   Worker: class {
     handlers: Record<string, (...a: unknown[]) => void> = {};
-    constructor() {
+    opts?: unknown;
+    constructor(_name: string, _processor: unknown, opts?: unknown) {
+      this.opts = opts;
       workers.push(this);
     }
     on(event: string, fn: (...a: unknown[]) => void): void {
@@ -87,6 +94,8 @@ const {
   eraseInSuperset,
   supersetErasureJobId,
   MAX_CALLS_PER_ATTEMPT,
+  MAX_RATE_LIMIT_DELAYS,
+  MAX_RETRY_AFTER_SECONDS,
   stopSupersetErasureWorker,
 } = await import("./superset-erasure.js");
 
@@ -98,6 +107,7 @@ const RESOURCE_ID = `res-${[...SUBJECT].reverse().join("")}`;
 interface Reply {
   status?: number;
   body?: unknown;
+  headers?: Record<string, string>;
 }
 
 /** A fake Superset: login, CSRF token, then one scripted reply per erase call. */
@@ -140,8 +150,10 @@ function fakeSuperset(erase: Reply[]): {
         }
         const reply = erase[Math.min(i, erase.length - 1)] ?? { status: 200 };
         i += 1;
+        const headers = new Headers(reply.headers ?? {});
         return new Response(JSON.stringify(reply.body ?? {}), {
           status: reply.status ?? 200,
+          headers,
         });
       },
     ),
@@ -165,8 +177,15 @@ function job(
   attemptsMade = 0,
 ): Parameters<typeof processSupersetErasure>[0] & {
   updateData: ReturnType<typeof vi.fn>;
+  moveToDelayed: ReturnType<typeof vi.fn>;
 } {
-  return { data, attemptsMade, updateData: vi.fn(async () => {}) };
+  return {
+    data,
+    attemptsMade,
+    updateData: vi.fn(async () => {}),
+    moveToDelayed: vi.fn(async () => {}),
+    token: "mock-token",
+  };
 }
 
 beforeEach(() => {
@@ -282,6 +301,293 @@ describe("calling Superset", () => {
     await expect(
       eraseInSuperset({ kind: "tenant", tenantId: TENANT }),
     ).rejects.toThrow("503");
+  });
+
+  it("fails when Superset rate-limits with 429, raising SupersetRateLimitError with Retry-After", async () => {
+    fakeSuperset([
+      {
+        status: 429,
+        headers: { "retry-after": "45" },
+        body: { message: "too many requests" },
+      },
+    ]);
+    await expect(
+      eraseInSuperset({ kind: "tenant", tenantId: TENANT }),
+    ).rejects.toMatchObject({
+      name: "SupersetRateLimitError",
+      retryAfterSeconds: 45,
+    });
+  });
+
+  it("delays the job on 429 without burning an attempt, recording rate_limited outcome", async () => {
+    fakeSuperset([
+      {
+        status: 429,
+        headers: { "retry-after": "45" },
+        body: { message: "too many requests" },
+      },
+    ]);
+    const j = job({ kind: "tenant", tenantId: TENANT });
+    const before = Date.now();
+    await expect(processSupersetErasure(j)).rejects.toThrow(DelayedError);
+    expect(j.moveToDelayed).toHaveBeenCalledTimes(1);
+    const [delayedTimestamp, token] = j.moveToDelayed.mock.calls[0] as [
+      number,
+      string,
+    ];
+    expect(delayedTimestamp).toBeGreaterThanOrEqual(before + 45_000);
+    expect(delayedTimestamp).toBeLessThanOrEqual(before + 50_000);
+    expect(token).toBe("mock-token");
+    expect(mockCount).toHaveBeenCalledWith(1, { outcome: "rate_limited" });
+    expect(mockWrite).not.toHaveBeenCalled();
+    // attemptsMade is not consumed
+    expect(j.attemptsMade).toBe(0);
+    // rateLimitedCount is updated on job
+    expect(j.updateData).toHaveBeenCalledWith(
+      expect.objectContaining({ rateLimitedCount: 1 }),
+    );
+  });
+
+  it("caps Retry-After header at MAX_RETRY_AFTER_SECONDS (300s)", async () => {
+    fakeSuperset([
+      {
+        status: 429,
+        headers: { "retry-after": "999999" },
+        body: { message: "too many requests" },
+      },
+    ]);
+    await expect(
+      eraseInSuperset({ kind: "tenant", tenantId: TENANT }),
+    ).rejects.toMatchObject({
+      name: "SupersetRateLimitError",
+      retryAfterSeconds: MAX_RETRY_AFTER_SECONDS,
+    });
+  });
+
+  it("persists rateLimitedCount and falls through to normal failure path after MAX_RATE_LIMIT_DELAYS", async () => {
+    fakeSuperset([
+      {
+        status: 429,
+        headers: { "retry-after": "30" },
+        body: { message: "too many requests" },
+      },
+    ]);
+    const j = job({
+      kind: "tenant",
+      tenantId: TENANT,
+      rateLimitedCount: MAX_RATE_LIMIT_DELAYS,
+    });
+    await expect(processSupersetErasure(j)).rejects.toMatchObject({
+      name: "SupersetRateLimitError",
+    });
+    // moveToDelayed is NOT called when falling through
+    expect(j.moveToDelayed).not.toHaveBeenCalled();
+    expect(j.updateData).toHaveBeenCalledWith(
+      expect.objectContaining({ rateLimitedCount: MAX_RATE_LIMIT_DELAYS + 1 }),
+    );
+    expect(mockError).toHaveBeenCalledWith(
+      expect.objectContaining({ rateLimitedCount: MAX_RATE_LIMIT_DELAYS + 1 }),
+      expect.stringContaining("exceeded maximum rate-limit delays"),
+    );
+  });
+
+  it("preserves partial counts in fall-through branch when MAX_RATE_LIMIT_DELAYS is exceeded mid-erasure", async () => {
+    fakeSuperset([
+      {
+        body: {
+          matchedUsers: 4,
+          heldUsers: 0,
+          deletedRows: 20,
+          cacheKeysRemoved: 3,
+          more: true,
+        },
+      },
+      {
+        status: 429,
+        headers: { "retry-after": "30" },
+        body: { message: "too many requests" },
+      },
+    ]);
+    let currentJobData: SupersetErasureJob = {
+      kind: "tenant",
+      tenantId: TENANT,
+      rateLimitedCount: MAX_RATE_LIMIT_DELAYS,
+    };
+    const j = {
+      data: currentJobData,
+      attemptsMade: 0,
+      token: "mock-token",
+      updateData: vi.fn(async (updated: SupersetErasureJob) => {
+        currentJobData = updated;
+      }),
+      moveToDelayed: vi.fn(async () => {}),
+    };
+    await expect(processSupersetErasure(j)).rejects.toMatchObject({
+      name: "SupersetRateLimitError",
+    });
+    expect(j.moveToDelayed).not.toHaveBeenCalled();
+    expect(currentJobData.rateLimitedCount).toBe(MAX_RATE_LIMIT_DELAYS + 1);
+    expect(currentJobData.partial).toEqual({
+      matchedUsers: 4,
+      heldUsers: 0,
+      deletedRows: 20,
+      cacheKeysRemoved: 3,
+      calls: 1,
+    });
+  });
+
+  it("persists partial counts after each more:true call even when a non-429 error occurs mid-erasure", async () => {
+    fakeSuperset([
+      {
+        body: {
+          matchedUsers: 3,
+          heldUsers: 1,
+          deletedRows: 12,
+          cacheKeysRemoved: 2,
+          more: true,
+        },
+      },
+      { status: 503, body: { message: "temporary outage" } },
+    ]);
+    let currentJobData: SupersetErasureJob = {
+      kind: "tenant",
+      tenantId: TENANT,
+    };
+    const j = {
+      data: currentJobData,
+      attemptsMade: 0,
+      token: "mock-token",
+      updateData: vi.fn(async (updated: SupersetErasureJob) => {
+        currentJobData = updated;
+      }),
+      moveToDelayed: vi.fn(async () => {}),
+    };
+    await expect(processSupersetErasure(j)).rejects.toThrow("503");
+    expect(currentJobData.partial).toEqual({
+      matchedUsers: 3,
+      heldUsers: 1,
+      deletedRows: 12,
+      cacheKeysRemoved: 2,
+      calls: 1,
+    });
+
+    // Retry after 503 finishes the remaining work and records the cumulative sum
+    fakeSuperset([
+      {
+        body: {
+          matchedUsers: 0,
+          heldUsers: 0,
+          deletedRows: 8,
+          cacheKeysRemoved: 1,
+          more: false,
+        },
+      },
+    ]);
+    await processSupersetErasure(job(currentJobData, 1));
+    expect(mockWrite).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        action: "superset_erasure.completed",
+        metadata: expect.objectContaining({
+          matchedUsers: 3,
+          heldUsers: 1,
+          deletedRows: 20,
+          cacheKeysRemoved: 3,
+          calls: 2,
+        }),
+      }),
+    );
+  });
+
+  it("preserves partial counts when 429 occurs mid-erasure and sums them upon retry completion", async () => {
+    // Attempt 1: Call 1 succeeds with more: true (deletes 10 rows), Call 2 gets 429
+    fakeSuperset([
+      {
+        body: {
+          matchedUsers: 5,
+          heldUsers: 0,
+          deletedRows: 10,
+          cacheKeysRemoved: 2,
+          more: true,
+        },
+      },
+      {
+        status: 429,
+        headers: { "retry-after": "30" },
+        body: { message: "too many requests" },
+      },
+    ]);
+
+    const initialData: SupersetErasureJob = {
+      kind: "tenant",
+      tenantId: TENANT,
+    };
+    let currentJobData: SupersetErasureJob = { ...initialData };
+    const j = {
+      data: currentJobData,
+      attemptsMade: 0,
+      token: "test-tok",
+      updateData: vi.fn(async (updated: SupersetErasureJob) => {
+        currentJobData = updated;
+      }),
+      moveToDelayed: vi.fn(async () => {}),
+    };
+
+    // First execution: should delay and save running partial totals
+    await expect(processSupersetErasure(j)).rejects.toThrow(DelayedError);
+    expect(j.moveToDelayed).toHaveBeenCalledTimes(1);
+    expect(j.updateData).toHaveBeenCalledWith(
+      expect.objectContaining({
+        rateLimitedCount: 1,
+        partial: expect.objectContaining({
+          matchedUsers: 5,
+          deletedRows: 10,
+          cacheKeysRemoved: 2,
+          calls: 1,
+        }),
+      }),
+    );
+
+    // Attempt 2 (resuming after delay): Call 3 finishes with more: false (deletes 5 more rows)
+    fakeSuperset([
+      {
+        body: {
+          matchedUsers: 0,
+          heldUsers: 0,
+          deletedRows: 5,
+          cacheKeysRemoved: 1,
+          more: false,
+        },
+      },
+    ]);
+
+    const retryJob = {
+      data: currentJobData,
+      attemptsMade: 0, // not consumed
+      token: "test-tok",
+      updateData: vi.fn(async (updated: SupersetErasureJob) => {
+        currentJobData = updated;
+      }),
+      moveToDelayed: vi.fn(async () => {}),
+    };
+
+    await processSupersetErasure(retryJob);
+
+    // Assert the audit row carries the sum across both attempts
+    expect(mockWrite).toHaveBeenCalledTimes(1);
+    expect(mockWrite).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        action: "superset_erasure.completed",
+        metadata: expect.objectContaining({
+          kind: "tenant",
+          matchedUsers: 5,
+          deletedRows: 15,
+          cacheKeysRemoved: 3,
+          calls: 2,
+        }),
+      }),
+    );
   });
 
   it("fails when Superset is unreachable", async () => {
@@ -405,6 +711,18 @@ describe("metrics", () => {
     expect(initialCounts).toContainEqual([0, { outcome: "completed" }]);
     expect(initialCounts).toContainEqual([0, { outcome: "not_queued" }]);
     expect(initialCounts).toContainEqual([0, { outcome: "reconciled" }]);
+    expect(initialCounts).toContainEqual([0, { outcome: "rate_limited" }]);
+  });
+});
+
+describe("worker options", () => {
+  it("configures BullMQ limiter on superset-erasure worker to throttle client requests", () => {
+    expect(workers[0]?.opts).toMatchObject({
+      limiter: {
+        max: 8,
+        duration: 60_000,
+      },
+    });
   });
 });
 

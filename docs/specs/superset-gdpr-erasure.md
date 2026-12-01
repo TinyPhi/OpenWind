@@ -134,6 +134,12 @@ data on request. These questions decide how long the rest is kept when nobody ha
   request limit) and returns counts only: `{matchedUsers, heldUsers, deletedRows, cacheKeysRemoved, more}`. The worker calls
   again while `more` is true; the user row is anonymised only in the call that finishes. Fallback if the CSRF flow
   ever fails: list the endpoint in `WTF_CSRF_EXEMPT_LIST` as `superset_config.<function>` (tested).
+  Rate limiting: per-caller rate limit of 10 req/min on `/openwind/erasure/{user,tenant,cache}` (#1081, ADR-019
+  criterion 18) enforced via Redis sliding window (`rl:erasure:*`, isolated from `superset_*` cache keys).
+  The limit bounds operational load on Superset and its metadata database. Rejections return HTTP 429 with
+  `Retry-After` (RFC 6585) alongside de facto `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset`
+  headers. The worker client throttles via BullMQ limiter (`max: 8, duration: 60_000`) and treats 429 responses
+  as non-destructive job delays (`moveToDelayed`) rather than failed attempts.
 - Operator fallback: a `superset openwind-erase --tenant <uuid> --subject <id>` command registered from
   `superset_config.py` runs the same erase inside the container, for a job that keeps failing (runbook).
 - Login (`auth_user_oauth`): adds `owsub:<subject>`; refreshes an existing user's first name, last name

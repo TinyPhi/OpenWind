@@ -1734,6 +1734,62 @@ ERASURE_PROTECTED_ROLES = ("Admin", "ReportingServiceAccount")
 ERASURE_CALLER_ROLE = "ReportingServiceAccount"
 _ERASURE_BATCH = 5000
 _ERASURE_BUDGET_SECONDS = 20
+def parse_erasure_rate_limit(raw_val):
+    """Parse SUPERSET_ERASURE_RATE_LIMIT; only explicit off keywords disable limiting."""
+    if isinstance(raw_val, str) and raw_val.strip().lower() in (
+        "off",
+        "none",
+        "disable",
+        "disabled",
+    ):
+        logger.warning(
+            "SUPERSET_ERASURE_RATE_LIMIT is %r: erasure rate limiting is disabled (off)",
+            raw_val,
+        )
+        return 0
+    try:
+        if isinstance(raw_val, bool):
+            raise TypeError("boolean is not a valid rate limit")
+        parsed = int(raw_val)
+        if parsed <= 0:
+            logger.warning(
+                "SUPERSET_ERASURE_RATE_LIMIT %r is <= 0; defaulting to 10 (use 'off' to disable)",
+                raw_val,
+            )
+            return 10
+        return parsed
+    except (ValueError, TypeError):
+        logger.warning(
+            "Invalid SUPERSET_ERASURE_RATE_LIMIT %r; defaulting to 10", raw_val
+        )
+        return 10
+
+
+def parse_erasure_rate_window_seconds(raw_val):
+    """Parse SUPERSET_ERASURE_RATE_WINDOW_SECONDS, clamping values <= 0 to 1."""
+    try:
+        if isinstance(raw_val, bool):
+            raise TypeError("boolean is not a valid window")
+        parsed = int(raw_val)
+        if parsed <= 0:
+            logger.warning(
+                "SUPERSET_ERASURE_RATE_WINDOW_SECONDS %r is <= 0; clamped to 1", raw_val
+            )
+            return 1
+        return parsed
+    except (ValueError, TypeError):
+        logger.warning(
+            "Invalid SUPERSET_ERASURE_RATE_WINDOW_SECONDS %r; defaulting to 60", raw_val
+        )
+        return 60
+
+
+ERASURE_RATE_LIMIT = parse_erasure_rate_limit(
+    os.environ.get("SUPERSET_ERASURE_RATE_LIMIT", "10")
+)
+ERASURE_RATE_WINDOW_SECONDS = parse_erasure_rate_window_seconds(
+    os.environ.get("SUPERSET_ERASURE_RATE_WINDOW_SECONDS", "60")
+)
 
 
 def _erasure_targets(conn, tenant_id, subject):
@@ -1943,6 +1999,120 @@ def flush_superset_cache(redis_url=None):
     return removed
 
 
+_erasure_redis_client = None
+_last_fail_open_warning = 0.0
+
+
+_ERASURE_RATE_LIMIT_LUA = """
+local key = KEYS[1]
+local now = tonumber(ARGV[1])
+local window_start = tonumber(ARGV[2])
+local limit = tonumber(ARGV[3])
+local window_seconds = tonumber(ARGV[4])
+local member = ARGV[5]
+local ttl = tonumber(ARGV[6])
+
+redis.call('ZREMRANGEBYSCORE', key, 0, window_start)
+local count = redis.call('ZCARD', key)
+local oldest = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')
+local oldest_ts = now
+if oldest and #oldest >= 2 then
+    oldest_ts = tonumber(oldest[2])
+end
+local reset_at = math.floor(oldest_ts + window_seconds)
+
+if count < limit then
+    redis.call('ZADD', key, now, member)
+    redis.call('EXPIRE', key, ttl)
+    local remaining = limit - count - 1
+    return {1, remaining, reset_at}
+else
+    return {0, 0, reset_at}
+end
+"""
+
+
+def _get_erasure_redis_client():
+    global _erasure_redis_client
+    if _erasure_redis_client is None:
+        import redis as _redis
+
+        _erasure_redis_client = _redis.Redis.from_url(_REDIS_URL, socket_timeout=1.0)
+    return _erasure_redis_client
+
+
+def _log_fail_open_warning(exc):
+    global _last_fail_open_warning
+    import time
+
+    now = time.time()
+    if now - _last_fail_open_warning >= 60.0:
+        _last_fail_open_warning = now
+        logger.warning(
+            "superset erasure rate limit check failed (failing open): %s: %s",
+            type(exc).__name__,
+            exc,
+        )
+
+
+def check_erasure_rate_limit(
+    redis_client=None,
+    caller_id="service_account",
+    limit=None,
+    window_seconds=None,
+):
+    """Sliding-window rate limiter for erasure endpoints (#1081, ADR-019 criterion 18).
+
+    Uses a Redis sorted set under `rl:erasure:<caller_id>` outside Superset's cache
+    prefixes (`superset_*`), ensuring cache flushes never clear rate-limit state.
+    Only allowed requests are recorded; rejected requests do not consume window quota.
+    Fails open if Redis is down or times out so a Redis glitch never halts GDPR erasures.
+    Returns (allowed: bool, remaining: int | None, reset_at: int | None).
+    """
+    import time
+
+    limit = ERASURE_RATE_LIMIT if limit is None else limit
+    window_seconds = (
+        ERASURE_RATE_WINDOW_SECONDS if window_seconds is None else window_seconds
+    )
+
+    if limit <= 0:
+        return True, None, None
+
+    now = time.time()
+
+    try:
+        import re
+        import uuid
+
+        safe_caller_id = (
+            re.sub(r"[^a-zA-Z0-9_.-]", "_", str(caller_id))[:64] or "service_account"
+        )
+
+        if redis_client is None:
+            redis_client = _get_erasure_redis_client()
+
+        window_start = now - window_seconds
+        key = f"rl:erasure:{safe_caller_id}"
+        member = f"{now:.6f}:{time.time_ns()}:{uuid.uuid4().hex[:8]}"
+
+        res = redis_client.eval(
+            _ERASURE_RATE_LIMIT_LUA,
+            1,
+            key,
+            str(now),
+            str(window_start),
+            str(limit),
+            str(window_seconds),
+            member,
+            str(window_seconds * 2),
+        )
+        return bool(res[0]), int(res[1]), int(res[2])
+    except Exception as exc:  # noqa: BLE001
+        _log_fail_open_warning(exc)
+        return True, None, None
+
+
 def _erasure_blueprint():
     """POST /openwind/erasure/{user,tenant,cache} and GET /status, for the service account only.
 
@@ -1967,12 +2137,43 @@ def _erasure_blueprint():
             return None
         return any(r.name == ERASURE_CALLER_ROLE for r in user.roles)
 
+    def _check_rate_limit(route_path):
+        import time
+        from flask_jwt_extended import current_user
+
+        caller_id = getattr(current_user, "username", None) or str(
+            getattr(current_user, "id", "service_account")
+        )
+        allowed, remaining, reset_at = check_erasure_rate_limit(caller_id=caller_id)
+        if not allowed:
+            retry_after = max(1, (reset_at or int(time.time() + 60)) - int(time.time()))
+            logger.warning(
+                "superset erasure rate limit exceeded: caller=%s route=%s retry_after=%d",
+                caller_id,
+                route_path,
+                retry_after,
+            )
+            resp = jsonify({"message": "too many requests"})
+            resp.status_code = 429
+            resp.headers["Retry-After"] = str(retry_after)
+            resp.headers["X-RateLimit-Limit"] = str(ERASURE_RATE_LIMIT)
+            resp.headers["X-RateLimit-Remaining"] = "0"
+            if reset_at is not None:
+                resp.headers["X-RateLimit-Reset"] = str(reset_at)
+            return resp, None, None
+        return None, remaining, reset_at
+
     def _run(subject_required):
         allowed = _caller_may_erase()
         if allowed is None:
             return jsonify({"message": "unauthorized"}), 401
         if not allowed:
             return jsonify({"message": "forbidden"}), 403
+
+        err_resp, remaining, reset_at = _check_rate_limit(request.path)
+        if err_resp is not None:
+            return err_resp
+
         body = request.get_json(silent=True) or {}
         tenant_id = str(body.get("tenantId") or "")
         subject = body.get("subject") if subject_required else None
@@ -1999,7 +2200,12 @@ def _erasure_blueprint():
         # the flush clears every tenant's cached results.
         done = result["matchedUsers"] and not result["more"]
         result["cacheKeysRemoved"] = flush_superset_cache() if done else 0
-        return jsonify(result), 200
+        resp = jsonify(result)
+        if remaining is not None and reset_at is not None:
+            resp.headers["X-RateLimit-Limit"] = str(ERASURE_RATE_LIMIT)
+            resp.headers["X-RateLimit-Remaining"] = str(remaining)
+            resp.headers["X-RateLimit-Reset"] = str(reset_at)
+        return resp, 200
 
     @bp.route("/user", methods=["POST"])
     def erase_user():
@@ -2016,7 +2222,18 @@ def _erasure_blueprint():
             return jsonify({"message": "unauthorized"}), 401
         if not allowed:
             return jsonify({"message": "forbidden"}), 403
-        return jsonify({"cacheKeysRemoved": flush_superset_cache()}), 200
+
+        err_resp, remaining, reset_at = _check_rate_limit(request.path)
+        if err_resp is not None:
+            return err_resp
+
+        resp = jsonify({"cacheKeysRemoved": flush_superset_cache()})
+        if remaining is not None and reset_at is not None:
+            resp.headers["X-RateLimit-Limit"] = str(ERASURE_RATE_LIMIT)
+            resp.headers["X-RateLimit-Remaining"] = str(remaining)
+            resp.headers["X-RateLimit-Reset"] = str(reset_at)
+        return resp, 200
+
 
     @bp.route("/status", methods=["GET"])
     def erasure_status():

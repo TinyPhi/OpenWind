@@ -432,7 +432,7 @@ class Erasure(unittest.TestCase):
         self.erase(tenant, subject, budget_seconds=0, batch=1)
         self.assert_erased(uid)
 
-    # ── the cache flush ─────────────────────────────────────────────────────────
+    # ── the cache flush & rate limiter (real Redis Lua) ────────────────────────
     @unittest.skipUnless(REDIS_URL, "needs SUPERSET_ERASURE_TEST_REDIS_URL")
     def test_the_flush_removes_only_superset_keys_in_its_own_db(self):
         import redis
@@ -445,6 +445,77 @@ class Erasure(unittest.TestCase):
         self.assertEqual(self.config.flush_superset_cache(REDIS_URL), 2)
         self.assertEqual(sorted(k.decode() for k in client.keys("*")), ["rq:job:c"])
         client.flushdb()
+
+    @unittest.skipUnless(REDIS_URL, "needs SUPERSET_ERASURE_TEST_REDIS_URL")
+    def test_rate_limit_lua_script_against_real_redis(self):
+        import redis
+
+        client = redis.Redis.from_url(REDIS_URL)
+        client.flushdb()
+        try:
+            first_reset_at = None
+            for i in range(10):
+                allowed, remaining, reset_at = self.config.check_erasure_rate_limit(
+                    redis_client=client, caller_id="realdb_sa", limit=10, window_seconds=60
+                )
+                self.assertTrue(allowed)
+                self.assertEqual(remaining, 9 - i)
+                if first_reset_at is None:
+                    first_reset_at = reset_at
+                else:
+                    self.assertEqual(reset_at, first_reset_at)
+
+            # Requests 11..13 are rejected, return remaining=0, keep reset_at stable, and do not grow the ZSET
+            for _ in range(3):
+                allowed, remaining, reset_at = self.config.check_erasure_rate_limit(
+                    redis_client=client, caller_id="realdb_sa", limit=10, window_seconds=60
+                )
+                self.assertFalse(allowed)
+                self.assertEqual(remaining, 0)
+                self.assertEqual(reset_at, first_reset_at)
+
+            self.assertEqual(client.zcard("rl:erasure:realdb_sa"), 10)
+
+            # Flushing Superset cache prefixes must not evict rl:erasure:* keys
+            client.set("superset_cached_item", 1)
+            self.assertEqual(self.config.flush_superset_cache(REDIS_URL), 1)
+            self.assertEqual(client.zcard("rl:erasure:realdb_sa"), 10)
+        finally:
+            client.flushdb()
+
+    @unittest.skipUnless(REDIS_URL, "needs SUPERSET_ERASURE_TEST_REDIS_URL")
+    def test_rate_limit_concurrent_boundary_against_real_redis(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        import redis
+
+        client = redis.Redis.from_url(REDIS_URL)
+        client.flushdb()
+        try:
+            for _ in range(9):
+                allowed, _, _ = self.config.check_erasure_rate_limit(
+                    redis_client=client, caller_id="realdb_concurrent", limit=10, window_seconds=60
+                )
+                self.assertTrue(allowed)
+
+            def call_once():
+                c = redis.Redis.from_url(REDIS_URL)
+                return self.config.check_erasure_rate_limit(
+                    redis_client=c, caller_id="realdb_concurrent", limit=10, window_seconds=60
+                )
+
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                f1 = executor.submit(call_once)
+                f2 = executor.submit(call_once)
+                r1 = f1.result()
+                r2 = f2.result()
+
+            outcomes = [r1[0], r2[0]]
+            self.assertEqual(outcomes.count(True), 1)
+            self.assertEqual(outcomes.count(False), 1)
+            self.assertEqual(client.zcard("rl:erasure:realdb_concurrent"), 10)
+        finally:
+            client.flushdb()
 
     # ── T19: every reference to a user is classified ────────────────────────────
     REFERENCES = (

@@ -32,9 +32,23 @@ it is checked against Superset's (see "Enablement self-check"). The id is OAuth 
 decides whether erasure is enabled. An id set while the deployment is `off` logs a startup warning.
 
 The job logs in to Superset as the service account, calls the endpoint until it reports it has
-finished, and writes one audit row. If a call fails it retries: after 1, 2, 4, 8, 16 and 32 minutes,
-then every hour, for 32 attempts (about 26 hours). Running it again is safe: a finished erasure
-matches nobody.
+finished, and writes one audit row. Erasure endpoints (`/openwind/erasure/{user,tenant,cache}`)
+enforce a per-caller rate limit of 10 requests per minute (`SUPERSET_ERASURE_RATE_LIMIT=10`,
+`SUPERSET_ERASURE_RATE_WINDOW_SECONDS=60`) using a Redis sliding window (`rl:erasure:*`, isolated from
+the `superset_*` cache prefixes). The rate limit bounds operational load on Superset and its metadata database
+rather than acting as a destructive-action guard against leaked credentials (since legitimate callers must hold
+`ReportingServiceAccount`). `POST /openwind/erasure/cache` is rate limited under this policy for operator maintenance;
+the worker's routine privacy cache flush connects directly to Redis via `ioredis` instead.
+To protect against throttling legitimate operations under multi-worker or bulk-erasure load, the worker paces client
+requests using a BullMQ limiter (`limiter: { max: 8, duration: 60_000 }`), keeping client throughput below the server threshold.
+The client limiter and server rate limit are paired and must be tuned together if operators adjust either threshold.
+If an endpoint returns HTTP 429 Too Many Requests, the worker inspects the `Retry-After` header (RFC 6585)
+and delays the job non-destructively using BullMQ `moveToDelayed` without burning a retry attempt or pushing
+the job onto exponential backoff. Running totals (`partial`) are preserved on the job across delays so multi-call
+erasures accurately sum deleted rows and users upon retry completion. Delays are bounded up to 60 consecutive
+occurrences (a backoff ceiling of 1 to 5 hours with `Retry-After` capped at 300s) before falling through to alert operators.
+Verified requests also return de facto rate limit headers (`X-RateLimit-Limit`,
+`X-RateLimit-Remaining`, `X-RateLimit-Reset`). Running it again is safe: a finished erasure matches nobody.
 
 ## See that it finished
 
@@ -84,6 +98,8 @@ only at the moment another job in the same queue fails, so a failure that no lat
 (`{kind, tenantId, subject}`, which names the person) in Redis indefinitely. If the worker or the sweep is down, the job
 stays until it is back. The alert also catches a job BullMQ failed because the worker died twice while running it: that job
 has no `failed` audit row.
+
+A warning alert, **`SupersetErasureRateLimited`**, fires when `openwind_superset_erasure_total{outcome="rate_limited"}` exceeds 10 delays in an hour for 15 minutes — giving early visibility into sustained 429 throttling before jobs exhaust `MAX_RATE_LIMIT_DELAYS` and raise `SupersetErasureFailed`.
 
 **The lasting record is the audit log, not Redis.** A failed job is gone from the queue after 24 hours, and the alert
 resolves with it, so a "resolved" notice does not mean the person was erased. What stays open is visible in two places:
