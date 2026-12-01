@@ -28,8 +28,14 @@ const {
   writeSupersetUnreconciled,
   readSupersetUnreconciledCount,
   readSupersetUnreconciledEntries,
+  readSupersetUnreconciledTenantCounts,
+  readSupersetSweptAt,
+  clearSupersetSweptAt,
   SUPERSET_UNRECONCILED_KEY,
   SUPERSET_UNRECONCILED_ENTRIES_KEY,
+  SUPERSET_UNRECONCILED_TENANT_COUNTS_KEY,
+  SUPERSET_SWEPT_AT_KEY,
+  SUPERSET_SWEPT_AT_TTL_SECONDS,
   SUPERSET_UNRECONCILED_TTL_SECONDS,
   SUPERSET_UNRECONCILED_ENTRY_CAP,
 } = await import("./superset-selfcheck.js");
@@ -201,7 +207,7 @@ describe("unreconciled snapshot in Redis (#1138, #1141)", () => {
 
     const young = entry("t1", "young", 2_000);
     const old = entry("t2", "old", 1_000);
-    await writeSupersetUnreconciled(2, [young, old]);
+    await writeSupersetUnreconciled(2, [young, old], { t1: 1, t2: 1 }, NOW);
 
     expect(client.multi).toHaveBeenCalledTimes(1);
     expect(pipeline.exec).toHaveBeenCalledTimes(1);
@@ -212,6 +218,18 @@ describe("unreconciled snapshot in Redis (#1138, #1141)", () => {
         JSON.stringify([old, young]),
         "EX",
         SUPERSET_UNRECONCILED_TTL_SECONDS,
+      ],
+      [
+        SUPERSET_UNRECONCILED_TENANT_COUNTS_KEY,
+        JSON.stringify({ t1: 1, t2: 1 }),
+        "EX",
+        SUPERSET_UNRECONCILED_TTL_SECONDS,
+      ],
+      [
+        SUPERSET_SWEPT_AT_KEY,
+        String(NOW / 1000),
+        "EX",
+        SUPERSET_SWEPT_AT_TTL_SECONDS,
       ],
     ]);
   });
@@ -226,7 +244,7 @@ describe("unreconciled snapshot in Redis (#1138, #1141)", () => {
     const many = Array.from({ length: total }, (_, i) =>
       entry("t1", `h${i}`, 10_000 - i),
     );
-    await writeSupersetUnreconciled(total, many);
+    await writeSupersetUnreconciled(total, many, { t1: total });
 
     expect(sets[0]?.[1]).toBe(String(total));
     const stored = JSON.parse(String(sets[1]?.[1])) as { createdAt: number }[];
@@ -248,7 +266,10 @@ describe("unreconciled snapshot in Redis (#1138, #1141)", () => {
       (_, i) => entry("busy", `h${i}`, 1_000 + i),
     );
     const youngest = entry("quiet", "only", 9_999_999);
-    await writeSupersetUnreconciled(flood.length + 1, [...flood, youngest]);
+    await writeSupersetUnreconciled(flood.length + 1, [...flood, youngest], {
+      busy: flood.length,
+      quiet: 1,
+    });
 
     const stored = JSON.parse(String(sets[1]?.[1])) as {
       tenantId: string;
@@ -268,11 +289,15 @@ describe("unreconciled snapshot in Redis (#1138, #1141)", () => {
     const { pipeline, sets } = fakeMulti();
     client.multi = vi.fn().mockReturnValue(pipeline) as never;
 
-    await writeSupersetUnreconciled(1, [
-      entry("t1", "same", 5_000),
-      entry("t1", "same", 1_000),
-      entry("t2", "same", 3_000),
-    ]);
+    await writeSupersetUnreconciled(
+      1,
+      [
+        entry("t1", "same", 5_000),
+        entry("t1", "same", 1_000),
+        entry("t2", "same", 3_000),
+      ],
+      { t1: 1, t2: 1 },
+    );
     const stored = JSON.parse(String(sets[1]?.[1])) as {
       tenantId: string;
       createdAt: number;
@@ -289,7 +314,7 @@ describe("unreconciled snapshot in Redis (#1138, #1141)", () => {
     const { pipeline, sets } = fakeMulti();
     client.multi = vi.fn().mockReturnValue(pipeline) as never;
 
-    await writeSupersetUnreconciled(0, []);
+    await writeSupersetUnreconciled(0, [], {});
     expect(sets[0]?.[1]).toBe("0");
     expect(sets[1]?.[1]).toBe("[]");
   });
@@ -302,7 +327,7 @@ describe("unreconciled snapshot in Redis (#1138, #1141)", () => {
     const aborted = fakeMulti();
     aborted.pipeline.exec.mockResolvedValue(null);
     client.multi = vi.fn().mockReturnValue(aborted.pipeline) as never;
-    await expect(writeSupersetUnreconciled(1, [])).rejects.toThrow(
+    await expect(writeSupersetUnreconciled(1, [], {})).rejects.toThrow(
       /could not be written/,
     );
 
@@ -311,7 +336,7 @@ describe("unreconciled snapshot in Redis (#1138, #1141)", () => {
       [new Error("OOM"), null],
     ]);
     client.multi = vi.fn().mockReturnValue(partial.pipeline) as never;
-    await expect(writeSupersetUnreconciled(1, [])).rejects.toThrow(
+    await expect(writeSupersetUnreconciled(1, [], {})).rejects.toThrow(
       /could not be written/,
     );
   });
@@ -388,5 +413,76 @@ describe("unreconciled snapshot in Redis (#1138, #1141)", () => {
       ) as never;
 
     expect(await readSupersetUnreconciledEntries()).toBeNull();
+  });
+});
+
+describe("per-tenant counts and the sweep time (#1195 G-N5, S-N1)", () => {
+  it("reads the per-tenant counts back", async () => {
+    const { getRedis } = await import("./index.js");
+    const client = getRedis();
+    const getSpy = vi.fn().mockResolvedValue(JSON.stringify({ t1: 3, t2: 0 }));
+    client.get = getSpy as never;
+
+    expect(await readSupersetUnreconciledTenantCounts()).toEqual({
+      t1: 3,
+      t2: 0,
+    });
+    expect(getSpy).toHaveBeenCalledWith(
+      SUPERSET_UNRECONCILED_TENANT_COUNTS_KEY,
+    );
+  });
+
+  it.each([
+    ["missing", null],
+    ["not JSON", "oops"],
+    ["an array", "[1,2]"],
+    ["a negative count", JSON.stringify({ t1: -1 })],
+    ["a fractional count", JSON.stringify({ t1: 1.5 })],
+    ["a non-number", JSON.stringify({ t1: "3" })],
+  ])("returns null tenant counts when the value is %s", async (label, raw) => {
+    const { logger } = await import("@platform/logger");
+    vi.mocked(logger.warn).mockClear();
+    const { getRedis } = await import("./index.js");
+    getRedis().get = vi.fn().mockResolvedValue(raw) as never;
+
+    expect(await readSupersetUnreconciledTenantCounts()).toBeNull();
+
+    // A corrupt value is told apart from an absent key (an expired snapshot), which is silent.
+    // "not JSON" takes the catch path and logs its own message.
+    if (label === "missing") expect(logger.warn).not.toHaveBeenCalled();
+    else expect(logger.warn).toHaveBeenCalled();
+  });
+
+  it("returns null tenant counts when Redis is down", async () => {
+    const { getRedis } = await import("./index.js");
+    getRedis().get = vi
+      .fn()
+      .mockRejectedValue(new Error("redis down")) as never;
+    expect(await readSupersetUnreconciledTenantCounts()).toBeNull();
+  });
+
+  it("reads the sweep time in epoch seconds, and null when absent, malformed or Redis is down", async () => {
+    const { getRedis } = await import("./index.js");
+    const client = getRedis();
+    client.get = vi.fn().mockResolvedValue("1800000000") as never;
+    expect(await readSupersetSweptAt()).toBe(1_800_000_000);
+
+    client.get = vi.fn().mockResolvedValue(null) as never;
+    expect(await readSupersetSweptAt()).toBeNull();
+    client.get = vi.fn().mockResolvedValue("soon") as never;
+    expect(await readSupersetSweptAt()).toBeNull();
+    client.get = vi.fn().mockRejectedValue(new Error("redis down")) as never;
+    expect(await readSupersetSweptAt()).toBeNull();
+  });
+
+  it("clears the sweep time", async () => {
+    const { getRedis } = await import("./index.js");
+    const client = getRedis();
+    const del = vi.fn().mockResolvedValue(1);
+    client.del = del as never;
+
+    await clearSupersetSweptAt();
+
+    expect(del).toHaveBeenCalledWith(SUPERSET_SWEPT_AT_KEY);
   });
 });

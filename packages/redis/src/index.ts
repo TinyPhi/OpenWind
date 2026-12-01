@@ -68,6 +68,9 @@ export {
   SUPERSET_SELFCHECK_KEY,
   SUPERSET_UNRECONCILED_KEY,
   SUPERSET_UNRECONCILED_ENTRIES_KEY,
+  SUPERSET_UNRECONCILED_TENANT_COUNTS_KEY,
+  SUPERSET_SWEPT_AT_KEY,
+  SUPERSET_SWEPT_AT_TTL_SECONDS,
   SUPERSET_UNRECONCILED_TTL_SECONDS,
   SUPERSET_UNRECONCILED_ENTRY_CAP,
   supersetSelfcheckTtlSeconds,
@@ -79,6 +82,9 @@ export {
   writeSupersetUnreconciled,
   readSupersetUnreconciledCount,
   readSupersetUnreconciledEntries,
+  readSupersetUnreconciledTenantCounts,
+  readSupersetSweptAt,
+  clearSupersetSweptAt,
 } from "./superset-selfcheck.js";
 export type {
   SupersetSelfcheckOutcome,

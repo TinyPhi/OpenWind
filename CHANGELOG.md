@@ -3,6 +3,21 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — Superset erasure monitor: per-tenant counts, a stalled-monitor alert, callback logging (#1195 G-N5, S-N1, S-N2)]
+
+### Added
+
+- `openwind_superset_erasure_last_sweep_timestamp_seconds`, the Unix time at which the reconcile sweep last published a snapshot, and the alert `SupersetErasureMonitorStalled` (warning) when it is more than 30 minutes old. A stopped sweep used to leave the age gauges frozen, so an erasure at day 6 stayed at day 6 and the 7-day alert never fired. Setting `SUPERSET_DEPLOYMENT=off` on purpose clears the time, so a retired Superset does not alert; a deployment that never published has no series.
+- The Redis snapshot now carries a count per tenant (`ops:superset-erasure:unreconciled-tenant-counts`) and the sweep time (`ops:superset-erasure:swept-at`, kept 30 days). `writeSupersetUnreconciled` takes the per-tenant counts as a third argument.
+
+### Changed
+
+- A tenant whose sweep fails now carries its own previous count instead of a global floor. Before, `SupersetErasureUnreconciled` could never go down while any tenant kept failing, so completions in healthy tenants were never reflected. A snapshot written before the per-tenant counts existed falls back to its carried entries for one round.
+
+### Fixed
+
+- The Superset gauge callbacks (config mismatch, unreconciled count, oldest-open age, last sweep) log a failure at debug instead of swallowing it. A scrape still never fails on a Redis error.
+
 ## [Unreleased — rate limiting on Superset erasure endpoints (#1081)]
 
 ### Added

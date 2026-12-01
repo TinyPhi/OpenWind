@@ -47,9 +47,10 @@ import { writeAuditEntry } from "@platform/audit";
 import { adminAuditLog, withTenantContext } from "@platform/db";
 import { and, asc, eq, gte, lt, or, sql, type SQL } from "drizzle-orm";
 import {
+  clearSupersetSweptAt,
   readSupersetSelfcheck,
-  readSupersetUnreconciledCount,
   readSupersetUnreconciledEntries,
+  readSupersetUnreconciledTenantCounts,
   resolveSupersetErasureMode,
   writeSupersetUnreconciled,
   type UnreconciledErasureEntry,
@@ -414,6 +415,19 @@ export async function runSupersetErasureReconcile(): Promise<ReconcileSweepSumma
     // alerts exactly when the mode drops (a stale self-check, an operator setting `off`) with
     // erasures still open. The last snapshot is left alone instead.
     const held = (await readSupersetUnreconciledEntries()) ?? [];
+    // An operator who sets `off` has retired Superset on purpose: forget when the last sweep
+    // published so that does not read as a stalled monitor (the stalled-monitor alert, #1195 S-N1).
+    // A mode that dropped for another reason leaves it, so the stall does show.
+    if (localMode === "off") {
+      try {
+        await clearSupersetSweptAt();
+      } catch (err) {
+        logger.error(
+          { err: String(err) },
+          "superset-erasure-reconcile: could not clear the last-sweep time",
+        );
+      }
+    }
     if (held.length > 0) {
       logger.warn(
         { localMode, mode, pendingErasures: held.length },
@@ -450,10 +464,14 @@ export async function runSupersetErasureReconcile(): Promise<ReconcileSweepSumma
   let totalReconciled = 0;
   let totalOlderThan1h = 0;
   const allEntries: UnreconciledErasureEntry[] = [];
-  for (const res of results.values()) {
+  // The count per tenant is published with the snapshot so a tenant that fails a later sweep can
+  // carry its own count, not a global floor (#1195 G-N5).
+  const tenantCounts: Record<string, number> = {};
+  for (const [tenantId, res] of results) {
     totalReconciled += res.reconciled;
     totalOlderThan1h += res.olderThan1h;
     allEntries.push(...res.entries);
+    if (res.olderThan1h > 0) tenantCounts[tenantId] = res.olderThan1h;
   }
 
   // A tenant that could not be swept this round keeps what the last sweep knew about it; leaving
@@ -478,15 +496,22 @@ export async function runSupersetErasureReconcile(): Promise<ReconcileSweepSumma
     const failed = new Set(failedTenantIds);
     const carried = previous.filter((e) => failed.has(e.tenantId));
     allEntries.push(...carried);
-    // The stored list is capped, so what it carries can undercount; the previous total is the
-    // safer floor (it can only overstate, by what completed since).
-    totalOlderThan1h = Math.max(
-      totalOlderThan1h + carried.length,
-      (await readSupersetUnreconciledCount()) ?? 0,
-    );
+    // A failed tenant carries its own previous count, so completions in the healthy tenants still
+    // lower the total while it keeps failing. The stored entries are capped and can undercount, so
+    // the count is read from the per-tenant counts; a snapshot written before they existed has
+    // none, and its carried entries are the best there is.
+    const previousCounts = await readSupersetUnreconciledTenantCounts();
+    for (const tenantId of failedTenantIds) {
+      const count =
+        previousCounts === null
+          ? carried.filter((e) => e.tenantId === tenantId).length
+          : (previousCounts[tenantId] ?? 0);
+      if (count > 0) tenantCounts[tenantId] = count;
+      totalOlderThan1h += count;
+    }
   }
 
-  await writeSupersetUnreconciled(totalOlderThan1h, allEntries);
+  await writeSupersetUnreconciled(totalOlderThan1h, allEntries, tenantCounts);
 
   logger.info(
     {
