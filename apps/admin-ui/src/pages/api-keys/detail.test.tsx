@@ -39,6 +39,12 @@ function renderPage(slug: string = ACME_SLUG): ReturnType<typeof render> {
   );
 }
 
+// A key that stays active whatever day the suite runs: a fixed date here stopped the suite passing
+// when it went by.
+const FAR_FUTURE = new Date(
+  Date.now() + 2 * 365 * 24 * 60 * 60 * 1000,
+).toISOString();
+
 const ACTIVE_KEY = {
   id: "key-1",
   name: "acme-key",
@@ -50,7 +56,7 @@ const ACTIVE_KEY = {
   rotatedFrom: null,
   createdAt: "2026-01-01T00:00:00Z",
   createdBy: "admin-1",
-  expiresAt: "2027-01-01T00:00:00Z",
+  expiresAt: FAR_FUTURE,
   revokedAt: null,
 };
 
