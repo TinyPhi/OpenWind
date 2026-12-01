@@ -1,11 +1,16 @@
 """Unit tests for the Superset erasure endpoint rate limiter (#1081, ADR-019 criterion 18).
 
-Tests `check_erasure_rate_limit` logic, sliding-window sorted set semantics,
-fail-open resilience, and key prefix isolation outside `superset_*` cache keys.
-Runs directly on any standard Python 3 runtime without requiring Flask or a real Redis server:
+Tests `check_erasure_rate_limit`, config parsing, fail-open resilience, and key prefix
+isolation outside `superset_*` cache keys using an in-memory `FakeRedis.eval` fake so
+the suite runs on any standard Python 3 runtime without requiring Flask or a Redis server:
     python -m unittest docker/superset/test_erasure_rate_limit_unit.py
+
+Note: `FakeRedis.eval` re-implements the Redis sorted-set logic in Python for fast offline
+unit tests; actual execution of `_ERASURE_RATE_LIMIT_LUA` against a live Redis server is
+verified in `test_erasure_realdb.py` (CI job: `Superset erasure (real database, advisory)`).
 """
 
+import importlib
 import os
 import shutil
 import sys
@@ -42,68 +47,10 @@ class Database:
 """
 
 
-class FakeRedisPipeline:
-    def __init__(self, store):
-        self.store = store
-        self.ops = []
-
-    def zremrangebyscore(self, key, min_s, max_s):
-        self.ops.append(("zrem", key, min_s, max_s))
-        return self
-
-    def zadd(self, key, mapping):
-        self.ops.append(("zadd", key, mapping))
-        return self
-
-    def zcard(self, key):
-        self.ops.append(("zcard", key))
-        return self
-
-    def zrange(self, key, start, stop, withscores=False):
-        self.ops.append(("zrange", key, start, stop, withscores))
-        return self
-
-    def expire(self, key, seconds):
-        self.ops.append(("expire", key, seconds))
-        return self
-
-    def execute(self):
-        res = []
-        for op in self.ops:
-            if op[0] == "zrem":
-                key, min_s, max_s = op[1], op[2], op[3]
-                members = self.store.setdefault(key, [])
-                self.store[key] = [m for m in members if not (min_s <= m[1] <= max_s)]
-                res.append(0)
-            elif op[0] == "zadd":
-                key, mapping = op[1], op[2]
-                members = self.store.setdefault(key, [])
-                for mem, score in mapping.items():
-                    members.append((mem, score))
-                res.append(len(mapping))
-            elif op[0] == "zcard":
-                key = op[1]
-                res.append(len(self.store.get(key, [])))
-            elif op[0] == "zrange":
-                key, start, stop, withscores = op[1], op[2], op[3], op[4]
-                members = sorted(self.store.get(key, []), key=lambda x: x[1])
-                sliced = members[start : stop + 1] if stop >= 0 else members[start:]
-                if withscores:
-                    res.append([(m[0], m[1]) for m in sliced])
-                else:
-                    res.append([m[0] for m in sliced])
-            elif op[0] == "expire":
-                res.append(True)
-        return res
-
-
 class FakeRedis:
     def __init__(self):
         self.store = {}
         self.lock = threading.Lock()
-
-    def pipeline(self):
-        return FakeRedisPipeline(self.store)
 
     def eval(self, script, numkeys, key, now, window_start, limit, window_seconds, member, ttl):
         with self.lock:
@@ -288,7 +235,8 @@ class ErasureRateLimitUnitTests(unittest.TestCase):
 
     def test_fails_open_on_redis_error(self):
         mock_redis = mock.Mock()
-        mock_redis.pipeline.side_effect = RuntimeError("Redis connection lost")
+        mock_redis.eval.side_effect = RuntimeError("Redis connection lost")
+        self.config._last_fail_open_warning = 0.0
 
         with self.assertLogs(self.config.logger, level="WARNING") as logs:
             allowed, remaining, reset_at = self.config.check_erasure_rate_limit(
@@ -300,7 +248,7 @@ class ErasureRateLimitUnitTests(unittest.TestCase):
             self.assertTrue(allowed)
             self.assertIsNone(remaining)
             self.assertIsNone(reset_at)
-            self.assertTrue(any("failing open" in line for line in logs.output))
+            self.assertTrue(any("failing open" in line and "Redis connection lost" in line for line in logs.output))
 
     def test_rejected_requests_do_not_consume_quota_or_extend_lockout(self):
         fake_redis = FakeRedis()
@@ -395,21 +343,45 @@ class ErasureRateLimitUnitTests(unittest.TestCase):
         self.assertIsNone(reset)
 
     def test_env_rate_limit_parsing_requires_off_to_disable(self):
-        def parse_rate_limit(raw_val):
-            if raw_val.strip().lower() in ("off", "none", "disable", "disabled"):
-                return 0
-            try:
-                val = int(raw_val)
-                return 10 if val <= 0 else val
-            except (ValueError, TypeError):
-                return 10
+        parse_limit = self.config.parse_erasure_rate_limit
+        parse_window = self.config.parse_erasure_rate_window_seconds
 
-        self.assertEqual(parse_rate_limit("0"), 10)
-        self.assertEqual(parse_rate_limit("-5"), 10)
-        self.assertEqual(parse_rate_limit("invalid"), 10)
-        self.assertEqual(parse_rate_limit("off"), 0)
-        self.assertEqual(parse_rate_limit("disabled"), 0)
-        self.assertEqual(parse_rate_limit("25"), 25)
+        # Numeric <= 0 and invalid strings fall back to safe default 10 with a warning
+        for raw in ("0", "-5", "invalid", None):
+            with self.assertLogs(self.config.logger, level="WARNING"):
+                self.assertEqual(parse_limit(raw), 10)
+
+        # Explicit off keywords disable limiting (return 0) with a warning
+        for kw in ("off", "OFF", "none", "disable", "disabled"):
+            with self.assertLogs(self.config.logger, level="WARNING"):
+                self.assertEqual(parse_limit(kw), 0)
+
+        self.assertEqual(parse_limit("25"), 25)
+
+        # Window parsing clamps <= 0 to 1 and falls back invalid values to 60
+        with self.assertLogs(self.config.logger, level="WARNING"):
+            self.assertEqual(parse_window("0"), 1)
+        with self.assertLogs(self.config.logger, level="WARNING"):
+            self.assertEqual(parse_window("bad"), 60)
+        self.assertEqual(parse_window("120"), 120)
+
+        # Verify module-level import wiring reads SUPERSET_ERASURE_RATE_LIMIT from os.environ
+        try:
+            with mock.patch.dict(os.environ, {"SUPERSET_ERASURE_RATE_LIMIT": "0"}):
+                with self.assertLogs(self.config.logger, level="WARNING"):
+                    importlib.reload(self.config)
+                self.assertEqual(self.config.ERASURE_RATE_LIMIT, 10)
+
+            with mock.patch.dict(os.environ, {"SUPERSET_ERASURE_RATE_LIMIT": "off"}):
+                with self.assertLogs(self.config.logger, level="WARNING"):
+                    importlib.reload(self.config)
+                self.assertEqual(self.config.ERASURE_RATE_LIMIT, 0)
+
+            with mock.patch.dict(os.environ, {"SUPERSET_ERASURE_RATE_LIMIT": "25"}):
+                importlib.reload(self.config)
+                self.assertEqual(self.config.ERASURE_RATE_LIMIT, 25)
+        finally:
+            importlib.reload(self.config)
 
     def test_rate_limit_key_isolation_from_cache_prefixes(self):
         fake_redis = FakeRedis()

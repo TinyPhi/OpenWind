@@ -1734,42 +1734,62 @@ ERASURE_PROTECTED_ROLES = ("Admin", "ReportingServiceAccount")
 ERASURE_CALLER_ROLE = "ReportingServiceAccount"
 _ERASURE_BATCH = 5000
 _ERASURE_BUDGET_SECONDS = 20
-_raw_rate_limit = os.environ.get("SUPERSET_ERASURE_RATE_LIMIT", "10")
-if _raw_rate_limit.strip().lower() in ("off", "none", "disable", "disabled"):
-    logger.warning(
-        "SUPERSET_ERASURE_RATE_LIMIT is %r: erasure rate limiting is disabled (off)",
-        _raw_rate_limit,
-    )
-    ERASURE_RATE_LIMIT = 0
-else:
+def parse_erasure_rate_limit(raw_val):
+    """Parse SUPERSET_ERASURE_RATE_LIMIT; only explicit off keywords disable limiting."""
+    if isinstance(raw_val, str) and raw_val.strip().lower() in (
+        "off",
+        "none",
+        "disable",
+        "disabled",
+    ):
+        logger.warning(
+            "SUPERSET_ERASURE_RATE_LIMIT is %r: erasure rate limiting is disabled (off)",
+            raw_val,
+        )
+        return 0
     try:
-        _parsed_limit = int(_raw_rate_limit)
-        if _parsed_limit <= 0:
+        if isinstance(raw_val, bool):
+            raise TypeError("boolean is not a valid rate limit")
+        parsed = int(raw_val)
+        if parsed <= 0:
             logger.warning(
                 "SUPERSET_ERASURE_RATE_LIMIT %r is <= 0; defaulting to 10 (use 'off' to disable)",
-                _raw_rate_limit,
+                raw_val,
             )
-            ERASURE_RATE_LIMIT = 10
-        else:
-            ERASURE_RATE_LIMIT = _parsed_limit
+            return 10
+        return parsed
     except (ValueError, TypeError):
         logger.warning(
-            "Invalid SUPERSET_ERASURE_RATE_LIMIT %r; defaulting to 10", _raw_rate_limit
+            "Invalid SUPERSET_ERASURE_RATE_LIMIT %r; defaulting to 10", raw_val
         )
-        ERASURE_RATE_LIMIT = 10
+        return 10
 
-_raw_window = os.environ.get("SUPERSET_ERASURE_RATE_WINDOW_SECONDS", "60")
-try:
-    ERASURE_RATE_WINDOW_SECONDS = max(1, int(_raw_window))
-    if int(_raw_window) <= 0:
+
+def parse_erasure_rate_window_seconds(raw_val):
+    """Parse SUPERSET_ERASURE_RATE_WINDOW_SECONDS, clamping values <= 0 to 1."""
+    try:
+        if isinstance(raw_val, bool):
+            raise TypeError("boolean is not a valid window")
+        parsed = int(raw_val)
+        if parsed <= 0:
+            logger.warning(
+                "SUPERSET_ERASURE_RATE_WINDOW_SECONDS %r is <= 0; clamped to 1", raw_val
+            )
+            return 1
+        return parsed
+    except (ValueError, TypeError):
         logger.warning(
-            "SUPERSET_ERASURE_RATE_WINDOW_SECONDS %r is <= 0; clamped to 1", _raw_window
+            "Invalid SUPERSET_ERASURE_RATE_WINDOW_SECONDS %r; defaulting to 60", raw_val
         )
-except (ValueError, TypeError):
-    logger.warning(
-        "Invalid SUPERSET_ERASURE_RATE_WINDOW_SECONDS %r; defaulting to 60", _raw_window
-    )
-    ERASURE_RATE_WINDOW_SECONDS = 60
+        return 60
+
+
+ERASURE_RATE_LIMIT = parse_erasure_rate_limit(
+    os.environ.get("SUPERSET_ERASURE_RATE_LIMIT", "10")
+)
+ERASURE_RATE_WINDOW_SECONDS = parse_erasure_rate_window_seconds(
+    os.environ.get("SUPERSET_ERASURE_RATE_WINDOW_SECONDS", "60")
+)
 
 
 def _erasure_targets(conn, tenant_id, subject):
@@ -2063,6 +2083,7 @@ def check_erasure_rate_limit(
 
     try:
         import re
+        import uuid
 
         safe_caller_id = (
             re.sub(r"[^a-zA-Z0-9_.-]", "_", str(caller_id))[:64] or "service_account"
@@ -2073,7 +2094,7 @@ def check_erasure_rate_limit(
 
         window_start = now - window_seconds
         key = f"rl:erasure:{safe_caller_id}"
-        member = f"{now:.6f}:{time.time_ns()}"
+        member = f"{now:.6f}:{time.time_ns()}:{uuid.uuid4().hex[:8]}"
 
         res = redis_client.eval(
             _ERASURE_RATE_LIMIT_LUA,

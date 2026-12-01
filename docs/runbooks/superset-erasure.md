@@ -99,6 +99,8 @@ only at the moment another job in the same queue fails, so a failure that no lat
 stays until it is back. The alert also catches a job BullMQ failed because the worker died twice while running it: that job
 has no `failed` audit row.
 
+A warning alert, **`SupersetErasureRateLimited`**, fires when `openwind_superset_erasure_total{outcome="rate_limited"}` exceeds 10 delays in an hour for 15 minutes — giving early visibility into sustained 429 throttling before jobs exhaust `MAX_RATE_LIMIT_DELAYS` and raise `SupersetErasureFailed`.
+
 **The lasting record is the audit log, not Redis.** A failed job is gone from the queue after 24 hours, and the alert
 resolves with it, so a "resolved" notice does not mean the person was erased. What stays open is visible in two places:
 the age alerts below, which keep firing until a `superset_erasure.completed` row exists, and the audit log itself. The

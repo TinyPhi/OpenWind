@@ -12,8 +12,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Added fail-open error handling for Redis connection timeouts/errors omitting unverified quota headers, with warning logging throttled to at most once per minute (#1081).
 - Added RFC 6585 `Retry-After` header on HTTP 429 rejections along with standard convention headers `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset` on verified responses (#1081).
 - Added BullMQ client limiter (`max: 8, duration: 60_000`) on `superset-erasure` worker to pace job execution below the server rate limit across worker replicas (#1081).
-- Added bounded 429 delay handling in `superset-erasure` worker using `job.moveToDelayed` and BullMQ `DelayedError` (tracking `rateLimitedCount` with fallthrough after 60 delays, preserving running partial totals across delays, and capping `Retry-After` at 300s) (#1081).
-- Added telemetry metric outcome `superset_erasure_total{outcome="rate_limited"}` (#1081).
+- Added bounded 429 delay handling in `superset-erasure` worker using `job.moveToDelayed` and BullMQ `DelayedError` (tracking `rateLimitedCount` with fallthrough after 60 delays, persisting running partial totals after each intermediate `more: true` call and across delays/failures, and capping `Retry-After` at 300s) (#1081).
+- Added telemetry metric outcome `superset_erasure_total{outcome="rate_limited"}` and warning alert `SupersetErasureRateLimited` for sustained HTTP 429 throttling (#1081).
 
 ## [Unreleased — minimum fire interval for schedule rules (#1044, ADR-017 Decision A2)]
 

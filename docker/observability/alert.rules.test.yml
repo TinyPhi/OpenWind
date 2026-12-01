@@ -262,6 +262,35 @@ tests:
         alertname: SupersetErasureJobFailedInQueue
         exp_alerts: []
 
+  - name: sustained rate limiting raises SupersetErasureRateLimited (#1081)
+    interval: 1m
+    input_series:
+      - series: 'openwind_superset_erasure_total{outcome="rate_limited"}'
+        values: "0x60 15x30"
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: SupersetErasureRateLimited
+        exp_alerts: []
+      - eval_time: 80m
+        alertname: SupersetErasureRateLimited
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              team: platform
+            exp_annotations:
+              summary: "Superset erasure jobs are frequently rate-limited"
+              description: "15 Superset erasure call(s) were rate-limited (HTTP 429) in the last hour. Erasure jobs are being delayed; check SUPERSET_ERASURE_RATE_LIMIT against the worker limiter and follow docs/runbooks/superset-erasure.md."
+
+  - name: occasional rate limiting below threshold does not raise SupersetErasureRateLimited (#1081)
+    interval: 1m
+    input_series:
+      - series: 'openwind_superset_erasure_total{outcome="rate_limited"}'
+        values: "0x60 5x30"
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: SupersetErasureRateLimited
+        exp_alerts: []
+
   - name: the first failure of a process still raises SupersetErasureFailed because the counter starts at zero
     interval: 1m
     input_series:

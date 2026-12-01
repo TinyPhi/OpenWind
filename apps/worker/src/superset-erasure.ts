@@ -197,6 +197,7 @@ export async function eraseOnce(
 /** Calls Superset until it reports it has finished; returns the totals. */
 export async function eraseInSuperset(
   job: SupersetErasureJob,
+  onProgress?: ((partial: SupersetErasurePartial) => Promise<void>) | undefined,
 ): Promise<SupersetErasureSummary> {
   const session = await openSession();
   const total = {
@@ -223,6 +224,7 @@ export async function eraseInSuperset(
           calls: Math.max(1, total.calls),
         };
       }
+      await onProgress?.({ ...total });
       if (total.calls >= MAX_CALLS_PER_ATTEMPT) {
         throw new Error(
           `Superset erasure did not finish within ${MAX_CALLS_PER_ATTEMPT} calls`,
@@ -309,54 +311,59 @@ export async function processSupersetErasure(
       `invalid superset-erasure job: ${parsed.error.issues.map((i) => i.message).join("; ")}`,
     );
   }
-  const data = parsed.data;
+  let latestData = parsed.data;
 
   try {
-    let summary = data.result;
+    let summary = latestData.result;
     if (!summary) {
-      summary = await eraseInSuperset(data);
-      await job.updateData({ ...data, result: summary });
+      summary = await eraseInSuperset(latestData, async (partial) => {
+        latestData = { ...latestData, partial };
+        await job.updateData(latestData);
+      });
+      latestData = { ...latestData, result: summary };
+      await job.updateData(latestData);
     }
-    await recordCompleted(data, summary, job.attemptsMade + 1);
+    await recordCompleted(latestData, summary, job.attemptsMade + 1);
     supersetErasureTotal.add(1, { outcome: "completed" });
     logger.info(
-      { tenantId: data.tenantId, kind: data.kind, ...summary },
+      { tenantId: latestData.tenantId, kind: latestData.kind, ...summary },
       "superset erasure completed",
     );
     if (summary.heldUsers > 0) {
       logger.warn(
-        { tenantId: data.tenantId, heldUsers: summary.heldUsers },
+        { tenantId: latestData.tenantId, heldUsers: summary.heldUsers },
         "superset erasure left accounts the subject holds in another tenant; they were not erased",
       );
     }
   } catch (err) {
     if (err instanceof SupersetRateLimitError) {
       supersetErasureTotal.add(1, { outcome: "rate_limited" });
-      const currentDelays = (data.rateLimitedCount ?? 0) + 1;
-      const partial = err.partial ?? data.partial;
+      const currentDelays = (latestData.rateLimitedCount ?? 0) + 1;
+      const partial = err.partial ?? latestData.partial;
+      const updatedData: SupersetErasureJob = {
+        ...latestData,
+        rateLimitedCount: currentDelays,
+        ...(partial !== undefined ? { partial } : {}),
+      };
+      await job.updateData(updatedData);
       if (currentDelays <= MAX_RATE_LIMIT_DELAYS && job.moveToDelayed) {
         logger.warn(
           {
-            tenantId: data.tenantId,
-            kind: data.kind,
+            tenantId: latestData.tenantId,
+            kind: latestData.kind,
             rateLimitedCount: currentDelays,
             retryAfterSeconds: err.retryAfterSeconds,
           },
           "superset erasure rate-limited; delaying job without consuming attempt",
         );
-        await job.updateData({
-          ...data,
-          rateLimitedCount: currentDelays,
-          ...(partial !== undefined ? { partial } : {}),
-        });
         const delayMs = err.retryAfterSeconds * 1000;
         await job.moveToDelayed(Date.now() + delayMs, job.token);
         throw new DelayedError();
       }
       logger.error(
         {
-          tenantId: data.tenantId,
-          kind: data.kind,
+          tenantId: latestData.tenantId,
+          kind: latestData.kind,
           rateLimitedCount: currentDelays,
         },
         "superset erasure exceeded maximum rate-limit delays; falling through to standard retry/failure path",
