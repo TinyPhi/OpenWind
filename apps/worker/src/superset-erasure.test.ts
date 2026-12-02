@@ -610,28 +610,70 @@ describe("calling Superset", () => {
     expect(mockCount).not.toHaveBeenCalledWith(1, { outcome: "rate_limited" });
   });
 
-  it("fails on slow Superset response (AbortSignal timeout) without leaking credentials (T23)", async () => {
+  it("fails on slow Superset response (AbortSignal.timeout) without leaking credentials to logs or audit (T23)", async () => {
     mockEnv.SUPERSET_SERVICE_ACCOUNT_PASSWORD =
       "super-secret-password-do-not-log";
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
     const signals: Array<AbortSignal | undefined> = [];
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (_url: string, init?: { signal?: AbortSignal }) => {
+      vi.fn(async (url: string, init?: { signal?: AbortSignal }) => {
         signals.push(init?.signal);
+        if (url.endsWith("/security/login")) {
+          return new Response(JSON.stringify({ access_token: "tok" }), {
+            status: 200,
+          });
+        }
+        if (url.endsWith("/security/csrf_token/")) {
+          const res = new Response(JSON.stringify({ result: "csrf" }), {
+            status: 200,
+          });
+          res.headers.append("set-cookie", "session=abc; HttpOnly; Path=/");
+          return res;
+        }
         throw new DOMException(
           "The operation was aborted due to timeout",
           "TimeoutError",
         );
       }),
     );
-    const err = await eraseInSuperset({
-      kind: "tenant",
-      tenantId: TENANT,
-    }).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(DOMException);
-    expect((err as Error).name).toBe("TimeoutError");
-    expect(String(err)).not.toContain("super-secret-password-do-not-log");
-    expect(signals[0]).toBeInstanceOf(AbortSignal);
+
+    const j = job({ kind: "user", tenantId: TENANT, subject: SUBJECT });
+    const caught = await processSupersetErasure(j).catch((e: unknown) => e);
+    expect(caught).toBeInstanceOf(DOMException);
+    expect((caught as Error).name).toBe("TimeoutError");
+
+    // Verify AbortSignal.timeout was used with LOGIN_TIMEOUT_MS (15s) and ERASE_TIMEOUT_MS (60s)
+    expect(timeoutSpy).toHaveBeenCalledWith(15_000);
+    expect(timeoutSpy).toHaveBeenCalledWith(60_000);
+    expect(signals[2]).toBe(timeoutSpy.mock.results[2]?.value);
+
+    // Simulate final attempt failure so recordFailed writes the audit row and logs error
+    const failedHandler = workers[0]?.handlers["failed"] as
+      | ((jobArg: unknown, err: unknown) => void)
+      | undefined;
+    failedHandler?.(
+      {
+        data: { kind: "user", tenantId: TENANT, subject: SUBJECT },
+        attemptsMade: SUPERSET_ERASURE_ATTEMPTS,
+        opts: { attempts: SUPERSET_ERASURE_ATTEMPTS },
+      },
+      caught,
+    );
+    await vi.waitFor(() => expect(mockWrite).toHaveBeenCalledTimes(1));
+
+    const allLogs = [
+      ...mockInfo.mock.calls,
+      ...mockWarn.mock.calls,
+      ...mockError.mock.calls,
+    ];
+    expect(JSON.stringify(allLogs)).not.toContain(
+      "super-secret-password-do-not-log",
+    );
+    expect(JSON.stringify(mockWrite.mock.calls)).not.toContain(
+      "super-secret-password-do-not-log",
+    );
+    timeoutSpy.mockRestore();
   });
 
   it("fails without a service account password, without calling Superset", async () => {
