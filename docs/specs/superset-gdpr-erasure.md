@@ -5,9 +5,9 @@
 > Superset's own DB and cache) and traces every other open gate issue (#709, #716, #729, #731 and
 > the cross-tenant abuse tests, ST17) to a task, so none is forgotten.
 
-status: draft — D1–D3 and D8 decided by the owner on 2026-10-07; D5 decided the same day (Superset's database stays out of backups); D4, D6, D7 are open questions for Legal / DPO (§Q)
+status: implemented (code & CI complete across #1031–#1199, #1081/#1196; Stage 2 sign-off tracked in `docs/tracker/superset-stage2-signoff.md`)
 created: 2026-10-06
-updated: 2026-10-07
+updated: 2026-12-02
 
 Task breakdown: [superset-gdpr-erasure-tasks.md](superset-gdpr-erasure-tasks.md).
 
