@@ -123,6 +123,11 @@ WHERE state <> 'completed'
 ORDER BY requested_at;
 ```
 
+If erasing a user suddenly fails for every admin with a server error, suspect the request write: the request is
+written in the same transaction as the erasure, so a fault in `superset_erasure_requests` (for example a missing grant
+after a database restore, `GRANT SELECT, INSERT` plus `UPDATE` on its lifecycle columns to `app_user`) rolls the whole
+erasure back. Nothing is half-erased; fix the table and repeat the request.
+
 A request holds the erased person's Zitadel id until it is closed. If one must be abandoned (for example Superset was
 retired and nothing is owed), close it as the database owner, which also clears the id (a database constraint requires it):
 

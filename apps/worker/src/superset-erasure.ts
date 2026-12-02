@@ -279,6 +279,14 @@ async function recordCompleted(
 ): Promise<void> {
   const { resourceType, resourceId } = auditTarget(job);
   const completedAt = new Date();
+  if (!job.erasedAt) {
+    // A job queued before erasedAt existed: the close time stands in for when Superset finished, so a
+    // renewal in between would be closed without being covered. Only during a deploy (#1212).
+    logger.warn(
+      { tenantId: job.tenantId, kind: job.kind },
+      "superset erasure job has no erasedAt; closing requests up to now",
+    );
+  }
   // Inside the tenant context: on plain `db` RLS rejects the insert for app_user. The audit row and
   // the requests it finishes commit together (#1212): a closed request always has its trail row.
   await withTenantContext(job.tenantId, async (tx) => {

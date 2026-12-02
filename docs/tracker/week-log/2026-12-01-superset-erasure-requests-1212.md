@@ -58,3 +58,12 @@ sweep to the table.
   retention role denied, backfill incl. a no-evidence run rolled back); erasure coverage guards, tenant-purge and
   reconcile suites pass on a freshly migrated database.
 - Unit: route, queue, worker erasure and purge, `supersetErasureOwed`.
+
+## Review round (PrabhuVijit, 2026-12-02)
+
+- **Owner decision** on the spec's Open item 4 (Vijit's M-O1): option (a), recorded on #1212. Part 1 ships with the
+  open-ended hold on an erased person's id; part 2 (close confirmed-off requests, an alert on old owed rows, an
+  abandon path) is required before the next production deploy and before Stage 2.
+- G1 runbook line for the symptom of a failing request write; G2 warning when a job has no `erasedAt`; G3 and S1 written
+  as known limits in the spec (§Open items 6); S4 route test pins the unverified behaviour (request opened, reply says
+  unverified). S2 (backfill runtime on a very large audit log) not measured; S3 done by merging main after #1209 and #1210.

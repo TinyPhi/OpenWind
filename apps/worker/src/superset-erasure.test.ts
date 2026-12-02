@@ -702,6 +702,32 @@ describe("the job", () => {
       );
     });
 
+    it("warns, and closes up to now, for a job queued before erasedAt existed", async () => {
+      fakeSuperset([done()]);
+      // A retried job that already holds its counts but predates the field.
+      await processSupersetErasure(
+        job(
+          {
+            kind: "tenant",
+            tenantId: TENANT,
+            result: {
+              matchedUsers: 1,
+              heldUsers: 0,
+              deletedRows: 1,
+              cacheKeysRemoved: 0,
+              calls: 1,
+            },
+          },
+          1,
+        ),
+      );
+      expect(mockWarn).toHaveBeenCalledWith(
+        expect.objectContaining({ tenantId: TENANT, kind: "tenant" }),
+        expect.stringContaining("no erasedAt"),
+      );
+      expect(mockClose).toHaveBeenCalledTimes(1);
+    });
+
     it("closes nothing when the audit row cannot be written", async () => {
       fakeSuperset([done()]);
       mockWrite.mockRejectedValueOnce(new Error("db down"));

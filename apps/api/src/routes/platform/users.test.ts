@@ -498,6 +498,26 @@ describe("GET /users", () => {
         );
       });
 
+      it("still opens the request when Superset's state is unconfirmed, and the reply says so (pins the part 1 behaviour, #1212)", async () => {
+        mockOwed.mockReturnValue(true);
+        erase(true);
+        const unverified = {
+          status: "unverified",
+          switchIgnored: false,
+          message: "could not be confirmed",
+        };
+        mockEnqueueErasure.mockResolvedValueOnce(unverified);
+        const res = await makeApp().request("/users/target-user-123", {
+          method: "DELETE",
+        });
+        expect(res.status).toBe(200);
+        expect(mockOpenRequest).toHaveBeenCalledTimes(1);
+        expect(await res.json()).toEqual({
+          success: true,
+          superset: unverified,
+        });
+      });
+
       it("opens no request for someone who was not a member", async () => {
         mockOwed.mockReturnValue(true);
         erase(false);
