@@ -65,6 +65,7 @@ import { Worker, supersetErasureTotal } from "@platform/telemetry";
 import {
   readSupersetSelfcheck,
   resolveSupersetErasureMode,
+  supersetErasureOwed,
 } from "@platform/redis";
 import { and, eq, inArray } from "drizzle-orm";
 import {
@@ -74,6 +75,7 @@ import {
   withTenantPurgeContext,
   withEventLogMaintenanceContext,
   purgeTenantDataFromPluginSchema,
+  openSupersetErasureRequest,
 } from "@platform/db";
 import {
   tenants,
@@ -192,15 +194,33 @@ export const ERASURE_EXEMPT_TABLES: Readonly<Record<string, string>> = {
     "aggregate counts only (resource_type/action/day), no personal data",
   tenant_usage_daily:
     "metering counts only, no personal data; retained for billing records",
+  superset_erasure_requests:
+    "what Superset still owes this tenant's erasure (#1212); kept until Superset has finished, and a closed row holds no identifier (CHECK)",
 };
 
 type PurgeJobData = { tenantId: string };
+
+// What this worker may assume about Superset: the local setting and, when it does not say Stage 2 is on,
+// Superset's own last self-check (#1137). Read once per purge run, so the request written with
+// purge.completed and the decision to queue the erasure afterwards cannot disagree (#1212).
+async function resolveSupersetState(): Promise<
+  ReturnType<typeof resolveSupersetErasureMode>
+> {
+  const localMode = supersetErasureMode(env);
+  return resolveSupersetErasureMode(
+    localMode,
+    localMode === "full" ? null : await readSupersetSelfcheck(),
+  );
+}
 
 // Everything that lives outside the database and runs after the purge commits. Each step is
 // best-effort and idempotent, so a retried job can safely run it again: a crash after the status
 // flip to 'purged' would otherwise leave the files and the Redis handover key behind, because a
 // retry returns early on a purged tenant.
-async function cleanUpOutsideDatabase(tenantId: string): Promise<void> {
+async function cleanUpOutsideDatabase(
+  tenantId: string,
+  superset?: ReturnType<typeof resolveSupersetErasureMode>,
+): Promise<void> {
   // M3: delete on-disk files after DB transaction commits (best-effort). Wrapped so a
   // transient failure here (review finding, PR #828) doesn't fail the job and leave the
   // already-committed DB purge + audit entry above looking like a failed run -- the
@@ -244,11 +264,21 @@ async function cleanUpOutsideDatabase(tenantId: string): Promise<void> {
   // Superset. When the deployment is on, this process says Stage 2 is off and Superset has not confirmed
   // that, the purge must not look finished: it fails, so the job shows as failed (and its retry
   // looks again) instead of leaving a tenant's Superset accounts behind with no signal.
-  const localMode = supersetErasureMode(env);
-  const { mode, verified, overridden } = resolveSupersetErasureMode(
-    localMode,
-    localMode === "full" ? null : await readSupersetSelfcheck(),
-  );
+  const resolved = superset ?? (await resolveSupersetState());
+  const { mode, verified, overridden } = resolved;
+  // #1212: a retry of a purge whose first run predates requests (or ran while Superset was off)
+  // still records what Superset owes before anything is queued. The first run (which passes
+  // `superset`) already wrote it with purge.completed. Idempotent: an existing request keeps its
+  // earlier requested_at.
+  if (!superset && supersetErasureOwed(resolved)) {
+    await withTenantContext(tenantId, (tx) =>
+      openSupersetErasureRequest(tx, {
+        tenantId,
+        target: { kind: "tenant" },
+        requestedAt: new Date(),
+      }),
+    );
+  }
   if (overridden) {
     logger.error(
       { tenantId },
@@ -550,8 +580,13 @@ export const tenantPurgeWorker = new Worker<PurgeJobData>(
     // G5: write purge completion to the audit log. Inside the tenant context:
     // on plain `db` RLS rejects the insert for app_user, failing the job
     // after the status flip above has committed, so every retry fails again.
-    await withTenantContext(tenantId, (tx) =>
-      writeAuditEntry(tx, {
+    //
+    // #1212: when Superset owes this tenant's erasure, the request commits in the same transaction,
+    // so a purge that finished cannot be missing from what the sweep reads.
+    const superset = await resolveSupersetState();
+    const supersetOwed = supersetErasureOwed(superset);
+    await withTenantContext(tenantId, async (tx) => {
+      await writeAuditEntry(tx, {
         tenantId,
         actorId: "system",
         actorType: "system",
@@ -560,15 +595,22 @@ export const tenantPurgeWorker = new Worker<PurgeJobData>(
         action: "purge.completed",
         afterSnapshot: { status: "purged" },
         metadata: { jobId: job.id, attemptsMade: job.attemptsMade },
-      }),
-    );
+      });
+      if (supersetOwed) {
+        await openSupersetErasureRequest(tx, {
+          tenantId,
+          target: { kind: "tenant" },
+          requestedAt: new Date(),
+        });
+      }
+    });
 
     logger.info(
       { tenantId },
       "tenant-purge: DB purge complete — tenant marked purged",
     );
 
-    await cleanUpOutsideDatabase(tenantId);
+    await cleanUpOutsideDatabase(tenantId, superset);
 
     logger.info({ tenantId }, "tenant-purge: complete");
   },

@@ -47,6 +47,12 @@ export {
   type ModuleCatalogEntry,
   type ModuleCatalogExecutor,
 } from "./module-catalog.js";
+export {
+  openSupersetErasureRequest,
+  failSupersetErasureRequest,
+  closeSupersetErasureRequests,
+} from "./superset-erasure-requests.js";
+export type { SupersetErasureRequestTarget } from "./superset-erasure-requests.js";
 export { isUniqueViolation, isCheckViolation } from "./errors.js";
 export {
   toPlatformAdminSandboxView,

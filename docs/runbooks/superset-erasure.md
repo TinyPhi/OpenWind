@@ -108,6 +108,36 @@ reconcile sweep re-queues **user** and **tenant purge** rows by itself, except a
 (a `superset_erasure.failed` row): that one is never re-queued, but it stays in the gauges, so the 7-day and 25-day
 alerts still cover it. Fix the cause and run it by hand (steps below).
 
+**Open erasures are also recorded in `superset_erasure_requests` (#1212).** The audit log is trimmed to 90 days by the
+access-log retention sweep, so for an erasure that stays open longer the table is the durable record: a row is written in the
+same transaction as the platform erasure (a member's removal, or the tenant purge), kept until Superset has finished, and
+then holds counts only, with no user id (a database constraint). The reconcile sweep still reads the audit log in this
+release; it moves to the table in the next. To list what is open now, as the database owner (the table is under
+row-level security, so an application role sees one tenant at a time):
+
+```sql
+SELECT tenant_id, kind, state, requested_at, breached_at, failed_at,
+       now() - requested_at AS age
+FROM superset_erasure_requests
+WHERE state <> 'completed'
+ORDER BY requested_at;
+```
+
+If erasing a user suddenly fails for every admin with a server error, suspect the request write: the request is
+written in the same transaction as the erasure, so a fault in `superset_erasure_requests` (for example a missing grant
+after a database restore, `GRANT SELECT, INSERT` plus `UPDATE` on its lifecycle columns to `app_user`) rolls the whole
+erasure back. Nothing is half-erased; fix the table and repeat the request.
+
+A request holds the erased person's Zitadel id until it is closed. If one must be abandoned (for example Superset was
+retired and nothing is owed), close it as the database owner, which also clears the id (a database constraint requires it):
+
+```sql
+UPDATE superset_erasure_requests
+SET state = 'completed', completed_at = now(), subject = NULL, subject_hash = NULL,
+    summary = '{"closedBy": "operator"}', updated_at = now()
+WHERE id = '<request id>' AND state <> 'completed';
+```
+
 To list every erasure that failed for good and was never completed, for example when preparing a report, query the
 audit log:
 

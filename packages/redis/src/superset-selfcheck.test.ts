@@ -23,6 +23,7 @@ vi.mock("@platform/logger", () => ({
 
 const {
   resolveSupersetErasureMode,
+  supersetErasureOwed,
   parseSupersetSelfcheck,
   supersetSelfcheckTtlSeconds,
   writeSupersetUnreconciled,
@@ -54,6 +55,25 @@ const check = (
   outcome,
   stage2,
   mismatch: false,
+});
+
+describe("supersetErasureOwed (#1212)", () => {
+  it("is owed when Superset could hold the data", () => {
+    expect(supersetErasureOwed({ mode: "full", verified: true })).toBe(true);
+  });
+
+  it("is owed when cache-only is not confirmed by Superset", () => {
+    expect(supersetErasureOwed({ mode: "cache-only", verified: false })).toBe(
+      true,
+    );
+  });
+
+  it("is not owed when Superset is off or confirmed Stage 2 off", () => {
+    expect(supersetErasureOwed({ mode: "off", verified: true })).toBe(false);
+    expect(supersetErasureOwed({ mode: "cache-only", verified: true })).toBe(
+      false,
+    );
+  });
 });
 
 describe("resolveSupersetErasureMode (#1137, fail closed)", () => {

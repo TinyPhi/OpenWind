@@ -77,8 +77,11 @@ vi.mock("@platform/redis", async () => {
   };
 });
 
-const { enqueueSupersetErasure, eraseUserInSuperset } =
-  await import("./superset-erasure-queue.js");
+const {
+  enqueueSupersetErasure,
+  eraseUserInSuperset,
+  resolveSupersetErasureState,
+} = await import("./superset-erasure-queue.js");
 
 const TENANT = "bbbbbbbb-0002-4000-b000-000000000002";
 
@@ -411,5 +414,40 @@ describe("eraseUserInSuperset (#728): what the admin is told", () => {
       expect(message).not.toContain(SUBJECT);
       expect(message).not.toContain(TENANT);
     }
+  });
+});
+
+describe("resolveSupersetErasureState (#1212)", () => {
+  it("returns the resolved mode with the local one it came from, without reading the self-check when local is full", async () => {
+    expect(await resolveSupersetErasureState()).toEqual({
+      localMode: "full",
+      mode: "full",
+      verified: true,
+      overridden: false,
+    });
+    expect(mockReadSelfcheck).not.toHaveBeenCalled();
+  });
+
+  it("is unverified cache-only when this service says Stage 2 is off and Superset has not confirmed it", async () => {
+    mockEnv.SUPERSET_OAUTH_CLIENT_ID = undefined;
+    expect(await resolveSupersetErasureState()).toEqual({
+      localMode: "cache-only",
+      mode: "cache-only",
+      verified: false,
+      overridden: false,
+    });
+  });
+
+  it("is acted on by eraseUserInSuperset without a second self-check read", async () => {
+    const state = await resolveSupersetErasureState();
+    mockReadSelfcheck.mockClear();
+    const out = await eraseUserInSuperset({
+      tenantId: TENANT,
+      subject: "user-1",
+      wasMember: true,
+      state,
+    });
+    expect(out.status).toBe("queued");
+    expect(mockReadSelfcheck).not.toHaveBeenCalled();
   });
 });
