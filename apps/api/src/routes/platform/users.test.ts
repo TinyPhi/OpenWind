@@ -37,7 +37,11 @@ vi.mock("../../lib/superset-erasure-queue.js", () => ({
 }));
 // The rule itself is unit-tested in packages/redis; here only that the route obeys it (#1212).
 const { mockOwed } = vi.hoisted(() => ({ mockOwed: vi.fn() }));
-vi.mock("@platform/redis", () => ({ supersetErasureOwed: mockOwed }));
+const { mockUnverified } = vi.hoisted(() => ({ mockUnverified: vi.fn() }));
+vi.mock("@platform/redis", () => ({
+  supersetErasureOwed: mockOwed,
+  supersetErasureOpenedUnverified: mockUnverified,
+}));
 const { mockOpenRequest } = vi.hoisted(() => ({ mockOpenRequest: vi.fn() }));
 const SUPERSET_STATE = {
   localMode: "full",
@@ -214,6 +218,7 @@ describe("GET /users", () => {
       mockEnqueueErasure.mockResolvedValue(QUEUED);
       mockResolveState.mockResolvedValue(SUPERSET_STATE);
       mockOwed.mockReturnValue(false);
+      mockUnverified.mockReturnValue(false);
       mockOpenRequest.mockResolvedValue(undefined);
       mockDeleteUser.mockResolvedValue(true);
       mockErasureRateLimit.mockResolvedValue({
@@ -489,6 +494,7 @@ describe("GET /users", () => {
               subjectHash: auditResourceId("target-user-123"),
             },
             requestedAt: expect.any(Date),
+            openedUnverified: false,
           }),
         );
         const deletedAudit =
@@ -515,6 +521,17 @@ describe("GET /users", () => {
         expect(await res.json()).toEqual({
           success: true,
           superset: unverified,
+        });
+      });
+
+      it("marks the request opened-unverified only when Superset's state is unconfirmed, so the sweep may close it later (#1217)", async () => {
+        mockOwed.mockReturnValue(true);
+        mockUnverified.mockReturnValue(true);
+        erase(true);
+        await makeApp().request("/users/target-user-123", { method: "DELETE" });
+        expect(mockUnverified).toHaveBeenCalledWith(SUPERSET_STATE);
+        expect(mockOpenRequest.mock.calls[0]?.[1]).toMatchObject({
+          openedUnverified: true,
         });
       });
 

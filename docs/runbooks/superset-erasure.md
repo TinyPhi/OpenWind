@@ -56,11 +56,12 @@ Who erased the person, and when, is the platform's own audit row (`deleted` on t
 `purge.completed` on the tenant). The Superset result is a second row with the same `tenant_id`,
 `resource_type` and `resource_id`, written by the system:
 
-| `action`                     | Meaning                                                                                   |
-| ---------------------------- | ----------------------------------------------------------------------------------------- |
-| `superset_erasure.completed` | Superset's data was erased. `metadata` has counts only (below).                           |
-| `superset_erasure.failed`    | Every retry was spent without finishing. An operator has to act (next section).           |
-| neither                      | Still retrying, never queued (Stage 2 off, or the queue was down), or the worker is down. |
+| `action`                     | Meaning                                                                                      |
+| ---------------------------- | -------------------------------------------------------------------------------------------- |
+| `superset_erasure.completed` | Superset's data was erased. `metadata` has counts only (below).                              |
+| `superset_erasure.failed`    | Every retry was spent without finishing. An operator has to act (next section).              |
+| `superset_erasure.not_owed`  | The sweep closed the request because Superset reported Stage 2 off (see the 30-day section). |
+| neither                      | Still retrying, never queued (Stage 2 off, or the queue was down), or the worker is down.    |
 
 `completed` metadata: `matchedUsers` (accounts erased), `heldUsers` (see below), `deletedRows`,
 `cacheKeysRemoved`, `calls` (calls Superset needed), `attempts` (attempts the job needed). No name,
@@ -79,15 +80,17 @@ The `SupersetErasureFailed` alert fires when an erasure did not complete, told a
   attempt" and a `superset_erasure.failed` row exists.
 - `not_queued`: the job could not be queued immediately when the API processed the deletion (e.g. Redis blip or
   API restart). For a tenant purge, the purge job fails and retries. For a user, the reconciliation worker sweep
-  (`superset-erasure-reconcile`, every 5 minutes) sweeps `deleted` user audit rows lacking a `superset_erasure.completed`
-  sibling and re-queues the erasure automatically.
-- `unverified`: Superset's Stage 2 state could not be confirmed at erasure time. The reconciler retries the row once the
-  self-check is green.
+  (`superset-erasure-reconcile`, every 5 minutes) reads the open rows of `superset_erasure_requests` (written in the same
+  transaction as the erasure) and re-queues the erasure automatically.
+- `unverified`: Superset's Stage 2 state could not be confirmed at erasure time. The request is recorded, no job is queued,
+  and the reconciler queues it once the self-check is green. If the self-check instead confirms Stage 2 off, the sweep
+  closes the request (it was opened while unverified) and clears the user id, leaving a `superset_erasure.not_owed` audit
+  row. Until then the request is listed in the age gauges, so the 7-day and 25-day alerts cover it.
 
 A persistent gap raises **`SupersetErasureUnreconciled`**: it fires when any committed erasure (a deleted user or a
-purged tenant) is still without a `superset_erasure.completed` row after 1 hour, and its value is the number of them.
-Unlike the 1-hour `increase()` counter, this gauge alert stays active as long as personal data remains in Superset
-without a completion record. How long an erasure has been open is tracked separately, against the 30-day target: see
+purged tenant) still has an open or failed request in `superset_erasure_requests` after 1 hour, and its value is the number
+of them. Unlike the 1-hour `increase()` counter, this gauge alert stays active as long as personal data may remain in
+Superset without a completed request. How long an erasure has been open is tracked separately, against the 30-day target: see
 "The 30-day completion target" below.
 
 A third alert, `SupersetErasureJobFailedInQueue`, fires while any job is in the queue's failed state. A failed job is
@@ -97,22 +100,18 @@ the same sweep one hour after it completed. BullMQ's own `removeOnFail.age` is *
 only at the moment another job in the same queue fails, so a failure that no later failure follows would keep its payload
 (`{kind, tenantId, subject}`, which names the person) in Redis indefinitely. If the worker or the sweep is down, the job
 stays until it is back. The alert also catches a job BullMQ failed because the worker died twice while running it: that job
-has no `failed` audit row.
+has no `failed` audit row (and its request, still open, keeps counting in the age gauges).
 
 A warning alert, **`SupersetErasureRateLimited`**, fires when `openwind_superset_erasure_total{outcome="rate_limited"}` exceeds 10 delays in an hour for 15 minutes — giving early visibility into sustained 429 throttling before jobs exhaust `MAX_RATE_LIMIT_DELAYS` and raise `SupersetErasureFailed`.
 
-**The lasting record is the audit log, not Redis.** A failed job is gone from the queue after 24 hours, and the alert
-resolves with it, so a "resolved" notice does not mean the person was erased. What stays open is visible in two places:
-the age alerts below, which keep firing until a `superset_erasure.completed` row exists, and the audit log itself. The
-reconcile sweep re-queues **user** and **tenant purge** rows by itself, except a row that has already spent its retries
-(a `superset_erasure.failed` row): that one is never re-queued, but it stays in the gauges, so the 7-day and 25-day
-alerts still cover it. Fix the cause and run it by hand (steps below).
-
-**Open erasures are also recorded in `superset_erasure_requests` (#1212).** The audit log is trimmed to 90 days by the
-access-log retention sweep, so for an erasure that stays open longer the table is the durable record: a row is written in the
-same transaction as the platform erasure (a member's removal, or the tenant purge), kept until Superset has finished, and
-then holds counts only, with no user id (a database constraint). The reconcile sweep still reads the audit log in this
-release; it moves to the table in the next. To list what is open now, as the database owner (the table is under
+**The lasting record is `superset_erasure_requests`, not Redis and not the audit log.** A failed job is gone from the queue
+after 24 hours and the alert resolves with it, so a "resolved" notice does not mean the person was erased. The audit log is
+trimmed to 90 days by the access-log retention sweep, so it is only the trail. What is still owed is a row in
+`superset_erasure_requests`, written in the same transaction as the platform erasure (a member's removal, or the tenant
+purge) and kept until Superset has finished, however long that takes. It then holds counts only, with no user id (a
+database constraint). The reconcile sweep reads it: it re-queues **open** requests by itself, and never re-queues a
+**failed** one (the job spent its retries), but a failed one stays in the gauges, so the 7-day and 25-day alerts still cover
+it. Fix the cause and run it by hand (steps below). To list what is owed now, as the database owner (the table is under
 row-level security, so an application role sees one tenant at a time):
 
 ```sql
@@ -128,41 +127,36 @@ written in the same transaction as the erasure, so a fault in `superset_erasure_
 after a database restore, `GRANT SELECT, INSERT` plus `UPDATE` on its lifecycle columns to `app_user`) rolls the whole
 erasure back. Nothing is half-erased; fix the table and repeat the request.
 
-A request holds the erased person's Zitadel id until it is closed. If one must be abandoned (for example Superset was
-retired and nothing is owed), close it as the database owner, which also clears the id (a database constraint requires it):
+A request holds the erased person's Zitadel id until it is closed. It is closed by Superset finishing, or by the sweep, but
+only a request **opened while Superset's state was unverified** and only when Superset itself reports Stage 2 off (see the
+30-day section). A request opened in mode `full`, a `failed` one, one made by the backfill and anything under the operator's
+`SUPERSET_DEPLOYMENT=off` are never closed by the sweep: Stage 2 being off now says nothing about accounts that already
+exist, and a switch or a config fault must not erase a real debt. If one must be abandoned (for example Superset was retired
+on purpose and nothing is owed), close it as the database owner. The statement also clears the id (a database constraint
+requires it) and records who closed it and why; write both in place of `<why>` (and use your own name or ticket):
 
 ```sql
 UPDATE superset_erasure_requests
 SET state = 'completed', completed_at = now(), subject = NULL, subject_hash = NULL,
-    summary = '{"closedBy": "operator"}', updated_at = now()
+    summary = jsonb_build_object('closedBy', 'operator', 'reason', '<why>'), updated_at = now()
 WHERE id = '<request id>' AND state <> 'completed';
 ```
 
-To list every erasure that failed for good and was never completed, for example when preparing a report, query the
-audit log:
+An abandoned request is a decision that Superset need not erase that person: if Superset may still hold their data, run the
+erase by hand first (step 3 below). Running the statement twice changes nothing.
+
+To list every erasure that failed for good and was never completed, for example when preparing a report:
 
 ```sql
-SELECT f.tenant_id, f.resource_type, f.resource_id, f.created_at,
-       d.metadata->>'userId' AS subject          -- the Zitadel subject, from the user's `deleted` row
-FROM admin_audit_log f
-LEFT JOIN admin_audit_log d
-  ON d.tenant_id = f.tenant_id AND d.resource_type = 'user'
- AND d.resource_id = f.resource_id AND d.action = 'deleted'
-WHERE f.action = 'superset_erasure.failed'
-  AND (f.metadata->>'status' IS NULL OR f.metadata->>'status' <> 'unverified')  -- terminal, as the reconciler reads it
-  AND f.created_at > now() - interval '30 days'
-  AND NOT EXISTS (
-    SELECT 1 FROM admin_audit_log c
-    WHERE c.tenant_id = f.tenant_id
-      AND c.resource_type = f.resource_type
-      AND c.resource_id = f.resource_id
-      AND c.action = 'superset_erasure.completed'
-      AND c.created_at > f.created_at);
+SELECT tenant_id, kind, requested_at, failed_at, breached_at,
+       subject                                   -- the Zitadel subject to pass to step 3; NULL for a tenant
+FROM superset_erasure_requests
+WHERE state = 'failed'
+ORDER BY requested_at;
 ```
 
-Run it through the platform's admin database access. Each row is a person (or a tenant, `resource_type = 'tenant'`) whose
-Superset data may still be there: run the erase by hand, as in step 2 below. This query has not been run against a
-production database; it follows the matching the reconciler uses (`superset-erasure-reconcile.ts`).
+Run it through the platform's admin database access. Each row is a person (or a tenant, `kind = 'tenant'`) whose Superset
+data may still be there: run the erase by hand, as in step 3 below.
 
 1. **Find the cause in the worker log** (`ow-worker`), the line before the final one. Usual causes:
 
@@ -198,58 +192,63 @@ incident and follow the [breach notification runbook](breach-notification.md).
 ### The 30-day completion target (#1141)
 
 Under GDPR Article 17, personal data erasure must be completed without undue delay and at the latest within **30 calendar
-days** of the request. For Superset the target is: **a `superset_erasure.completed` row within 30 days of the `deleted`
-(user) or `purge.completed` (tenant) row.** Two alerts watch it, both on the age of that audit row (worker sweep, Redis,
-scrape), not on how long an alert has been pending, so a missed sweep or a Prometheus restart delays them but cannot reset
-them:
+days** of the request. For Superset the target is: **the request in `superset_erasure_requests` closed within 30 days of
+its `requested_at`** (the time of the user's `deleted` or the tenant's `purge.completed` row). Two alerts watch it, both on
+the age of the oldest open request (worker sweep, Redis, scrape), not on how long an alert has been pending, so a missed
+sweep or a Prometheus restart delays them but cannot reset them:
 
 | Alert                           | Fires when                                            | Severity   |
 | ------------------------------- | ----------------------------------------------------- | ---------- |
-| `SupersetErasurePending7d`      | an erasure has had no completed row for 7 days        | `warning`  |
-| `SupersetErasurePending25d`     | an erasure has had no completed row for 25 days       | `critical` |
+| `SupersetErasurePending7d`      | an erasure has been still owed for 7 days             | `warning`  |
+| `SupersetErasurePending25d`     | an erasure has been still owed for 25 days            | `critical` |
 | `SupersetErasureMonitorStalled` | the sweep has not published a snapshot for 30 minutes | `warning`  |
 
 How the sweep supports them:
 
-- It looks back **90 days**, so an erasure that missed day 30 stays in the sweep and keeps being retried, and
-  `SupersetErasurePending25d` keeps firing instead of resolving at the breach. A firing 25-day alert older than 5 days
-  means the target has passed: tell the DPO.
-- When an erasure is still open 30 days after the row that owed it, the sweep writes **one `superset_erasure.breached`
-  audit row** for it (as the system, same tenant, resource type and resource id) and counts
-  `openwind_superset_erasure_total{outcome="breached"}`, which raises `SupersetErasureBreached` (critical, for an hour).
-  That row is the durable record that the target was missed, and it keeps the erasure in the sweep beyond the 90-day
-  window: a row older than the window is still listed and retried (unless terminally failed) while it has a marker and no
-  completed record. The first sweep after this shipped marks every erasure that is already between 30 and 90 days open.
-- A row that spent its retries is still listed; it only stops being re-queued.
-- A completed **tenant** erasure closes that tenant's earlier pending **user** rows, because it removes all of the tenant's
-  Superset accounts.
+- It has **no look-back window**: a request stays listed, and its age keeps counting, until it is closed. An erasure that
+  missed day 30 (or day 90, or day 400) keeps being retried, and `SupersetErasurePending25d` keeps firing instead of
+  resolving at the breach. A firing 25-day alert older than 5 days means the target has passed: tell the DPO. (Before #1217
+  the sweep read the audit log, which is trimmed to 90 days, so an erasure open at day 90 left the monitoring.)
+- When an erasure is still open 30 days after it was requested, the sweep sets `breached_at` on the request and writes
+  **one `superset_erasure.breached` audit row** for it (as the system, same tenant, resource type and resource id), in one
+  transaction, and counts `openwind_superset_erasure_total{outcome="breached"}`, which raises `SupersetErasureBreached`
+  (critical, for an hour). `breached_at` is the durable record that the target was missed; the audit row is the trail.
+- A request that spent its retries (`failed`) is still listed; it only stops being re-queued.
+- A completed **tenant** erasure closes that tenant's earlier pending **user** requests, because it removes all of the
+  tenant's Superset accounts. A person erased again after Superset finished keeps an open request of their own.
 - A tenant whose sweep failed in a round keeps its previous entries and **its own previous count**, so one transient error
-  does not clear its alerts, and completions in the healthy tenants still lower the total while it keeps failing. (Before
-  this, the total could never go down while any tenant kept failing.) A snapshot written before per-tenant counts existed
-  falls back to the length of the carried entries for one round.
-- The first sweep after Stage 2 is enabled re-checks every tenant `purge.completed` row of the last 90 days: purges have no
-  Stage 2 marker, so a purge that ran with Stage 2 off is queued too. Superset erasure is idempotent, so this is a one-off
-  burst of `reconciled` counts and log lines, not a problem. It is intended.
-- Terminally failed rows are read separately from rows that still need a retry, so a pile of failed rows cannot fill the
-  batch and stop newer erasures from being re-queued.
+  does not clear its alerts, and completions in the healthy tenants still lower the total while it keeps failing. A snapshot
+  written before per-tenant counts existed falls back to the length of the carried entries for one round.
+- Failed requests are read separately from open ones, so a pile of failed requests cannot fill the batch and stop newer
+  erasures from being re-queued.
 - A round in which a tenant's sweep failed and no previous snapshot is available publishes nothing; the gauges keep their
   last values until the next clean sweep.
-- A sweep that runs outside `full` mode (the Superset self-check went stale, or `SUPERSET_DEPLOYMENT=off`) publishes
-  nothing and re-queues nothing, so open erasures keep their alerts instead of resolving. The worker logs a warning with the
-  pending count. **Limits:** the snapshot expires after 15 minutes, after which the gauges hold their last values, so a
-  firing alert keeps firing but an erasure younger than the threshold stops ageing toward it. The held series live in each
-  exporter process's memory (API and worker), so they only disappear when those processes restart. Restore `full` mode, or
-  finish the pending erasures by hand (step 3 below), then confirm the alerts clear. To retire Superset on purpose
-  (`SUPERSET_DEPLOYMENT=off`), restart the API and the worker after the change: the restart is what clears the held alerts.
+- **What the sweep does in each mode.** It reads the table and publishes the snapshot in every mode, so a request that holds
+  a user id is always counted and aged, including one opened while Superset's state was `unverified`. Only its actions differ:
+  in `full` it re-queues open requests; in a `cache-only` worker whose self-check is stale or missing, and with the
+  operator's `SUPERSET_DEPLOYMENT=off`, it re-queues and closes nothing (the worker logs a warning with the count: restore
+  `full` mode, or finish the erasures by hand, step 3 below); when Superset itself reports Stage 2 off in a fresh self-check
+  whose outcome is `ok` (a `cache-only` worker), it closes the **open** requests that were opened while Superset's state was
+  unverified and were made at least 5 minutes before that check (a margin for clock skew and for the check's own duration),
+  clears their user ids, writes one `superset_erasure.not_owed` audit row for each (the subject hash, never the id; the
+  check's time and outcome), and counts `openwind_superset_erasure_total{outcome="not_owed"}`. It never closes a request
+  opened in mode `full`, a `failed` one (also after it is asked for again), one a sweep in mode `full` has re-queued, or one the backfill created; those need the statement above. The self-check lives
+  in Redis, so anyone who can write that key could bring the close forward, but only for requests that were opened while
+  nothing was known to be clean. To retire Superset on purpose
+  (`SUPERSET_DEPLOYMENT=off`), abandon what is still owed with the statement above: `off` closes nothing by itself, and the
+  alerts keep firing for an id that is still held. **Limit:** the snapshot expires after 15 minutes, after which the gauges
+  hold their last values; the held series live in each exporter process's memory (API and worker), so they only disappear
+  when those processes restart.
 - The age gauge has one series per tenant, `openwind_superset_erasure_oldest_open_age_seconds{tenant_id}`: the age of that
-  tenant's oldest open erasure. A tenant with nothing left open is reported as `0` once, which clears its alert.
-  `openwind_superset_erasure_unreconciled_older_than_1h` holds the true total. **Limit:** an erasure older than the 90-day
-  window leaves the sweep unless it has a breach marker. One that was already past 90 days when markers shipped has none,
-  so a tenant whose only open erasure is that old reads `0`; the audit-log query below still finds it.
-- A person who is removed, re-invited and removed again has two `deleted` rows with the same `resource_id`. A completed or
-  failed row only counts for a `deleted` row that is not newer than it, so the first episode never hides the second.
+  tenant's oldest open request. A tenant with nothing left open is reported as `0` once, which clears its alert.
+  `openwind_superset_erasure_unreconciled_older_than_1h` holds the true total.
+- A person who is removed, re-invited and removed again while the first request is still open keeps that one request (its
+  first `requested_at`: the 30-day clock does not restart) with `renewed_at` set, and the job that was already running cannot
+  close it unless Superset finished after the second erasure.
 - A tenant in its deletion grace period (status `deleted`) is still swept, so its open user erasures keep their alerts and
   retries until the purge completes.
+- Erasures made before requests existed (#1213) were opened from the audit log by migration `0171`, on deployments that had
+  used Superset. One that was never queued and had left the 90-day window by then is not in the table.
 
 **When `SupersetErasureMonitorStalled` fires.** Everything above reads the snapshot the sweep publishes every 5 minutes
 (it expires after 15), and a stopped monitor leaves the age gauges frozen, so an erasure at day 6 stays at day 6 and
@@ -257,47 +256,39 @@ How the sweep supports them:
 `openwind_superset_erasure_last_sweep_timestamp_seconds`, is set whenever the sweep publishes and kept for 30 days: a restarted API or worker reports the last publish time
 until then, so a monitor that has been dead longer than that reads as never published. Check, in
 order: the worker is running and its `superset-erasure-reconcile` job is repeating; the worker log for "tenants failed and
-no previous snapshot to carry" (the sweep then publishes nothing); the sweep's mode (a stale Superset self-check, or a worker
-without `SUPERSET_OAUTH_CLIENT_ID`, makes it skip, with a warning that names the pending count). It is **not** raised when an
-operator sets `SUPERSET_DEPLOYMENT=off`: the sweep forgets its last publish time then, so a retired Superset does not alert
-(restart the API and the worker, as above, to clear the held age series). A deployment that has never published has no
-series and no alert.
+no previous snapshot to carry" (the sweep then publishes nothing). The sweep runs in every mode, including
+`SUPERSET_DEPLOYMENT=off`, so a stopped monitor is always a fault. A deployment that has never published has no series and
+no alert.
 
 **Privacy of the alert labels.** The only label is `tenant_id`. No identifier of the person, not even the pseudonymous
 `resource_id` (a UUIDv5 of the Zitadel id that anyone holding a candidate id can recompute), is ever exported, so nothing about
-an erased person stays in Prometheus or in the Alertmanager receivers after the erasure. The person is found in the audit log
+an erased person stays in Prometheus or in the Alertmanager receivers after the erasure. The person is found in the requests table
 (step 1 below).
 
 **When `SupersetErasurePending7d` or `SupersetErasurePending25d` fires:**
 
-1. **Check the audit log.** The alert names only the tenant. List that tenant's open erasures, oldest first (user rows
-   without a completed row of their own, and tenant purges without one; a completed `tenant` erasure also closes the user rows
-   that came before it):
+1. **List the open requests.** The alert names only the tenant. List that tenant's open erasures, oldest first (as the
+   database owner, or in that tenant's context):
    ```sql
-   SELECT d.created_at, d.resource_type, d.resource_id, d.metadata->>'userId' AS zitadel_subject
-   FROM admin_audit_log d
-   WHERE d.tenant_id = '<tenant_id>'
-     AND ((d.resource_type = 'user' AND d.action = 'deleted' AND d.metadata->>'wasMember' = 'true')
-       OR (d.resource_type = 'tenant' AND d.action = 'purge.completed'))
-     AND NOT EXISTS (
-       SELECT 1 FROM admin_audit_log c
-       WHERE c.tenant_id = d.tenant_id AND c.action = 'superset_erasure.completed'
-         AND c.created_at >= d.created_at
-         AND ((c.resource_type = d.resource_type AND c.resource_id = d.resource_id)
-           OR (d.resource_type = 'user' AND c.resource_type = 'tenant')))
-   ORDER BY d.created_at;
+   SELECT id, kind, state, requested_at, renewed_at, breached_at, failed_at,
+          subject AS zitadel_subject            -- NULL for a tenant request
+   FROM superset_erasure_requests
+   WHERE tenant_id = '<tenant_id>' AND state <> 'completed'
+   ORDER BY requested_at;
    ```
-   For a user, `zitadel_subject` is the Zitadel subject to pass to the remediation command in step 3.
+   For a user, `zitadel_subject` is the Zitadel subject to pass to the remediation command in step 3. A `failed` request spent
+   its retries and will not run again by itself.
 2. **Inspect the worker and the queue.** Look for the job (`bull:superset-erasure:*`) and the worker log for a persistent
-   failure (authentication, the service account role, Superset being down). If there is a `superset_erasure.failed` row, the
-   job spent its retries and will not run again by itself.
+   failure (authentication, the service account role, Superset being down). If the request is `failed` (and there is a
+   `superset_erasure.failed` audit row), the job spent its retries and will not run again by itself.
 3. **Remediate by hand** before day 30, on the host that runs Superset:
    ```bash
    docker exec ow-superset superset openwind-erase --tenant <tenant-uuid> --subject <zitadel-user-id>
    docker exec ow-superset superset openwind-erase --tenant <tenant-uuid>      # for a tenant purge
    ```
-4. **Verify.** Confirm the account is erased (`erased-<id>`, `active = false`) and that a `superset_erasure.completed` row
-   exists. The tenant's age series follows its next-oldest open erasure, or drops to `0` when none is left, on the next sweep, and the alert resolves.
+4. **Verify.** Confirm the account is erased (`erased-<id>`, `active = false`), and that the request is `completed` with no
+   `subject` (the worker closes it with the `superset_erasure.completed` row; a manual erase writes neither, so close the
+   request with the statement above once you have confirmed it). The tenant's age series follows its next-oldest open erasure, or drops to `0` when none is left, on the next sweep, and the alert resolves.
 5. **Escalate.** `SupersetErasurePending25d` is the Day-25 escalation signal: tell the Data Protection Officer and follow
    the [breach notification runbook](breach-notification.md) if the deadline is at risk.
 
@@ -339,7 +330,8 @@ was `ok`. With `SUPERSET_DEPLOYMENT=off` neither alert can fire unless Superset 
   Superset holds an account. The API counts it as `openwind_superset_erasure_total{outcome="unverified"}`
   (alert `SupersetErasureFailed`). The API also writes a `superset_erasure.failed` audit row on the user
   (as the system, `metadata`: `kind: "user"`, `status: "unverified"`, `userId`), which is what the
-  reconciler (#1138) automatically sweeps and retries once the self-check is green.
+  reconciler (#1138) uses as its trail. The request that holds the user id is in `superset_erasure_requests`, which the
+  sweep retries once the self-check is green, or closes (with a `not_owed` audit row) if Superset confirms Stage 2 off.
 - A tenant purge in the same state fails with "the Superset erasure could not be verified" and retries
   (3 attempts). The database purge has already committed, so a retry only repeats the cleanup outside the
   database. Once the self-check is `ok`, add the purge job again (the "already purged" path queues the
@@ -425,7 +417,7 @@ function in an already-listed file.
      `eraseUserInSuperset({ tenantId, subject, wasMember })` (`users.ts:266`).
    - For a **member** of the tenant, `eraseUserInSuperset` queues a `kind: "user"` job
      (`apps/api/src/lib/superset-erasure-queue.ts:212`). If queueing fails, the reconcile sweep re-queues the `deleted`
-     audit row within 5 minutes.
+     request within 5 minutes.
    - For a **non-member** it queues nothing and answers `not_member` (`superset-erasure-queue.ts:200-211`): an admin must not
      reach a person outside their organisation through Superset. This is the accepted "held account" case; only the cache
      flush runs.
