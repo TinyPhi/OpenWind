@@ -162,26 +162,31 @@ describe("errorHandler — unhandled errors", () => {
     expect(mockCaptureException).toHaveBeenCalledWith(expect.any(Error));
   });
 
-  it("increments securityRlsDenialsTotal for Postgres 42501 errors (direct or via cause)", async () => {
+  it("distinguishes Postgres 42501 RLS violations from missing-grant permission_denied errors", async () => {
     mockRlsDenialsAdd.mockClear();
 
-    const directErr = Object.assign(new Error("permission denied"), {
-      code: "42501",
-    });
-    const res1 = await makeApp(directErr).request("/test");
+    const grantErr = Object.assign(
+      new Error("permission denied for table tickets"),
+      { code: "42501" },
+    );
+    const res1 = await makeApp(grantErr).request("/test");
     expect(res1.status).toBe(500);
     expect(mockRlsDenialsAdd).toHaveBeenCalledWith(1, {
       surface: "api",
-      code: "42501",
+      code: "permission_denied",
     });
 
-    const wrappedErr = new Error("Failed query", {
-      cause: Object.assign(new Error("new row violates row-level security"), {
-        code: "42501",
-      }),
+    const wrappedRlsErr = new Error("Failed query", {
+      cause: Object.assign(
+        new Error("new row violates row-level security policy"),
+        { code: "42501" },
+      ),
     });
-    const res2 = await makeApp(wrappedErr).request("/test");
+    const res2 = await makeApp(wrappedRlsErr).request("/test");
     expect(res2.status).toBe(500);
-    expect(mockRlsDenialsAdd).toHaveBeenCalledTimes(2);
+    expect(mockRlsDenialsAdd).toHaveBeenCalledWith(1, {
+      surface: "api",
+      code: "rls_violation",
+    });
   });
 });

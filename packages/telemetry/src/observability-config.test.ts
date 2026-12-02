@@ -94,6 +94,7 @@ describe("Observability Configuration Validation", () => {
     expect(alerts).toContain("NotificationChannelHighFailureRate");
     expect(alerts).toContain("SecurityAuthFailuresHigh");
     expect(alerts).toContain("SecurityRlsDenialBurst");
+    expect(alerts).toContain("SecurityCrossTenantProbingBurst");
     expect(alerts).toContain("SecurityExportVolumeAbnormal");
 
     // Finding 5: Ensure team label is set for routing

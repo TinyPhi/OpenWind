@@ -28,7 +28,7 @@ function makeApp() {
   app.get("/platform-admin/tenants", (c) =>
     c.json({ error: "FORBIDDEN" }, 403),
   );
-  app.get("/third-party/tickets", (c) => c.json({ error: "FORBIDDEN" }, 403));
+  app.get("/api/v1/tickets", (c) => c.json({ error: "FORBIDDEN" }, 403));
   return app;
 }
 
@@ -86,7 +86,7 @@ describe("telemetry middleware", () => {
       reason: "forbidden",
     });
 
-    await app.request("/third-party/tickets", { method: "GET" });
+    await app.request("/api/v1/tickets", { method: "GET" });
     expect(mockAuthFailureAdd).toHaveBeenCalledWith(1, {
       surface: "third_party",
       reason: "forbidden",

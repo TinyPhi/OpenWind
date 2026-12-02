@@ -208,7 +208,7 @@ describe("recordExportVolumeAndMaybeAlert (#641)", () => {
     });
     expect(fireMisuseAlertCalls).toHaveLength(0);
 
-    // 10th export for TENANT fires once
+    // 10th export for TENANT fires once with actorHash (not raw userId)
     await recordExportVolumeAndMaybeAlert(TENANT, USER_A, {
       exportKind: "entity",
       format: "csv",
@@ -216,14 +216,19 @@ describe("recordExportVolumeAndMaybeAlert (#641)", () => {
       rowCount: 100,
     });
     expect(fireMisuseAlertCalls).toHaveLength(1);
-    expect(fireMisuseAlertCalls[0]?.context).toEqual(
+    const firstContext = fireMisuseAlertCalls[0]?.context as Record<
+      string,
+      unknown
+    >;
+    expect(firstContext).toEqual(
       expect.objectContaining({
         source: "main-api-misuse",
         trigger: "export_frequency",
-        userId: USER_A,
+        actorHash: expect.any(String),
         includesPii: true,
       }),
     );
+    expect(firstContext.userId).toBeUndefined();
 
     // 11th export in same hour does not re-fire
     await recordExportVolumeAndMaybeAlert(TENANT, USER_A, {
@@ -235,20 +240,36 @@ describe("recordExportVolumeAndMaybeAlert (#641)", () => {
     expect(fireMisuseAlertCalls).toHaveLength(1);
   });
 
-  it("fires once per hour for a large export (>= 5000 rows)", async () => {
+  it("does not fire large_export_volume for a normal async export or non-PII export", async () => {
+    await recordExportVolumeAndMaybeAlert(TENANT, USER_B, {
+      exportKind: "entity",
+      format: "csv",
+      includesPii: true,
+      rowCount: 6_000,
+    });
     await recordExportVolumeAndMaybeAlert(TENANT, USER_B, {
       exportKind: "entity",
       format: "xlsx",
       includesPii: false,
-      rowCount: 5_000,
+      rowCount: 9_500,
+    });
+    expect(fireMisuseAlertCalls).toHaveLength(0);
+  });
+
+  it("fires once per hour for a near-cap PII export (>= 9000 rows)", async () => {
+    await recordExportVolumeAndMaybeAlert(TENANT, USER_B, {
+      exportKind: "entity",
+      format: "xlsx",
+      includesPii: true,
+      rowCount: 9_000,
     });
     expect(fireMisuseAlertCalls).toHaveLength(1);
     expect(fireMisuseAlertCalls[0]?.context).toEqual(
       expect.objectContaining({
         source: "main-api-misuse",
         trigger: "large_export_volume",
-        userId: USER_B,
-        rowCount: 5_000,
+        actorHash: expect.any(String),
+        rowCount: 9_000,
       }),
     );
 
@@ -256,8 +277,8 @@ describe("recordExportVolumeAndMaybeAlert (#641)", () => {
     await recordExportVolumeAndMaybeAlert(TENANT, USER_B, {
       exportKind: "entity",
       format: "xlsx",
-      includesPii: false,
-      rowCount: 8_000,
+      includesPii: true,
+      rowCount: 9_800,
     });
     expect(fireMisuseAlertCalls).toHaveLength(1);
   });

@@ -16,13 +16,10 @@ interface TelemetryEnv {
 function classifyAuthSurface(
   path: string,
 ): "third_party" | "platform_admin" | "api" {
-  if (
-    path.startsWith("/third-party") ||
-    path.startsWith("/api/v1/third-party")
-  ) {
+  if (path === "/api/v1" || path.startsWith("/api/v1/")) {
     return "third_party";
   }
-  if (path.startsWith("/platform-admin")) {
+  if (path === "/platform-admin" || path.startsWith("/platform-admin/")) {
     return "platform_admin";
   }
   return "api";

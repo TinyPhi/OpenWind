@@ -1186,11 +1186,13 @@ tests:
               description: "openbao.example.com:8200 has been sealed for more than 2 minutes. OpenWind services cannot start until it is unsealed."
 
   # #641: Security alerts beyond the third-party API surface
-  - name: repeated auth failures on main API raise SecurityAuthFailuresHigh
+  - name: high auth-failure ratio on main API raises SecurityAuthFailuresHigh
     interval: 1m
     input_series:
       - series: 'openwind_auth_failures_total{surface="api",reason="unauthorized"}'
-        values: "0+5x15"
+        values: "0+10x15"
+      - series: 'http_requests_total{method="GET",route="/admin/users",status="401",tenant_id="t1"}'
+        values: "0+20x15"
     alert_rule_test:
       - eval_time: 2m
         alertname: SecurityAuthFailuresHigh
@@ -1203,14 +1205,16 @@ tests:
               severity: warning
               team: platform
             exp_annotations:
-              summary: "Repeated authentication/authorization failures on api"
-              description: "25 auth/role failures (401/403) occurred on api in the last 5 minutes. Follow docs/runbooks/breach-notification.md if probing or credential stuffing is suspected."
+              summary: "High authentication/authorization failure ratio on api"
+              description: "Auth/role failure ratio on api exceeded 15% (with >= 30 failures in 5m). Follow docs/runbooks/breach-notification.md if probing or credential stuffing is suspected."
 
-  - name: RLS denial burst raises SecurityRlsDenialBurst
+  - name: RLS violation burst raises SecurityRlsDenialBurst (and permission_denied does not)
     interval: 1m
     input_series:
-      - series: 'openwind_rls_denials_total{surface="api",code="42501"}'
+      - series: 'openwind_rls_denials_total{surface="api",code="rls_violation"}'
         values: "0x5 6x10"
+      - series: 'openwind_rls_denials_total{surface="api",code="permission_denied"}'
+        values: "0x5 20x10"
     alert_rule_test:
       - eval_time: 2m
         alertname: SecurityRlsDenialBurst
@@ -1219,18 +1223,38 @@ tests:
         alertname: SecurityRlsDenialBurst
         exp_alerts:
           - exp_labels:
-              code: "42501"
+              code: rls_violation
               severity: critical
               team: platform
             exp_annotations:
-              summary: "Burst of RLS or cross-tenant access denials (42501)"
-              description: "6 RLS/cross-tenant denial(s) (42501) occurred in the last 5 minutes. Investigate immediately and follow docs/runbooks/breach-notification.md."
+              summary: "Burst of Postgres RLS policy violations (rls_violation)"
+              description: "6 RLS violation(s) (rls_violation) occurred in the last 5 minutes. Investigate immediately and follow docs/runbooks/breach-notification.md."
 
-  - name: abnormal PII export volume raises SecurityExportVolumeAbnormal
+  - name: cross-tenant probing burst raises SecurityCrossTenantProbingBurst
     interval: 1m
     input_series:
-      - series: 'openwind_export_volume_total{export_kind="entity",format="csv",includes_pii="true"}'
-        values: "0x5 12x15"
+      - series: 'openwind_rls_denials_total{surface="api",code="cross_tenant_not_found"}'
+        values: "0x5 5x10"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: SecurityCrossTenantProbingBurst
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: SecurityCrossTenantProbingBurst
+        exp_alerts:
+          - exp_labels:
+              code: cross_tenant_not_found
+              severity: warning
+              team: platform
+            exp_annotations:
+              summary: "Burst of cross-tenant resource access denials (cross_tenant_not_found)"
+              description: "5 cross-tenant access denial(s) (cross_tenant_not_found) occurred in the last 5 minutes. Investigate and follow docs/runbooks/breach-notification.md if probing is suspected."
+
+  - name: abnormal PII export row volume raises SecurityExportVolumeAbnormal (downloads excluded)
+    interval: 1m
+    input_series:
+      - series: 'openwind_export_rows_total{export_kind="entity",format="csv",includes_pii="true"}'
+        values: "0x5 55000x15"
     alert_rule_test:
       - eval_time: 2m
         alertname: SecurityExportVolumeAbnormal
@@ -1245,4 +1269,4 @@ tests:
               team: platform
             exp_annotations:
               summary: "Abnormal data export volume detected (entity, PII=true)"
-              description: "High export request count or PII row volume detected in the last 15 minutes (entity, includes_pii=true). Review export audit logs and follow docs/runbooks/breach-notification.md if exfiltration is suspected."
+              description: "Platform-wide export volume spiked (>5x 7d baseline with >=25 exports, or >=50,000 PII rows in 15m) for entity (includes_pii=true). Review export audit logs and follow docs/runbooks/breach-notification.md if exfiltration is suspected."
