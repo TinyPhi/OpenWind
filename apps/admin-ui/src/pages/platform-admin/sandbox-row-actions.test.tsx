@@ -83,13 +83,18 @@ vi.mock("./step-up-mfa-dialog.js", () => ({
 const { SandboxRowActions } = await import("./sandbox-row-actions.js");
 
 const TENANT_ID = "11111111-1111-4111-8111-111111111111";
+// Relative to now: the component hides "End trial" once the trial has ended, so a fixed date
+// here stopped the suite passing the day it went by (2026-12-01).
+const TRIAL_ENDS_AT = new Date(
+  Date.now() + 30 * 24 * 60 * 60 * 1000,
+).toISOString();
 
 function renderComponent(onDone: () => void = vi.fn()): () => void {
   render(
     <SandboxRowActions
       tenantId={TENANT_ID}
       tenantName="Acme Sandbox"
-      trialEndsAt="2026-12-01T00:00:00.000Z"
+      trialEndsAt={TRIAL_ENDS_AT}
       logo={null}
       loginKey="3f9a1c7e2b4d8a60"
       onDone={onDone}
@@ -458,9 +463,7 @@ describe("SandboxRowActions", () => {
   it("opens the trial dialog with the current end and calls onDone after saving", () => {
     const onDone = renderComponent();
     choose("Extend trial");
-    expect(
-      screen.getByText("Trial dialog (2026-12-01T00:00:00.000Z)"),
-    ).toBeTruthy();
+    expect(screen.getByText(`Trial dialog (${TRIAL_ENDS_AT})`)).toBeTruthy();
     fireEvent.click(screen.getByText("Save trial"));
     expect(onDone).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(/Trial dialog/)).toBeNull();
