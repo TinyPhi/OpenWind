@@ -92,6 +92,9 @@ describe("Observability Configuration Validation", () => {
     // registered on any branch (T39 partially done).
     expect(alerts).toContain("OncallCoverageGapsDetected");
     expect(alerts).toContain("NotificationChannelHighFailureRate");
+    expect(alerts).toContain("SecurityAuthFailuresHigh");
+    expect(alerts).toContain("SecurityRlsDenialBurst");
+    expect(alerts).toContain("SecurityExportVolumeAbnormal");
 
     // Finding 5: Ensure team label is set for routing
     for (const rule of rules) {

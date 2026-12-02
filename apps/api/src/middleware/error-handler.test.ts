@@ -11,12 +11,14 @@ vi.mock("@platform/logger", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
-const { mockCaptureException } = vi.hoisted(() => ({
+const { mockCaptureException, mockRlsDenialsAdd } = vi.hoisted(() => ({
   mockCaptureException: vi.fn(),
+  mockRlsDenialsAdd: vi.fn(),
 }));
 
 vi.mock("@platform/telemetry", () => ({
   captureException: mockCaptureException,
+  securityRlsDenialsTotal: { add: mockRlsDenialsAdd },
   getSerializedMetrics: vi.fn(),
   httpRequestDuration: {} as any,
   httpRequestsTotal: {} as any,
@@ -158,5 +160,28 @@ describe("errorHandler — unhandled errors", () => {
     expect(json.message).not.toContain("database connection refused");
     expect(mockCaptureException).toHaveBeenCalledTimes(1);
     expect(mockCaptureException).toHaveBeenCalledWith(expect.any(Error));
+  });
+
+  it("increments securityRlsDenialsTotal for Postgres 42501 errors (direct or via cause)", async () => {
+    mockRlsDenialsAdd.mockClear();
+
+    const directErr = Object.assign(new Error("permission denied"), {
+      code: "42501",
+    });
+    const res1 = await makeApp(directErr).request("/test");
+    expect(res1.status).toBe(500);
+    expect(mockRlsDenialsAdd).toHaveBeenCalledWith(1, {
+      surface: "api",
+      code: "42501",
+    });
+
+    const wrappedErr = new Error("Failed query", {
+      cause: Object.assign(new Error("new row violates row-level security"), {
+        code: "42501",
+      }),
+    });
+    const res2 = await makeApp(wrappedErr).request("/test");
+    expect(res2.status).toBe(500);
+    expect(mockRlsDenialsAdd).toHaveBeenCalledTimes(2);
   });
 });

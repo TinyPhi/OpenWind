@@ -297,3 +297,36 @@ groups:
         annotations:
           summary: "OpenBao is sealed"
           description: "{{ $labels.instance }} has been sealed for more than 2 minutes. OpenWind services cannot start until it is unsealed."
+
+      # #641 (GDPR/security alerting): security signals beyond the third-party
+      # API surface, routed through Alertmanager to support Article 33 detection
+      # (docs/runbooks/breach-notification.md).
+      - alert: SecurityAuthFailuresHigh
+        expr: sum by (surface) (increase(openwind_auth_failures_total{surface!="third_party"}[5m])) >= 20
+        for: 2m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Repeated authentication/authorization failures on {{ $labels.surface }}"
+          description: '{{ $value | printf "%.0f" }} auth/role failures (401/403) occurred on {{ $labels.surface }} in the last 5 minutes. Follow docs/runbooks/breach-notification.md if probing or credential stuffing is suspected.'
+
+      - alert: SecurityRlsDenialBurst
+        expr: sum by (code) (increase(openwind_rls_denials_total[5m])) >= 5
+        for: 1m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Burst of RLS or cross-tenant access denials ({{ $labels.code }})"
+          description: '{{ $value | printf "%.0f" }} RLS/cross-tenant denial(s) ({{ $labels.code }}) occurred in the last 5 minutes. Investigate immediately and follow docs/runbooks/breach-notification.md.'
+
+      - alert: SecurityExportVolumeAbnormal
+        expr: sum by (export_kind, includes_pii) (increase(openwind_export_volume_total[15m])) >= 10 or sum by (export_kind, includes_pii) (increase(openwind_export_rows_total{includes_pii="true"}[15m])) >= 10000
+        for: 2m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Abnormal data export volume detected ({{ $labels.export_kind }}, PII={{ $labels.includes_pii }})"
+          description: "High export request count or PII row volume detected in the last 15 minutes ({{ $labels.export_kind }}, includes_pii={{ $labels.includes_pii }}). Review export audit logs and follow docs/runbooks/breach-notification.md if exfiltration is suspected."

@@ -19,6 +19,11 @@ import { writeAuditEntry } from "@platform/audit";
 import type { AuditAction } from "@platform/audit";
 import { factory } from "./factory.js";
 import { enforceExportRateLimit } from "../../lib/rate-limit-tiers.js";
+import {
+  securityExportVolumeTotal,
+  securityExportRowsTotal,
+} from "@platform/telemetry";
+import { recordExportVolumeAndMaybeAlert } from "../../lib/misuse-alerts.js";
 
 const SYNC_ROW_LIMIT = 5_000;
 const EXPORT_ROW_LIMIT = 10_000;
@@ -177,6 +182,12 @@ export const exportEntitiesHandler = factory.createHandlers(
         throw err;
       }
       if (!job.id) throw new Error("Export job enqueue returned no ID");
+      await recordExportVolumeAndMaybeAlert(tenantId, userId, {
+        exportKind: "entity",
+        format,
+        includesPii: canSeePii,
+        rowCount: rows.length,
+      });
       return c.json({ jobId: job.id }, 202);
     }
 
@@ -198,6 +209,22 @@ export const exportEntitiesHandler = factory.createHandlers(
       throw err;
     }
     await audit("export.completed", { rowCount: rows.length, mode: "sync" });
+    securityExportVolumeTotal.add(1, {
+      export_kind: "entity",
+      format,
+      includes_pii: String(canSeePii),
+    });
+    securityExportRowsTotal.add(rows.length, {
+      export_kind: "entity",
+      format,
+      includes_pii: String(canSeePii),
+    });
+    await recordExportVolumeAndMaybeAlert(tenantId, userId, {
+      exportKind: "entity",
+      format,
+      includesPii: canSeePii,
+      rowCount: rows.length,
+    });
     return response;
 
     async function renderSync(): Promise<Response> {

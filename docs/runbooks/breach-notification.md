@@ -61,9 +61,12 @@ do not assume a breach would have been caught.
   and the tagging-grant cap. They go to the admin alert channel via `fireMisuseAlert`. They cover
   **only the third-party API surface**.
 - **Prometheus alert rules** (`docker/observability/alert.rules.yml`, profile `observability`):
-  queue depth, 5xx rate, latency, on-call, notification and schedule health, OpenBao down or
-  sealed. These are reliability signals. They can hint at an incident (a 5xx or queue spike) but
-  they are not security detection.
+  - Operational/reliability rules: queue depth, 5xx rate, latency, on-call, notification and schedule health, OpenBao down or sealed, Superset erasure health.
+  - **Security-signal rules (#641)** routed through Alertmanager:
+    - `SecurityAuthFailuresHigh`: bursts of `401`/`403` failures on the main API and `/platform-admin` surfaces (`openwind_auth_failures_total`).
+    - `SecurityRlsDenialBurst`: bursts of Postgres `42501` RLS denials and explicit cross-tenant resource denials (`openwind_rls_denials_total`).
+    - `SecurityExportVolumeAbnormal`: spikes in export count or PII row volume across sync/async entity exports, downloads, and GDPR user-data exports (`openwind_export_volume_total`, `openwind_export_rows_total`), alongside per-actor hourly/row misuse alerts (`recordExportVolumeAndMaybeAlert` -> `fireMisuseAlert`).
+- **Role and permission change auditing** (`#640`, closed via `#857`): `admin_audit_log` records workflow admin, override policy, transition role, and condition changes.
 - **API key records** keep `revoked_at` (ADR-008), so a revoked key stays available to an
   investigation.
 - **Sentry-protocol error tracking** is off by default (`ERROR_TRACKING_PROVIDER=none`). When on,
@@ -72,14 +75,8 @@ do not assume a breach would have been caught.
 
 **What does not exist yet**
 
-- No alerting on repeated login failures, RLS-denial bursts or unusual export volume on the
-  admin/agent surface. This is tracked in [#641](../../issues/641) and is not built.
-- No automated detection of exfiltration, bulk reads or unusual access outside the third-party
-  API.
-- Role and permission change auditing is tracked in [#640](../../issues/640). Check its
-  status before relying on the audit log to answer "who changed access".
-- Cross-tenant access denied by RLS is not logged (the row is simply invisible), so a
-  cross-tenant probing attempt leaves no audit entry.
+- No automated anomaly detection of unusual **read** queries (bulk ticket browsing without export) outside the third-party API.
+- Cross-tenant `SELECT` attempts filtered out silently by Postgres RLS `USING` policies return 0 rows (HTTP `404`) and are not logged; only `42501` (`WITH CHECK`) errors and explicit app-layer cross-tenant checks (such as export download tenant mismatches) emit `openwind_rls_denials_total`.
 - Host, network, reverse proxy, disk and backup-destination security belong to the deployer
   (see [deployment hardening](../deployment-hardening.md)). OpenWind cannot see them.
 
