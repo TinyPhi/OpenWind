@@ -200,7 +200,6 @@ async function send(
       {
         ...context,
         alertKey,
-        templateId: template.templateId,
         taskId: result.taskId,
         duplicate: result.duplicate,
         phone: maskPhone(phone),

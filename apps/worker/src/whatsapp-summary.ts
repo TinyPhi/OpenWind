@@ -332,13 +332,9 @@ export async function scheduleWhatsAppSummary(): Promise<void> {
     { pattern: SWEEP_CRON, tz: env.NOTIFY_WHATSAPP_SUMMARY_TIMEZONE },
     { name: "sweep" },
   );
-  logger.info(
-    {
-      defaultCron: env.NOTIFY_WHATSAPP_SUMMARY_CRON,
-      timeZone: env.NOTIFY_WHATSAPP_SUMMARY_TIMEZONE,
-    },
-    "WhatsApp summary: scheduled",
-  );
+  // No config values in this line: CodeQL treats every env-derived string as
+  // sensitive (js/clear-text-logging), and the settings are in the config.
+  logger.info("WhatsApp summary: scheduled");
 }
 
 export function stopWhatsAppSummaryWorker(): Promise<void> {
