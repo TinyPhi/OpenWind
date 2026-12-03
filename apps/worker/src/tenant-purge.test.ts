@@ -45,6 +45,7 @@ vi.mock("@platform/redis", async () => {
   return {
     readSupersetSelfcheck: mockReadSelfcheck,
     resolveSupersetErasureMode: real.resolveSupersetErasureMode,
+    supersetErasureOwed: real.supersetErasureOwed,
   };
 });
 
@@ -127,6 +128,7 @@ const mockWithTenantContext = vi.fn(
     ),
 );
 const mockTenantStatus = vi.fn(() => [{ status: "deleted" }]);
+const mockOpenRequest = vi.fn();
 
 vi.mock("@platform/db", () => {
   const db = recordingConn(PLAIN_DB, "plain", () => mockTenantStatus());
@@ -191,6 +193,8 @@ vi.mock("@platform/db", () => {
       ...args: Parameters<typeof mockWithTenantPurgeContext>
     ) => mockWithTenantPurgeContext(...args),
     purgeTenantDataFromPluginSchema: vi.fn(),
+    openSupersetErasureRequest: (...args: unknown[]) =>
+      mockOpenRequest(...args),
   };
 });
 
@@ -275,7 +279,9 @@ describe("tenant-purge retry after the DB purge committed", () => {
     await captured.processor?.(job);
 
     expect(auditCall("purge.completed")).toBeUndefined();
-    expect(mockWithTenantContext).not.toHaveBeenCalled();
+    // Only the idempotent request the erasure below depends on (#1212), never the purge itself.
+    expect(mockWithTenantContext).toHaveBeenCalledTimes(1);
+    expect(mockOpenRequest).toHaveBeenCalledTimes(1);
   });
 
   it("finishes the retry even when file deletion fails again", async () => {
@@ -438,6 +444,85 @@ describe("tenant-purge Superset erasure (#728)", () => {
       }),
     ).resolves.toBeUndefined();
     expect(mockEnqueueErasure).not.toHaveBeenCalled();
+  });
+});
+
+describe("tenant-purge Superset erasure request (#1212)", () => {
+  const run = (attemptsMade = 0) =>
+    captured.processor?.({
+      id: "job-1",
+      attemptsMade,
+      data: { tenantId: TENANT_ID },
+    });
+  const unverified = () => {
+    mockErasureMode.mockReturnValue("cache-only");
+    mockReadSelfcheck.mockResolvedValue(null);
+  };
+  const confirmedOff = () => {
+    mockErasureMode.mockReturnValue("cache-only");
+    mockReadSelfcheck.mockResolvedValue({
+      checkedAt: Date.now(),
+      outcome: "ok",
+      stage2: false,
+      mismatch: false,
+    });
+  };
+
+  it("opens the request in the same transaction as purge.completed", async () => {
+    await run();
+    const completed = auditCall("purge.completed");
+    expect(completed).toBeDefined();
+    const opened = mockOpenRequest.mock.calls[0];
+    expect(opened?.[0]).toBe(completed?.[0]);
+    expect(opened?.[1]).toMatchObject({
+      tenantId: TENANT_ID,
+      target: { kind: "tenant" },
+      requestedAt: expect.any(Date),
+    });
+    expect(mockWriteAuditEntry.mock.invocationCallOrder[0]).toBeLessThan(
+      mockOpenRequest.mock.invocationCallOrder[0] ?? 0,
+    );
+  });
+
+  it("opens the request before queueing, so a lost enqueue still leaves a record", async () => {
+    mockEnqueueErasure.mockResolvedValueOnce(false);
+    await expect(run()).rejects.toThrow("could not be queued");
+    expect(mockOpenRequest).toHaveBeenCalled();
+  });
+
+  it("opens it when Superset's state could not be confirmed, then fails the purge for its retry", async () => {
+    unverified();
+    await expect(run()).rejects.toThrow("could not be verified");
+    expect(mockOpenRequest).toHaveBeenCalled();
+  });
+
+  it("reads Superset's state once per purge run, so the request and the queueing cannot disagree", async () => {
+    mockErasureMode.mockReturnValue("cache-only");
+    mockReadSelfcheck.mockResolvedValue(null);
+    await expect(run()).rejects.toThrow("could not be verified");
+    expect(mockReadSelfcheck).toHaveBeenCalledTimes(1);
+    expect(mockOpenRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens none when Superset confirms Stage 2 is off", async () => {
+    confirmedOff();
+    await run();
+    expect(mockOpenRequest).not.toHaveBeenCalled();
+  });
+
+  it("opens none when erasure is turned off", async () => {
+    mockErasureMode.mockReturnValue("off");
+    await run();
+    expect(mockOpenRequest).not.toHaveBeenCalled();
+  });
+
+  it("opens it on a retry after the purge committed, before it queues again", async () => {
+    mockTenantStatus.mockReturnValue([{ status: "purged" }]);
+    await run(1);
+    expect(mockOpenRequest).toHaveBeenCalledTimes(1);
+    expect(mockOpenRequest.mock.invocationCallOrder[0]).toBeLessThan(
+      mockEnqueueErasure.mock.invocationCallOrder[0] ?? 0,
+    );
   });
 });
 

@@ -6,6 +6,7 @@ import { withTenantContext } from "@platform/db";
 import {
   readSupersetSelfcheck,
   resolveSupersetErasureMode,
+  type ResolvedSupersetErasureMode,
 } from "@platform/redis";
 import { connection } from "./redis.js";
 import { SUPERSET_ERASURE_JOB_OPTIONS } from "./superset-erasure-options.js";
@@ -133,6 +134,25 @@ async function recordUnverifiedErasure(input: {
   }
 }
 
+/** Superset's erasure mode as this service resolves it now, with the local setting it came from. */
+export interface SupersetErasureState extends ResolvedSupersetErasureMode {
+  localMode: ReturnType<typeof supersetErasureMode>;
+}
+
+/**
+ * Resolves the mode once, so the route can decide whether Superset owes an erasure before the
+ * platform erasure commits (#1212) and eraseUserInSuperset then acts on the same answer. Never
+ * throws: an unreadable self-check counts as no answer.
+ */
+export async function resolveSupersetErasureState(): Promise<SupersetErasureState> {
+  const localMode = supersetErasureMode(env);
+  const resolved = resolveSupersetErasureMode(
+    localMode,
+    localMode === "full" ? null : await readSupersetSelfcheck(),
+  );
+  return { localMode, ...resolved };
+}
+
 /**
  * The Superset part of erasing one user (#728), after the platform erasure has committed: queues
  * the Superset erasure when it applies, and says what happened so the caller can tell the admin.
@@ -153,12 +173,11 @@ export async function eraseUserInSuperset(input: {
   tenantId: string;
   subject: string;
   wasMember: boolean;
+  /** The state the route already resolved; resolved here when absent. */
+  state?: SupersetErasureState;
 }): Promise<SupersetErasureOutcome> {
-  const localMode = supersetErasureMode(env);
-  const { mode, verified, overridden } = resolveSupersetErasureMode(
-    localMode,
-    localMode === "full" ? null : await readSupersetSelfcheck(),
-  );
+  const { localMode, mode, verified, overridden } =
+    input.state ?? (await resolveSupersetErasureState());
   if (mode === "off") {
     return {
       status: "disabled",

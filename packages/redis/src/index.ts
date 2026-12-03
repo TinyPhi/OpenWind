@@ -79,6 +79,7 @@ export {
   readSupersetSelfcheck,
   parseSupersetSelfcheck,
   resolveSupersetErasureMode,
+  supersetErasureOwed,
   writeSupersetUnreconciled,
   readSupersetUnreconciledCount,
   readSupersetUnreconciledEntries,

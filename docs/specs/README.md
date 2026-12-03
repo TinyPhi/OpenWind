@@ -48,6 +48,7 @@ Last reconciled: 2026-10-26 (#200).
 | [superset-embedded-dashboarding](superset-embedded-dashboarding.md)                               | —           | 3G Stage 1 (#663–#671)                                                           |
 | [superset-standalone-with-zitadel](superset-standalone-with-zitadel.md)                           | —           | 3G Stage 2 (#663–#671)                                                           |
 | [superset-gdpr-erasure](superset-gdpr-erasure.md)                                                 | —           | 3G Stage 2 gate (#728, #709, #716, #729, #731); draft                            |
+| [superset-erasure-requests](superset-erasure-requests.md)                                         | in progress | #1212 PR 1 (expand) built, PR 2 (sweep switch) next                              |
 | [team-assign-oncall-fallback](team-assign-oncall-fallback.md)                                     | —           | #659                                                                             |
 | [temporal-scheduler](temporal-scheduler.md)                                                       | —           | 3F Phases 1–4 (ADR-017; design: `docs/temporal-scheduler-design.md`); gap #580   |
 | [tender-management](tender-management.md)                                                         | —           | `modules/tender` (ADR-005)                                                       |
