@@ -56,6 +56,8 @@ export interface RuleForFloorCheck {
   name: string;
   cronExpr: string;
   timezone: string;
+  /** Carried through to the result. A paused rule is listed (a resume would thin it) but is not firing now. */
+  status?: "active" | "paused";
 }
 
 export interface RuleBelowFloor extends RuleForFloorCheck {
@@ -93,4 +95,25 @@ export function findRulesBelowFloor(
     }
   }
   return found;
+}
+
+/**
+ * One tab-separated line of the operator script's report: tenant id, rule id, name, cron expression,
+ * timezone, the closest gap (or UNPARSEABLE) and the rule's status (`unknown` when the caller did not
+ * give one), so an operator can tell a paused rule from one that is firing and the column count never varies.
+ */
+export function formatBelowFloorLine(rule: RuleBelowFloor): string {
+  return (
+    [
+      rule.tenantId,
+      rule.id,
+      JSON.stringify(rule.name),
+      JSON.stringify(rule.cronExpr),
+      rule.timezone,
+      rule.reason === "below"
+        ? `closest gap ${rule.closestGapMinutes} min`
+        : "UNPARSEABLE",
+      rule.status ?? "unknown",
+    ].join("\t") + "\n"
+  );
 }

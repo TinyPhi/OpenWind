@@ -53,6 +53,24 @@ type ScheduleRuleRow = typeof scheduleRules.$inferSelect;
 const TICK_INTERVAL_MS = env.SCHEDULE_TICK_INTERVAL_SECONDS * 1000;
 const CATCH_UP_MAX = env.SCHEDULE_CATCH_UP_MAX;
 
+// Rules already warned about for thinning, by tenant, rule and cron: a legacy rule held to the floor is
+// thinned on every fire, and a warning each time is standing noise. The metric carries the rate. A
+// process restart or an edited cron warns again; the cap keeps a large fleet from growing the set for ever.
+const THINNED_WARNING_KEYS_MAX = 10_000;
+const thinnedWarned = new Set<string>();
+
+function shouldWarnThinned(rule: ScheduleRuleRow): boolean {
+  const key = `${rule.tenantId}:${rule.id}:${rule.cronExpr}`;
+  if (thinnedWarned.has(key)) return false;
+  if (thinnedWarned.size >= THINNED_WARNING_KEYS_MAX) thinnedWarned.clear();
+  thinnedWarned.add(key);
+  return true;
+}
+
+export function clearThinnedWarningMemory(): void {
+  thinnedWarned.clear();
+}
+
 // See the fields: {...} comment in fireRule for why these exist.
 const DEFAULT_SCHEDULED_TICKET_PRIORITY = "medium";
 const DEFAULT_SCHEDULED_TICKET_CATEGORY = "general";
@@ -274,18 +292,20 @@ async function claimRule(
           path: "live",
           floor_minutes: floorMinutes,
         });
-        logger.warn(
-          {
-            tenantId: rule.tenantId,
-            ruleId: rule.id,
-            cronExpr: rule.cronExpr,
-            withoutFloor: withoutFloor.toISOString(),
-            heldMinutes: Math.round(
-              (nextFireAt.getTime() - withoutFloor.getTime()) / 60_000,
-            ),
-          },
-          "schedule-tick: held a rule to the minimum fire interval; its next fire is later than its cron says",
-        );
+        if (shouldWarnThinned(rule)) {
+          logger.warn(
+            {
+              tenantId: rule.tenantId,
+              ruleId: rule.id,
+              cronExpr: rule.cronExpr,
+              withoutFloor: withoutFloor.toISOString(),
+              heldMinutes: Math.round(
+                (nextFireAt.getTime() - withoutFloor.getTime()) / 60_000,
+              ),
+            },
+            "schedule-tick: held a rule to the minimum fire interval; its next fire is later than its cron says (logged once per rule per process; openwind_schedule_fires_thinned_total counts every one)",
+          );
+        }
       }
     }
     await tx
