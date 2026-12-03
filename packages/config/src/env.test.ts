@@ -379,6 +379,201 @@ describe("PLATFORM_ADMIN_MFA_DEV_BYPASS", () => {
   });
 });
 
+describe("WhatsApp alerts through NMS", () => {
+  const ON = {
+    ...MINIMAL_VALID_ENV,
+    NOTIFY_WHATSAPP_ENABLED: "true",
+    NOTIFY_BASE_URL: "https://notify.example.test",
+    NOTIFY_WABA_ACCESS_TOKEN: "nms-key",
+  };
+
+  it("is off by default, with no templates", () => {
+    const env = EnvSchema.parse(MINIMAL_VALID_ENV);
+    expect(env.NOTIFY_WHATSAPP_ENABLED).toBe(false);
+    expect(env.NOTIFY_BASE_URL).toBeUndefined();
+    expect(env.NOTIFY_WABA_ACCESS_TOKEN).toBeUndefined();
+    expect(env.NOTIFY_WHATSAPP_TEMPLATES).toEqual({});
+  });
+
+  it("collects alerts per person for 2 minutes, bundles 5 or more, and spaces sends 6s apart by default", () => {
+    const env = EnvSchema.parse(MINIMAL_VALID_ENV);
+    expect(env.NOTIFY_WHATSAPP_BUNDLE_WINDOW_SECONDS).toBe(120);
+    expect(env.NOTIFY_WHATSAPP_BUNDLE_THRESHOLD).toBe(5);
+    expect(env.NOTIFY_WHATSAPP_SEND_GAP_SECONDS).toBe(6);
+    expect(
+      EnvSchema.parse({
+        ...MINIMAL_VALID_ENV,
+        NOTIFY_WHATSAPP_BUNDLE_WINDOW_SECONDS: "0",
+      }).NOTIFY_WHATSAPP_BUNDLE_WINDOW_SECONDS,
+    ).toBe(0);
+  });
+
+  it.each([
+    ["NOTIFY_WHATSAPP_BUNDLE_WINDOW_SECONDS", "-1"],
+    ["NOTIFY_WHATSAPP_BUNDLE_WINDOW_SECONDS", "3601"],
+    ["NOTIFY_WHATSAPP_BUNDLE_THRESHOLD", "1"],
+    ["NOTIFY_WHATSAPP_BUNDLE_THRESHOLD", "101"],
+    ["NOTIFY_WHATSAPP_SEND_GAP_SECONDS", "61"],
+    ["NOTIFY_WHATSAPP_SEND_GAP_SECONDS", "2.5"],
+  ])("rejects %s=%s", (key, value) => {
+    expect(
+      EnvSchema.safeParse({ ...MINIMAL_VALID_ENV, [key]: value }).success,
+    ).toBe(false);
+  });
+
+  it("needs the base URL and the key when switched on", () => {
+    expect(EnvSchema.parse(ON).NOTIFY_WHATSAPP_ENABLED).toBe(true);
+    expect(
+      EnvSchema.safeParse({ ...ON, NOTIFY_WABA_ACCESS_TOKEN: "  " }).success,
+    ).toBe(false);
+    const { NOTIFY_BASE_URL: _url, ...noUrl } = ON;
+    expect(EnvSchema.safeParse(noUrl).success).toBe(false);
+  });
+
+  it("refuses a plain http base URL", () => {
+    expect(
+      EnvSchema.safeParse({
+        ...ON,
+        NOTIFY_BASE_URL: "http://notify.example.test",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("accepts an optional sender number in international format", () => {
+    expect(EnvSchema.parse(ON).NOTIFY_WHATSAPP_SENDER_NUMBER).toBeUndefined();
+    expect(
+      EnvSchema.parse({ ...ON, NOTIFY_WHATSAPP_SENDER_NUMBER: "+919217842375" })
+        .NOTIFY_WHATSAPP_SENDER_NUMBER,
+    ).toBe("+919217842375");
+    expect(
+      EnvSchema.safeParse({
+        ...ON,
+        NOTIFY_WHATSAPP_SENDER_NUMBER: "9217842375",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("limits a ticket to one alert per 15 minutes by default", () => {
+    expect(EnvSchema.parse(ON).NOTIFY_WHATSAPP_COOLDOWN_MINUTES).toBe(15);
+    expect(
+      EnvSchema.parse({ ...ON, NOTIFY_WHATSAPP_COOLDOWN_MINUTES: "0" })
+        .NOTIFY_WHATSAPP_COOLDOWN_MINUTES,
+    ).toBe(0);
+    expect(
+      EnvSchema.safeParse({ ...ON, NOTIFY_WHATSAPP_COOLDOWN_MINUTES: "-1" })
+        .success,
+    ).toBe(false);
+  });
+
+  it("sends the summary every Monday 10:00 India time by default", () => {
+    const env = EnvSchema.parse(ON);
+    expect(env.NOTIFY_WHATSAPP_SUMMARY_CRON).toBe("0 10 * * 1");
+    expect(env.NOTIFY_WHATSAPP_SUMMARY_TIMEZONE).toBe("Asia/Kolkata");
+  });
+
+  it("rejects a summary schedule that isn't a 5-field cron or a real timezone", () => {
+    expect(
+      EnvSchema.safeParse({
+        ...ON,
+        NOTIFY_WHATSAPP_SUMMARY_CRON: "every monday",
+      }).success,
+    ).toBe(false);
+    expect(
+      EnvSchema.safeParse({ ...ON, NOTIFY_WHATSAPP_SUMMARY_TIMEZONE: "India" })
+        .success,
+    ).toBe(false);
+  });
+
+  it("only accepts true or false for the switch", () => {
+    expect(
+      EnvSchema.safeParse({ ...ON, NOTIFY_WHATSAPP_ENABLED: "yes" }).success,
+    ).toBe(false);
+  });
+
+  it("parses a list of templates and defaults variables to none", () => {
+    const env = EnvSchema.parse({
+      ...ON,
+      NOTIFY_WHATSAPP_TEMPLATES: JSON.stringify([
+        { alert: "test.hello", templateId: "hello_world", language: "en_US" },
+        {
+          alert: "ticket.activity",
+          templateId: "openwind_ticket_activity",
+          language: "en",
+          variables: ["ticket.name"],
+        },
+        {
+          alert: "ticket.assigned",
+          templateId: "ticket_assigned_v2",
+          language: "en",
+          variables: ["ticket.name", "ticket.short_id"],
+          button: "ticket.link",
+        },
+      ]),
+    });
+    expect(env.NOTIFY_WHATSAPP_TEMPLATES).toEqual({
+      "test.hello": {
+        templateId: "hello_world",
+        language: "en_US",
+        variables: [],
+      },
+      "ticket.activity": {
+        templateId: "openwind_ticket_activity",
+        language: "en",
+        variables: ["ticket.name"],
+      },
+      "ticket.assigned": {
+        templateId: "ticket_assigned_v2",
+        language: "en",
+        variables: ["ticket.name", "ticket.short_id"],
+        button: "ticket.link",
+      },
+    });
+  });
+
+  it.each([
+    ["broken JSON", "[not json"],
+    [
+      "an object instead of a list",
+      JSON.stringify({
+        "ticket.activity": { templateId: "hello_world", language: "en" },
+      }),
+    ],
+    [
+      "a missing alert key",
+      JSON.stringify([{ templateId: "hello_world", language: "en" }]),
+    ],
+    [
+      "the same alert twice",
+      JSON.stringify([
+        { alert: "ticket.activity", templateId: "a", language: "en" },
+        { alert: "ticket.activity", templateId: "b", language: "en" },
+      ]),
+    ],
+    [
+      "a bad template name",
+      JSON.stringify([
+        { alert: "ticket.activity", templateId: "Bad Name", language: "en" },
+      ]),
+    ],
+    [
+      "a bad language",
+      JSON.stringify([
+        { alert: "ticket.activity", templateId: "x", language: "english" },
+      ]),
+    ],
+    [
+      "an unknown field",
+      JSON.stringify([
+        { alert: "ticket.activity", templateId: "x", language: "en", extra: 1 },
+      ]),
+    ],
+  ])("rejects %s in the template list", (_label, raw) => {
+    expect(
+      EnvSchema.safeParse({ ...ON, NOTIFY_WHATSAPP_TEMPLATES: raw }).success,
+    ).toBe(false);
+  });
+});
+
 describe("OPS_ALERT_EMAIL", () => {
   it.each([undefined, "", "ops@example.com", "a@example.com, b@example.com"])(
     "accepts %s",

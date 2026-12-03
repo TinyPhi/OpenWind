@@ -1,0 +1,247 @@
+/**
+ * Tenant isolation tests for the WhatsApp alerts routes:
+ * /preferences/whatsapp (+ /consent, /summary, /activity) and
+ * /admin/whatsapp-settings.
+ *
+ * All of this state lives in tenants.config (whatsapp_consent.{userId},
+ * whatsapp_summary.{userId}, whatsapp_enabled) and admin_audit_log, so the
+ * boundary to prove is that one tenant's request never reads or writes
+ * another tenant's row. The same user id is used in both tenants on purpose:
+ * only the tenant may tell them apart.
+ *
+ * Mounts the real routers behind a pre-populated `auth` context (requireAuth
+ * short-circuits when `c.get("auth")` is set) against real Postgres. Only the
+ * service boundaries are faked: the Zitadel profile lookup (getUserById) and
+ * the NMS WhatsApp client (an external HTTP API).
+ */
+
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+import { eq, inArray } from "drizzle-orm";
+import { Hono } from "hono";
+import type { Context, Next } from "hono";
+import { db, tenants, adminAuditLog } from "@platform/db";
+import type { AuthContext } from "@platform/auth";
+import type * as PlatformAuth from "@platform/auth";
+import type * as PlatformNotifications from "@platform/notifications";
+
+vi.mock("@platform/auth", async (importOriginal) => {
+  const actual = await importOriginal<typeof PlatformAuth>();
+  return {
+    ...actual,
+    getUserById: () => Promise.resolve({ phone: "+15550100001" }),
+  };
+});
+
+vi.mock("@platform/notifications", async (importOriginal) => {
+  const actual = await importOriginal<typeof PlatformNotifications>();
+  const fakeNms = {
+    optIn: () => Promise.resolve(),
+    optOut: () => Promise.resolve(),
+  };
+  return { ...actual, getNmsWhatsAppClient: () => fakeNms };
+});
+
+import { preferencesRouter } from "../../src/routes/preferences/index.js";
+import { adminRouter } from "../../src/routes/admin/index.js";
+
+const TENANT_A = "aaaaaaaa-3680-4000-a000-000000000001";
+const TENANT_B = "bbbbbbbb-3680-4000-b000-000000000002";
+const USER_ID = "whatsapp-isolation-user";
+
+function makeApp(tenantId: string, roles: string[]) {
+  const app = new Hono<{ Variables: { auth: AuthContext } }>();
+  app.use(
+    "*",
+    async (c: Context<{ Variables: { auth: AuthContext } }>, next: Next) => {
+      c.set("auth", {
+        tenantId,
+        userId: USER_ID,
+        roles,
+        email: "whatsapp-isolation@example.com",
+      });
+      await next();
+    },
+  );
+  app.route("/preferences", preferencesRouter);
+  app.route("/admin", adminRouter);
+  return app;
+}
+
+function send(
+  app: Hono<{ Variables: { auth: AuthContext } }>,
+  method: string,
+  path: string,
+  body: unknown,
+) {
+  return app.request(path, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+interface PreferenceBody {
+  data: {
+    orgEnabled: boolean;
+    enabled: boolean;
+    phone: string | null;
+    agreedPolicyVersion: string | null;
+    summary: { frequency: string; time?: string } | null;
+  };
+}
+
+async function readPreference(
+  tenantId: string,
+): Promise<PreferenceBody["data"]> {
+  const res = await makeApp(tenantId, ["agent"]).request(
+    "/preferences/whatsapp",
+  );
+  expect(res.status).toBe(200);
+  return ((await res.json()) as PreferenceBody).data;
+}
+
+async function readConfig(tenantId: string): Promise<Record<string, unknown>> {
+  const [row] = await db
+    .select({ config: tenants.config })
+    .from(tenants)
+    .where(eq(tenants.id, tenantId));
+  return (row?.config ?? {}) as Record<string, unknown>;
+}
+
+async function cleanUp() {
+  await db
+    .delete(adminAuditLog)
+    .where(inArray(adminAuditLog.tenantId, [TENANT_A, TENANT_B]));
+  await db.delete(tenants).where(inArray(tenants.id, [TENANT_A, TENANT_B]));
+}
+
+beforeAll(async () => {
+  await cleanUp();
+  await db.insert(tenants).values([
+    {
+      id: TENANT_A,
+      name: "WhatsApp Iso A",
+      slug: `whatsapp-iso-a-${TENANT_A}`,
+    },
+    {
+      id: TENANT_B,
+      name: "WhatsApp Iso B",
+      slug: `whatsapp-iso-b-${TENANT_B}`,
+    },
+  ]);
+});
+
+afterAll(cleanUp);
+
+describe("/preferences/whatsapp — tenant isolation", () => {
+  it("consent and summary saved in tenant A are not visible to the same user id in tenant B", async () => {
+    const appA = makeApp(TENANT_A, ["agent"]);
+    const consentRes = await send(
+      appA,
+      "POST",
+      "/preferences/whatsapp/consent",
+      {
+        agreed: true,
+        policyVersion: "1",
+      },
+    );
+    expect(consentRes.status).toBe(200);
+    const summaryRes = await send(
+      appA,
+      "PUT",
+      "/preferences/whatsapp/summary",
+      {
+        frequency: "daily",
+        time: "09:00",
+      },
+    );
+    expect(summaryRes.status).toBe(200);
+
+    const a = await readPreference(TENANT_A);
+    expect(a.enabled).toBe(true);
+    expect(a.agreedPolicyVersion).toBe("1");
+    expect(a.summary).toEqual({ frequency: "daily", time: "09:00" });
+
+    const b = await readPreference(TENANT_B);
+    expect(b.enabled).toBe(false);
+    expect(b.phone).toBeNull();
+    expect(b.agreedPolicyVersion).toBeNull();
+    expect(b.summary).toBeNull();
+  });
+
+  it("consent activity in tenant A is not listed for the same user id in tenant B", async () => {
+    const resA = await makeApp(TENANT_A, ["agent"]).request(
+      "/preferences/whatsapp/activity",
+    );
+    const resB = await makeApp(TENANT_B, ["agent"]).request(
+      "/preferences/whatsapp/activity",
+    );
+    expect(resA.status).toBe(200);
+    expect(resB.status).toBe(200);
+    const { data: listA } = (await resA.json()) as {
+      data: { event: string }[];
+    };
+    const { data: listB } = (await resB.json()) as { data: unknown[] };
+    expect(listA.map((e) => e.event)).toEqual(["agreed"]);
+    expect(listB).toEqual([]);
+  });
+
+  it("changing the summary in tenant B leaves tenant A's summary and consent untouched", async () => {
+    const appB = makeApp(TENANT_B, ["agent"]);
+    const res = await send(appB, "PUT", "/preferences/whatsapp/summary", {
+      frequency: "off",
+    });
+    expect(res.status).toBe(200);
+    const reenable = await send(appB, "PUT", "/preferences/whatsapp", {
+      enabled: true,
+    });
+    expect(reenable.status).toBe(200);
+
+    const a = await readPreference(TENANT_A);
+    expect(a.summary).toEqual({ frequency: "daily", time: "09:00" });
+    expect(a.agreedPolicyVersion).toBe("1");
+    const b = await readPreference(TENANT_B);
+    expect(b.summary).toEqual({ frequency: "off" });
+    expect(b.agreedPolicyVersion).toBeNull();
+  });
+});
+
+describe("/admin/whatsapp-settings — tenant isolation and role gate", () => {
+  it("tenant A's admin turning WhatsApp off does not change tenant B", async () => {
+    const res = await send(
+      makeApp(TENANT_A, ["admin"]),
+      "PUT",
+      "/admin/whatsapp-settings",
+      {
+        enabled: false,
+      },
+    );
+    expect(res.status).toBe(200);
+
+    expect((await readConfig(TENANT_A))["whatsapp_enabled"]).toBe(false);
+    expect((await readConfig(TENANT_B))["whatsapp_enabled"]).toBeUndefined();
+
+    const getB = await makeApp(TENANT_B, ["admin"]).request(
+      "/admin/whatsapp-settings",
+    );
+    expect(getB.status).toBe(200);
+    expect(
+      ((await getB.json()) as { data: { enabled: boolean } }).data.enabled,
+    ).toBe(true);
+
+    expect((await readPreference(TENANT_A)).orgEnabled).toBe(false);
+    expect((await readPreference(TENANT_B)).orgEnabled).toBe(true);
+  });
+
+  it("a non-admin cannot read or change the organisation switch", async () => {
+    const appAgent = makeApp(TENANT_B, ["agent"]);
+    expect((await appAgent.request("/admin/whatsapp-settings")).status).toBe(
+      403,
+    );
+    const res = await send(appAgent, "PUT", "/admin/whatsapp-settings", {
+      enabled: false,
+    });
+    expect(res.status).toBe(403);
+    expect((await readConfig(TENANT_B))["whatsapp_enabled"]).toBeUndefined();
+  });
+});

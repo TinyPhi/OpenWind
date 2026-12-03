@@ -3,6 +3,16 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — WhatsApp ticket alerts (#368)]
+
+### Added
+
+- WhatsApp ticket alerts sent through NMS: a ticket assigned to you, reopened, its due date approaching, or a mention of you. Off unless `NOTIFY_WHATSAPP_ENABLED=true`; `NOTIFY_BASE_URL` (https) and `NOTIFY_WABA_ACCESS_TOKEN` are then required at startup. Each alert uses the approved template mapped in `NOTIFY_WHATSAPP_TEMPLATES`; an alert with no template is not sent.
+- Flood control: at most one alert per ticket per cooldown, alerts to one person collected for a short window and sent as one bundled message above a threshold, and a gap between two messages to the same phone (all configurable, safe defaults).
+- A scheduled WhatsApp ticket summary (`NOTIFY_WHATSAPP_SUMMARY_CRON` in `NOTIFY_WHATSAPP_SUMMARY_TIMEZONE`, default Monday 10:00 Asia/Kolkata).
+- Settings: every user now sees the Notifications tab, where they give consent, choose which alerts they get and see recent WhatsApp activity; an admin can switch WhatsApp alerts off for the whole organization (`/admin/whatsapp-settings`). A consent pop-up asks once before any message is sent.
+- A ticket link from a WhatsApp alert now opens that ticket after login, not the dashboard (same-origin paths only).
+
 ## [Unreleased — Superset erasure requests: a durable record of what Superset still owes (#1212, part 1 of 2)]
 
 ### Added

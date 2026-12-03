@@ -45,6 +45,12 @@ import {
 } from "./notification-poller.js";
 import { stopNotificationWorker } from "./notification-worker.js";
 import { stopNotificationOutboundWorker } from "./notification-outbound-worker.js";
+import { stopWhatsAppAlertWorker } from "./whatsapp-alert-worker.js";
+import { stopWhatsAppFlushWorker } from "./whatsapp-alert-flush.js";
+import {
+  scheduleWhatsAppSummary,
+  stopWhatsAppSummaryWorker,
+} from "./whatsapp-summary.js";
 import { stopConnectorOutboundWorker } from "./connector-outbound-worker.js";
 import {
   startConnectorPollScheduler,
@@ -122,6 +128,9 @@ scheduleSupersetErasureReconcile().catch((err: unknown) => {
     "superset erasure reconciler: could not be scheduled",
   );
 });
+scheduleWhatsAppSummary().catch((err: unknown) => {
+  logger.error({ err: String(err) }, "WhatsApp summary: could not schedule");
+});
 
 // automationWorker, slaBreacher, avScanWorker, fileCleanupWorker,
 // notificationWorker, notificationOutboundWorker, connectorOutboundWorker,
@@ -153,6 +162,9 @@ async function shutdown(): Promise<void> {
     stopHealthServer(),
     stopNotificationWorker(),
     stopNotificationOutboundWorker(),
+    stopWhatsAppAlertWorker(),
+    stopWhatsAppFlushWorker(),
+    stopWhatsAppSummaryWorker(),
     stopConnectorOutboundWorker(),
     stopConnectorPollScheduler(),
     stopConnectorPollWorker(),
