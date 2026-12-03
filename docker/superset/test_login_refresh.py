@@ -74,11 +74,12 @@ class LoginRefresh(unittest.TestCase):
     def tearDownClass(cls):
         restore(cls._saved)
 
-    def refresh(self, user, info, holder=None):
+    def refresh(self, user, info, holder=None, db=None):
         """_refresh_profile on `user`; `holder` is who find_user(email=) returns."""
         fake = mock.Mock()
         fake.find_user.return_value = holder
-        self.manager._refresh_profile(fake, user, info)
+        with mock.patch("superset.db", db or mock.MagicMock()):
+            self.manager._refresh_profile(fake, user, info)
         return fake
 
     def test_a_corrected_name_and_email_reach_the_account(self):
@@ -109,6 +110,57 @@ class LoginRefresh(unittest.TestCase):
         user = account(email="new@example.test")
         fake = self.refresh(user, claims())
         fake.find_user.assert_not_called()
+
+    def test_an_email_taken_after_the_lookup_does_not_fail_the_login(self):
+        # Two logins race for the same new address: both lookups see it free,
+        # the other one commits first. A real session (SQLite in memory, unique
+        # email) shows only the email write is undone: the name stays
+        # refreshed, the old email comes back, and the final commit succeeds.
+        from sqlalchemy import Column, Integer, String, create_engine, event
+        from sqlalchemy.orm import Session, declarative_base
+
+        Base = declarative_base()
+
+        class Account(Base):
+            __tablename__ = "ab_user"
+            id = Column(Integer, primary_key=True)
+            first_name = Column(String)
+            last_name = Column(String)
+            email = Column(String, unique=True)
+
+        engine = create_engine("sqlite://")
+
+        # pysqlite's own transaction handling breaks SAVEPOINT; this is
+        # SQLAlchemy's documented fix, so the savepoint behaves as on Postgres.
+        @event.listens_for(engine, "connect")
+        def _connect(dbapi_connection, _record):
+            dbapi_connection.isolation_level = None
+
+        @event.listens_for(engine, "begin")
+        def _begin(conn):
+            conn.exec_driver_sql("BEGIN")
+
+        Base.metadata.create_all(engine)
+        session = Session(engine)
+        session.add_all([
+            Account(id=7, first_name="Old", last_name="Name", email="old@example.test"),
+            Account(id=9, first_name="Other", last_name="Person", email="new@example.test"),
+        ])
+        session.commit()
+        user = session.get(Account, 7)
+
+        with self.assertLogs(self.config.logger, "WARNING") as logs:
+            # holder=None: the lookup ran before the other login committed.
+            self.refresh(user, claims(), holder=None,
+                         db=types.SimpleNamespace(session=session))
+        session.commit()
+
+        session.expire_all()
+        saved = session.get(Account, 7)
+        self.assertEqual((saved.first_name, saved.last_name, saved.email),
+                         ("New", "Person", "old@example.test"))
+        self.assertNotIn("example.test", logs.output[0])
+        self.assertIn("7", logs.output[0])
 
     def test_every_login_applies_the_refresh(self):
         # auth_user_oauth calls the refresh on the account Flask-AppBuilder

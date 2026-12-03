@@ -1461,7 +1461,16 @@ if _OAUTH_CLIENT_ID:
             here: if another account already holds the new one, the old email is
             kept and the clash logged by account id, rather than failing the
             login. Ids only in the log, never a name or an email.
+
+            The lookup and the write are not atomic: two logins can both see the
+            address free. So the email is written in a savepoint; if the unique
+            constraint refuses it, only that savepoint is rolled back (the name
+            stays refreshed) and the login still succeeds instead of failing
+            with a 500 at the final commit.
             """
+            from sqlalchemy.exc import IntegrityError
+            from superset import db as _db
+
             for field in ("first_name", "last_name"):
                 value = (userinfo.get(field) or "").strip()
                 if value and getattr(user, field, None) != value:
@@ -1475,8 +1484,19 @@ if _OAUTH_CLIENT_ID:
                         "account %s keeps its old email",
                         holder.id, user.id,
                     )
-                else:
-                    user.email = email
+                    return
+                try:
+                    # Flushed when the block ends; a refusal rolls back only
+                    # this savepoint and expires the account, so it reloads
+                    # with its old email.
+                    with _db.session.begin_nested():
+                        user.email = email
+                except IntegrityError:
+                    logger.warning(
+                        "login: the email in the claims was taken by another account "
+                        "during this login; account %s keeps its old email",
+                        user.id,
+                    )
 
         def auth_user_oauth(self, userinfo):
             user = super().auth_user_oauth(userinfo)
