@@ -10,6 +10,7 @@ import {
 } from "../lib/platform-admin-mfa-session.js";
 import { toTypeSlug, type EntityType } from "../entity-type-context.js";
 import type { HandoffState } from "./login.js";
+import { takeReturnPath } from "../lib/return-path.js";
 
 // Both ids end up interpolated straight into a fetchWithAuth URL path
 // (entityTypeId) or router state (workflowId) -- a bare typeof "string"
@@ -58,6 +59,8 @@ export function AuthCallback(): React.ReactElement {
           void navigate("/login");
           return;
         }
+        // Read (and forget) before any branch, so a saved page never outlives this sign-in.
+        const returnPath = takeReturnPath();
 
         // A completed sign-in never inherits the previous one's platform-admin verification,
         // so every platform-admin login asks for a new code (docs/specs/multi-org-sandbox.md R1).
@@ -123,7 +126,8 @@ export function AuthCallback(): React.ReactElement {
           }
         }
 
-        void navigate("/dashboard");
+        // The page they opened while signed out (e.g. a ticket link), else the dashboard.
+        void navigate(returnPath ?? "/dashboard");
       })
       .catch((err: Error) => {
         setError(err.message || String(err));

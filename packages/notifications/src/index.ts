@@ -27,6 +27,59 @@ export type { NotificationPreferences } from "./preferences.js";
 export { fireMisuseAlert } from "./misuse-alert.js";
 export { sendDirectNotification } from "./outbound-dispatch.js";
 export type { DirectNotificationPayload } from "./outbound-dispatch.js";
+export {
+  NmsError,
+  NMS_DELIVERY_STATUSES,
+  buildNmsIdempotencyKey,
+  createNmsWhatsAppClient,
+} from "./whatsapp-nms.js";
+export {
+  WhatsAppTemplateError,
+  getNmsWhatsAppClient,
+  resolveWhatsAppTemplate,
+} from "./whatsapp-alerts.js";
+export type { ResolvedWhatsAppTemplate } from "./whatsapp-alerts.js";
+export {
+  E164_PHONE,
+  WHATSAPP_ALERTS_AUDIT_RESOURCE,
+  WHATSAPP_CONSENT_CONFIG_KEY,
+  WHATSAPP_CONSENT_OFF,
+  getAllWhatsAppRecipients,
+  getWhatsAppConsent,
+  getWhatsAppRecipients,
+  maskPhone,
+  parseWhatsAppConsent,
+  setWhatsAppConsent,
+  COMMUNICATION_POLICY_CONFIG_KEY,
+  DEFAULT_COMMUNICATION_POLICY,
+  SummaryScheduleSchema,
+  WHATSAPP_SUMMARY_CONFIG_KEY,
+  getAllWhatsAppSummaryTargets,
+  getCommunicationPolicy,
+  getSummarySchedule,
+  parseSummarySchedule,
+  setSummarySchedule,
+  summaryScheduleToCron,
+  WHATSAPP_ENABLED_CONFIG_KEY,
+  isWhatsAppEnabledForTenant,
+  parseWhatsAppOrgEnabled,
+  setWhatsAppEnabledForTenant,
+} from "./whatsapp-tenant.js";
+export type {
+  CommunicationPolicy,
+  SummarySchedule,
+  WhatsAppConsent,
+} from "./whatsapp-tenant.js";
+export type {
+  NmsDeliveryStatus,
+  NmsOptInResult,
+  NmsSendRequest,
+  NmsSendResult,
+  NmsStatusResult,
+  NmsTemplateComponent,
+  NmsWhatsAppClient,
+  NmsWhatsAppConfig,
+} from "./whatsapp-nms.js";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 

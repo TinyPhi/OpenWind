@@ -141,6 +141,39 @@ export const notifyOutboundQueue = new Queue("notify-outbound", {
   },
 });
 
+// WhatsApp ticket alerts through NMS. More attempts and a longer backoff than
+// notify-outbound: NMS rate limits (429) and brief outages are expected, and
+// the per-send idempotency key makes every retry safe.
+export const notifyWhatsAppQueue = new Queue("notify-whatsapp", {
+  connection,
+  defaultJobOptions: {
+    attempts: 5,
+    backoff: { type: "exponential", delay: 5_000 },
+  },
+});
+
+// WhatsApp alerts collected per person (whatsapp-alert-flush.ts): one delayed
+// job per collect window. Same retry policy as notify-whatsapp; the
+// idempotency keys make every retry safe.
+export const notifyWhatsAppFlushQueue = new Queue("notify-whatsapp-flush", {
+  connection,
+  defaultJobOptions: {
+    attempts: 5,
+    backoff: { type: "exponential", delay: 5_000 },
+  },
+});
+
+// WhatsApp ticket summary (whatsapp-summary.ts): one repeating job on
+// NOTIFY_WHATSAPP_SUMMARY_CRON. A retry re-runs the whole sweep; the per-user
+// idempotency key stops anyone already sent from getting it twice.
+export const notifyWhatsAppSummaryQueue = new Queue("notify-whatsapp-summary", {
+  connection,
+  defaultJobOptions: {
+    attempts: 3,
+    backoff: { type: "exponential", delay: 60_000 },
+  },
+});
+
 // Connector outbound delivery (ADR-009 Decision #9, issue #365) — delivers a
 // signed event payload to a connector's configured target URL, with its OWN
 // retry configuration rather than reusing notifyOutboundQueue's 3-attempts/1s

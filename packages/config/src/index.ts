@@ -4,7 +4,12 @@ export {
   supersetErasureMode,
   supersetConfigWarnings,
 } from "./env.js";
-export type { Env, PlanLimits, SupersetErasureMode } from "./env.js";
+export type {
+  Env,
+  PlanLimits,
+  SupersetErasureMode,
+  WhatsAppTemplates,
+} from "./env.js";
 export {
   RETENTION_BOUNDS,
   retentionDays,

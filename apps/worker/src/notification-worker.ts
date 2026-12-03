@@ -13,7 +13,13 @@ import {
 } from "@platform/db";
 import { getRedis, NOTIFICATION_PUSH_CHANNEL } from "@platform/redis";
 import { logger } from "@platform/logger";
-import { connection, notifyOutboundQueue } from "./queues.js";
+import { env } from "@platform/config";
+import {
+  connection,
+  notifyOutboundQueue,
+  notifyWhatsAppQueue,
+} from "./queues.js";
+import { WHATSAPP_ALERT_EVENT_TYPES } from "./whatsapp-alert-events.js";
 import { resolveRecipients } from "./notification-recipients.js";
 import { buildNotificationContent } from "./notification-templates.js";
 import { validateActiveTenant } from "./tenant-guard.js";
@@ -285,6 +291,30 @@ export const notificationWorker = new Worker<NotificationJobData>(
         { notificationId, tenantId },
         { jobId: notificationId },
       );
+      // WhatsApp ticket alert — the worker checks the tenant's own switch;
+      // nothing is queued while WhatsApp is off for the whole server.
+      if (
+        env.NOTIFY_WHATSAPP_ENABLED &&
+        resolved.instanceId &&
+        WHATSAPP_ALERT_EVENT_TYPES.has(eventType)
+      ) {
+        await notifyWhatsAppQueue.add(
+          "send",
+          {
+            tenantId,
+            notificationId,
+            instanceId: resolved.instanceId,
+            eventType,
+            ...(typeof payload["fromState"] === "string"
+              ? { fromState: payload["fromState"] }
+              : {}),
+            ...(typeof payload["toState"] === "string"
+              ? { toState: payload["toState"] }
+              : {}),
+          },
+          { jobId: `whatsapp-${notificationId}` },
+        );
+      }
     } else {
       logger.info(
         { tenantId, notificationId },

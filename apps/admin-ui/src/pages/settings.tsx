@@ -18,6 +18,8 @@ import {
 } from "../lib/language.js";
 import { fetchWithAuth, API_URL } from "../lib/api.js";
 import { userManager } from "../authProvider.js";
+import { WhatsAppAlertsSection } from "../components/whatsapp-alerts-section.js";
+import { SettingsIconRow } from "../components/settings-icon-row.js";
 
 type ModuleRow = {
   slug: string;
@@ -81,6 +83,13 @@ export function Settings(): React.ReactElement {
   const [outboundEnabled, setOutboundEnabled] = useState(false);
   const [outboundLoading, setOutboundLoading] = useState(false);
   const [outboundToggling, setOutboundToggling] = useState(false);
+
+  // WhatsApp notifications for the whole organisation (admin switch).
+  const [orgWhatsApp, setOrgWhatsApp] = useState<{
+    enabled: boolean;
+    serverAvailable: boolean;
+  } | null>(null);
+  const [orgWhatsAppToggling, setOrgWhatsAppToggling] = useState(false);
 
   const [defaultTimezone, setDefaultTimezone] = useState<string>("");
   const [timezoneLoading, setTimezoneLoading] = useState(false);
@@ -147,7 +156,8 @@ export function Settings(): React.ReactElement {
       !isAdmin &&
       activeTab !== "appearance" &&
       activeTab !== "language" &&
-      activeTab !== "organization"
+      activeTab !== "organization" &&
+      activeTab !== "notifications"
     ) {
       setActiveTab("appearance");
     }
@@ -176,6 +186,35 @@ export function Settings(): React.ReactElement {
       })
       .finally(() => setOutboundLoading(false));
   }, [roleLoaded, isAdmin]);
+
+  useEffect(() => {
+    if (!roleLoaded || !isAdmin) return;
+    void fetchWithAuth(`${API_URL}/admin/whatsapp-settings`)
+      .then((res) => {
+        const data = (
+          res as { data?: { enabled: boolean; serverAvailable: boolean } }
+        ).data;
+        if (data) setOrgWhatsApp(data);
+      })
+      .catch(() => setOrgWhatsApp(null));
+  }, [roleLoaded, isAdmin]);
+
+  async function toggleOrgWhatsApp(next: boolean): Promise<void> {
+    if (!orgWhatsApp) return;
+    setOrgWhatsAppToggling(true);
+    // Optimistic update — reverted if the request fails.
+    setOrgWhatsApp({ ...orgWhatsApp, enabled: next });
+    try {
+      await fetchWithAuth(`${API_URL}/admin/whatsapp-settings`, {
+        method: "PUT",
+        body: JSON.stringify({ enabled: next }),
+      });
+    } catch {
+      setOrgWhatsApp({ ...orgWhatsApp, enabled: !next });
+    } finally {
+      setOrgWhatsAppToggling(false);
+    }
+  }
 
   async function toggleOutboundNotifications(next: boolean): Promise<void> {
     setOutboundToggling(true);
@@ -291,27 +330,27 @@ export function Settings(): React.ReactElement {
         </svg>
       ),
     },
+    {
+      id: "notifications" as const,
+      label: t("settings.tabNotifications"),
+      icon: (
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          fill="none"
+          viewBox="0 0 24 24"
+          strokeWidth="2"
+          stroke="currentColor"
+        >
+          <path
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            d="M14.857 17.082a23.848 23.848 0 0 0 5.454-1.31A8.967 8.967 0 0 1 18 9.75V9A6 6 0 0 0 6 9v.75a8.967 8.967 0 0 1-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 0 1-5.714 0m5.714 0a3 3 0 1 1-5.714 0"
+          />
+        </svg>
+      ),
+    },
     ...(isAdmin
       ? [
-          {
-            id: "notifications" as const,
-            label: t("settings.tabNotifications"),
-            icon: (
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                fill="none"
-                viewBox="0 0 24 24"
-                strokeWidth="2"
-                stroke="currentColor"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M14.857 17.082a23.848 23.848 0 0 0 5.454-1.31A8.967 8.967 0 0 1 18 9.75V9A6 6 0 0 0 6 9v.75a8.967 8.967 0 0 1-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 0 1-5.714 0m5.714 0a3 3 0 1 1-5.714 0"
-                />
-              </svg>
-            ),
-          },
           {
             id: "templates" as const,
             label: t("settings.tabTemplates"),
@@ -470,52 +509,119 @@ export function Settings(): React.ReactElement {
             </div>
           </div>
         )}
-        {/* Notifications — admin only. Global kill switch for the outbound
+        {/* Notifications — every user (their own WhatsApp alerts); the
+            outbound row is admin only. Global kill switch for the outbound
             email/SMS/WhatsApp handoff
             (docs/specs/outbound-notifications-kill-switch.md). Not
             per-tenant: the failure mode this exists for (the external
             delivery service itself being down/misbehaving) affects every
             tenant identically. In-app notifications are unaffected either
             way. */}
-        {activeTab === "notifications" && isAdmin && (
+        {activeTab === "notifications" && (
           <div className="settings-section-body">
-            {outboundLoading ? (
-              <div className="settings-field">
-                <span className="settings-field-hint">
-                  {t("settings.loadingNotifications")}
-                </span>
-              </div>
-            ) : (
-              <div
-                className="settings-field"
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: "16px",
-                }}
-              >
-                <div className="settings-field-label">
-                  <span>{t("settings.outboundNotifications")}</span>
+            {isAdmin &&
+              (outboundLoading ? (
+                <div className="settings-field">
                   <span className="settings-field-hint">
-                    {outboundEnabled
-                      ? t("settings.outboundEnabled")
-                      : t("settings.outboundDisabled")}
+                    {t("settings.loadingNotifications")}
                   </span>
                 </div>
-                <label className="settings-toggle">
-                  <input
-                    type="checkbox"
-                    checked={outboundEnabled}
-                    disabled={outboundToggling}
-                    onChange={(e) =>
-                      void toggleOutboundNotifications(e.target.checked)
-                    }
-                  />
-                  <span className="settings-toggle-track" />
-                </label>
-              </div>
+              ) : (
+                <SettingsIconRow
+                  first
+                  icon={
+                    <svg
+                      xmlns="http://www.w3.org/2000/svg"
+                      width="20"
+                      height="20"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      strokeWidth="2"
+                      stroke="currentColor"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="M15.75 9V5.25A2.25 2.25 0 0 0 13.5 3h-6a2.25 2.25 0 0 0-2.25 2.25v13.5A2.25 2.25 0 0 0 7.5 21h6a2.25 2.25 0 0 0 2.25-2.25V15m3 0 3-3m0 0-3-3m3 3H9"
+                      />
+                    </svg>
+                  }
+                  iconBackground="var(--bg-tertiary)"
+                  iconColor="var(--text-primary)"
+                  title={t("settings.outboundNotifications")}
+                  hint={
+                    outboundEnabled
+                      ? t("settings.outboundEnabled")
+                      : t("settings.outboundDisabled")
+                  }
+                  control={
+                    <label className="settings-toggle">
+                      <input
+                        type="checkbox"
+                        checked={outboundEnabled}
+                        disabled={outboundToggling}
+                        onChange={(e) =>
+                          void toggleOutboundNotifications(e.target.checked)
+                        }
+                      />
+                      <span className="settings-toggle-track" />
+                    </label>
+                  }
+                />
+              ))}
+            {/* Admin: WhatsApp notifications on or off for the whole
+                organisation (alerts, summaries and the consent pop-up). */}
+            {isAdmin && orgWhatsApp && (
+              <SettingsIconRow
+                icon={
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    width="20"
+                    height="20"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    strokeWidth="2"
+                    stroke="currentColor"
+                    aria-hidden="true"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="M3.5 20.5l1.3-4.1A8.5 8.5 0 1 1 8 19.4l-4.5 1.1Z"
+                    />
+                  </svg>
+                }
+                iconBackground="#25D366"
+                iconColor="#fff"
+                title="WhatsApp notifications for the organisation"
+                hint={
+                  !orgWhatsApp.serverAvailable
+                    ? "WhatsApp isn't set up on this server yet."
+                    : orgWhatsApp.enabled
+                      ? "On — users get WhatsApp ticket alerts and can choose a ticket summary."
+                      : "Off — no WhatsApp alerts or summaries for anyone. Users' consent is kept."
+                }
+                control={
+                  <label className="settings-toggle">
+                    <input
+                      type="checkbox"
+                      aria-label="WhatsApp notifications for the organisation"
+                      checked={orgWhatsApp.enabled}
+                      disabled={
+                        orgWhatsAppToggling || !orgWhatsApp.serverAvailable
+                      }
+                      onChange={(e) => void toggleOrgWhatsApp(e.target.checked)}
+                    />
+                    <span className="settings-toggle-track" />
+                  </label>
+                }
+              />
             )}
+            {/* Each user's own WhatsApp alerts and ticket summary; reloads
+                when the admin switch changes. */}
+            <WhatsAppAlertsSection
+              key={orgWhatsApp ? String(orgWhatsApp.enabled) : "user"}
+            />
           </div>
         )}
 

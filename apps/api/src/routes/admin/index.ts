@@ -16,6 +16,10 @@ import {
   updateTenantSettingsHandler,
 } from "./tenant-settings.js";
 import {
+  getWhatsAppSettingsHandler,
+  updateWhatsAppSettingsHandler,
+} from "./whatsapp-settings.js";
+import {
   listTenantsHandlers,
   createTenantHandlers,
   getTenantHandlers,
@@ -37,6 +41,8 @@ router.get("/platform-settings", ...getPlatformSettingsHandler);
 router.patch("/platform-settings", ...updatePlatformSettingsHandler);
 router.get("/tenant-settings", ...getTenantSettingsHandler);
 router.patch("/tenant-settings", ...updateTenantSettingsHandler);
+router.get("/whatsapp-settings", ...getWhatsAppSettingsHandler);
+router.put("/whatsapp-settings", ...updateWhatsAppSettingsHandler);
 
 // Tenant lifecycle
 router.get("/tenants", ...listTenantsHandlers);
