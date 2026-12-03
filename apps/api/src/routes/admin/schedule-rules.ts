@@ -537,6 +537,10 @@ router.patch(
           .limit(1);
         if (!existing) return { status: "not_found" as const };
 
+        if (existing.status === "archived" && input.status !== undefined) {
+          return { status: "archived_terminal" as const };
+        }
+
         // Checked here, not before the transaction, so it uses the stored timezone when the
         // request does not change it. The tick's own thinning is the guarantee; this is feedback.
         if (input.cronExpr !== undefined) {
@@ -555,10 +559,6 @@ router.patch(
             }
             throw err;
           }
-        }
-
-        if (existing.status === "archived" && input.status !== undefined) {
-          return { status: "archived_terminal" as const };
         }
 
         // If the workflow is changing, the stored entityTypeId must follow
@@ -964,7 +964,12 @@ router.get(
         );
       }
 
-      const fires = getNextFires(rule.cronExpr, rule.timezone, count);
+      const fires = getNextFires(
+        rule.cronExpr,
+        rule.timezone,
+        count,
+        env.SCHEDULE_MIN_INTERVAL_MINUTES,
+      );
       return c.json({ data: { timezone: rule.timezone, fires } });
     } catch (err: unknown) {
       logger.error(

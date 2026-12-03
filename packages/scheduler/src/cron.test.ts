@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import {
   validateCronExpr,
   computeNextFireAt,
@@ -113,6 +113,51 @@ describe("getNextFires", () => {
     const utcDates = fires.map((f) => new Date(f.utc).getTime());
     expect(utcDates[0]).toBeLessThan(utcDates[1]!);
     expect(utcDates[1]).toBeLessThan(utcDates[2]!);
+  });
+
+  describe("minimum interval (ADR-017 Decision A2)", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const gapsMinutes = (fires: { utc: string }[]): number[] =>
+      fires
+        .slice(1)
+        .map(
+          (f, i) => (Date.parse(f.utc) - Date.parse(fires[i]!.utc)) / 60_000,
+        );
+
+    it("lists every slot with the default floor of one minute", () => {
+      const fires = getNextFires("*/5 * * * *", "UTC", 4);
+      expect(gapsMinutes(fires)).toEqual([5, 5, 5]);
+    });
+
+    it("thins a rule below the floor to what the tick will fire", () => {
+      const fires = getNextFires("*/5 * * * *", "UTC", 4, 60);
+      expect(fires).toHaveLength(4);
+      expect(gapsMinutes(fires)).toEqual([60, 60, 60]);
+    });
+
+    it("leaves a rule that is already at or above the floor unchanged", () => {
+      expect(getNextFires("0 9 * * 1", "UTC", 3, 60)).toEqual(
+        getNextFires("0 9 * * 1", "UTC", 3),
+      );
+    });
+
+    it("steps in real time across a DST change and stays on the rule's own clock", () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-10-31T12:00:00Z"));
+      const fires = getNextFires("0 * * * *", "America/New_York", 24, 120);
+      expect(gapsMinutes(fires).every((g) => g >= 120)).toBe(true);
+      // The clocks went back on 2026-11-01: the list spans both offsets and every fire is on the hour there.
+      const minutes = new Intl.DateTimeFormat("en-US", {
+        timeZone: "America/New_York",
+        minute: "numeric",
+      });
+      expect(fires.every((f) => minutes.format(new Date(f.utc)) === "0")).toBe(
+        true,
+      );
+    });
   });
 });
 

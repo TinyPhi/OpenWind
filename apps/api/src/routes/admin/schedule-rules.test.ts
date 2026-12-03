@@ -3,6 +3,8 @@ import { Hono } from "hono";
 import type { Context, Next } from "hono";
 import type { AuthContext } from "@platform/auth";
 import type * as Scheduler from "@platform/scheduler";
+import { getNextFires } from "@platform/scheduler";
+import { env } from "@platform/config";
 
 const { mockAuth, mockWriteAuditEntry, mockEnsureTenantMembers } = vi.hoisted(
   () => ({
@@ -704,6 +706,19 @@ describe("PATCH /admin/schedule-rules/:id — status transitions", () => {
     expect(res.status).toBe(409);
   });
 
+  it("answers 409, not 422 on cronExpr, for an archived rule that is changed below the minimum interval", async () => {
+    existingRuleOverride = { ...mockRuleRow, status: "archived" };
+    const res = await makeApp().request(
+      `/admin/schedule-rules/${mockRuleRow.id}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "active", cronExpr: "*/5 * * * *" }),
+      },
+    );
+    expect(res.status).toBe(409);
+  });
+
   it("returns 404 when the rule does not exist", async () => {
     getReturnsRow = false;
     const res = await makeApp().request(
@@ -776,6 +791,18 @@ describe("GET /admin/schedule-rules/:id/next-fires", () => {
     const json = await res.json();
     expect(json.data.fires).toHaveLength(1);
     expect(json.data.timezone).toBe("UTC");
+  });
+
+  it("lists the fires with the minimum interval applied, as the tick fires them", async () => {
+    await makeApp().request(
+      `/admin/schedule-rules/${mockRuleRow.id}/next-fires?count=3`,
+    );
+    expect(getNextFires).toHaveBeenLastCalledWith(
+      mockRuleRow.cronExpr,
+      mockRuleRow.timezone,
+      3,
+      env.SCHEDULE_MIN_INTERVAL_MINUTES,
+    );
   });
 
   it("returns 404 when the rule does not exist", async () => {
