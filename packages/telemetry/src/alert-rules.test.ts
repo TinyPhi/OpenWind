@@ -94,11 +94,23 @@ describe("alert.rules.yml", () => {
     );
   });
 
-  it("reads both schedule_executions size gauges, so the 50M row and 10 GiB triggers are alerted on", () => {
+  it("reads both size gauges and the measurement time, so each limit and a stopped check are alerted on", () => {
     const referenced = metricsReferencedByRules();
 
     expect(referenced).toContain("openwind_schedule_executions_rows");
     expect(referenced).toContain("openwind_schedule_executions_bytes");
+    expect(referenced).toContain(
+      "openwind_schedule_executions_measured_timestamp_seconds",
+    );
+  });
+
+  it("alerts on the 50 million row and 10 GiB limits of the ADR-017 addendum", () => {
+    expect(alertThresholds("openwind_schedule_executions_rows")).toEqual([
+      50_000_000,
+    ]);
+    expect(alertThresholds("openwind_schedule_executions_bytes")).toEqual([
+      10 * 1024 ** 3,
+    ]);
   });
 });
 

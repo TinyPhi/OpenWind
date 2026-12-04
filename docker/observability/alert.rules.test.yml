@@ -1185,9 +1185,9 @@ tests:
               summary: "OpenBao is sealed"
               description: "openbao.example.com:8200 has been sealed for more than 2 minutes. OpenWind services cannot start until it is unsealed."
 
-  # #1205 (ADR-017 addendum 2026-11-30, revisit trigger 1): either size crossing its limit for an
-  # hour raises the alert; sitting exactly on a limit, or no measurement at all, does not.
-  - name: more than 50 million schedule_executions rows for an hour raises ScheduleExecutionsTableLarge
+  # #1205 (ADR-017 addendum 2026-11-30, revisit trigger 1): each size limit has its own alert, and
+  # a size that is not being measured is its own alert.
+  - name: more than 50 million schedule_executions rows for an hour raises ScheduleExecutionsRowsHigh only
     interval: 1m
     input_series:
       - series: 'openwind_schedule_executions_rows{instance="api"}'
@@ -1198,40 +1198,46 @@ tests:
         values: "1000000000x120"
     alert_rule_test:
       - eval_time: 30m
-        alertname: ScheduleExecutionsTableLarge
+        alertname: ScheduleExecutionsRowsHigh
         exp_alerts: []
       - eval_time: 90m
-        alertname: ScheduleExecutionsTableLarge
+        alertname: ScheduleExecutionsRowsHigh
         exp_alerts:
           - exp_labels:
               severity: warning
               team: platform
             exp_annotations:
-              summary: "schedule_executions has passed its size trigger"
-              description: "schedule_executions is over 50 million rows or 10 GiB. ADR-017 (addendum 2026-11-30, Decision A1) keeps the table unswept only while it stays below that; revisit it."
+              summary: "schedule_executions has passed 50 million rows"
+              description: "schedule_executions has an estimated 60M rows, over the 50 million limit of ADR-017 (addendum 2026-11-30, Decision A1). It is measured hourly, so this can lag by up to two hours. Revisit not sweeping it: docs/runbooks/schedule-executions-size.md."
+      - eval_time: 90m
+        alertname: ScheduleExecutionsSizeHigh
+        exp_alerts: []
 
-  - name: more than 10 GiB of schedule_executions for an hour raises ScheduleExecutionsTableLarge
+  - name: more than 10 GiB of schedule_executions for an hour raises ScheduleExecutionsSizeHigh only
     interval: 1m
     input_series:
       - series: 'openwind_schedule_executions_rows{instance="api"}'
         values: "1000000x120"
       - series: 'openwind_schedule_executions_bytes{instance="api"}'
-        values: "10737418241x120"
+        values: "12884901888x120"
     alert_rule_test:
       - eval_time: 30m
-        alertname: ScheduleExecutionsTableLarge
+        alertname: ScheduleExecutionsSizeHigh
         exp_alerts: []
       - eval_time: 90m
-        alertname: ScheduleExecutionsTableLarge
+        alertname: ScheduleExecutionsSizeHigh
         exp_alerts:
           - exp_labels:
               severity: warning
               team: platform
             exp_annotations:
-              summary: "schedule_executions has passed its size trigger"
-              description: "schedule_executions is over 50 million rows or 10 GiB. ADR-017 (addendum 2026-11-30, Decision A1) keeps the table unswept only while it stays below that; revisit it."
+              summary: "schedule_executions has passed 10 GiB"
+              description: "schedule_executions (with its indexes) is 12GiB, over the 10 GiB limit of ADR-017 (addendum 2026-11-30, Decision A1). It is measured hourly, so this can lag by up to two hours. Revisit not sweeping it: docs/runbooks/schedule-executions-size.md."
+      - eval_time: 90m
+        alertname: ScheduleExecutionsRowsHigh
+        exp_alerts: []
 
-  - name: schedule_executions exactly at both limits stays quiet on ScheduleExecutionsTableLarge
+  - name: schedule_executions exactly at both limits stays quiet on both size alerts
     interval: 1m
     input_series:
       - series: 'openwind_schedule_executions_rows{instance="api"}'
@@ -1240,15 +1246,62 @@ tests:
         values: "10737418240x120"
     alert_rule_test:
       - eval_time: 90m
-        alertname: ScheduleExecutionsTableLarge
+        alertname: ScheduleExecutionsRowsHigh
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: ScheduleExecutionsSizeHigh
         exp_alerts: []
 
-  - name: no schedule_executions measurement stays quiet on ScheduleExecutionsTableLarge
+  # The gauge value is a unix time, so these inputs are the sample time itself while the check
+  # reports (60 s per 1-minute sample) and then freeze when it stops, as a running API's would.
+  - name: a measurement that stops being refreshed raises ScheduleExecutionsSizeNotMeasured, and it clears when it resumes
+    interval: 1m
+    input_series:
+      - series: 'openwind_schedule_executions_measured_timestamp_seconds{instance="api"}'
+        values: "0+60x120 7200x300 25200+60x300"
+      - series: 'openwind_schedule_executions_measured_timestamp_seconds{instance="worker"}'
+        values: "0+60x120 7200x300 25200+60x300"
+    alert_rule_test:
+      - eval_time: 100m
+        alertname: ScheduleExecutionsSizeNotMeasured
+        exp_alerts: []
+      - eval_time: 200m
+        alertname: ScheduleExecutionsSizeNotMeasured
+        exp_alerts: []
+      - eval_time: 340m
+        alertname: ScheduleExecutionsSizeNotMeasured
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              team: platform
+            exp_annotations:
+              summary: "The schedule_executions size has not been measured for hours"
+              description: "The worker has not measured schedule_executions for more than 3 hours (or no measurement has been exposed for 12), so the size alerts cannot be trusted. Check the worker and the schedule-executions-size queue (docs/runbooks/schedule-executions-size.md)."
+      - eval_time: 500m
+        alertname: ScheduleExecutionsSizeNotMeasured
+        exp_alerts: []
+
+  - name: no measurement ever exposed raises ScheduleExecutionsSizeNotMeasured, and keeps both size alerts quiet
     interval: 1m
     input_series:
       - series: 'openwind_schedule_execution_total{status="success"}'
         values: "0+1x120"
     alert_rule_test:
+      - eval_time: 20m
+        alertname: ScheduleExecutionsSizeNotMeasured
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: ScheduleExecutionsSizeNotMeasured
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              team: platform
+            exp_annotations:
+              summary: "The schedule_executions size has not been measured for hours"
+              description: "The worker has not measured schedule_executions for more than 3 hours (or no measurement has been exposed for 12), so the size alerts cannot be trusted. Check the worker and the schedule-executions-size queue (docs/runbooks/schedule-executions-size.md)."
       - eval_time: 90m
-        alertname: ScheduleExecutionsTableLarge
+        alertname: ScheduleExecutionsRowsHigh
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: ScheduleExecutionsSizeHigh
         exp_alerts: []

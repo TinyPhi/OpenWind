@@ -114,7 +114,12 @@ void scheduleAccessLogRetention();
 void scheduleUsageMetering();
 void scheduleRetentionArchival();
 void scheduleZitadelKeyExpiryCheck();
-void scheduleScheduleExecutionsSizeCheck();
+scheduleScheduleExecutionsSizeCheck().catch((err: unknown) => {
+  logger.error(
+    { err: String(err) },
+    "schedule-executions-size: could not be scheduled; the table size will not be measured",
+  );
+});
 scheduleSupersetErasureSelfcheck().catch((err: unknown) => {
   logger.error(
     { err: String(err) },

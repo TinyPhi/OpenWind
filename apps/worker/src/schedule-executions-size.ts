@@ -28,7 +28,8 @@ export interface ScheduleExecutionsSize {
 
 // reltuples is an estimate kept fresh by autovacuum; a count(*) over a table this size is what
 // the check must not do. The 50 million row trigger is far above its error.
-export async function measureScheduleExecutionsSize(): Promise<ScheduleExecutionsSize> {
+// Null when the table does not exist yet (a database the migration has not reached).
+export async function measureScheduleExecutionsSize(): Promise<ScheduleExecutionsSize | null> {
   const result = await db.execute<{
     bytes: string;
     estimated_rows: string;
@@ -39,15 +40,22 @@ export async function measureScheduleExecutionsSize(): Promise<ScheduleExecution
     WHERE c.oid = to_regclass('schedule_executions')
   `);
   const row = result[0];
-  if (!row) throw new Error("schedule_executions was not found in the catalog");
+  if (!row) return null;
   const rows = Number(row.estimated_rows);
   return { bytes: Number(row.bytes), rows: rows >= 0 ? rows : null };
 }
 
 export async function runScheduleExecutionsSizeCheck(
   now: Date = new Date(),
-): Promise<ScheduleExecutionsSize> {
+): Promise<ScheduleExecutionsSize | null> {
   const size = await measureScheduleExecutionsSize();
+  if (!size) {
+    logger.warn(
+      {},
+      "schedule-executions-size: schedule_executions is not in the catalog, nothing measured (has the database been migrated?)",
+    );
+    return null;
+  }
   await getRedis().set(
     SCHEDULE_EXECUTIONS_SIZE_REPORT_KEY,
     JSON.stringify({ measuredAt: now.toISOString(), ...size }),

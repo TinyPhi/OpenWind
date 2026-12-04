@@ -33,10 +33,12 @@ const {
   scheduleScheduleExecutionsSizeCheck,
   SCHEDULE_EXECUTIONS_SIZE_REPORT_KEY,
 } = await import("./schedule-executions-size.js");
+const { logger } = await import("@platform/logger");
 
 beforeEach(() => {
   mockExecute.mockReset();
   redisSet.mockClear();
+  vi.mocked(logger.warn).mockClear();
   queueAdds.length = 0;
 });
 
@@ -70,12 +72,10 @@ describe("measureScheduleExecutionsSize", () => {
     });
   });
 
-  it("fails when the table is not in the catalog, so the job is recorded as failed", async () => {
+  it("reports no measurement when the table is not in the catalog", async () => {
     mockExecute.mockResolvedValue([]);
 
-    await expect(measureScheduleExecutionsSize()).rejects.toThrow(
-      "schedule_executions was not found",
-    );
+    await expect(measureScheduleExecutionsSize()).resolves.toBeNull();
   });
 });
 
@@ -106,6 +106,15 @@ describe("runScheduleExecutionsSizeCheck", () => {
     });
     expect(mode).toBe("EX");
     expect(ttl).toBe(6 * 60 * 60);
+  });
+
+  it("logs a warning and stores nothing when the table is not in the catalog", async () => {
+    mockExecute.mockResolvedValue([]);
+
+    await expect(runScheduleExecutionsSizeCheck()).resolves.toBeNull();
+
+    expect(redisSet).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledTimes(1);
   });
 
   it("stores nothing when the measurement fails", async () => {
