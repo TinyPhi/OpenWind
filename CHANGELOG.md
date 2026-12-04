@@ -3,6 +3,17 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — Superset erasure Stage 2 gate closeout & spec reconciliation (#728)]
+
+### Added
+
+- Added unit tests in `apps/worker/src/superset-erasure.test.ts` covering HTTP `403 Forbidden` (retryable without entering the 429 delay path) and `AbortSignal` `TimeoutError` (without leaking service-account credentials) (#728, T23).
+- Added the ADR-019 Stage 2 gate sign-off record at `docs/tracker/superset-stage2-signoff.md` linking verified repository/CI evidence for Criteria 1–16 and 18, and tracking remaining human/ops sign-off items (Criteria 17, 19, 20/#639, 21, 22) plus the `OQ-3` resolution text (#728).
+
+### Documentation
+
+- Reconciled `docs/specs/superset-standalone-with-zitadel.md`, `docs/specs/superset-embedded-dashboarding.md`, `docs/specs/superset-gdpr-erasure.md`, and `docs/specs/superset-gdpr-erasure-tasks.md` with landed Stage 2 isolation, masking-exclusion, backup-exclusion (D5), and erasure PRs (#728).
+
 ## [Unreleased — Superset erasure requests: a durable record of what Superset still owes (#1212, part 1 of 2)]
 
 ### Added
