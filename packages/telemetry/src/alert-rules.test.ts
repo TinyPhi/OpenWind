@@ -93,6 +93,13 @@ describe("alert.rules.yml", () => {
       "openwind_schedule_execution_duration_ms_bucket",
     );
   });
+
+  it("reads both schedule_executions size gauges, so the 50M row and 10 GiB triggers are alerted on", () => {
+    const referenced = metricsReferencedByRules();
+
+    expect(referenced).toContain("openwind_schedule_executions_rows");
+    expect(referenced).toContain("openwind_schedule_executions_bytes");
+  });
 });
 
 describe("scheduler duration buckets", () => {

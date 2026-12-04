@@ -3,6 +3,14 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — schedule_executions size gauges, alert and dashboard panels (#1205)]
+
+### Added
+
+- `openwind_schedule_executions_bytes` and `openwind_schedule_executions_rows`, the size of the `schedule_executions` table with its indexes and the planner estimate of its rows. The worker measures them hourly (and once at start) from the catalog, with no table read and no new grant, and the API and the worker both expose them from the Redis report (`ops:schedule-executions-size:report`). The rows are absent until Postgres has analyzed the table.
+- The alert `ScheduleExecutionsTableLarge` (warning) when either value stays over its limit for an hour: 50 million rows or 10 GiB. These are the first revisit trigger of the ADR-017 addendum of 2026-11-30, which keeps the table unswept.
+- Two panels on the OpenWind Platform dashboard, rows and size, each with its limit drawn as a line.
+
 ## [Unreleased — Superset erasure requests: a durable record of what Superset still owes (#1212, part 1 of 2)]
 
 ### Added

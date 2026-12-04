@@ -272,6 +272,21 @@ groups:
           summary: "Schedule rule fire p99 duration is over 10s"
           description: 'P99 time to fire one schedule rule is {{ $value | printf "%.0f" }}ms over the last 15 minutes.'
 
+      # ADR-017 addendum 2026-11-30, Decision A1 and its first revisit trigger (#1205): the table is
+      # never swept, so past 50 million rows or 10 GiB (10737418240 bytes, as pg_size_pretty counts a
+      # GB) the decision not to sweep it is due for another look. max(): the API and the worker each
+      # report the same value from Redis. The series are absent until the worker's hourly size check
+      # has first run (right after a deploy), so this stays quiet until there is a measurement.
+      - alert: ScheduleExecutionsTableLarge
+        expr: max(openwind_schedule_executions_rows) > 50000000 or max(openwind_schedule_executions_bytes) > 10737418240
+        for: 1h
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "schedule_executions has passed its size trigger"
+          description: "schedule_executions is over 50 million rows or 10 GiB. ADR-017 (addendum 2026-11-30, Decision A1) keeps the table unswept only while it stays below that; revisit it."
+
       # OpenBao (ADR-023 Decision 4; docs/runbooks/openbao-secrets.md). OpenWind
       # services can't start while OpenBao is down or sealed. Both rules stay
       # quiet until the "openbao" scrape job in prometheus.yml is enabled: with

@@ -73,6 +73,10 @@ import {
   stopZitadelKeyExpiryWorker,
 } from "./zitadel-key-expiry.js";
 import {
+  scheduleScheduleExecutionsSizeCheck,
+  stopScheduleExecutionsSizeWorker,
+} from "./schedule-executions-size.js";
+import {
   startScheduleTickWorker,
   stopScheduleTickWorker,
 } from "./schedule-tick-worker.js";
@@ -110,6 +114,7 @@ void scheduleAccessLogRetention();
 void scheduleUsageMetering();
 void scheduleRetentionArchival();
 void scheduleZitadelKeyExpiryCheck();
+void scheduleScheduleExecutionsSizeCheck();
 scheduleSupersetErasureSelfcheck().catch((err: unknown) => {
   logger.error(
     { err: String(err) },
@@ -162,6 +167,7 @@ async function shutdown(): Promise<void> {
     stopUsageMeteringWorker(),
     stopRetentionArchivalWorker(),
     stopZitadelKeyExpiryWorker(),
+    stopScheduleExecutionsSizeWorker(),
     stopScheduleTickWorker(),
     stopOncallRotationWorker(),
     stopOrgDirectorySyncScheduler(),

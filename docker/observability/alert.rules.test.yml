@@ -1184,3 +1184,71 @@ tests:
             exp_annotations:
               summary: "OpenBao is sealed"
               description: "openbao.example.com:8200 has been sealed for more than 2 minutes. OpenWind services cannot start until it is unsealed."
+
+  # #1205 (ADR-017 addendum 2026-11-30, revisit trigger 1): either size crossing its limit for an
+  # hour raises the alert; sitting exactly on a limit, or no measurement at all, does not.
+  - name: more than 50 million schedule_executions rows for an hour raises ScheduleExecutionsTableLarge
+    interval: 1m
+    input_series:
+      - series: 'openwind_schedule_executions_rows{instance="api"}'
+        values: "60000000x120"
+      - series: 'openwind_schedule_executions_rows{instance="worker"}'
+        values: "60000000x120"
+      - series: 'openwind_schedule_executions_bytes{instance="api"}'
+        values: "1000000000x120"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ScheduleExecutionsTableLarge
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: ScheduleExecutionsTableLarge
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              team: platform
+            exp_annotations:
+              summary: "schedule_executions has passed its size trigger"
+              description: "schedule_executions is over 50 million rows or 10 GiB. ADR-017 (addendum 2026-11-30, Decision A1) keeps the table unswept only while it stays below that; revisit it."
+
+  - name: more than 10 GiB of schedule_executions for an hour raises ScheduleExecutionsTableLarge
+    interval: 1m
+    input_series:
+      - series: 'openwind_schedule_executions_rows{instance="api"}'
+        values: "1000000x120"
+      - series: 'openwind_schedule_executions_bytes{instance="api"}'
+        values: "10737418241x120"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ScheduleExecutionsTableLarge
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: ScheduleExecutionsTableLarge
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              team: platform
+            exp_annotations:
+              summary: "schedule_executions has passed its size trigger"
+              description: "schedule_executions is over 50 million rows or 10 GiB. ADR-017 (addendum 2026-11-30, Decision A1) keeps the table unswept only while it stays below that; revisit it."
+
+  - name: schedule_executions exactly at both limits stays quiet on ScheduleExecutionsTableLarge
+    interval: 1m
+    input_series:
+      - series: 'openwind_schedule_executions_rows{instance="api"}'
+        values: "50000000x120"
+      - series: 'openwind_schedule_executions_bytes{instance="api"}'
+        values: "10737418240x120"
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: ScheduleExecutionsTableLarge
+        exp_alerts: []
+
+  - name: no schedule_executions measurement stays quiet on ScheduleExecutionsTableLarge
+    interval: 1m
+    input_series:
+      - series: 'openwind_schedule_execution_total{status="success"}'
+        values: "0+1x120"
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: ScheduleExecutionsTableLarge
+        exp_alerts: []
