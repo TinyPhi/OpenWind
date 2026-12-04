@@ -93,6 +93,7 @@ const ALL_AUDIT_ACTIONS_EXHAUSTIVE: Record<AuditAction, true> = {
   "superset_erasure.completed": true,
   "superset_erasure.failed": true,
   "superset_erasure.breached": true,
+  "superset_erasure.not_owed": true,
 };
 
 export const ALL_AUDIT_ACTIONS_FOR_REQUEST_KIND: readonly AuditAction[] =
@@ -174,6 +175,7 @@ const WRITE_ACTIONS: ReadonlySet<AuditAction> = new Set<AuditAction>([
   "superset_erasure.completed",
   "superset_erasure.failed",
   "superset_erasure.breached",
+  "superset_erasure.not_owed",
 ]);
 
 /**

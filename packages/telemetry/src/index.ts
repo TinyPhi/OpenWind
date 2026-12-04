@@ -17,6 +17,10 @@ export {
   supersetErasureTotal,
   supersetErasureSelfcheckTotal,
   retentionDeletedRowsTotal,
+  securityAuthFailuresTotal,
+  securityRlsDenialsTotal,
+  securityExportVolumeTotal,
+  securityExportRowsTotal,
   observeTableSizes,
   getSerializedMetrics,
 } from "./metrics.js";

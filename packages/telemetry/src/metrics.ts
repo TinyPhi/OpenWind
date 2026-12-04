@@ -441,7 +441,7 @@ export const supersetErasureTotal = meter.createCounter(
   "openwind_superset_erasure_total",
   {
     description:
-      "Superset erasure jobs by outcome (completed, failed after the last retry, not_queued, unverified, reconciled, or breached: still open 30 days after it was owed)",
+      "Superset erasure jobs by outcome (completed, failed after the last retry, not_queued, unverified, reconciled, breached: still open 30 days after it was owed, or not_owed: closed because Superset reports Stage 2 off)",
   },
 );
 
@@ -590,6 +590,43 @@ export const retentionDeletedRowsTotal = meter.createCounter(
   {
     description:
       "Rows deleted by the retention sweep, by table and retention class",
+  },
+);
+
+// #641 (GDPR/security alerting): security-relevant signals beyond the
+// third-party API surface. Bounded-cardinality labels only — tenant_id,
+// user_id, and IP stay in structured logs/audit rows rather than Prometheus
+// label values so unauthenticated floods or multi-tenant traffic never explode
+// metric series.
+export const securityAuthFailuresTotal = meter.createCounter(
+  "openwind_auth_failures_total",
+  {
+    description:
+      "Authentication and authorization rejections (401/403) across API surfaces",
+  },
+);
+
+export const securityRlsDenialsTotal = meter.createCounter(
+  "openwind_rls_denials_total",
+  {
+    description:
+      "Access denials tracked by code: Postgres 42501 (rls_violation or permission_denied) and explicit app-layer cross-tenant resource denials (cross_tenant_not_found)",
+  },
+);
+
+export const securityExportVolumeTotal = meter.createCounter(
+  "openwind_export_volume_total",
+  {
+    description:
+      "Data export operations (sync, async download, GDPR user-data export) by kind, format, and PII inclusion",
+  },
+);
+
+export const securityExportRowsTotal = meter.createCounter(
+  "openwind_export_rows_total",
+  {
+    description:
+      "Rows exported across sync and async data exports by kind, format, and PII inclusion",
   },
 );
 

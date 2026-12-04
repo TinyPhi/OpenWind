@@ -1,6 +1,7 @@
 import { getRedis, withRedisTimeout } from "@platform/redis";
 import { withTenantContext } from "@platform/db";
 import { fireMisuseAlert } from "@platform/notifications";
+import { auditResourceId } from "@platform/audit";
 import { logger } from "@platform/logger";
 
 /**
@@ -181,6 +182,120 @@ export async function recordRequestVolumeAndMaybeAlert(
     logger.warn(
       { err, tenantId, applicationActorId },
       "misuse-alerts: recordRequestVolumeAndMaybeAlert failed to write alert",
+    );
+  }
+}
+
+const EXPORT_VOLUME_THRESHOLD = 10;
+const EXPORT_VOLUME_WINDOW_SECONDS = 3600;
+// Async exports start above SYNC_ROW_LIMIT (5,000) and are capped at
+// EXPORT_ROW_LIMIT (10,000), so flag near-cap PII exports only to avoid
+// alerting on every routine async export.
+const LARGE_EXPORT_ROW_THRESHOLD = 9_000;
+
+export interface ExportAlertMetadata {
+  exportKind: "entity" | "user_data";
+  format: string;
+  includesPii: boolean;
+  rowCount?: number;
+}
+
+/**
+ * #641: Main API surface export-volume misuse detection.
+ * Fires once per hour bucket when an actor hits EXPORT_VOLUME_THRESHOLD
+ * exports in an hour, or once per hour bucket when a single PII export
+ * reaches LARGE_EXPORT_ROW_THRESHOLD rows. If one call crosses both
+ * thresholds simultaneously, only `export_frequency` fires on that call;
+ * `large_export_volume` can still fire on a subsequent large PII export in
+ * the same hour. Keyed strictly by tenantId + userId so tenants are
+ * isolated, wrapped in withRedisTimeout to fail open, and stores
+ * `auditResourceId(userId)` (`actorHash`) in alert context so no raw user ID
+ * persists in `outbox_events`.
+ */
+export async function recordExportVolumeAndMaybeAlert(
+  tenantId: string,
+  userId: string,
+  meta: ExportAlertMetadata,
+): Promise<void> {
+  const decision = await withRedisTimeout(
+    async () => {
+      const redis = getRedis();
+      const hourBucket = Math.floor(Date.now() / HOUR_MS);
+      const countKey = `misuse:export-vol:${tenantId}:${userId}:${hourBucket}`;
+      const script = `
+        redis.call("SET", KEYS[1], "0", "EX", ARGV[1], "NX")
+        return redis.call("INCR", KEYS[1])
+      `;
+      const count = Number(
+        await redis.eval(
+          script,
+          1,
+          countKey,
+          String(EXPORT_VOLUME_WINDOW_SECONDS),
+        ),
+      );
+
+      if (count === EXPORT_VOLUME_THRESHOLD) {
+        return {
+          shouldAlert: true as const,
+          trigger: "export_frequency",
+          count,
+        };
+      }
+
+      if (
+        meta.includesPii &&
+        meta.rowCount !== undefined &&
+        meta.rowCount >= LARGE_EXPORT_ROW_THRESHOLD
+      ) {
+        const alertedKey = `misuse:export-large:alerted:${tenantId}:${userId}:${hourBucket}`;
+        const claimed = await redis.set(
+          alertedKey,
+          "1",
+          "EX",
+          EXPORT_VOLUME_WINDOW_SECONDS,
+          "NX",
+        );
+        if (claimed === "OK") {
+          return {
+            shouldAlert: true as const,
+            trigger: "large_export_volume",
+            count,
+          };
+        }
+      }
+
+      return { shouldAlert: false as const };
+    },
+    { shouldAlert: false as const },
+    { tenantId, userId, fn: "recordExportVolumeAndMaybeAlert" },
+  );
+
+  if (!decision.shouldAlert) return;
+
+  const actorHash = auditResourceId(userId);
+  const reason =
+    decision.trigger === "export_frequency"
+      ? `Actor triggered ${EXPORT_VOLUME_THRESHOLD} data exports within 1 hour (${meta.exportKind}, format=${meta.format}, includesPii=${String(meta.includesPii)})`
+      : `Actor triggered a large PII data export (${meta.rowCount} rows, kind=${meta.exportKind}, format=${meta.format})`;
+
+  try {
+    await withTenantContext(tenantId, (tx) =>
+      fireMisuseAlert(tx, tenantId, reason, {
+        source: "main-api-misuse",
+        trigger: decision.trigger,
+        actorHash,
+        exportKind: meta.exportKind,
+        format: meta.format,
+        includesPii: meta.includesPii,
+        ...(meta.rowCount !== undefined && { rowCount: meta.rowCount }),
+        hourlyCount: decision.count,
+      }),
+    );
+  } catch (err) {
+    logger.warn(
+      { err, tenantId, actorHash },
+      "misuse-alerts: recordExportVolumeAndMaybeAlert failed to write alert",
     );
   }
 }

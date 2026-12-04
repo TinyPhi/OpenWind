@@ -20,6 +20,11 @@ import {
   isUserDataExportPayload,
 } from "../../lib/export-queue.js";
 import { enforceExportRateLimit } from "../../lib/rate-limit-tiers.js";
+import {
+  securityRlsDenialsTotal,
+  securityExportVolumeTotal,
+} from "@platform/telemetry";
+import { recordExportVolumeAndMaybeAlert } from "../../lib/misuse-alerts.js";
 
 type AppVars = { Variables: { auth: AuthContext } };
 
@@ -147,6 +152,16 @@ userExportRouter.post(
       throw err;
     }
     if (!job.id) throw new Error("Export job enqueue returned no ID");
+    securityExportVolumeTotal.add(1, {
+      export_kind: "user_data",
+      format: "json",
+      includes_pii: "true",
+    });
+    await recordExportVolumeAndMaybeAlert(tenantId, adminUserId, {
+      exportKind: "user_data",
+      format: "json",
+      includesPii: true,
+    });
     return c.json({ data: { jobId: job.id } }, 202);
   },
 );
@@ -171,6 +186,16 @@ userExportRouter.get(
       !isUserDataExportPayload(job.data) ||
       job.data.tenantId !== tenantId
     ) {
+      if (
+        job &&
+        isUserDataExportPayload(job.data) &&
+        job.data.tenantId !== tenantId
+      ) {
+        securityRlsDenialsTotal.add(1, {
+          surface: "api",
+          code: "cross_tenant_not_found",
+        });
+      }
       return notFound();
     }
 

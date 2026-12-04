@@ -11,6 +11,41 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Alerts `ScheduleExecutionsRowsHigh` (more than 50 million rows) and `ScheduleExecutionsSizeHigh` (more than 10 GiB), each after an hour, and two panels on the OpenWind Platform dashboard with those lines drawn. These are the revisit trigger of the ADR-017 addendum of 2026-11-30.
 - Runbook `docs/runbooks/schedule-executions-size.md`.
 
+## [Unreleased — the Superset erasure sweep reads the requests table, and nothing holds an erased person's id unseen (#1212 part 2, #1217)]
+
+### Changed
+
+- The reconcile sweep reads `superset_erasure_requests` instead of `admin_audit_log`, with **no 90-day look-back**: an erasure that stays open past day 90 keeps being listed, aged, alerted and retried until it completes. This corrects the earlier claims (#1203 and its runbook text) that a breach marker kept an erasure visible beyond 90 days: the marker was itself an audit row that the retention sweep deleted.
+- The 30-day breach sets `breached_at` on the request and still writes the `superset_erasure.breached` audit row, once, in one transaction.
+- The sweep now reads and publishes the snapshot in every mode. Before, outside mode `full` it published nothing, so a request opened while Superset's state was unverified was never aged and the 7-day and 25-day alerts could not fire for an id that was being held. Only the actions differ by mode: re-queue in `full`, the close below in a verified `cache-only`; the operator's `SUPERSET_DEPLOYMENT=off` re-queues and closes nothing, and no longer clears the last-sweep time (the sweep runs, so the stalled-monitor alert always means a fault).
+
+### Added
+
+- The confirmed-off close: when Superset itself reports Stage 2 off in a fresh, `ok` self-check (this service in `cache-only`), the sweep closes the **open** requests that were **opened while Superset's state was unverified** and made at least 5 minutes before the check, clears the user ids they hold, and writes a `superset_erasure.not_owed` audit row for each (the subject hash, never the id; migration 0172). Counted as `openwind_superset_erasure_total{outcome="not_owed"}`. It never closes a request opened in mode `full`, a failed one, a backfilled one, or anything under `SUPERSET_DEPLOYMENT=off`: Superset's `stage2` is a present-tense config switch (`bool(SUPERSET_OAUTH_CLIENT_ID)`) that says nothing about accounts that already exist, so closing those on a config fault would have destroyed real erasure debts. Found in the security review of this change.
+- `superset_erasure_requests.opened_unverified` (migration 0172), set by the user erase route and the tenant purge. One ask in mode `full`, a failed request being asked for again, and a sweep in mode `full` (which re-queues against Superset) each clear it for good, so a later "Stage 2 is off" cannot close a request that is being retried.
+- An operator abandon statement in `docs/runbooks/superset-erasure.md`, with a required reason and operator in the request's summary, covered by a test that runs the statement from the runbook.
+- `listOwedSupersetErasureRequests` and `markSupersetErasureRequestsBreached` in `@platform/db`.
+
+### Removed
+
+- `MONITOR_WINDOW_DAYS`, the audit-sibling SQL of the sweep, and `clearSupersetSweptAt` (`@platform/redis`).
+
+### Notes
+
+- Ends the release hold in #1217: with this change an erased person's id no longer stays in an open request without a bound that someone sees.
+- Migration 0169's two partial indexes on `admin_audit_log` are no longer read by the sweep; a later migration can drop them.
+
+## [Unreleased — Superset erasure Stage 2 gate closeout & spec reconciliation (#728)]
+
+### Added
+
+- Added unit tests in `apps/worker/src/superset-erasure.test.ts` covering HTTP `403 Forbidden` (retryable without entering the 429 delay path) and `AbortSignal` `TimeoutError` (without leaking service-account credentials) (#728, T23).
+- Added the ADR-019 Stage 2 gate sign-off record at `docs/tracker/superset-stage2-signoff.md` linking verified repository/CI evidence for Criteria 1–16 and 18, and tracking remaining human/ops sign-off items (Criteria 17, 19, 20/#639, 21, 22) plus the `OQ-3` resolution text (#728).
+
+### Documentation
+
+- Reconciled `docs/specs/superset-standalone-with-zitadel.md`, `docs/specs/superset-embedded-dashboarding.md`, `docs/specs/superset-gdpr-erasure.md`, and `docs/specs/superset-gdpr-erasure-tasks.md` with landed Stage 2 isolation, masking-exclusion, backup-exclusion (D5), and erasure PRs (#728).
+
 ## [Unreleased — Superset erasure requests: a durable record of what Superset still owes (#1212, part 1 of 2)]
 
 ### Added
