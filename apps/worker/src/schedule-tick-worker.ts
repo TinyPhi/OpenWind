@@ -55,18 +55,39 @@ const CATCH_UP_MAX = env.SCHEDULE_CATCH_UP_MAX;
 
 // Rules already warned about for thinning, by tenant, rule and cron: a legacy rule held to the floor is
 // thinned on every fire, and a warning each time is standing noise. The metric carries the rate. A
-// process restart or an edited cron warns again; the cap keeps a large fleet from growing the set for ever.
+// process restart or an edited cron warns again; the cap keeps a large fleet from growing the set for ever
+// (the oldest key is dropped at the cap).
 const THINNED_WARNING_KEYS_MAX = 10_000;
 const thinnedWarned = new Set<string>();
 
-function shouldWarnThinned(rule: ScheduleRuleRow): boolean {
-  const key = `${rule.tenantId}:${rule.id}:${rule.cronExpr}`;
-  if (thinnedWarned.has(key)) return false;
-  if (thinnedWarned.size >= THINNED_WARNING_KEYS_MAX) thinnedWarned.clear();
-  thinnedWarned.add(key);
+/**
+ * True the first time `key` is seen. At `max` keys the oldest is dropped to make room (a Set keeps
+ * insertion order), not the whole set: clearing would make a full fleet re-warn for every thinned
+ * rule at once.
+ */
+export function firstSighting(
+  seen: Set<string>,
+  key: string,
+  max: number,
+): boolean {
+  if (seen.has(key)) return false;
+  if (seen.size >= max) {
+    const oldest = seen.values().next().value;
+    if (oldest !== undefined) seen.delete(oldest);
+  }
+  seen.add(key);
   return true;
 }
 
+function shouldWarnThinned(rule: ScheduleRuleRow): boolean {
+  return firstSighting(
+    thinnedWarned,
+    `${rule.tenantId}:${rule.id}:${rule.cronExpr}`,
+    THINNED_WARNING_KEYS_MAX,
+  );
+}
+
+/** @internal Test-only: production code must not call this. */
 export function clearThinnedWarningMemory(): void {
   thinnedWarned.clear();
 }

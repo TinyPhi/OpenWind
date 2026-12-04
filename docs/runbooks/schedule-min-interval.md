@@ -72,7 +72,7 @@ A late tick can count both paths (it pushed the next fire out and dropped missed
 logged once per rule (and per cron expression) per worker process, so a rule set to every 15 minutes under a
 60-minute floor does not warn hourly for ever; the counter still counts every fire it holds back, so use its rate,
 not the log, to see how much thinning is going on. A restart, or an edit to the rule's cron, warns again. The
-catch-up warning is not limited this way. The counter has no tenant or rule label (cardinality); the log has them.
+catch-up warning is not limited this way. The limit is per worker process, so with several worker replicas the same rule is warned about once by each; that is the limit working, not failing. The counter has no tenant or rule label (cardinality); the log has them.
 A rule that keeps showing up is one whose cron is below the floor: ask the tenant to change it, or raise the
 interval it needs.
 

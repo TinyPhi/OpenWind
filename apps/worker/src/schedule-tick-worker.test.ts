@@ -167,7 +167,7 @@ vi.mock("@platform/db", () => ({
   workflowEvents: "workflow_events_table",
 }));
 
-const { schedulerTick, clearThinnedWarningMemory } =
+const { schedulerTick, clearThinnedWarningMemory, firstSighting } =
   await import("./schedule-tick-worker.js");
 const { logger } = await import("@platform/logger");
 const { env } = await import("@platform/config");
@@ -854,6 +854,23 @@ describe("schedulerTick", () => {
         }),
         expect.stringContaining("held a rule to the minimum fire interval"),
       );
+    });
+
+    it("drops only the oldest remembered rule at the cap, so a full fleet does not re-warn all at once", () => {
+      const seen = new Set<string>();
+
+      expect(firstSighting(seen, "a", 3)).toBe(true);
+      expect(firstSighting(seen, "b", 3)).toBe(true);
+      expect(firstSighting(seen, "c", 3)).toBe(true);
+      expect(firstSighting(seen, "a", 3)).toBe(false);
+
+      // "d" arrives at the cap: only the oldest ("a") makes room.
+      expect(firstSighting(seen, "d", 3)).toBe(true);
+      expect(seen.size).toBe(3);
+      expect(firstSighting(seen, "b", 3)).toBe(false);
+      expect(firstSighting(seen, "c", 3)).toBe(false);
+      expect(firstSighting(seen, "d", 3)).toBe(false);
+      expect(firstSighting(seen, "a", 3)).toBe(true);
     });
 
     it("warns once per rule but counts every thinned fire", async () => {

@@ -16,6 +16,10 @@ reads across tenants as the BYPASSRLS `schedule_sweeper` role and so needs a `/s
   again), scheduler (status carried through, line format with and without status, unparseable marker).
 - Runbook and CHANGELOG updated.
 
+- **Review fixes (PR #1223).** At the 10,000-key cap the oldest key is dropped, not the whole set, so a full fleet does not
+  re-warn for every thinned rule at once (`firstSighting`, tested with a small cap). `clearThinnedWarningMemory` is marked
+  test-only. The runbook says the limit is per worker process, so replicas each warn once.
+
 ## Left alone
 
 - Item 1 of #1208 (script placement). Open, so #1208 stays open.
