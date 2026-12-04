@@ -3,6 +3,10 @@ import { Hono } from "hono";
 import type { Context, Next } from "hono";
 import type { AuthContext } from "@platform/auth";
 import { Readable } from "node:stream";
+import {
+  securityRlsDenialsTotal,
+  securityExportVolumeTotal,
+} from "@platform/telemetry";
 
 const mockGetJob = vi.fn();
 const mockAdd = vi.fn();
@@ -11,7 +15,13 @@ const mockWithTenantContext = vi.fn();
 const mockGetExportStream = vi.fn();
 const mockRateLimit = vi.fn();
 const mockMemberRows = vi.fn();
+const mockRecordExportVolume = vi.fn().mockResolvedValue(undefined);
 const requireRoleCalls: string[][] = [];
+
+vi.mock("../../lib/misuse-alerts.js", () => ({
+  recordExportVolumeAndMaybeAlert: (...args: unknown[]) =>
+    mockRecordExportVolume(...args),
+}));
 
 vi.mock("drizzle-orm", () => ({
   and: vi.fn(() => "sql"),
@@ -151,11 +161,28 @@ function memberLookupTx() {
 
 describe("POST /users/:userId/export", () => {
   it("enqueues a user_data job with TTL-bound retention and audits the request", async () => {
+    const volSpy = vi.spyOn(securityExportVolumeTotal, "add");
+    mockRecordExportVolume.mockClear();
     memberLookupTx();
     const res = await makeApp().request("/users/u-subject/export", {
       method: "POST",
     });
     expect(res.status).toBe(202);
+    expect(volSpy).toHaveBeenCalledWith(1, {
+      export_kind: "user_data",
+      format: "json",
+      includes_pii: "true",
+    });
+    expect(mockRecordExportVolume).toHaveBeenCalledWith(
+      "tenant-aaa",
+      "u-admin",
+      {
+        exportKind: "user_data",
+        format: "json",
+        includesPii: true,
+      },
+    );
+    volSpy.mockRestore();
     const body = (await res.json()) as { data: { jobId: string } };
     expect(body.data.jobId).toMatch(/^userdata-[0-9a-f-]{36}$/);
     const [name, payload, opts] = mockAdd.mock.calls[0] as [
@@ -247,11 +274,17 @@ describe("GET /users/:userId/export/:jobId/download", () => {
   });
 
   it("returns 404 for another tenant's job without auditing under this tenant", async () => {
+    const rlsSpy = vi.spyOn(securityRlsDenialsTotal, "add");
     mockGetJob.mockResolvedValue(job("completed", { tenantId: "tenant-bbb" }));
     const res = await makeApp().request(url("?file=1"));
     expect(res.status).toBe(404);
     expect(mockGetExportStream).not.toHaveBeenCalled();
     expect(mockWriteAuditEntry).not.toHaveBeenCalled();
+    expect(rlsSpy).toHaveBeenCalledWith(1, {
+      surface: "api",
+      code: "cross_tenant_not_found",
+    });
+    rlsSpy.mockRestore();
   });
 
   it("returns 404 for an entity export job id", async () => {

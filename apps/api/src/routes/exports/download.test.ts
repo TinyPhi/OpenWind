@@ -3,6 +3,10 @@ import { Hono } from "hono";
 import type { Context, Next } from "hono";
 import type { AuthContext } from "@platform/auth";
 import { Readable } from "node:stream";
+import {
+  securityRlsDenialsTotal,
+  securityExportVolumeTotal,
+} from "@platform/telemetry";
 
 // ── Mocks ─────────────────────────────────────────────────────────────────────
 
@@ -193,6 +197,7 @@ describe("GET /exports/:jobId/download", () => {
   });
 
   it("returns 404 when job belongs to a different tenant", async () => {
+    const rlsSpy = vi.spyOn(securityRlsDenialsTotal, "add");
     mockGetJob.mockResolvedValue(
       makeJob("completed", { tenantId: "tenant-bbb" }),
     );
@@ -200,6 +205,11 @@ describe("GET /exports/:jobId/download", () => {
       "/exports/job-other-tenant/download",
     );
     expect(res.status).toBe(404);
+    expect(rlsSpy).toHaveBeenCalledWith(1, {
+      surface: "api",
+      code: "cross_tenant_not_found",
+    });
+    rlsSpy.mockRestore();
   });
 
   // ── PII gate tests ────────────────────────────────────────────────────────────
@@ -263,11 +273,18 @@ describe("GET /exports/:jobId/download", () => {
 
 describe("GET /exports/:jobId/download audit (#693)", () => {
   it("records export.downloaded before streaming the file", async () => {
+    const volSpy = vi.spyOn(securityExportVolumeTotal, "add");
     mockGetJob.mockResolvedValue(completedJob());
 
     const res = await makeApp().request("/exports/job-001/download?file=1");
 
     expect(res.status).toBe(200);
+    expect(volSpy).toHaveBeenCalledWith(1, {
+      export_kind: "download",
+      format: "csv",
+      includes_pii: "false",
+    });
+    volSpy.mockRestore();
     expect(auditEntries()).toEqual([
       expect.objectContaining({
         tenantId: "tenant-aaa",

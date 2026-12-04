@@ -4,7 +4,7 @@ import type { Context } from "hono";
 import type { WorkflowError } from "@platform/workflow-engine";
 import type { EntityError, ValidationError } from "@platform/entity-engine";
 import { logger } from "@platform/logger";
-import { captureException } from "@platform/telemetry";
+import { captureException, securityRlsDenialsTotal } from "@platform/telemetry";
 
 // Postgres error code 55P03 = lock_not_available (raised by FOR UPDATE NOWAIT)
 function isLockNotAvailableError(err: unknown): boolean {
@@ -97,6 +97,43 @@ function toStatus(map: Record<string, number>, code: string): StatusCode {
   return (map[code] ?? 500) as StatusCode;
 }
 
+function hasPgCode(err: unknown): err is { code: string; message?: unknown } {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    "code" in err &&
+    typeof err.code === "string"
+  );
+}
+
+function extractPgError(
+  err: unknown,
+): { code: string; message: string } | undefined {
+  if (hasPgCode(err)) {
+    return {
+      code: err.code,
+      message:
+        err instanceof Error
+          ? err.message
+          : typeof err.message === "string"
+            ? err.message
+            : "",
+    };
+  }
+  if (err instanceof Error && hasPgCode(err.cause)) {
+    return {
+      code: err.cause.code,
+      message:
+        err.cause instanceof Error
+          ? err.cause.message
+          : typeof err.cause.message === "string"
+            ? err.cause.message
+            : "",
+    };
+  }
+  return undefined;
+}
+
 /**
  * handleError — Hono onError handler.
  *
@@ -170,6 +207,22 @@ export function handleError(err: unknown, c: Context): Response {
 
   if (err instanceof HTTPException) {
     return c.json({ error: "HTTP_ERROR", message: err.message }, err.status);
+  }
+
+  const pgErr = extractPgError(err);
+
+  if (pgErr?.code === "42501") {
+    const isRlsViolation = pgErr.message
+      .toLowerCase()
+      .includes("row-level security");
+    const denialCode = isRlsViolation ? "rls_violation" : "permission_denied";
+    securityRlsDenialsTotal.add(1, { surface: "api", code: denialCode });
+    logger.warn(
+      { requestId, path: c.req.path, method: c.req.method, denialCode },
+      isRlsViolation
+        ? "RLS policy denial (42501) detected"
+        : "Postgres permission denied (42501) detected",
+    );
   }
 
   captureException(err);
