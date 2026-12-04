@@ -793,7 +793,7 @@ describe("GET /admin/schedule-rules/:id/next-fires", () => {
     expect(json.data.timezone).toBe("UTC");
   });
 
-  it("lists the fires with the minimum interval applied, as the tick fires them", async () => {
+  it("lists an active rule's fires from its stored next fire, with the minimum interval applied", async () => {
     await makeApp().request(
       `/admin/schedule-rules/${mockRuleRow.id}/next-fires?count=3`,
     );
@@ -802,6 +802,21 @@ describe("GET /admin/schedule-rules/:id/next-fires", () => {
       mockRuleRow.timezone,
       3,
       env.SCHEDULE_MIN_INTERVAL_MINUTES,
+      mockRuleRow.nextFireAt,
+    );
+  });
+
+  it("lists a paused rule's fires from now, because a resume computes from now", async () => {
+    existingRuleOverride = { ...mockRuleRow, status: "paused" };
+    await makeApp().request(
+      `/admin/schedule-rules/${mockRuleRow.id}/next-fires?count=3`,
+    );
+    expect(getNextFires).toHaveBeenLastCalledWith(
+      mockRuleRow.cronExpr,
+      mockRuleRow.timezone,
+      3,
+      env.SCHEDULE_MIN_INTERVAL_MINUTES,
+      undefined,
     );
   });
 

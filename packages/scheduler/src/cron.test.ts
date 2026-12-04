@@ -144,6 +144,47 @@ describe("getNextFires", () => {
       );
     });
 
+    it("starts an active rule's list at its stored next fire and phases the rest from it", () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-11-30T10:30:00Z"));
+      // The last fire was 10:00, so the tick will fire 11:00, then 12:00, then 13:00.
+      const stored = new Date("2026-11-30T11:00:00Z");
+
+      const fires = getNextFires("*/5 * * * *", "UTC", 3, 60, stored);
+
+      expect(fires.map((f) => f.utc)).toEqual([
+        "2026-11-30T11:00:00.000Z",
+        "2026-11-30T12:00:00.000Z",
+        "2026-11-30T13:00:00.000Z",
+      ]);
+    });
+
+    it("lists from now, out of step with a stored fire, when no stored next fire is given", () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-11-30T10:30:00Z"));
+
+      const fires = getNextFires("*/5 * * * *", "UTC", 3, 60);
+
+      expect(fires.map((f) => f.utc)).toEqual([
+        "2026-11-30T10:35:00.000Z",
+        "2026-11-30T11:35:00.000Z",
+        "2026-11-30T12:35:00.000Z",
+      ]);
+    });
+
+    it("lists every slot after the stored next fire at a one-minute floor, and nothing for a count of 0", () => {
+      const stored = new Date("2026-11-30T11:00:00Z");
+
+      expect(
+        getNextFires("*/5 * * * *", "UTC", 3, 1, stored).map((f) => f.utc),
+      ).toEqual([
+        "2026-11-30T11:00:00.000Z",
+        "2026-11-30T11:05:00.000Z",
+        "2026-11-30T11:10:00.000Z",
+      ]);
+      expect(getNextFires("*/5 * * * *", "UTC", 0, 60, stored)).toEqual([]);
+    });
+
     it("steps in real time across a DST change and stays on the rule's own clock", () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date("2026-10-31T12:00:00Z"));

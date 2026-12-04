@@ -8,6 +8,10 @@ Two non-blocking findings from the #1202 review (ADR-017 Decision A2, the minimu
   (default 1, the old output). Each fire after the first is searched from `fireSearchStart`, the same step the tick uses,
   so the two cannot drift. `GET /admin/schedule-rules/:id/next-fires` passes `SCHEDULE_MIN_INTERVAL_MINUTES`. The response
   shape is unchanged.
+- **Review fix (PR #1221, M1).** The first version listed fires from "now", so for a sub-floor rule every listed fire could be
+  out of step with the tick, which phases from the stored `next_fire_at`. An active rule's list now starts at its stored next
+  fire and is phased from it; a paused rule is listed from now (a resume computes from now). Tests use a stored fire that is
+  not "now plus one cron step".
 - **Archived rule before the floor.** In `PATCH /admin/schedule-rules/:id`, an archived rule given a `status` now answers
   `archived_terminal` (409) before `cronExpr` is checked against the floor (422).
 - Tests: scheduler (a 5-minute cron under a 60-minute floor lists 60-minute gaps; a rule at the floor is unchanged; a list
@@ -22,7 +26,7 @@ Two non-blocking findings from the #1202 review (ADR-017 Decision A2, the minimu
 - The preview does not say that a rule is being thinned. The issue allowed that as an alternative (a `thinnedToMinutes`
   field); not taken, to keep the response contract unchanged.
 - The `local` field of each fire renders in UTC, not in the rule's timezone, despite the comment in `getNextFires`
-  (`CronDate.toISOString()` returns UTC). Existing behaviour, not part of #1207; worth its own issue.
+  (`CronDate.toISOString()` returns UTC). Existing behaviour, not part of #1207; filed as #1227.
 
 ## Verification notes
 

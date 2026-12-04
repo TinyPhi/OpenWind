@@ -944,6 +944,8 @@ router.get(
           .select({
             cronExpr: scheduleRules.cronExpr,
             timezone: scheduleRules.timezone,
+            status: scheduleRules.status,
+            nextFireAt: scheduleRules.nextFireAt,
           })
           .from(scheduleRules)
           .where(
@@ -964,11 +966,14 @@ router.get(
         );
       }
 
+      // An active rule's list starts at its stored next fire, as the tick will fire it; a paused one
+      // is listed from now, because a resume computes from now.
       const fires = getNextFires(
         rule.cronExpr,
         rule.timezone,
         count,
         env.SCHEDULE_MIN_INTERVAL_MINUTES,
+        rule.status === "active" ? (rule.nextFireAt ?? undefined) : undefined,
       );
       return c.json({ data: { timezone: rule.timezone, fires } });
     } catch (err: unknown) {

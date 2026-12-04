@@ -78,6 +78,7 @@ is one whose cron is below the floor: ask the tenant to change it, or raise the 
   together, and catch-up caps that burst at `SCHEDULE_CATCH_UP_MAX`.
 - A resume or a timezone change computes the next fire from now, so it is not spaced from the last fire;
   the tick thins every fire after it.
-- The next-fires preview (`GET /admin/schedule-rules/:id/next-fires`) applies the floor the way the tick does,
-  so a rule below it lists the fires it will make, not every cron slot. The response does not say a rule is
-  being thinned.
+- The next-fires preview (`GET /admin/schedule-rules/:id/next-fires`) applies the floor the way the tick does. For
+  an active rule the first entry is its stored next fire and the rest are phased from it, so it lists the fires the tick
+  will make; for a paused rule it lists from now, because a resume computes from now. The response does not say a rule
+  is being thinned.
