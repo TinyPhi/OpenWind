@@ -375,6 +375,38 @@ describe("the confirmed-off close (#1217)", () => {
     expect(JSON.stringify(audit)).not.toContain("zitadel-unverified");
   });
 
+  it("closes at most one batch per sweep, oldest first, and leaves the rest for the next sweep", async () => {
+    await seed(
+      userRequest(TENANT_A, "newest", ago(2 * DAY), unverified),
+      userRequest(TENANT_A, "oldest", ago(4 * DAY), unverified),
+      userRequest(TENANT_A, "middle", ago(3 * DAY), unverified),
+    );
+
+    await reconcileTenantSupersetErasure(TENANT_A, NOW, {
+      requeue: false,
+      confirmedOff: CHECK,
+      batchLimit: 2,
+    });
+    const afterFirst = await states(TENANT_A);
+    expect(afterFirst.filter((r) => r.state === "completed")).toHaveLength(2);
+    expect(await notOwedRows(TENANT_A)).toHaveLength(2);
+    // The one left is the newest, and it still holds its id.
+    const [left] = afterFirst.filter((r) => r.state === "open");
+    expect(left?.subject).toBe("zitadel-newest");
+
+    await reconcileTenantSupersetErasure(TENANT_A, NOW, {
+      requeue: false,
+      confirmedOff: CHECK,
+      batchLimit: 2,
+    });
+    expect((await states(TENANT_A)).map((r) => r.state)).toEqual([
+      "completed",
+      "completed",
+      "completed",
+    ]);
+    expect(await notOwedRows(TENANT_A)).toHaveLength(3);
+  });
+
   it("never closes a request opened in mode full, a failed one, or one made by the backfill", async () => {
     await seed(
       userRequest(TENANT_A, "full", ago(5 * DAY)),

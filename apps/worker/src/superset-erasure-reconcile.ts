@@ -172,12 +172,14 @@ async function closeNotOwedRequests(
   tenantId: string,
   check: { checkedAt: Date; outcome: string },
   now: Date,
+  limit: number,
 ): Promise<void> {
   const closed = await withTenantContext(tenantId, async (tx) => {
     const done = await closeUnverifiedSupersetErasureRequests(tx, {
       tenantId,
       erasedAt: new Date(check.checkedAt.getTime() - CONFIRMED_OFF_MARGIN_MS),
       completedAt: now,
+      limit,
       summary: {
         closedBy: "sweep",
         reason: "stage2_confirmed_off",
@@ -205,9 +207,7 @@ async function closeNotOwedRequests(
     return done.length;
   });
   if (closed > 0) {
-    for (let i = 0; i < closed; i += 1) {
-      supersetErasureTotal.add(1, { outcome: "not_owed" });
-    }
+    supersetErasureTotal.add(closed, { outcome: "not_owed" });
     logger.info(
       { tenantId, closed },
       "superset-erasure-reconcile: Superset reports Stage 2 off; closed the requests opened while its state was unverified and cleared their user ids",
@@ -233,7 +233,7 @@ export async function reconcileTenantSupersetErasure(
   // 0. Superset reports Stage 2 off. A failure here fails this tenant's sweep, so its previous
   // snapshot is kept rather than published as if the requests had been closed.
   if (options.confirmedOff) {
-    await closeNotOwedRequests(tenantId, options.confirmedOff, now);
+    await closeNotOwedRequests(tenantId, options.confirmedOff, now, batchLimit);
   }
 
   // 0b. Mode full: Superset is expected to hold accounts and this sweep is about to re-queue the

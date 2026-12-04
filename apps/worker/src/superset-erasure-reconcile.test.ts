@@ -672,11 +672,13 @@ describe("the confirmed-off close (#1217)", () => {
       tenantId: TENANT_1,
       erasedAt: new Date(check.checkedAt.getTime() - CONFIRMED_OFF_MARGIN_MS),
       completedAt: NOW,
+      limit: BATCH_LIMIT,
     });
     expect(mockCloseUnverified.mock.invocationCallOrder[0]).toBeLessThan(
       mockList.mock.invocationCallOrder[0] ?? 0,
     );
-    expect(mockCount).toHaveBeenCalledTimes(2);
+    expect(mockCount).toHaveBeenCalledTimes(1);
+    expect(mockCount).toHaveBeenCalledWith(2, { outcome: "not_owed" });
   });
 
   it("writes one superset_erasure.not_owed audit row per closed request, naming the hash and the check, in the same transaction", async () => {

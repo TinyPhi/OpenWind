@@ -86,6 +86,10 @@ The `SupersetErasureFailed` alert fires when an erasure did not complete, told a
   and the reconciler queues it once the self-check is green. If the self-check instead confirms Stage 2 off, the sweep
   closes the request (it was opened while unverified) and clears the user id, leaving a `superset_erasure.not_owed` audit
   row. Until then the request is listed in the age gauges, so the 7-day and 25-day alerts cover it.
+  To reconstruct a request dropped this way: the `not_owed` audit row's resource type is the request's kind (`user` or
+  `tenant`), its resource id is the subject hash (or the tenant id for a tenant request), and `metadata.kind` and
+  `metadata.requestId` say which and name the request. The sweep closes at most one batch (500 requests) per tenant per
+  run, oldest first, so a large backlog is closed over several runs.
 
 A persistent gap raises **`SupersetErasureUnreconciled`**: it fires when any committed erasure (a deleted user or a
 purged tenant) still has an open or failed request in `superset_erasure_requests` after 1 hour, and its value is the number

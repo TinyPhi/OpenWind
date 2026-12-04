@@ -252,6 +252,8 @@ export async function closeUnverifiedSupersetErasureRequests(
     erasedAt: Date;
     completedAt: Date;
     summary: SupersetErasureRequestSummary;
+    /** At most this many, oldest first: one sweep must not hold a long transaction. The next sweep takes the rest. */
+    limit: number;
   },
 ): Promise<ClosedUnverifiedRequest[]> {
   const candidates = await tx
@@ -270,7 +272,9 @@ export async function closeUnverifiedSupersetErasureRequests(
         sql`coalesce(${supersetErasureRequests.renewedAt}, ${supersetErasureRequests.requestedAt}) <= ${input.erasedAt.toISOString()}::timestamptz`,
       ),
     )
-    .for("update");
+    .orderBy(asc(supersetErasureRequests.requestedAt))
+    .for("update")
+    .limit(input.limit);
   if (candidates.length === 0) return [];
   // The same predicates again: a request that was asked for again or closed since the read is left alone.
   const closed = await tx

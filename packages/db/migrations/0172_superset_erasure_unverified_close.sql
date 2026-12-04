@@ -17,6 +17,12 @@
 --
 -- Must apply after 0168 and after any later migration that widens audit_log_action_check.
 --
+-- DEPLOY NOTE: the constraint is dropped and added again, which takes ACCESS EXCLUSIVE on admin_audit_log and
+-- checks every row while it is held (0168 did the same). NOT VALID plus VALIDATE CONSTRAINT would not shorten that
+-- here: this repo's migrator runs every pending migration in one transaction, so the stronger lock is held to the end
+-- regardless (see 0037 and 0070). On a large audit log, apply this in a quiet window; count the rows first
+-- (SELECT count(*) FROM admin_audit_log) to judge how long the scan will take.
+--
 -- DOWN MIGRATION (rollback; fails on the constraint if rows using the value added here exist: delete or keep them first;
 -- admin_audit_log is append-only for app_user, so deleting them takes the database owner):
 --   ALTER TABLE superset_erasure_requests DROP COLUMN opened_unverified;
