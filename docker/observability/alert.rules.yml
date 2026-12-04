@@ -305,7 +305,7 @@ groups:
         expr: >
           (
             sum by (surface) (increase(openwind_auth_failures_total{surface!="third_party"}[5m]))
-            /
+            / on() group_left
             clamp_min(sum(increase(http_requests_total{route!~"/api/v1.*"}[5m])), 1)
           ) > 0.15
           and
@@ -346,11 +346,11 @@ groups:
             sum by (export_kind, includes_pii) (increase(openwind_export_volume_total{export_kind!="download"}[15m])) > 5 * (sum by (export_kind, includes_pii) (increase(openwind_export_volume_total{export_kind!="download"}[7d])) / 672)
           )
           or
-          sum by (export_kind, includes_pii) (increase(openwind_export_rows_total{includes_pii="true"}[15m])) >= 50000
+          sum by (export_kind, includes_pii) (increase(openwind_export_rows_total{includes_pii="true"}[15m])) >= 200000
         for: 2m
         labels:
           severity: warning
           team: platform
         annotations:
           summary: "Abnormal data export volume detected ({{ $labels.export_kind }}, PII={{ $labels.includes_pii }})"
-          description: "Platform-wide export volume spiked (>5x 7d baseline with >=25 exports, or >=50,000 PII rows in 15m) for {{ $labels.export_kind }} (includes_pii={{ $labels.includes_pii }}). Review export audit logs and follow docs/runbooks/breach-notification.md if exfiltration is suspected."
+          description: "Platform-wide export volume spiked (>5x 7d baseline with >=25 exports, or >=200,000 PII rows in 15m) for {{ $labels.export_kind }} (includes_pii={{ $labels.includes_pii }}). Review export audit logs and follow docs/runbooks/breach-notification.md if exfiltration is suspected."

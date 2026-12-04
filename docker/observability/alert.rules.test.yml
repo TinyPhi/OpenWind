@@ -1254,7 +1254,7 @@ tests:
     interval: 1m
     input_series:
       - series: 'openwind_export_rows_total{export_kind="entity",format="csv",includes_pii="true"}'
-        values: "0x5 55000x15"
+        values: "0x5 210000x15"
     alert_rule_test:
       - eval_time: 2m
         alertname: SecurityExportVolumeAbnormal
@@ -1269,4 +1269,4 @@ tests:
               team: platform
             exp_annotations:
               summary: "Abnormal data export volume detected (entity, PII=true)"
-              description: "Platform-wide export volume spiked (>5x 7d baseline with >=25 exports, or >=50,000 PII rows in 15m) for entity (includes_pii=true). Review export audit logs and follow docs/runbooks/breach-notification.md if exfiltration is suspected."
+              description: "Platform-wide export volume spiked (>5x 7d baseline with >=25 exports, or >=200,000 PII rows in 15m) for entity (includes_pii=true). Review export audit logs and follow docs/runbooks/breach-notification.md if exfiltration is suspected."

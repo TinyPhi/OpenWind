@@ -610,7 +610,7 @@ export const securityRlsDenialsTotal = meter.createCounter(
   "openwind_rls_denials_total",
   {
     description:
-      "Detected RLS policy denials (Postgres 42501) and explicit cross-tenant resource denials",
+      "Access denials tracked by code: Postgres 42501 (rls_violation or permission_denied) and explicit app-layer cross-tenant resource denials (cross_tenant_not_found)",
   },
 );
 
