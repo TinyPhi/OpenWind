@@ -272,6 +272,30 @@ groups:
           summary: "Schedule rule fire p99 duration is over 10s"
           description: 'P99 time to fire one schedule rule is {{ $value | printf "%.0f" }}ms over the last 15 minutes.'
 
+      # ADR-017 addendum 2026-11-30, revisit trigger (#1205): schedule_executions is never swept, and
+      # more than 50 million rows or 10 GiB (pg_total_relation_size) is the point to look at that
+      # decision again. The rows figure is pg_class.reltuples, an estimate that autovacuum keeps
+      # current; max() because every worker replica reports the same table. docs/runbooks/schedule-executions-size.md.
+      - alert: ScheduleExecutionsRowsHigh
+        expr: max by (table) (openwind_table_rows_estimate{table="schedule_executions"}) > 50000000
+        for: 1h
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "schedule_executions has passed 50 million rows"
+          description: 'schedule_executions holds an estimated {{ $value | printf "%.0f" }} rows. ADR-017 (addendum 2026-11-30) says to revisit "do not sweep" at 50 million rows; see docs/runbooks/schedule-executions-size.md.'
+
+      - alert: ScheduleExecutionsSizeHigh
+        expr: max by (table) (openwind_table_size_bytes{table="schedule_executions"}) > 10737418240
+        for: 1h
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "schedule_executions has passed 10 GiB"
+          description: 'schedule_executions, with its indexes, is {{ $value | humanize1024 }}B. ADR-017 (addendum 2026-11-30) says to revisit "do not sweep" at 10 GB; see docs/runbooks/schedule-executions-size.md.'
+
       # OpenBao (ADR-023 Decision 4; docs/runbooks/openbao-secrets.md). OpenWind
       # services can't start while OpenBao is down or sealed. Both rules stay
       # quiet until the "openbao" scrape job in prometheus.yml is enabled: with

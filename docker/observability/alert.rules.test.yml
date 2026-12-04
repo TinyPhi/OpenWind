@@ -1184,3 +1184,66 @@ tests:
             exp_annotations:
               summary: "OpenBao is sealed"
               description: "openbao.example.com:8200 has been sealed for more than 2 minutes. OpenWind services cannot start until it is unsealed."
+
+  # #1205: schedule_executions growth (ADR-017 addendum revisit trigger)
+  - name: more than 50 million schedule_executions rows for an hour raises ScheduleExecutionsRowsHigh
+    interval: 1m
+    input_series:
+      - series: 'openwind_table_rows_estimate{table="schedule_executions"}'
+        values: "60000000x90"
+      - series: 'openwind_table_rows_estimate{table="other"}'
+        values: "90000000x90"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ScheduleExecutionsRowsHigh
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: ScheduleExecutionsRowsHigh
+        exp_alerts:
+          - exp_labels:
+              table: schedule_executions
+              severity: warning
+              team: platform
+            exp_annotations:
+              summary: "schedule_executions has passed 50 million rows"
+              description: 'schedule_executions holds an estimated 60000000 rows. ADR-017 (addendum 2026-11-30) says to revisit "do not sweep" at 50 million rows; see docs/runbooks/schedule-executions-size.md.'
+
+  - name: schedule_executions at exactly 50 million rows stays quiet
+    interval: 1m
+    input_series:
+      - series: 'openwind_table_rows_estimate{table="schedule_executions"}'
+        values: "50000000x90"
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: ScheduleExecutionsRowsHigh
+        exp_alerts: []
+
+  - name: more than 10 GiB of schedule_executions for an hour raises ScheduleExecutionsSizeHigh
+    interval: 1m
+    input_series:
+      - series: 'openwind_table_size_bytes{table="schedule_executions"}'
+        values: "12884901888x90"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ScheduleExecutionsSizeHigh
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: ScheduleExecutionsSizeHigh
+        exp_alerts:
+          - exp_labels:
+              table: schedule_executions
+              severity: warning
+              team: platform
+            exp_annotations:
+              summary: "schedule_executions has passed 10 GiB"
+              description: 'schedule_executions, with its indexes, is 12GiB. ADR-017 (addendum 2026-11-30) says to revisit "do not sweep" at 10 GB; see docs/runbooks/schedule-executions-size.md.'
+
+  - name: a schedule_executions table under 10 GiB stays quiet
+    interval: 1m
+    input_series:
+      - series: 'openwind_table_size_bytes{table="schedule_executions"}'
+        values: "10737418240x90"
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: ScheduleExecutionsSizeHigh
+        exp_alerts: []

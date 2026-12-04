@@ -11,6 +11,7 @@ import { resolveFallbackAssignee } from "./fallback-assignee.js";
 // Who gets an automation-created ticket when the rule names nobody (spec R7).
 registerFallbackAssigneeResolver(resolveFallbackAssignee);
 import { logger } from "@platform/logger";
+import { registerTableSizeMetrics } from "./table-size-metrics.js";
 import { closeRedis } from "@platform/redis";
 import { startOutboxPoller, stopOutboxPoller } from "./outbox-poller.js";
 import { stopAutomationWorker } from "./automation-worker.js";
@@ -100,6 +101,7 @@ startDueDateScheduler();
 startNotificationPoller();
 startConnectorPollScheduler();
 startScheduleTickWorker();
+registerTableSizeMetrics();
 startOncallRotationWorker();
 startOrgDirectorySyncScheduler();
 

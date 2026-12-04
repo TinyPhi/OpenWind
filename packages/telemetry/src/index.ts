@@ -17,7 +17,9 @@ export {
   supersetErasureTotal,
   supersetErasureSelfcheckTotal,
   retentionDeletedRowsTotal,
+  observeTableSizes,
   getSerializedMetrics,
 } from "./metrics.js";
+export type { TableSizeReading } from "./metrics.js";
 export { Queue, Worker } from "./bullmq.js";
 export { startErrorTracking, captureException } from "./errors.js";

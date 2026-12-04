@@ -593,4 +593,63 @@ export const retentionDeletedRowsTotal = meter.createCounter(
   },
 );
 
+// ADR-017 addendum 2026-11-30, revisit trigger (#1205): the size of `schedule_executions`, which is
+// never swept. Telemetry holds no database client, so the process that has one (the worker) hands in
+// the reader; the series carry the table name only (no tenant or rule label: cardinality).
+export interface TableSizeReading {
+  table: string;
+  /** pg_class.reltuples; null when Postgres has not analysed the table yet. */
+  rowsEstimate: number | null;
+  /** pg_total_relation_size: table, indexes and TOAST. */
+  sizeBytes: number;
+}
+
+type TableSizeReader = () => Promise<readonly TableSizeReading[]>;
+
+let readTableSizes: TableSizeReader | null = null;
+
+export function observeTableSizes(read: TableSizeReader): void {
+  readTableSizes = read;
+}
+
+const tableRowsGauge = meter.createObservableGauge(
+  "openwind_table_rows_estimate",
+  {
+    description:
+      "Estimated row count of a tracked table (pg_class.reltuples); absent until the table is analysed",
+  },
+);
+const tableSizeGauge = meter.createObservableGauge(
+  "openwind_table_size_bytes",
+  {
+    description:
+      "Total size of a tracked table with its indexes and TOAST (pg_total_relation_size)",
+  },
+);
+
+meter.addBatchObservableCallback(
+  async (observableResult) => {
+    if (!readTableSizes) return;
+    try {
+      for (const reading of await readTableSizes()) {
+        observableResult.observe(tableSizeGauge, reading.sizeBytes, {
+          table: reading.table,
+        });
+        if (reading.rowsEstimate !== null) {
+          observableResult.observe(tableRowsGauge, reading.rowsEstimate, {
+            table: reading.table,
+          });
+        }
+      }
+    } catch (err) {
+      // A failed read leaves the series as the last scrape had them; it must not fail the scrape.
+      logger.debug(
+        { err: String(err) },
+        "table size gauges: read failed; keeping the last values",
+      );
+    }
+  },
+  [tableRowsGauge, tableSizeGauge],
+);
+
 export { meter };

@@ -3,6 +3,14 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — Measure the size of schedule_executions (#1205)]
+
+### Added
+
+- The worker exposes `openwind_table_rows_estimate` and `openwind_table_size_bytes` for `schedule_executions`, read from the catalog at most every 5 minutes (`observeTableSizes` in `@platform/telemetry`).
+- Alerts `ScheduleExecutionsRowsHigh` (more than 50 million rows) and `ScheduleExecutionsSizeHigh` (more than 10 GiB), each after an hour, and two panels on the OpenWind Platform dashboard with those lines drawn. These are the revisit trigger of the ADR-017 addendum of 2026-11-30.
+- Runbook `docs/runbooks/schedule-executions-size.md`.
+
 ## [Unreleased — Superset erasure requests: a durable record of what Superset still owes (#1212, part 1 of 2)]
 
 ### Added
