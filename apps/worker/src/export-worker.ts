@@ -12,7 +12,11 @@
  *     — the polling endpoint reads this via queue.getJob(id).returnvalue
  */
 
-import { Worker } from "@platform/telemetry";
+import {
+  Worker,
+  securityExportVolumeTotal,
+  securityExportRowsTotal,
+} from "@platform/telemetry";
 import ExcelJS from "exceljs";
 import { stringify } from "csv-stringify/sync";
 import { withTenantContext } from "@platform/db";
@@ -124,9 +128,20 @@ export async function processExportJob(
     if (result.error) {
       await auditExport(job, "export.failed", { error: result.error });
     } else {
+      const includePii = resolveIncludePii(job.data);
       await auditExport(job, "export.completed", {
         rowCount: result.rowCount,
-        includePii: resolveIncludePii(job.data),
+        includePii,
+      });
+      securityExportVolumeTotal.add(1, {
+        export_kind: "entity",
+        format: result.format,
+        includes_pii: String(includePii),
+      });
+      securityExportRowsTotal.add(result.rowCount, {
+        export_kind: "entity",
+        format: result.format,
+        includes_pii: String(includePii),
       });
     }
     return result;
