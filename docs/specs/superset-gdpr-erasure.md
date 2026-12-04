@@ -208,8 +208,9 @@ userId }`, written by the API after the erase committed (best effort: a failed w
   rewrite this constraint, and each rewrite lists every action, so the later one must include the other's.
 - Audit action `superset_erasure.breached` (#1195, migration 0168): written once, as the system, by the reconcile
   sweep when an erasure is still open 30 days after the `deleted` or `purge.completed` row that owed it. It records a
-  missed Article 17 target and keeps the erasure in the sweep past the 90-day window. Migration 0169 adds the two partial
-  indexes the sweep reads through.
+  missed Article 17 target. (Since #1217 the sweep reads `superset_erasure_requests` and has no window, so the marker no
+  longer decides what stays in the sweep; `breached_at` on the request is the durable record, see
+  `superset-erasure-requests.md`. Migration 0169's two partial indexes are no longer read by the sweep.)
 - Who asked is **not** recorded again on these rows. The platform already writes it when the erasure is
   requested: `deleted` on `user` (`DELETE /users/:userId`) or on `tenant` (`scheduleTenantDeletion`), with the
   admin as actor. The Superset rows only record that the follow-up ran and when. They carry the same `tenantId`,

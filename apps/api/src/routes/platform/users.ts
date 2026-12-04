@@ -6,7 +6,10 @@ import {
   withTenantContext,
   openSupersetErasureRequest,
 } from "@platform/db";
-import { supersetErasureOwed } from "@platform/redis";
+import {
+  supersetErasureOpenedUnverified,
+  supersetErasureOwed,
+} from "@platform/redis";
 import { eq } from "drizzle-orm";
 import {
   listOrgUsers,
@@ -201,6 +204,7 @@ usersRouter.delete(
     // Decided before the transaction so the request below commits with the erasure (#1212).
     const supersetState = await resolveSupersetErasureState();
     const supersetOwed = supersetErasureOwed(supersetState);
+    const supersetUnverified = supersetErasureOpenedUnverified(supersetState);
 
     let wasMember = false;
     let reportingAuditRowsPseudonymised = 0;
@@ -262,6 +266,7 @@ usersRouter.delete(
             subjectHash: auditResourceId(targetUserId),
           },
           requestedAt: new Date(),
+          openedUnverified: supersetUnverified,
         });
       }
     });

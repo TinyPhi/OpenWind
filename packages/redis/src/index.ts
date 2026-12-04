@@ -80,12 +80,12 @@ export {
   parseSupersetSelfcheck,
   resolveSupersetErasureMode,
   supersetErasureOwed,
+  supersetErasureOpenedUnverified,
   writeSupersetUnreconciled,
   readSupersetUnreconciledCount,
   readSupersetUnreconciledEntries,
   readSupersetUnreconciledTenantCounts,
   readSupersetSweptAt,
-  clearSupersetSweptAt,
 } from "./superset-selfcheck.js";
 export type {
   SupersetSelfcheckOutcome,

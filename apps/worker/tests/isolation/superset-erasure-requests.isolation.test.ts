@@ -19,6 +19,8 @@ import {
   openSupersetErasureRequest,
   failSupersetErasureRequest,
   closeSupersetErasureRequests,
+  closeUnverifiedSupersetErasureRequests,
+  clearSupersetErasureUnverifiedFlag,
   isCheckViolation,
   isUniqueViolation,
 } from "@platform/db";
@@ -249,6 +251,145 @@ describe("opening a request", () => {
     });
     const rows = await rowsOf(TENANT_A);
     expect(rows.map((r) => r.state)).toEqual(["completed", "open"]);
+  });
+});
+
+describe("opened_unverified (#1217)", () => {
+  const open = (flag: boolean, at: Date) =>
+    withTenantContext(TENANT_A, (tx) =>
+      openSupersetErasureRequest(tx, {
+        tenantId: TENANT_A,
+        target: user(ANA),
+        requestedAt: at,
+        openedUnverified: flag,
+      }),
+    );
+  const closeUnverified = (erasedAt: Date) =>
+    withTenantContext(TENANT_A, (tx) =>
+      closeUnverifiedSupersetErasureRequests(tx, {
+        tenantId: TENANT_A,
+        erasedAt,
+        completedAt: new Date(),
+        summary: { closedBy: "sweep" },
+      }),
+    );
+
+  it("defaults to false and is stored when asked", async () => {
+    await withTenantContext(TENANT_A, (tx) =>
+      openSupersetErasureRequest(tx, {
+        tenantId: TENANT_A,
+        target: user(BEN),
+        requestedAt: ago(DAY),
+      }),
+    );
+    await open(true, ago(DAY));
+    const rows = await rowsOf(TENANT_A);
+    expect(rows.find((r) => r.subject === BEN.subject)?.openedUnverified).toBe(
+      false,
+    );
+    expect(rows.find((r) => r.subject === ANA.subject)?.openedUnverified).toBe(
+      true,
+    );
+  });
+
+  it("stays true when asked again unverified, and is cleared for good by one ask in mode full", async () => {
+    await open(true, ago(5 * DAY));
+    await open(true, ago(4 * DAY));
+    expect((await rowsOf(TENANT_A))[0]?.openedUnverified).toBe(true);
+    await open(false, ago(3 * DAY));
+    expect((await rowsOf(TENANT_A))[0]?.openedUnverified).toBe(false);
+    await open(true, ago(2 * DAY));
+    expect((await rowsOf(TENANT_A))[0]?.openedUnverified).toBe(false);
+  });
+
+  it("a failed request that is asked for again unverified is not closable: a job already ran against Superset", async () => {
+    await open(true, ago(5 * DAY));
+    await withTenantContext(TENANT_A, (tx) =>
+      failSupersetErasureRequest(tx, {
+        tenantId: TENANT_A,
+        target: user(ANA),
+        failedAt: ago(2 * DAY),
+      }),
+    );
+    await open(true, ago(HOUR));
+    const [row] = await rowsOf(TENANT_A);
+    expect(row).toMatchObject({ state: "open", openedUnverified: false });
+    expect(await closeUnverified(ago(10 * 60 * 1000))).toEqual([]);
+  });
+
+  it("clears the flag on the tenant's owed requests, and only that tenant's", async () => {
+    await open(true, ago(5 * DAY));
+    await withTenantContext(TENANT_B, (tx) =>
+      openSupersetErasureRequest(tx, {
+        tenantId: TENANT_B,
+        target: user(BEN),
+        requestedAt: ago(DAY),
+        openedUnverified: true,
+      }),
+    );
+    expect(
+      await withTenantContext(TENANT_A, (tx) =>
+        clearSupersetErasureUnverifiedFlag(tx, { tenantId: TENANT_A }),
+      ),
+    ).toBe(1);
+    expect((await rowsOf(TENANT_A))[0]?.openedUnverified).toBe(false);
+    expect((await rowsOf(TENANT_B))[0]?.openedUnverified).toBe(true);
+    expect(await closeUnverified(ago(HOUR))).toEqual([]);
+  });
+
+  it("closes only open, unverified requests made up to the cut-off, and returns the hash read before it was cleared", async () => {
+    await open(true, ago(5 * DAY));
+    await withTenantContext(TENANT_A, (tx) =>
+      openSupersetErasureRequest(tx, {
+        tenantId: TENANT_A,
+        target: user(BEN),
+        requestedAt: ago(5 * DAY),
+        openedUnverified: false,
+      }),
+    );
+    const closed = await closeUnverified(ago(HOUR));
+    expect(closed).toEqual([
+      { id: expect.any(String), kind: "user", subjectHash: ANA.subjectHash },
+    ]);
+    const rows = await rowsOf(TENANT_A);
+    expect(rows.find((r) => r.subject === BEN.subject)?.state).toBe("open");
+    const done = rows.find((r) => r.state === "completed");
+    expect(done).toMatchObject({ subject: null, subjectHash: null });
+    expect(await closeUnverified(ago(HOUR))).toEqual([]);
+  });
+
+  it("leaves a failed request, and one asked for again after the cut-off", async () => {
+    await open(true, ago(5 * DAY));
+    await withTenantContext(TENANT_A, (tx) =>
+      failSupersetErasureRequest(tx, {
+        tenantId: TENANT_A,
+        target: user(ANA),
+        failedAt: ago(DAY),
+      }),
+    );
+    expect(await closeUnverified(ago(HOUR))).toEqual([]);
+    await withTenantContext(TENANT_A, (tx) =>
+      openSupersetErasureRequest(tx, {
+        tenantId: TENANT_A,
+        target: user(ANA),
+        requestedAt: ago(5 * DAY),
+        openedUnverified: true,
+      }),
+    );
+    expect(await closeUnverified(ago(2 * DAY))).toEqual([]);
+    expect((await rowsOf(TENANT_A))[0]?.state).toBe("open");
+  });
+
+  it("is writable by the application role through the upsert, and is not a way to change anything else", async () => {
+    await open(true, ago(DAY));
+    await open(false, ago(HOUR));
+    await expect(
+      withTenantContext(TENANT_A, (tx) =>
+        tx.execute(
+          sql`UPDATE superset_erasure_requests SET tenant_id = tenant_id WHERE tenant_id = ${TENANT_A}`,
+        ),
+      ),
+    ).rejects.toSatisfy(permissionDenied);
   });
 });
 

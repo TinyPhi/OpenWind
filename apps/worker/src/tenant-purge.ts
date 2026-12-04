@@ -66,6 +66,7 @@ import {
   readSupersetSelfcheck,
   resolveSupersetErasureMode,
   supersetErasureOwed,
+  supersetErasureOpenedUnverified,
 } from "@platform/redis";
 import { and, eq, inArray } from "drizzle-orm";
 import {
@@ -276,6 +277,7 @@ async function cleanUpOutsideDatabase(
         tenantId,
         target: { kind: "tenant" },
         requestedAt: new Date(),
+        openedUnverified: supersetErasureOpenedUnverified(resolved),
       }),
     );
   }
@@ -601,6 +603,7 @@ export const tenantPurgeWorker = new Worker<PurgeJobData>(
           tenantId,
           target: { kind: "tenant" },
           requestedAt: new Date(),
+          openedUnverified: supersetErasureOpenedUnverified(superset),
         });
       }
     });

@@ -24,6 +24,7 @@ vi.mock("@platform/logger", () => ({
 const {
   resolveSupersetErasureMode,
   supersetErasureOwed,
+  supersetErasureOpenedUnverified,
   parseSupersetSelfcheck,
   supersetSelfcheckTtlSeconds,
   writeSupersetUnreconciled,
@@ -31,7 +32,6 @@ const {
   readSupersetUnreconciledEntries,
   readSupersetUnreconciledTenantCounts,
   readSupersetSweptAt,
-  clearSupersetSweptAt,
   SUPERSET_UNRECONCILED_KEY,
   SUPERSET_UNRECONCILED_ENTRIES_KEY,
   SUPERSET_UNRECONCILED_TENANT_COUNTS_KEY,
@@ -73,6 +73,24 @@ describe("supersetErasureOwed (#1212)", () => {
     expect(supersetErasureOwed({ mode: "cache-only", verified: true })).toBe(
       false,
     );
+  });
+});
+
+describe("supersetErasureOpenedUnverified (#1217)", () => {
+  it("is true only for cache-only that Superset has not confirmed", () => {
+    expect(
+      supersetErasureOpenedUnverified({ mode: "cache-only", verified: false }),
+    ).toBe(true);
+    expect(
+      supersetErasureOpenedUnverified({ mode: "cache-only", verified: true }),
+    ).toBe(false);
+    // Superset really held the account: never closable by the sweep.
+    expect(
+      supersetErasureOpenedUnverified({ mode: "full", verified: true }),
+    ).toBe(false);
+    expect(
+      supersetErasureOpenedUnverified({ mode: "off", verified: true }),
+    ).toBe(false);
   });
 });
 
@@ -493,16 +511,5 @@ describe("per-tenant counts and the sweep time (#1195 G-N5, S-N1)", () => {
     expect(await readSupersetSweptAt()).toBeNull();
     client.get = vi.fn().mockRejectedValue(new Error("redis down")) as never;
     expect(await readSupersetSweptAt()).toBeNull();
-  });
-
-  it("clears the sweep time", async () => {
-    const { getRedis } = await import("./index.js");
-    const client = getRedis();
-    const del = vi.fn().mockResolvedValue(1);
-    client.del = del as never;
-
-    await clearSupersetSweptAt();
-
-    expect(del).toHaveBeenCalledWith(SUPERSET_SWEPT_AT_KEY);
   });
 });
