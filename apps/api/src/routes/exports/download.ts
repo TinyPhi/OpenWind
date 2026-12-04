@@ -13,6 +13,10 @@ import {
 import type { AuthContext } from "@platform/auth";
 import { Readable } from "node:stream";
 import { getExportStream } from "@platform/files";
+import {
+  securityRlsDenialsTotal,
+  securityExportVolumeTotal,
+} from "@platform/telemetry";
 
 const JobIdParamSchema = z.object({
   jobId: z
@@ -44,6 +48,10 @@ router.get(
 
     // Prevent cross-tenant access — job payload contains the originating tenant
     if (job.data.tenantId !== tenantId) {
+      securityRlsDenialsTotal.add(1, {
+        surface: "api",
+        code: "cross_tenant_not_found",
+      });
       return c.json(
         { error: "NOT_FOUND", message: "Export job not found" },
         404,
@@ -139,6 +147,11 @@ router.get(
         );
         // Fail closed: record the actual download before any bytes leave.
         await audit("export.downloaded");
+        securityExportVolumeTotal.add(1, {
+          export_kind: "download",
+          format: result.format,
+          includes_pii: String(jobIncludedPii),
+        });
         c.header("Content-Type", file.mimeType);
         c.header("Content-Length", String(file.sizeBytes));
         c.header(
