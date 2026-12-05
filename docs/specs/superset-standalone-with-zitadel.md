@@ -36,6 +36,8 @@ What is **not** in place, and still blocks a real deployment: export is delibera
 pending T12, and T9 through T17 below remain open. The phase gate at the bottom of §T was passed
 through rather than met — see `reporting-metadata-masking-repair.md` §B5.
 
+> **Status update (2026-12-02, #728):** Superset audit mapping (#709/#799), SQL Lab tenant-scoping count proof (#716/#798), ST17 cross-tenant abuse tests (#1074), metadata DB & Redis erasure (#1031, #1071, #1100, #1101, #1152, #1181–#1184, #1194, #1196), and chart CSV / SQL Lab grid export audit coverage are now implemented on `main`. Stage 2 remains **disabled** (`SUPERSET_OAUTH_CLIENT_ID` unset) until the human/ops Stage 2 gate criteria (17, 19–22) in `docs/tracker/superset-stage2-signoff.md` and `docs/decisions/ADR-019-reporting-tenant-isolation.md` are signed off.
+
 Stage 1 (embedded) remains the adopted production path for dashboards.
 
 ## §P Challenges

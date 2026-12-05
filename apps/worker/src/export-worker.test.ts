@@ -10,6 +10,10 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import ExcelJS from "exceljs";
+import {
+  securityExportVolumeTotal,
+  securityExportRowsTotal,
+} from "@platform/telemetry";
 
 // ── Mocks (only what's needed to import the module safely) ────────────────────
 
@@ -189,9 +193,23 @@ describe("processExportJob — audit trail", () => {
   });
 
   it("audits export.completed with row count and includePii on success", async () => {
+    const volSpy = vi.spyOn(securityExportVolumeTotal, "add");
+    const rowSpy = vi.spyOn(securityExportRowsTotal, "add");
     const result = await processExportJob(job(["admin"]));
     expect(result.rowCount).toBe(2);
     expect(result.storageKey).toBe("t-aaa/exports/job-1.csv");
+    expect(volSpy).toHaveBeenCalledWith(1, {
+      export_kind: "entity",
+      format: "csv",
+      includes_pii: "true",
+    });
+    expect(rowSpy).toHaveBeenCalledWith(2, {
+      export_kind: "entity",
+      format: "csv",
+      includes_pii: "true",
+    });
+    volSpy.mockRestore();
+    rowSpy.mockRestore();
     expect(mockSaveExport).toHaveBeenCalledWith(
       "t-aaa",
       "job-1",

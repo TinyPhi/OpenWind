@@ -127,6 +127,7 @@ const ALL_AUDIT_ACTIONS_EXHAUSTIVE: Record<AuditAction, true> = {
   "superset_erasure.completed": true,
   "superset_erasure.failed": true,
   "superset_erasure.breached": true,
+  "superset_erasure.not_owed": true,
 };
 
 // Object.keys() widens to string[] -- safe to narrow back since
