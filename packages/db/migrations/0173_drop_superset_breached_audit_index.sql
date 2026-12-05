@@ -1,0 +1,42 @@
+-- Migration: 0173_drop_superset_breached_audit_index
+-- analytics: excluded (index only -- no table change)
+--
+-- #1232 (follow-up from #1218). Migration 0169 added two partial indexes on admin_audit_log for the old
+-- Superset erasure reconcile sweep, which read `superset_erasure.*` rows from the audit log. Since #1217
+-- (0170) the sweep reads `superset_erasure_requests` and only WRITES its `superset_erasure.breached` row, so
+-- the sweep no longer reads either index. This drops the one whose only purpose was the sweep:
+--
+--   * admin_audit_log_superset_breached_idx  (action = 'superset_erasure.breached') -- DROPPED. The breach is
+--     also recorded as `breached_at` on the request, and the audit row is read only when someone filters the
+--     audit log for it. 8 kB; its predicate matches about 0.1% of rows.
+--
+--   * admin_audit_log_erasure_source_idx  -- KEPT, deliberately, although the sweep no longer reads it either.
+--     It is also what answers an admin's "who was deleted / which tenant was purged" filter in
+--     GET /admin/audit (queryAuditLog with action=deleted&resourceType=user, or action=purge.completed).
+--     Measured on Postgres 17.5, a 2M-row admin_audit_log (one tenant 1.5M rows, 40% `user`-typed) with the
+--     table's other indexes, ORDER BY created_at DESC, id DESC LIMIT 51, one tenant: 0.013 ms with the index,
+--     99 ms without (a walk of admin_audit_log_created_at_idx), and 0.004 ms against 53 ms for
+--     purge.completed. It is 80 kB, and inserting 1M rows took 10.01 s with the two indexes and 9.96 s without
+--     (+0.5%, inside the run-to-run spread), so it costs the write path next to nothing.
+--
+-- The same measurement for the breached filter was 0.004 ms with its index and 33 ms without (a parallel seq
+-- scan): the audit view is rarely opened and the saving here is small, so this is a judgement call that the
+-- maintainers can reverse (see the down migration, or keep the index and drop this migration).
+--
+-- Migration 0169 is not edited: it is history, and a database that has run it needs this drop.
+--
+-- No RLS or grant change: an index on an existing table.
+--
+-- Locking: DROP INDEX takes a short ACCESS EXCLUSIVE lock on admin_audit_log. DROP INDEX CONCURRENTLY would
+-- avoid it, but the migration runner wraps every migration in a transaction and CONCURRENTLY cannot run inside
+-- one (same reason as 0029, 0167 and 0169). The drop does no table scan, so the lock is held for an instant.
+-- IF EXISTS makes this a no-op where the index was already dropped by hand.
+--
+-- DOWN MIGRATION (rollback): recreate it as 0169 did. Not CONCURRENTLY inside a migration, so the build takes
+-- a SHARE lock that blocks writes to admin_audit_log for one scan of the table; on a large deployment create
+-- it by hand first with CREATE INDEX CONCURRENTLY IF NOT EXISTS (same name and definition) and run this:
+--   CREATE INDEX IF NOT EXISTS admin_audit_log_superset_breached_idx
+--     ON admin_audit_log (tenant_id, created_at)
+--     WHERE action = 'superset_erasure.breached';
+
+DROP INDEX IF EXISTS admin_audit_log_superset_breached_idx;
