@@ -10,6 +10,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `GET /admin/schedule-rules/:id/next-fires` now thins the listed fires to `SCHEDULE_MIN_INTERVAL_MINUTES`, as the tick does, so a rule set below the floor no longer shows fires that will not happen. For an active rule the first entry is its stored next fire and the rest are phased from it; a paused rule is listed from now. `getNextFires` in `@platform/scheduler` takes an optional `minIntervalMinutes` (default 1, the old output) and an optional stored next fire.
 - `PATCH /admin/schedule-rules/:id` on an archived rule that is given a status now answers `archived_terminal` (409) before it checks `cronExpr` against the floor (422).
 
+## [Unreleased — Schedule minimum interval: quieter warning, paused rules labelled (#1208, items 2 to 4)]
+
+### Changed
+
+- The tick's "held a rule to the minimum fire interval" warning is logged once per rule (and per cron expression) per worker process, not on every thinned fire. `openwind_schedule_fires_thinned_total` still counts every one.
+- `pnpm --filter @platform/scheduler rules:below-floor` prints each rule's status (`active` or `paused`) as a last column, so a paused rule is not mistaken for one that is firing.
+- The comment on `openwind_schedule_fires_thinned_total` says `floor_minutes` must stay config-derived, never per tenant.
+
 ## [Unreleased — the Superset erasure sweep reads the requests table, and nothing holds an erased person's id unseen (#1212 part 2, #1217)]
 
 ### Changed

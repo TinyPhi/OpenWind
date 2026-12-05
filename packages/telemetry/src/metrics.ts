@@ -387,6 +387,8 @@ export const scheduleExecutionTotal = meter.createCounter(
 // back, so thinning is never silent. path="live": the tick pushed a rule's next fire later than its
 // cron would have; path="catch_up": missed fires dropped to keep a catch-up window at the floor (one
 // per step that skipped slots). No tenant or rule label (cardinality); the warning log has the ids.
+// `floor_minutes` must stay config-derived (SCHEDULE_MIN_INTERVAL_MINUTES): never a per-tenant or per-rule
+// value, or this counter's cardinality stops being bounded by the deployment's one setting.
 export const scheduleFiresThinnedTotal = meter.createCounter(
   "openwind_schedule_fires_thinned_total",
   {
