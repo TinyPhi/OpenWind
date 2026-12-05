@@ -11,12 +11,14 @@ vi.mock("@platform/logger", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
-const { mockCaptureException } = vi.hoisted(() => ({
+const { mockCaptureException, mockRlsDenialsAdd } = vi.hoisted(() => ({
   mockCaptureException: vi.fn(),
+  mockRlsDenialsAdd: vi.fn(),
 }));
 
 vi.mock("@platform/telemetry", () => ({
   captureException: mockCaptureException,
+  securityRlsDenialsTotal: { add: mockRlsDenialsAdd },
   getSerializedMetrics: vi.fn(),
   httpRequestDuration: {} as any,
   httpRequestsTotal: {} as any,
@@ -158,5 +160,33 @@ describe("errorHandler — unhandled errors", () => {
     expect(json.message).not.toContain("database connection refused");
     expect(mockCaptureException).toHaveBeenCalledTimes(1);
     expect(mockCaptureException).toHaveBeenCalledWith(expect.any(Error));
+  });
+
+  it("distinguishes Postgres 42501 RLS violations from missing-grant permission_denied errors", async () => {
+    mockRlsDenialsAdd.mockClear();
+
+    const grantErr = Object.assign(
+      new Error("permission denied for table tickets"),
+      { code: "42501" },
+    );
+    const res1 = await makeApp(grantErr).request("/test");
+    expect(res1.status).toBe(500);
+    expect(mockRlsDenialsAdd).toHaveBeenCalledWith(1, {
+      surface: "api",
+      code: "permission_denied",
+    });
+
+    const wrappedRlsErr = new Error("Failed query", {
+      cause: Object.assign(
+        new Error("new row violates row-level security policy"),
+        { code: "42501" },
+      ),
+    });
+    const res2 = await makeApp(wrappedRlsErr).request("/test");
+    expect(res2.status).toBe(500);
+    expect(mockRlsDenialsAdd).toHaveBeenCalledWith(1, {
+      surface: "api",
+      code: "rls_violation",
+    });
   });
 });

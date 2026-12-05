@@ -223,7 +223,9 @@ export type AuditAction =
   | "superset_erasure.completed"
   | "superset_erasure.failed"
   // 0168: written once when an erasure is still open 30 days after the row that owed it (#1195).
-  | "superset_erasure.breached";
+  | "superset_erasure.breached"
+  // 0172: written once per request the sweep closes because Superset reports Stage 2 off (#1217).
+  | "superset_erasure.not_owed";
 
 export type AuditEntryInput = {
   tenantId: string;

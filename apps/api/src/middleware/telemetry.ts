@@ -1,5 +1,9 @@
 import type { MiddlewareHandler } from "hono";
-import { httpRequestsTotal, httpRequestDuration } from "@platform/telemetry";
+import {
+  httpRequestsTotal,
+  httpRequestDuration,
+  securityAuthFailuresTotal,
+} from "@platform/telemetry";
 
 interface TelemetryEnv {
   Variables: {
@@ -7,6 +11,18 @@ interface TelemetryEnv {
       tenantId: string;
     };
   };
+}
+
+function classifyAuthSurface(
+  path: string,
+): "third_party" | "platform_admin" | "api" {
+  if (path === "/api/v1" || path.startsWith("/api/v1/")) {
+    return "third_party";
+  }
+  if (path === "/platform-admin" || path.startsWith("/platform-admin/")) {
+    return "platform_admin";
+  }
+  return "api";
 }
 
 export function telemetry(): MiddlewareHandler<TelemetryEnv> {
@@ -35,5 +51,12 @@ export function telemetry(): MiddlewareHandler<TelemetryEnv> {
 
     httpRequestsTotal.add(1, labels);
     httpRequestDuration.record(duration, labels);
+
+    if (c.res.status === 401 || c.res.status === 403) {
+      securityAuthFailuresTotal.add(1, {
+        surface: classifyAuthSurface(path),
+        reason: c.res.status === 401 ? "unauthorized" : "forbidden",
+      });
+    }
   };
 }

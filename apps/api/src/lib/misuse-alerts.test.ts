@@ -79,8 +79,11 @@ vi.mock("@platform/logger", () => ({
   logger: { warn: vi.fn() },
 }));
 
-const { recordScopeDenialAndMaybeAlert, recordRequestVolumeAndMaybeAlert } =
-  await import("./misuse-alerts.js");
+const {
+  recordScopeDenialAndMaybeAlert,
+  recordRequestVolumeAndMaybeAlert,
+  recordExportVolumeAndMaybeAlert,
+} = await import("./misuse-alerts.js");
 
 const TENANT = "tenant-a";
 const KEY = "app-key-1";
@@ -173,5 +176,110 @@ describe("recordRequestVolumeAndMaybeAlert (spec R4 trigger 2)", () => {
       await recordRequestVolumeAndMaybeAlert(TENANT, KEY);
     }
     expect(fireMisuseAlertCalls).toHaveLength(0);
+  });
+});
+
+describe("recordExportVolumeAndMaybeAlert (#641)", () => {
+  const USER_A = "user-export-a";
+  const USER_B = "user-export-b";
+
+  beforeEach(() => {
+    fakeRedis = new FakeRedis();
+    fireMisuseAlertCalls.length = 0;
+  });
+
+  it("fires once when an actor hits 10 exports in an hour and isolates tenants", async () => {
+    for (let i = 0; i < 9; i++) {
+      await recordExportVolumeAndMaybeAlert(TENANT, USER_A, {
+        exportKind: "entity",
+        format: "csv",
+        includesPii: true,
+        rowCount: 100,
+      });
+    }
+    expect(fireMisuseAlertCalls).toHaveLength(0);
+
+    // Different tenant's activity does not push TENANT over threshold
+    await recordExportVolumeAndMaybeAlert("other-tenant", USER_A, {
+      exportKind: "entity",
+      format: "csv",
+      includesPii: true,
+      rowCount: 100,
+    });
+    expect(fireMisuseAlertCalls).toHaveLength(0);
+
+    // 10th export for TENANT fires once with actorHash (not raw userId)
+    await recordExportVolumeAndMaybeAlert(TENANT, USER_A, {
+      exportKind: "entity",
+      format: "csv",
+      includesPii: true,
+      rowCount: 100,
+    });
+    expect(fireMisuseAlertCalls).toHaveLength(1);
+    const firstContext = fireMisuseAlertCalls[0]?.context as Record<
+      string,
+      unknown
+    >;
+    expect(firstContext).toEqual(
+      expect.objectContaining({
+        source: "main-api-misuse",
+        trigger: "export_frequency",
+        actorHash: expect.any(String),
+        includesPii: true,
+      }),
+    );
+    expect(firstContext.userId).toBeUndefined();
+
+    // 11th export in same hour does not re-fire
+    await recordExportVolumeAndMaybeAlert(TENANT, USER_A, {
+      exportKind: "entity",
+      format: "csv",
+      includesPii: true,
+      rowCount: 100,
+    });
+    expect(fireMisuseAlertCalls).toHaveLength(1);
+  });
+
+  it("does not fire large_export_volume for a normal async export or non-PII export", async () => {
+    await recordExportVolumeAndMaybeAlert(TENANT, USER_B, {
+      exportKind: "entity",
+      format: "csv",
+      includesPii: true,
+      rowCount: 6_000,
+    });
+    await recordExportVolumeAndMaybeAlert(TENANT, USER_B, {
+      exportKind: "entity",
+      format: "xlsx",
+      includesPii: false,
+      rowCount: 9_500,
+    });
+    expect(fireMisuseAlertCalls).toHaveLength(0);
+  });
+
+  it("fires once per hour for a near-cap PII export (>= 9000 rows)", async () => {
+    await recordExportVolumeAndMaybeAlert(TENANT, USER_B, {
+      exportKind: "entity",
+      format: "xlsx",
+      includesPii: true,
+      rowCount: 9_000,
+    });
+    expect(fireMisuseAlertCalls).toHaveLength(1);
+    expect(fireMisuseAlertCalls[0]?.context).toEqual(
+      expect.objectContaining({
+        source: "main-api-misuse",
+        trigger: "large_export_volume",
+        actorHash: expect.any(String),
+        rowCount: 9_000,
+      }),
+    );
+
+    // Second large export in same hour is deduplicated
+    await recordExportVolumeAndMaybeAlert(TENANT, USER_B, {
+      exportKind: "entity",
+      format: "xlsx",
+      includesPii: true,
+      rowCount: 9_800,
+    });
+    expect(fireMisuseAlertCalls).toHaveLength(1);
   });
 });

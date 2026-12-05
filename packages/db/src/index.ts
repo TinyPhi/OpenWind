@@ -51,8 +51,16 @@ export {
   openSupersetErasureRequest,
   failSupersetErasureRequest,
   closeSupersetErasureRequests,
+  closeUnverifiedSupersetErasureRequests,
+  clearSupersetErasureUnverifiedFlag,
+  listOwedSupersetErasureRequests,
+  markSupersetErasureRequestsBreached,
 } from "./superset-erasure-requests.js";
-export type { SupersetErasureRequestTarget } from "./superset-erasure-requests.js";
+export type {
+  SupersetErasureRequestTarget,
+  OwedSupersetErasureRequest,
+  ClosedUnverifiedRequest,
+} from "./superset-erasure-requests.js";
 export { isUniqueViolation, isCheckViolation } from "./errors.js";
 export {
   toPlatformAdminSandboxView,

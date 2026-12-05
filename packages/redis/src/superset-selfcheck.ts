@@ -177,6 +177,18 @@ export function supersetErasureOwed(
   );
 }
 
+/**
+ * Whether a request opened now is opened while Superset's Stage 2 state is unconfirmed (#1217): this
+ * service says Stage 2 is off ("cache-only") and Superset has not confirmed that. Only such a request
+ * may later be closed by the sweep when Superset reports Stage 2 off; one opened in mode "full" never
+ * is, because Superset then really held the account.
+ */
+export function supersetErasureOpenedUnverified(
+  resolved: Pick<ResolvedSupersetErasureMode, "mode" | "verified">,
+): boolean {
+  return resolved.mode === "cache-only" && !resolved.verified;
+}
+
 function isUnreconciledEntry(
   value: unknown,
 ): value is UnreconciledErasureEntry {
@@ -351,12 +363,4 @@ export async function readSupersetSweptAt(): Promise<number | null> {
     logger.warn({ err }, "superset sweep time could not be read");
     return null;
   }
-}
-
-/**
- * Forgets when the last sweep published. Used when an operator sets SUPERSET_DEPLOYMENT=off on
- * purpose, so a retired Superset does not read as a stalled monitor (#1195 S-N1).
- */
-export async function clearSupersetSweptAt(): Promise<void> {
-  await getRedis().del(SUPERSET_SWEPT_AT_KEY);
 }
