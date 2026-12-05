@@ -40,7 +40,7 @@ export { SUPERSET_ERASURE_ATTEMPTS, supersetErasureBackoff };
 // Superset's own limits: a call does about 20 s of work and returns `more` until it is finished, so
 // this only stops a job that is not making progress from looping for ever.
 export const MAX_CALLS_PER_ATTEMPT = 500;
-// Maximum consecutive rate-limit delays before falling back to the standard retry/failure path.
+// Maximum total rate-limit delays over a job's lifetime before falling back to the standard retry/failure path.
 // 60 delays of 60s to 300s gives a backoff ceiling of 1 to 5 hours, ensuring prolonged throttling
 // alerts operators via SupersetErasureFailed rather than stalling indefinitely.
 export const MAX_RATE_LIMIT_DELAYS = 60;

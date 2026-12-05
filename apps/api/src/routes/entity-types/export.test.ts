@@ -5,6 +5,10 @@ import type { AuthContext } from "@platform/auth";
 import type * as EntityEngine from "@platform/entity-engine";
 import type * as RenderExportPdf from "../../lib/render-export-pdf.js";
 import { EntityError } from "@platform/entity-engine";
+import {
+  securityExportVolumeTotal,
+  securityExportRowsTotal,
+} from "@platform/telemetry";
 
 // ── Mocks ─────────────────────────────────────────────────────────────────────
 
@@ -14,6 +18,12 @@ const mockListEntities = vi.fn();
 const mockExportQueueAdd = vi.fn();
 const mockWriteAuditEntry = vi.fn();
 const mockEnforceExportRateLimit = vi.fn();
+const mockRecordExportVolume = vi.fn().mockResolvedValue(undefined);
+
+vi.mock("../../lib/misuse-alerts.js", () => ({
+  recordExportVolumeAndMaybeAlert: (...args: unknown[]) =>
+    mockRecordExportVolume(...args),
+}));
 
 vi.mock("../../lib/rate-limit-tiers.js", () => ({
   enforceExportRateLimit: (...args: unknown[]) =>
@@ -188,9 +198,31 @@ function auditEntries(): Array<{
 
 describe("GET /entity-types/:id/export?format=csv", () => {
   it("returns 200 with text/csv content type", async () => {
+    const volSpy = vi.spyOn(securityExportVolumeTotal, "add");
+    const rowSpy = vi.spyOn(securityExportRowsTotal, "add");
+    mockRecordExportVolume.mockClear();
+
     const res = await makeApp().request(`/${TYPE_ID}/export?format=csv`);
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toContain("text/csv");
+    expect(volSpy).toHaveBeenCalledWith(1, {
+      export_kind: "entity",
+      format: "csv",
+      includes_pii: "true",
+    });
+    expect(rowSpy).toHaveBeenCalledWith(2, {
+      export_kind: "entity",
+      format: "csv",
+      includes_pii: "true",
+    });
+    expect(mockRecordExportVolume).toHaveBeenCalledWith("t-aaa", "u-bbb", {
+      exportKind: "entity",
+      format: "csv",
+      includesPii: true,
+      rowCount: 2,
+    });
+    volSpy.mockRestore();
+    rowSpy.mockRestore();
   });
 
   it("CSV headers row has system cols first then field labels in sort_order", async () => {
