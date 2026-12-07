@@ -3,6 +3,31 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — Superset account name and email follow Zitadel at login (#1075, #728 T15)]
+
+### Fixed
+
+- A Superset account's first name, last name and email are now refreshed from the Zitadel claims at every login, not only when the account is first created, so a correction made in Zitadel reaches Superset (right to correction, `docs/specs/superset-gdpr-erasure.md` F8, R9). A missing or empty claim is never applied, so a token without a name or email cannot blank the field. Email is unique in Superset: if another account already holds the new address, the old one is kept and the clash is logged by account id only, and the login still succeeds.
+
+## [Unreleased — hardening guide: the worker-to-Superset link (#1231)]
+
+### Changed
+
+- `docs/deployment-hardening.md` says `SUPERSET_INTERNAL_URL` (plain http by default) carries the Superset service-account password and the answers the erasure sweep relies on, so it must stay on a private network or be https, and the go-live checklist has a line for it.
+
+## [Unreleased — next-fires `local` is in the rule's timezone, and the preview shows it there (#1227)]
+
+### Fixed
+
+- `GET /admin/schedule-rules/:id/next-fires` returned the UTC instant in `local` for every rule. `local` is now an ISO-8601 string in the rule's IANA timezone with that zone's offset (`2026-11-01T12:00:00.000-05:00`), for the stored next fire and for the computed ones, and the offset changes across a daylight-saving change.
+- The schedule rule detail page showed each upcoming fire in the browser's timezone and then labelled it with the rule's timezone, so an admin outside that zone read their own clock time under the rule's zone name. It now shows each fire in the rule's timezone.
+
+## [Unreleased — the below-floor rule listing moves out of @platform/scheduler (#1208, item 1)]
+
+### Changed
+
+- `rules:below-floor` is now a root script (`pnpm rules:below-floor [--floor N]`) running `scripts/list-rules-below-floor.ts`. It no longer lives in `@platform/scheduler`, which drops its direct `postgres` dependency and no longer carries a cross-tenant read path (`SET LOCAL ROLE schedule_sweeper`) that goes around `@platform/db`. Behaviour and output are unchanged, except that the query now runs in a read-only transaction, so the borrowed `schedule_sweeper` role (which can UPDATE `schedule_rules`) cannot write through it. The scheduler needs a build first (`pnpm --filter @platform/scheduler build`), and the runbook says so.
+
 ## [Unreleased — the Superset "not owed" close asks Superset itself, not Redis (#1231)]
 
 ### Changed
