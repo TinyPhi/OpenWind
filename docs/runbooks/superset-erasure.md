@@ -231,14 +231,15 @@ How the sweep supports them:
   a user id is always counted and aged, including one opened while Superset's state was `unverified`. Only its actions differ:
   in `full` it re-queues open requests; in a `cache-only` worker whose self-check is stale or missing, and with the
   operator's `SUPERSET_DEPLOYMENT=off`, it re-queues and closes nothing (the worker logs a warning with the count: restore
-  `full` mode, or finish the erasures by hand, step 3 below); when Superset itself reports Stage 2 off in a fresh self-check
-  whose outcome is `ok` (a `cache-only` worker), it closes the **open** requests that were opened while Superset's state was
+  `full` mode, or finish the erasures by hand, step 3 below); when the stored self-check is fresh, its outcome is `ok` and it says Stage 2 is off (a `cache-only` worker), **and Superset, asked directly at that moment,
+  confirms it** (its status route says Stage 2 is off and erasure is available, and the smoke erase is a no-op), it closes the **open** requests that were opened while Superset's state was
   unverified and were made at least 5 minutes before that check (a margin for clock skew and for the check's own duration),
   clears their user ids, writes one `superset_erasure.not_owed` audit row for each (the subject hash, never the id; the
   check's time and outcome), and counts `openwind_superset_erasure_total{outcome="not_owed"}`. It never closes a request
-  opened in mode `full`, a `failed` one (also after it is asked for again), one a sweep in mode `full` has re-queued, or one the backfill created; those need the statement above. The self-check lives
-  in Redis, so anyone who can write that key could bring the close forward, but only for requests that were opened while
-  nothing was known to be clean. To retire Superset on purpose
+  opened in mode `full`, a `failed` one (also after it is asked for again), one a sweep in mode `full` has re-queued, or one the backfill created; those need the statement above. The stored self-check lives
+  in Redis and is not signed, so the close does not rest on it (#1231): a planted value only makes the sweep ask Superset, and
+  if Superset does not confirm, the sweep closes nothing and the worker logs `the stored self-check says Stage 2 is off but
+Superset did not confirm it just now`. The API and the tenant purge still read the stored check to choose their mode. The live answer is only as strong as the connection to Superset: `SUPERSET_INTERNAL_URL` defaults to plain `http://superset:8088`, so keep that traffic on a private network, or use https, in production. It costs one login, one status call and one smoke erase per sweep (every 5 minutes) while the stored check says Stage 2 is off, a small fraction of the 10-requests-a-minute erasure limit. To retire Superset on purpose
   (`SUPERSET_DEPLOYMENT=off`), abandon what is still owed with the statement above: `off` closes nothing by itself, and the
   alerts keep firing for an id that is still held. **Limit:** the snapshot expires after 15 minutes, after which the gauges
   hold their last values; the held series live in each exporter process's memory (API and worker), so they only disappear

@@ -64,6 +64,7 @@ import {
   enqueueSupersetErasure,
   supersetErasureJobId,
 } from "./superset-erasure.js";
+import { confirmStage2Off } from "./superset-selfcheck-probe.js";
 import { forEachTenant, listSweepTenants } from "./tenant-sweep.js";
 
 export const RECONCILE_QUEUE_NAME = "superset-erasure-reconcile";
@@ -388,17 +389,27 @@ export async function runSupersetErasureReconcile(): Promise<ReconcileSweepSumma
   const requeue = mode === "full";
   // A verified cache-only has a fresh check that says Stage 2 is off (the resolver's rule). The
   // check must also have come from Superset answering (`ok`), not from a failed smoke test.
-  const confirmedOff =
+  const storedOff =
     mode === "cache-only" &&
     verified &&
     selfcheck !== null &&
     selfcheck.outcome === "ok" &&
-    selfcheck.stage2 === false
-      ? {
-          checkedAt: new Date(selfcheck.checkedAt),
-          outcome: selfcheck.outcome,
-        }
-      : undefined;
+    selfcheck.stage2 === false;
+  // The stored check is unsigned Redis content, so it only says the close may be worth trying. The
+  // close itself needs Superset's own answer, asked now (#1231): a planted value cannot make this
+  // sweep close an erasure request and clear the id it holds.
+  let confirmedOff: { checkedAt: Date; outcome: string } | undefined;
+  if (storedOff) {
+    const liveCheckedAt = await confirmStage2Off();
+    if (liveCheckedAt === null) {
+      logger.warn(
+        {},
+        "superset-erasure-reconcile: the stored self-check says Stage 2 is off but Superset did not confirm it just now; closing no request this sweep",
+      );
+    } else {
+      confirmedOff = { checkedAt: new Date(liveCheckedAt), outcome: "ok" };
+    }
+  }
 
   const now = new Date();
   const sweepTenants = await listSweepTenants({ includeDeleted: true });

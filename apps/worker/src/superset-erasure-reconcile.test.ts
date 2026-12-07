@@ -9,6 +9,7 @@ const {
   mockListSweepTenants,
   mockForEachTenant,
   mockReadSelfcheck,
+  mockConfirmOff,
   mockResolveMode,
   mockWriteUnreconciled,
   mockReadEntries,
@@ -36,6 +37,7 @@ const {
   mockListSweepTenants: vi.fn(),
   mockForEachTenant: vi.fn(),
   mockReadSelfcheck: vi.fn(),
+  mockConfirmOff: vi.fn(),
   mockResolveMode: vi.fn(),
   mockWriteUnreconciled: vi.fn(),
   mockReadEntries: vi.fn(),
@@ -114,6 +116,10 @@ vi.mock("./superset-erasure.js", () => ({
   supersetErasureJobId: mockJobId,
 }));
 
+vi.mock("./superset-selfcheck-probe.js", () => ({
+  confirmStage2Off: mockConfirmOff,
+}));
+
 vi.mock("./tenant-sweep.js", () => ({
   listSweepTenants: mockListSweepTenants,
   forEachTenant: mockForEachTenant,
@@ -188,6 +194,7 @@ beforeEach(() => {
     overridden: false,
   });
   mockReadSelfcheck.mockResolvedValue(null);
+  mockConfirmOff.mockResolvedValue(null);
   mockListSweepTenants.mockResolvedValue([
     { id: TENANT_1, trialEndsAt: null },
     { id: TENANT_2, trialEndsAt: null },
@@ -321,6 +328,7 @@ describe("runSupersetErasureReconcile: which mode does what (#1217)", () => {
         mismatch: false,
         ...check,
       });
+      mockConfirmOff.mockResolvedValue(checkedAt);
     };
 
     it("closes the requests opened while unverified, in every tenant, with the check time less the skew margin", async () => {
@@ -355,6 +363,42 @@ describe("runSupersetErasureReconcile: which mode does what (#1217)", () => {
       confirmedOff(check);
       await runSupersetErasureReconcile();
       expect(mockCloseUnverified).not.toHaveBeenCalled();
+    });
+
+    it("closes nothing when the stored check says Stage 2 is off but Superset does not confirm it now (a planted or stale value, #1231)", async () => {
+      confirmedOff();
+      mockConfirmOff.mockResolvedValue(null);
+
+      await runSupersetErasureReconcile();
+
+      expect(mockConfirmOff).toHaveBeenCalledTimes(1);
+      expect(mockCloseUnverified).not.toHaveBeenCalled();
+      expect(mockLogger.warn).toHaveBeenCalledWith(
+        {},
+        expect.stringContaining("did not confirm it just now"),
+      );
+    });
+
+    it("takes the time of the live check, not the stored one, for the close (#1231)", async () => {
+      confirmedOff();
+      const liveAt = checkedAt + 60_000;
+      mockConfirmOff.mockResolvedValue(liveAt);
+      mockCloseUnverified.mockResolvedValue([]);
+
+      await runSupersetErasureReconcile();
+
+      for (const call of mockCloseUnverified.mock.calls) {
+        expect(call[1]).toMatchObject({
+          erasedAt: new Date(liveAt - CONFIRMED_OFF_MARGIN_MS),
+          summary: { checkedAt: new Date(liveAt).toISOString() },
+        });
+      }
+    });
+
+    it("does not ask Superset when the stored check is not one that could close anything", async () => {
+      confirmedOff({ outcome: "smoke_failed" });
+      await runSupersetErasureReconcile();
+      expect(mockConfirmOff).not.toHaveBeenCalled();
     });
 
     it("closes nothing when this service is in mode full, even if the check says Stage 2 is off", async () => {

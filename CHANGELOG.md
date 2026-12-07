@@ -3,11 +3,16 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
-## [Unreleased — Superset account name and email follow Zitadel at login (#1075, #728 T15)]
+## [Unreleased — the Superset "not owed" close asks Superset itself, not Redis (#1231)]
 
-### Fixed
+### Changed
 
-- A Superset account's first name, last name and email are now refreshed from the Zitadel claims at every login, not only when the account is first created, so a correction made in Zitadel reaches Superset (right to correction, `docs/specs/superset-gdpr-erasure.md` F8, R9). A missing or empty claim is never applied, so a token without a name or email cannot blank the field. Email is unique in Superset: if another account already holds the new address, the old one is kept and the clash is logged by account id only, and the login still succeeds.
+- The reconcile sweep no longer closes erasure requests as `not_owed` on the strength of the stored self-check alone. That value lives in Redis unsigned, so anyone who could write the key could have made the sweep close requests and clear the user ids they held. The sweep now asks Superset directly (`confirmStage2Off`: status route reports Stage 2 off and erasure available, and the smoke erase is a no-op) and closes only when that answer agrees; if Superset cannot confirm, it closes nothing and logs a warning. The close uses the time of that live check. No new secret or config.
+- The probe helpers (`fetchStatus`, `smokeErase`, `compareEnablement`) moved from `superset-erasure-selfcheck.ts` to `superset-selfcheck-probe.ts`, so the sweep can use them without starting the self-check's worker. The self-check job behaves as before.
+
+### Notes
+
+- The API and the tenant purge still read the stored check to pick their erasure mode; only the destructive close was moved off it.
 
 ## [Unreleased — drop the unused breached-marker index on admin_audit_log (#1232)]
 
