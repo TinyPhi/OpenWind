@@ -19,9 +19,7 @@
  * no accounts, so the erase matches nobody.
  */
 
-import { z } from "zod";
 import { env, supersetErasureMode } from "@platform/config";
-import type { SupersetErasureMode } from "@platform/config";
 import { logger } from "@platform/logger";
 import { Queue, Worker } from "@platform/telemetry";
 import { supersetErasureSelfcheckTotal } from "@platform/telemetry";
@@ -32,85 +30,24 @@ import {
   type SupersetSelfcheckResult,
 } from "@platform/redis";
 import { connection } from "./queues.js";
+import { openSession, type SupersetSession } from "./superset-erasure.js";
 import {
-  eraseOnce,
-  openSession,
-  supersetUrl,
-  type SupersetSession,
-} from "./superset-erasure.js";
+  compareEnablement,
+  fetchStatus,
+  smokeErase,
+  type SupersetStatus,
+} from "./superset-selfcheck-probe.js";
+
+export {
+  compareEnablement,
+  SMOKE_TENANT_ID,
+  type EnablementComparison,
+  type SupersetStatus,
+} from "./superset-selfcheck-probe.js";
 
 export const SELFCHECK_QUEUE_NAME = "superset-erasure-selfcheck";
 export const SELFCHECK_REPEAT_JOB_ID = "superset-erasure-selfcheck-recurring";
 export const SELFCHECK_START_JOB_ID = "superset-erasure-selfcheck-on-start";
-const STATUS_TIMEOUT_MS = 15_000;
-
-/** A v4-shaped uuid no tenant can have: the erase finds no role for it. */
-export const SMOKE_TENANT_ID = "00000000-0000-4000-8000-00000000de1e";
-
-const StatusSchema = z.object({
-  stage2: z.boolean(),
-  erasure: z.boolean(),
-  owsubMarker: z.boolean(),
-  version: z.string(),
-});
-export type SupersetStatus = z.infer<typeof StatusSchema>;
-
-export interface EnablementComparison {
-  mismatch: boolean;
-  reason: string | null;
-}
-
-/**
- * Superset's report against this service's setting. Stage 2 on in Superset with a local mode other
- * than "full" is the dangerous direction (erasure would only flush the cache). The reverse is
- * harmless for erasure, since the job still runs, but it is drift that will bite on the next
- * change, so it is flagged too.
- */
-export function compareEnablement(
-  status: Pick<SupersetStatus, "stage2">,
-  local: SupersetErasureMode,
-): EnablementComparison {
-  const localStage2 = local === "full";
-  if (status.stage2 === localStage2) return { mismatch: false, reason: null };
-  return {
-    mismatch: true,
-    reason: status.stage2
-      ? `Superset has Stage 2 on but this service's mode is "${local}" (SUPERSET_DEPLOYMENT=on and SUPERSET_OAUTH_CLIENT_ID must both be set here)`
-      : `this service has SUPERSET_DEPLOYMENT=on and SUPERSET_OAUTH_CLIENT_ID set but Superset has Stage 2 off`,
-  };
-}
-
-async function fetchStatus(session: SupersetSession): Promise<SupersetStatus> {
-  const res = await fetch(supersetUrl("/openwind/erasure/status"), {
-    headers: {
-      Authorization: `Bearer ${session.accessToken}`,
-      "X-CSRFToken": session.csrfToken,
-      Cookie: session.cookie,
-    },
-    signal: AbortSignal.timeout(STATUS_TIMEOUT_MS),
-  });
-  if (!res.ok)
-    throw new Error(`Superset status call failed with ${res.status}`);
-  return StatusSchema.parse(await res.json());
-}
-
-/** The smoke erase must match nobody and delete nothing. Anything else is a failure. */
-async function smokeErase(session: SupersetSession): Promise<void> {
-  const reply = await eraseOnce(session, {
-    kind: "user",
-    tenantId: SMOKE_TENANT_ID,
-    subject: `smoke-${crypto.randomUUID()}`,
-  });
-  if (
-    reply.matchedUsers !== 0 ||
-    reply.heldUsers !== 0 ||
-    reply.deletedRows !== 0 ||
-    reply.more
-  ) {
-    throw new Error("smoke erase for the synthetic tenant was not a no-op");
-  }
-}
-
 /** One self-check. Never throws; the result is also what it recorded. */
 export async function runSupersetSelfcheck(
   now: () => number = Date.now,
