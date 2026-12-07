@@ -478,17 +478,18 @@ async function getProvisioningAccessToken(): Promise<string | null> {
 }
 
 // ── Create org / human user (T7) ─────────────────────────────────────────────────
-// Both use the provisioning credential above, never the read-only one. Zitadel org
-// uniqueness is instance-wide for the org name and per-org for usernames/emails -- an
+// Both use the provisioning credential above, never the read-only one. Zitadel org names and
+// usernames are unique instance-wide; emails are not unique (T5, #915) -- an
 // "already exists"/"already taken" response is surfaced as a typed conflict so T7's
 // provisioning job can retry with a fresh candidate from sandbox-org-template.ts,
 // rather than this function retrying internally (the caller owns the retry budget and
 // the candidate generation, this function only reports what happened).
 //
 // isConflictResponse checks both the plain REST 409 and Zitadel's own gRPC-gateway
-// error shape (`code: 6` / FailedPrecondition, or an AlreadyExists message), since T5's
-// password-policy spike (still open) hasn't confirmed which shape this instance
-// actually returns for a uniqueness collision on the v2 API -- treating either as a
+// error shape (`code: 6` / FailedPrecondition, or an AlreadyExists message). On Zitadel
+// v4.15.1 a duplicate org name and a duplicate username (also across orgs) both answer 409
+// with `code: 6` (T5, #915), so the 409 branch is the one that fires; the body checks are
+// kept for a gateway that answers another 4xx, and were not exercised. Treating either as a
 // conflict is the safer default: worst case is an extra, harmless retry with a fresh
 // candidate, whereas under-detecting a conflict would surface a real collision as a
 // hard failure instead of a retry.
