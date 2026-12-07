@@ -16,6 +16,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - A scrape that cannot read the stored measurement (Redis down, or a corrupt report) now logs a warning, at most once every 10 minutes, instead of failing silently. A table that is missing from the catalog is logged and skipped rather than failing the hourly job.
 
+## [Unreleased — Schedule rules: next-fires preview applies the minimum interval (#1207)]
+
+### Fixed
+
+- `GET /admin/schedule-rules/:id/next-fires` now thins the listed fires to `SCHEDULE_MIN_INTERVAL_MINUTES`, as the tick does, so a rule set below the floor no longer shows fires that will not happen. For an active rule the first entry is its stored next fire and the rest are phased from it; a paused rule is listed from now. `getNextFires` in `@platform/scheduler` takes an optional `minIntervalMinutes` (default 1, the old output) and an optional stored next fire.
+- `PATCH /admin/schedule-rules/:id` on an archived rule that is given a status now answers `archived_terminal` (409) before it checks `cronExpr` against the floor (422).
+
 ## [Unreleased — Schedule minimum interval: quieter warning, paused rules labelled (#1208, items 2 to 4)]
 
 ### Changed
