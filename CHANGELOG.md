@@ -9,6 +9,44 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - A Superset account's first name, last name and email are now refreshed from the Zitadel claims at every login, not only when the account is first created, so a correction made in Zitadel reaches Superset (right to correction, `docs/specs/superset-gdpr-erasure.md` F8, R9). A missing or empty claim is never applied, so a token without a name or email cannot blank the field. Email is unique in Superset: if another account already holds the new address, the old one is kept and the clash is logged by account id only, and the login still succeeds.
 
+## [Unreleased — drop the unused breached-marker index on admin_audit_log (#1232)]
+
+### Removed
+
+- Migration 0173 drops `admin_audit_log_superset_breached_idx`, the partial index on `action = 'superset_erasure.breached'` that migration 0169 added for the old reconcile sweep. Since #1217 the sweep reads `superset_erasure_requests` and only writes the breached row, so it no longer reads this index. `DROP INDEX IF EXISTS`, so a database where it was already dropped by hand is unaffected. The rollback statement is in the migration's comment.
+
+### Notes
+
+- `admin_audit_log_erasure_source_idx` (also from 0169) is kept on purpose. The sweep no longer reads it either, but `GET /admin/audit` does when an admin filters by `action=deleted` and `resourceType=user` or by `purge.completed`: on a 2M-row table with one 1.5M-row tenant that query takes 0.013 ms with the index and 99 ms without, while the index is 80 kB and adds about 0.5% to a 1M-row insert. Dropping it as well is a one-line follow-up if the owners prefer.
+
+## [Unreleased — schedule_executions size gauges, alerts, runbook and dashboard panels (#1205)]
+
+### Added
+
+- `openwind_schedule_executions_bytes` and `openwind_schedule_executions_rows`, the size of the `schedule_executions` table with its indexes and the planner estimate of its rows, and `openwind_schedule_executions_measured_timestamp_seconds`, when the worker last measured them. The worker measures hourly (and once at start) from the catalog, with no table read and no new grant, and the API and the worker both expose the values from the Redis report (`ops:schedule-executions-size:report`, kept 6 hours). The rows are absent until Postgres has analyzed the table.
+- The alerts `ScheduleExecutionsRowsHigh` and `ScheduleExecutionsSizeHigh` (warning), one per limit of the ADR-017 addendum of 2026-11-30 that keeps the table unswept: 50 million rows and 10 GiB, each over its limit for an hour. `ScheduleExecutionsSizeNotMeasured` (warning) when the newest measurement is more than 3 hours old or none has been exposed for 12, because a running API keeps its last value and a stopped check would otherwise look like a table that has stopped growing.
+- The runbook `docs/runbooks/schedule-executions-size.md`, linked from the alerts: what crossing a limit means (a decision for the ADR's owner, with no supported manual delete) and how to find out why the measurement stopped.
+- Two panels on the OpenWind Platform dashboard, rows and size, each with its limit drawn as a line.
+
+### Changed
+
+- A scrape that cannot read the stored measurement (Redis down, or a corrupt report) now logs a warning, at most once every 10 minutes, instead of failing silently. A table that is missing from the catalog is logged and skipped rather than failing the hourly job.
+
+## [Unreleased — Schedule rules: next-fires preview applies the minimum interval (#1207)]
+
+### Fixed
+
+- `GET /admin/schedule-rules/:id/next-fires` now thins the listed fires to `SCHEDULE_MIN_INTERVAL_MINUTES`, as the tick does, so a rule set below the floor no longer shows fires that will not happen. For an active rule the first entry is its stored next fire and the rest are phased from it; a paused rule is listed from now. `getNextFires` in `@platform/scheduler` takes an optional `minIntervalMinutes` (default 1, the old output) and an optional stored next fire.
+- `PATCH /admin/schedule-rules/:id` on an archived rule that is given a status now answers `archived_terminal` (409) before it checks `cronExpr` against the floor (422).
+
+## [Unreleased — Schedule minimum interval: quieter warning, paused rules labelled (#1208, items 2 to 4)]
+
+### Changed
+
+- The tick's "held a rule to the minimum fire interval" warning is logged once per rule (and per cron expression) per worker process, not on every thinned fire. `openwind_schedule_fires_thinned_total` still counts every one.
+- `pnpm --filter @platform/scheduler rules:below-floor` prints each rule's status (`active` or `paused`) as a last column, so a paused rule is not mistaken for one that is firing.
+- The comment on `openwind_schedule_fires_thinned_total` says `floor_minutes` must stay config-derived, never per tenant.
+
 ## [Unreleased — the Superset erasure sweep reads the requests table, and nothing holds an erased person's id unseen (#1212 part 2, #1217)]
 
 ### Changed

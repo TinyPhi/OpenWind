@@ -53,6 +53,45 @@ type ScheduleRuleRow = typeof scheduleRules.$inferSelect;
 const TICK_INTERVAL_MS = env.SCHEDULE_TICK_INTERVAL_SECONDS * 1000;
 const CATCH_UP_MAX = env.SCHEDULE_CATCH_UP_MAX;
 
+// Rules already warned about for thinning, by tenant, rule and cron: a legacy rule held to the floor is
+// thinned on every fire, and a warning each time is standing noise. The metric carries the rate. A
+// process restart or an edited cron warns again; the cap keeps a large fleet from growing the set for ever
+// (the oldest key is dropped at the cap).
+const THINNED_WARNING_KEYS_MAX = 10_000;
+const thinnedWarned = new Set<string>();
+
+/**
+ * True the first time `key` is seen. At `max` keys the oldest is dropped to make room (a Set keeps
+ * insertion order), not the whole set: clearing would make a full fleet re-warn for every thinned
+ * rule at once.
+ */
+export function firstSighting(
+  seen: Set<string>,
+  key: string,
+  max: number,
+): boolean {
+  if (seen.has(key)) return false;
+  if (seen.size >= max) {
+    const oldest = seen.values().next().value;
+    if (oldest !== undefined) seen.delete(oldest);
+  }
+  seen.add(key);
+  return true;
+}
+
+function shouldWarnThinned(rule: ScheduleRuleRow): boolean {
+  return firstSighting(
+    thinnedWarned,
+    `${rule.tenantId}:${rule.id}:${rule.cronExpr}`,
+    THINNED_WARNING_KEYS_MAX,
+  );
+}
+
+/** @internal Test-only: production code must not call this. */
+export function clearThinnedWarningMemory(): void {
+  thinnedWarned.clear();
+}
+
 // See the fields: {...} comment in fireRule for why these exist.
 const DEFAULT_SCHEDULED_TICKET_PRIORITY = "medium";
 const DEFAULT_SCHEDULED_TICKET_CATEGORY = "general";
@@ -274,18 +313,20 @@ async function claimRule(
           path: "live",
           floor_minutes: floorMinutes,
         });
-        logger.warn(
-          {
-            tenantId: rule.tenantId,
-            ruleId: rule.id,
-            cronExpr: rule.cronExpr,
-            withoutFloor: withoutFloor.toISOString(),
-            heldMinutes: Math.round(
-              (nextFireAt.getTime() - withoutFloor.getTime()) / 60_000,
-            ),
-          },
-          "schedule-tick: held a rule to the minimum fire interval; its next fire is later than its cron says",
-        );
+        if (shouldWarnThinned(rule)) {
+          logger.warn(
+            {
+              tenantId: rule.tenantId,
+              ruleId: rule.id,
+              cronExpr: rule.cronExpr,
+              withoutFloor: withoutFloor.toISOString(),
+              heldMinutes: Math.round(
+                (nextFireAt.getTime() - withoutFloor.getTime()) / 60_000,
+              ),
+            },
+            "schedule-tick: held a rule to the minimum fire interval; its next fire is later than its cron says (logged once per rule per process; openwind_schedule_fires_thinned_total counts every one)",
+          );
+        }
       }
     }
     await tx

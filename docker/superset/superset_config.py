@@ -1480,8 +1480,8 @@ if _OAUTH_CLIENT_ID:
                 holder = self.find_user(email=email)
                 if holder is not None and holder.id != user.id:
                     logger.warning(
-                        "login: the email in the claims is already held by account %s; "
-                        "account %s keeps its old email",
+                        "login: the new contact address is already held by account %s; "
+                        "account %s keeps its old one",
                         holder.id, user.id,
                     )
                     return
@@ -1493,8 +1493,8 @@ if _OAUTH_CLIENT_ID:
                         user.email = email
                 except IntegrityError:
                     logger.warning(
-                        "login: the email in the claims was taken by another account "
-                        "during this login; account %s keeps its old email",
+                        "login: the new contact address was taken by another account "
+                        "during this login; account %s keeps its old one",
                         user.id,
                     )
 
