@@ -3,6 +3,12 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — hardening guide: the worker-to-Superset link (#1231)]
+
+### Changed
+
+- `docs/deployment-hardening.md` says `SUPERSET_INTERNAL_URL` (plain http by default) carries the Superset service-account password and the answers the erasure sweep relies on, so it must stay on a private network or be https, and the go-live checklist has a line for it.
+
 ## [Unreleased — drop the unused breached-marker index on admin_audit_log (#1232)]
 
 ### Removed
