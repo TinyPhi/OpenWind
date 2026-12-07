@@ -94,8 +94,14 @@ describe("ScheduleRuleDetailPage", () => {
         // here previously let an "Invalid Date" regression pass CI (PR #604
         // review, B1).
         fires: [
-          { utc: "2026-09-22T09:00:00.000Z", local: "2026-09-22T05:00:00" },
-          { utc: "2026-09-29T09:00:00.000Z", local: "2026-09-29T05:00:00" },
+          {
+            utc: "2026-09-22T09:00:00.000Z",
+            local: "2026-09-22T05:00:00.000-04:00",
+          },
+          {
+            utc: "2026-09-29T09:00:00.000Z",
+            local: "2026-09-29T05:00:00.000-04:00",
+          },
         ],
       },
     });
@@ -114,11 +120,17 @@ describe("ScheduleRuleDetailPage", () => {
     // Regression guard: a wrong-shape `fires` payload renders "Invalid Date"
     // instead of a real date string.
     expect(screen.queryByText(/Invalid Date/)).toBeNull();
-    expect(
-      screen.getByText(new Date("2026-09-22T09:00:00.000Z").toLocaleString(), {
-        exact: false,
-      }),
-    ).toBeTruthy();
+    // Each fire is shown in the rule's own timezone, so the "(America/New_York)" label is true:
+    // 09:00Z is 05:00 in New York (EDT), whatever zone the browser is in.
+    const fireItems = screen.getAllByText(/\(America\/New_York\)/, {
+      exact: false,
+      selector: "li",
+    });
+    expect(fireItems).toHaveLength(2);
+    for (const item of fireItems) {
+      expect(item.textContent).toMatch(/\b0?5:00:00/);
+      expect(item.textContent).not.toMatch(/\b0?9:00:00/);
+    }
   });
 
   it("shows an empty-state message when there are no upcoming fires", async () => {
