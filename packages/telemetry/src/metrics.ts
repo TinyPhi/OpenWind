@@ -425,6 +425,109 @@ export const scheduleExecutionDurationMs = meter.createHistogram(
   },
 );
 
+// ADR-017 addendum 2026-11-30, revisit trigger 1 (#1205): schedule_executions is never swept, so
+// its size is what says when to revisit that. apps/worker/src/schedule-executions-size.ts leaves
+// the latest measurement under this key every hour; reading it at scrape time puts the series on
+// the API and the worker alike. A process that starts after the key has expired (6 hours)
+// exposes nothing. A running one keeps the last value it exposed, which cannot hide a crossed
+// limit because the table only grows, so the measurement time is exposed as well: it is what
+// shows that the check has stopped.
+const SCHEDULE_EXECUTIONS_SIZE_REPORT_KEY =
+  "ops:schedule-executions-size:report";
+// A persistent fault is logged, but not on every scrape.
+const SCHEDULE_EXECUTIONS_WARN_EVERY_MS = 10 * 60 * 1000;
+let scheduleExecutionsLastWarnAt = 0;
+
+interface ScheduleExecutionsSizeReport {
+  measuredAtSeconds: number;
+  bytes: number;
+  rows: number | null;
+}
+
+// The shape is untrusted Redis content, so each field is type-checked before it becomes a sample;
+// a report that does not pass throws, and the callback logs it.
+async function readScheduleExecutionsSize(): Promise<ScheduleExecutionsSizeReport | null> {
+  const raw = await getRedis().get(SCHEDULE_EXECUTIONS_SIZE_REPORT_KEY);
+  if (!raw) return null;
+  const parsed = JSON.parse(raw) as {
+    measuredAt?: unknown;
+    bytes?: unknown;
+    rows?: unknown;
+  };
+  const measuredAt =
+    typeof parsed.measuredAt === "string" ? Date.parse(parsed.measuredAt) : NaN;
+  const count = (v: unknown): v is number =>
+    typeof v === "number" && Number.isFinite(v) && v >= 0;
+  const { bytes, rows } = parsed;
+  if (
+    Number.isNaN(measuredAt) ||
+    !count(bytes) ||
+    (rows !== null && !count(rows))
+  ) {
+    throw new Error("the stored report is not a valid size measurement");
+  }
+  return { measuredAtSeconds: measuredAt / 1000, bytes, rows };
+}
+
+const scheduleExecutionsBytesGauge = meter.createObservableGauge(
+  "openwind_schedule_executions_bytes",
+  {
+    description:
+      "Total size of the schedule_executions table with its indexes, in bytes (pg_total_relation_size)",
+  },
+);
+
+const scheduleExecutionsRowsGauge = meter.createObservableGauge(
+  "openwind_schedule_executions_rows",
+  {
+    description:
+      "Estimated number of rows in schedule_executions (the planner's reltuples; absent until Postgres has analyzed the table)",
+  },
+);
+
+const scheduleExecutionsMeasuredGauge = meter.createObservableGauge(
+  "openwind_schedule_executions_measured_timestamp_seconds",
+  {
+    description:
+      "Unix time at which the schedule_executions size was last measured by the worker",
+  },
+);
+
+meter.addBatchObservableCallback(
+  async (observableResult) => {
+    try {
+      const report = await readScheduleExecutionsSize();
+      if (!report) return;
+      observableResult.observe(
+        scheduleExecutionsMeasuredGauge,
+        report.measuredAtSeconds,
+      );
+      observableResult.observe(scheduleExecutionsBytesGauge, report.bytes);
+      if (report.rows !== null) {
+        observableResult.observe(scheduleExecutionsRowsGauge, report.rows);
+      }
+    } catch (err) {
+      // A scrape never fails on this, but a Redis outage or a corrupt report must not be silent.
+      const now = Date.now();
+      if (
+        now - scheduleExecutionsLastWarnAt >=
+        SCHEDULE_EXECUTIONS_WARN_EVERY_MS
+      ) {
+        scheduleExecutionsLastWarnAt = now;
+        logger.warn(
+          { err: String(err) },
+          "schedule_executions size gauges: could not read the stored measurement",
+        );
+      }
+    }
+  },
+  [
+    scheduleExecutionsBytesGauge,
+    scheduleExecutionsRowsGauge,
+    scheduleExecutionsMeasuredGauge,
+  ],
+);
+
 // docs/specs/user-erasure-anonymization.md §B7 — a failed recordResolvedMention
 // leaves a mention unrecorded, so a later erasure scrubs that comment
 // incompletely. Deliberately unlabelled: tenantId stays in the log line.
