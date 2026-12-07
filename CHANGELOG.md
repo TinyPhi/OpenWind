@@ -3,11 +3,16 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
-## [Unreleased — the below-floor rule listing moves out of @platform/scheduler (#1208, item 1)]
+## [Unreleased — the Superset "not owed" close asks Superset itself, not Redis (#1231)]
 
 ### Changed
 
-- `rules:below-floor` is now a root script (`pnpm rules:below-floor [--floor N]`) running `scripts/list-rules-below-floor.ts`. It no longer lives in `@platform/scheduler`, which drops its direct `postgres` dependency and no longer carries a cross-tenant read path (`SET LOCAL ROLE schedule_sweeper`) that goes around `@platform/db`. Behaviour and output are unchanged, except that the query now runs in a read-only transaction, so the borrowed `schedule_sweeper` role (which can UPDATE `schedule_rules`) cannot write through it. The scheduler needs a build first (`pnpm --filter @platform/scheduler build`), and the runbook says so.
+- The reconcile sweep no longer closes erasure requests as `not_owed` on the strength of the stored self-check alone. That value lives in Redis unsigned, so anyone who could write the key could have made the sweep close requests and clear the user ids they held. The sweep now asks Superset directly (`confirmStage2Off`: status route reports Stage 2 off and erasure available, and the smoke erase is a no-op) and closes only when that answer agrees; if Superset cannot confirm, it closes nothing and logs a warning. The close uses the time of that live check. No new secret or config.
+- The probe helpers (`fetchStatus`, `smokeErase`, `compareEnablement`) moved from `superset-erasure-selfcheck.ts` to `superset-selfcheck-probe.ts`, so the sweep can use them without starting the self-check's worker. The self-check job behaves as before.
+
+### Notes
+
+- The API and the tenant purge still read the stored check to pick their erasure mode; only the destructive close was moved off it.
 
 ## [Unreleased — drop the unused breached-marker index on admin_audit_log (#1232)]
 
