@@ -13,6 +13,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - `admin_audit_log_erasure_source_idx` (also from 0169) is kept on purpose. The sweep no longer reads it either, but `GET /admin/audit` does when an admin filters by `action=deleted` and `resourceType=user` or by `purge.completed`: on a 2M-row table with one 1.5M-row tenant that query takes 0.013 ms with the index and 99 ms without, while the index is 80 kB and adds about 0.5% to a 1M-row insert. Dropping it as well is a one-line follow-up if the owners prefer.
 
+## [Unreleased — schedule_executions size gauges, alerts, runbook and dashboard panels (#1205)]
+
+### Added
+
+- `openwind_schedule_executions_bytes` and `openwind_schedule_executions_rows`, the size of the `schedule_executions` table with its indexes and the planner estimate of its rows, and `openwind_schedule_executions_measured_timestamp_seconds`, when the worker last measured them. The worker measures hourly (and once at start) from the catalog, with no table read and no new grant, and the API and the worker both expose the values from the Redis report (`ops:schedule-executions-size:report`, kept 6 hours). The rows are absent until Postgres has analyzed the table.
+- The alerts `ScheduleExecutionsRowsHigh` and `ScheduleExecutionsSizeHigh` (warning), one per limit of the ADR-017 addendum of 2026-11-30 that keeps the table unswept: 50 million rows and 10 GiB, each over its limit for an hour. `ScheduleExecutionsSizeNotMeasured` (warning) when the newest measurement is more than 3 hours old or none has been exposed for 12, because a running API keeps its last value and a stopped check would otherwise look like a table that has stopped growing.
+- The runbook `docs/runbooks/schedule-executions-size.md`, linked from the alerts: what crossing a limit means (a decision for the ADR's owner, with no supported manual delete) and how to find out why the measurement stopped.
+- Two panels on the OpenWind Platform dashboard, rows and size, each with its limit drawn as a line.
+
+### Changed
+
+- A scrape that cannot read the stored measurement (Redis down, or a corrupt report) now logs a warning, at most once every 10 minutes, instead of failing silently. A table that is missing from the catalog is logged and skipped rather than failing the hourly job.
+
 ## [Unreleased — Schedule rules: next-fires preview applies the minimum interval (#1207)]
 
 ### Fixed
