@@ -123,6 +123,17 @@ Confirm the first response redirects to HTTPS, HTTPS responses include
 `Strict-Transport-Security`, certificates are valid, and infrastructure ports
 are not externally reachable.
 
+### Worker and API to Superset
+
+`SUPERSET_INTERNAL_URL` defaults to plain `http://superset:8088`. The worker and
+the API send Superset's service-account password to it at login, and the Superset
+erasure work relies on what it answers: whether Stage 2 is on, and whether a user's
+data was erased. A party that can sit on that path can read the password and
+answer those calls. Keep Superset on a private network that only the API and worker
+can reach, or give it an `https://` URL with a certificate they trust. Never point
+it across an untrusted network over plain HTTP. See
+[the Superset erasure runbook](runbooks/superset-erasure.md).
+
 ## Client addresses, rate limits and request size
 
 - **`TRUST_PROXY`** decides whether the API believes `X-Real-IP` / `X-Forwarded-For` when it picks the
@@ -382,6 +393,7 @@ image is safe (root can read and write uid 1000 files).
 - [ ] Forwarding headers are overwritten by the single trusted proxy.
 - [ ] `TRUST_PROXY` names that proxy, and `PLATFORM_ORG_ID` is set to the operator org.
 - [ ] Database, cache, secrets, worker and scanning ports are not public.
+- [ ] If Superset is deployed, `SUPERSET_INTERNAL_URL` is on a private network only the API and worker reach, or is `https://`.
 - [ ] `REDIS_URL` points at a `noeviction` instance with persistence, and `REDIS_CACHE_URL` at a separate LRU instance (or is deliberately unset).
 - [ ] PostgreSQL, uploads, Zitadel and production OpenBao storage are encrypted.
 - [ ] Backup output is encrypted, access-controlled and copied off-host.
