@@ -3,6 +3,13 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — next-fires `local` is in the rule's timezone, and the preview shows it there (#1227)]
+
+### Fixed
+
+- `GET /admin/schedule-rules/:id/next-fires` returned the UTC instant in `local` for every rule. `local` is now an ISO-8601 string in the rule's IANA timezone with that zone's offset (`2026-11-01T12:00:00.000-05:00`), for the stored next fire and for the computed ones, and the offset changes across a daylight-saving change.
+- The schedule rule detail page showed each upcoming fire in the browser's timezone and then labelled it with the rule's timezone, so an admin outside that zone read their own clock time under the rule's zone name. It now shows each fire in the rule's timezone.
+
 ## [Unreleased — drop the unused breached-marker index on admin_audit_log (#1232)]
 
 ### Removed

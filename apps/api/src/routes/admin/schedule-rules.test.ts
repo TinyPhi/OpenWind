@@ -193,7 +193,10 @@ vi.mock("@platform/scheduler", async (importOriginal) => {
     validateCronExpr: vi.fn(),
     computeNextFireAt: vi.fn(() => new Date("2026-10-25T09:00:00Z")),
     getNextFires: vi.fn(() => [
-      { utc: "2026-10-25T09:00:00.000Z", local: "2026-10-25T09:00:00.000Z" },
+      {
+        utc: "2026-10-25T09:00:00.000Z",
+        local: "2026-10-25T09:00:00.000+00:00",
+      },
     ]),
     describeCronExpr: vi.fn(() => "At 09:00 on day-of-month 25"),
     validateScheduleRuleRefs: vi.fn(() =>

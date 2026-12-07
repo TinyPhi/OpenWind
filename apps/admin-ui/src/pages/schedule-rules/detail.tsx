@@ -163,7 +163,9 @@ export function ScheduleRuleDetailPage(): React.ReactElement {
           <ul>
             {nextFires.map((f) => (
               <li key={f.fireAt}>
-                {new Date(f.fireAt).toLocaleString()}
+                {new Date(f.fireAt).toLocaleString(undefined, {
+                  timeZone: timezone ?? undefined,
+                })}
                 {timezone ? ` (${timezone})` : ""}
               </li>
             ))}

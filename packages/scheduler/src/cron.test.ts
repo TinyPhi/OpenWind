@@ -115,6 +115,73 @@ describe("getNextFires", () => {
     expect(utcDates[1]).toBeLessThan(utcDates[2]!);
   });
 
+  describe("local: the fire in the rule's timezone (#1227)", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("carries the zone's offset and changes it across a daylight-saving end", () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-10-30T12:00:00Z"));
+      const fires = getNextFires("0 12 * * *", "America/New_York", 4);
+      expect(fires).toEqual([
+        {
+          utc: "2026-10-30T16:00:00.000Z",
+          local: "2026-10-30T12:00:00.000-04:00",
+        },
+        {
+          utc: "2026-10-31T16:00:00.000Z",
+          local: "2026-10-31T12:00:00.000-04:00",
+        },
+        {
+          utc: "2026-11-01T17:00:00.000Z",
+          local: "2026-11-01T12:00:00.000-05:00",
+        },
+        {
+          utc: "2026-11-02T17:00:00.000Z",
+          local: "2026-11-02T12:00:00.000-05:00",
+        },
+      ]);
+    });
+
+    it("renders a half-hour offset", () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-10-24T00:00:00Z"));
+      const [fire] = getNextFires("0 9 25 10 *", "Asia/Kolkata", 1);
+      expect(fire).toEqual({
+        utc: "2026-10-25T03:30:00.000Z",
+        local: "2026-10-25T09:00:00.000+05:30",
+      });
+    });
+
+    it("renders UTC as +00:00, and midnight as 00 and not 24", () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-10-24T12:00:00Z"));
+      const [fire] = getNextFires("0 0 * * *", "UTC", 1);
+      expect(fire).toEqual({
+        utc: "2026-10-25T00:00:00.000Z",
+        local: "2026-10-25T00:00:00.000+00:00",
+      });
+    });
+
+    it("renders the stored next fire, which is listed first, in the zone too", () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-10-30T12:00:00Z"));
+      const stored = new Date("2026-11-01T17:00:00Z");
+      const [first] = getNextFires(
+        "0 12 * * *",
+        "America/New_York",
+        2,
+        1,
+        stored,
+      );
+      expect(first).toEqual({
+        utc: "2026-11-01T17:00:00.000Z",
+        local: "2026-11-01T12:00:00.000-05:00",
+      });
+    });
+  });
+
   describe("minimum interval (ADR-017 Decision A2)", () => {
     afterEach(() => {
       vi.useRealTimers();
