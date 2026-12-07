@@ -1212,6 +1212,13 @@
       "when": 1794355200000,
       "tag": "0172_superset_erasure_unverified_close",
       "breakpoints": false
+    },
+    {
+      "idx": 173,
+      "version": "7",
+      "when": 1794441600000,
+      "tag": "0173_drop_superset_breached_audit_index",
+      "breakpoints": false
     }
   ]
 }

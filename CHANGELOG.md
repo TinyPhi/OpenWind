@@ -3,6 +3,16 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — drop the unused breached-marker index on admin_audit_log (#1232)]
+
+### Removed
+
+- Migration 0173 drops `admin_audit_log_superset_breached_idx`, the partial index on `action = 'superset_erasure.breached'` that migration 0169 added for the old reconcile sweep. Since #1217 the sweep reads `superset_erasure_requests` and only writes the breached row, so it no longer reads this index. `DROP INDEX IF EXISTS`, so a database where it was already dropped by hand is unaffected. The rollback statement is in the migration's comment.
+
+### Notes
+
+- `admin_audit_log_erasure_source_idx` (also from 0169) is kept on purpose. The sweep no longer reads it either, but `GET /admin/audit` does when an admin filters by `action=deleted` and `resourceType=user` or by `purge.completed`: on a 2M-row table with one 1.5M-row tenant that query takes 0.013 ms with the index and 99 ms without, while the index is 80 kB and adds about 0.5% to a 1M-row insert. Dropping it as well is a one-line follow-up if the owners prefer.
+
 ## [Unreleased — schedule_executions size gauges, alerts, runbook and dashboard panels (#1205)]
 
 ### Added
