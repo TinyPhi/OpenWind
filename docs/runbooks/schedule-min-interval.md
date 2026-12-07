@@ -22,14 +22,17 @@ occurs beyond its sample.
 ## Before upgrading: which rules will be thinned
 
 ```bash
-DATABASE_URL=postgres://... pnpm --filter @platform/scheduler rules:below-floor            # the floor you run with
-DATABASE_URL=postgres://... pnpm --filter @platform/scheduler rules:below-floor --floor 30  # a floor you are considering
+pnpm --filter @platform/scheduler build                                  # once per checkout
+DATABASE_URL=postgres://... pnpm rules:below-floor            # the floor you run with
+DATABASE_URL=postgres://... pnpm rules:below-floor --floor 30  # a floor you are considering
 ```
 
-Read-only. It needs only `DATABASE_URL`, which must be the application's own (its user is a member of
+Run it from a repository checkout with dependencies installed (`pnpm install`): the script is `scripts/list-rules-below-floor.ts`,
+run through `tsx`, and it is not in the runtime images. Read-only. It needs only `DATABASE_URL`, which must be the application's own (its user is a member of
 the `schedule_sweeper` role, migration 0107; any other user gets "permission denied"). It reads across
 tenants as that role, as the tick does, and prints the number of active and paused rules and one tab-separated line per rule that would be thinned:
 tenant id, rule id, name, cron expression, timezone, the closest gap and the rule's status (`active` or `paused`).
+The output is cross-tenant customer data (tenant ids, rule names, cron expressions): treat it as confidential operator data and do not paste it into tickets or chat.
 A line whose gap column reads `UNPARSEABLE` is a stored expression that no longer parses. Paused rules are
 included, because resuming one does not re-check its cron: the tick thins it from its first fire; the status
 column tells you which ones are not firing now. Archived and deleted rules are not listed.

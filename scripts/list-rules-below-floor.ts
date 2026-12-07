@@ -1,13 +1,14 @@
 // This is a standalone CLI script -- direct process.env access is intentional
 // (it cannot use @platform/config, which requires every app env var; this needs only DATABASE_URL).
-/* eslint-disable no-restricted-syntax */
+// It imports the subpath @platform/scheduler/rules-below-floor.js, not the package index, for the same reason: the index pulls in
+// @platform/config, which parses every app env var at import.
 
 /**
  * Operator script: lists the active and paused schedule rules that SCHEDULE_MIN_INTERVAL_MINUTES would thin.
  * Run it before upgrading to a build with the floor (ADR-017 addendum 2026-11-30, Decision A2,
  * condition C1), against the application's database:
  *
- *   DATABASE_URL=postgres://... pnpm --filter @platform/scheduler rules:below-floor [--floor 60]
+ *   DATABASE_URL=postgres://... pnpm rules:below-floor [--floor 60]
  *
  * `--floor` defaults to SCHEDULE_MIN_INTERVAL_MINUTES if that is set, else to the product default,
  * 60. Read-only. It reads across tenants the way the scheduler tick does, as the BYPASSRLS
@@ -20,7 +21,7 @@ import {
   findRulesBelowFloor,
   formatBelowFloorLine,
   parseFloorArgs,
-} from "./rules-below-floor.js";
+} from "@platform/scheduler/rules-below-floor.js";
 
 interface RuleRow {
   tenant_id: string;
@@ -41,7 +42,7 @@ async function main(): Promise<void> {
 
   const client = postgres(url, { max: 1, prepare: false });
   try {
-    const rows = await client.begin(async (tx) => {
+    const rows = await client.begin("read only", async (tx) => {
       await tx`SET LOCAL ROLE schedule_sweeper`;
       return tx<RuleRow[]>`
         SELECT tenant_id, id, name, cron_expr, timezone, status
