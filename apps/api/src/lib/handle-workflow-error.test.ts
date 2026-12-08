@@ -56,6 +56,19 @@ describe("handleWorkflowError", () => {
     expect(json.meta.unknown).toEqual(["aproval"]);
   });
 
+  it("returns 422 with a plain explanation for WORKFLOW_NO_TERMINAL_PATH (#1249)", async () => {
+    const err = new WorkflowError("WORKFLOW_NO_TERMINAL_PATH", {
+      workflowId: "wf-1",
+      initialState: "open",
+    });
+    const res = handleWorkflowError(fakeContext(), err);
+
+    expect(res.status).toBe(422);
+    const json = (await res.json()) as { error: string; message: string };
+    expect(json.error).toBe("WORKFLOW_NO_TERMINAL_PATH");
+    expect(json.message).toContain("could never finish");
+  });
+
   it.each([
     ["OVERRIDE_NOT_ENABLED", 409],
     ["OVERRIDE_FORBIDDEN", 403],

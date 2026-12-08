@@ -163,6 +163,16 @@ export function handleWorkflowError(c: Context, err: unknown): Response {
           422,
         ) as Response;
 
+      case "WORKFLOW_NO_TERMINAL_PATH":
+        return c.json(
+          {
+            error: err.code,
+            message:
+              "This workflow has no path from its starting step to a final step, so its records could never finish. Add the missing steps or transitions before switching it back on",
+          },
+          422,
+        ) as Response;
+
       case "TRANSITION_FORBIDDEN":
         return c.json(
           {
