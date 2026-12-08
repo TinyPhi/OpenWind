@@ -129,9 +129,11 @@ real prerequisite (#19).
 
 ## Implementation status
 
+_Historical (noted 2026-12-08): this list was written when the ADR was accepted. Items are not re-verified here. Current delivery state is in `docs/tracker/roadmap-tracker.md` and `docs/tracker/week-log/`._
+
 1. This draft should be reviewed and formally accepted (moved into
    `docs/decisions/ADR-013-unified-rate-limiting-strategy.md` with `Status: Accepted`) by a human,
-   per this repo's own rule that ADR files are human-authored/committed.
+   per this repo's own rule that ADR files are human-authored/committed. **Done: Status is Accepted.**
 2. Wire tier assignment (Decision #4) into whichever middleware/service currently checks
    `api_keys` for a request — likely `packages/auth/src/middleware.ts` alongside the existing
    tenant-scoped check, reading `scopes_format` to pick the tier shape.

@@ -1,6 +1,6 @@
 # ADR-018: AI Layer (Phase 3C) — Assistive Generation Behind a Single Metered Gateway
 
-**Status:** Draft for peer review (drafted 2026-09-28; accepting it does not start 3C — that remains a separate human scope decision).  
+**Status:** Proposed (drafted 2026-09-28; accepting it does not start 3C — that remains a separate human scope decision).  
 **Date:** 2026-09-28.  
 **Deciders:** Engineering Lead (acceptance pending).  
 **Related to:** ADR-004 (config-first module design — automation rules are data), ADR-006

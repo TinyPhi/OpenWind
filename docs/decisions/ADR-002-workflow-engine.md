@@ -6,6 +6,7 @@
 **Related to:** —  
 **Supersedes:** —  
 **Superseded by:** —
+**Amended by:** Amendment 1 (2026-12-08), at the end of this document
 
 ---
 
@@ -432,3 +433,44 @@ These questions were surfaced during architecture review and have not yet been r
 | WE-05 | Is `getAvailableTransitions` the single authoritative source for transition availability, or can the UI also apply additional filters? If both, what happens when they disagree?      | Resolved   | Phase 1 ✅. **Resolved (2026-08-24):** Yes. `apps/api/src/routes/entities/list-transitions.ts` calls `getAvailableTransitions` (`packages/workflow-engine`) directly with no additional business filtering — the only thing layered on top is an access-control gate (`hasEntityAccess`) that determines whether the caller may see the record at all (404, not empty transitions, if not). No UI-side transition filtering exists or is architecturally sanctioned; a UI hiding a transition cosmetically doesn't change what the API enforces.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | WE-06 | Parallel approval quorum rules are unspecified. What happens when one approver rejects while others are pending? What happens when an approver is deactivated mid-approval?           | Still open | Target phase: 2. Define at minimum: `ALL_REQUIRED` and `MAJORITY` modes, and the behaviour for deactivated approvers (auto-reassign, auto-abstain, or block). 2026-09-28 review: parallel approval is explicitly off-limits (`.claude/context/parallel-approval-pattern.md`, issue #65). No agent should design or implement this; it stays open pending a human-led decision outside the autonomous loop.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | WE-07 | Should a cyclic transition graph with no reachable terminal state be rejected at config time?                                                                                         | Still open | Target phase: 3. Still open (confirmed 2026-08-24): no cycle/DFS/topological-sort logic exists anywhere in `packages/workflow-engine/src`, including `createWorkflow`'s transition-creation path. Nothing rejects a cyclic transition graph with no reachable terminal state at config time. Not currently tracked by its own issue. 2026-09-28 review: confirmed unchanged (the one "cycle" grep hit in `workflow-crud.ts` is an unrelated comment about concurrent creation). **Recommended (2026-09-28), pending acceptance:** add a topological-reachability check in `createWorkflow`'s transition-validation path (reject if no terminal state is reachable) — config-first-compatible since it's engine validation, not new TypeScript in `modules/`. File an issue before starting.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+
+**Status update (2026-12-08):** WE-01 (versioning) is answered, pending acceptance, by ADR-028. WE-02 and WE-04 are answered by Amendment 1. WE-06 stays open and is tracked by #65; parallel approval is off-limits until a human lifts it.
+
+---
+
+## Amendment 1 (2026-12-08): one sanctioned state override, and actor-aware transition conditions
+
+**Status:** Decisions 1 and 2 record shipped behaviour, checked against the engine, the API routes and migrations 0145 to 0148 on 2026-12-08 (review PR #1245). The WE-04 process under "What this changes in the open questions" is a **new decision and is Proposed** until the owner accepts it.
+
+**Amends:** Open question WE-02 ("transitions are irreversible by design"), and extends the condition operator set (WE-04) and the guard sequence. Both changes shipped without an ADR; this records them.
+
+### Context
+
+WE-02 says a transition cannot be undone and that no UPDATE or DELETE path will be added to `workflow_events`. That still holds for ordinary work. Two later changes need to be read with it.
+
+### Decision 1 — a guarded state override is the one exception path
+
+Specified in `docs/specs/state-override.md`; migration 0146 adds `workflows.allow_state_override`.
+
+- It is off by default per workflow. Turning it on is a tenant admin's decision, made by a person (an API key holding the admin scope is refused), and is audited.
+- Only an admin user may use it. API keys, `system` and an empty identity are refused. The record's creator cannot override it, even as an admin.
+- A reason of 10 to 1000 characters is required and is stored on the event and in the admin audit log.
+- The target must be a real step of the workflow and different from the current one. Moving a record out of a terminal step is allowed.
+- It does not rewrite history. It uses the same write path as `executeTransition` (row lock, appended event with sensitive metadata redacted at insert, outbox event with `override: true`, SLA cancel and reschedule). WE-02's append-only guarantee is unchanged.
+- The caller must also be able to see the record; one they cannot access is a 404. The admin audit entry (`workflow.state_overridden`) is written in the same transaction as the change and carries the reason.
+- It counts as acting for segregation rules (Decision 2).
+
+### Decision 2 — actor-aware transition conditions
+
+Specified in `docs/specs/segregation-of-duties.md`. Three operators extend `condition-evaluator.ts`: `actor_not_creator`, `actor_is_creator` and `actor_not_prior_actor` (optional `states`). They live in a transition's existing `conditions` and need no schema change.
+
+- Every actor rule fails closed for an unidentified actor (API key, `system`, empty). The schema rejects an actor rule under `not`, and the evaluator never satisfies one.
+- "Acted" means a real state change (`from_state` differs from `to_state`), set by the server. Caller-written `metadata` never classifies an event.
+- The creator and prior-actor context is loaded inside the transition lock, after `FOR UPDATE NOWAIT`, so history cannot change under the decision. `getAvailableTransitions` applies the same context, so the UI is never offered a transition the engine will refuse.
+- Only a person with the admin role may add, change or remove an actor rule. An API key, even one with the admin scope, is refused, so a leaked key cannot lift a segregation rule (`apps/api/src/lib/sod-rule-gate.ts`). On a workflow that carries an actor rule, moving the initial step is admin-only too, because it would start records past a ruled edge (#1132).
+- Automation rules cannot use these operators. Their condition schema at write time has no actor operators, and at run time an actor rule fails closed because an automation has no actor. Transition conditions are the superset type.
+
+### What this changes in the open questions
+
+- WE-02: the answer becomes "irreversible for transitions; reversible only through the guarded override above".
+- WE-04: the operator set had no owner or process. **This amendment sets one:** an operator is added when a shipped module needs one (segregation of duties was driven by `vendor-approval`), through a spec that cites this ADR, and the operator is recorded here. The owner accepts it by a recorded decision, or by changing this amendment's status.

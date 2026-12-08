@@ -1,6 +1,6 @@
 # ADR-020: Module Ownership Model — Coordination-Native Modules vs. Domain-Deep Verticals
 
-**Status:** Draft for peer review (drafted 2026-09-28; direction confirmed 2026-09-18 in #622).  
+**Status:** Proposed (drafted 2026-09-28; direction confirmed 2026-09-18 in #622).  
 **Date:** 2026-09-28.  
 **Deciders:** Engineering Lead (acceptance pending).  
 **Related to:** ADR-004 (config-first module design), ADR-005 (core vs. optional modules),
@@ -17,8 +17,7 @@ upgrade workflow), #695 (ADR backlog).
 ### Problem — No rule for which modules the platform owns, or how deep they go
 
 The repository ships nine modules under `modules/`, each seed SQL plus a one-line stub
-`src/index.ts` (ADR-004). `ModuleService.seedRegistry()` in
-`apps/api/src/services/module-service.ts` registers seven as `category: "core"` (helpdesk, crm,
+`src/index.ts` (ADR-004). the module catalog (`MODULE_CATALOG` in `packages/db/src/module-catalog.ts`, synced by the migration role since ADR-005 Amendment 1) registers seven as `category: "core"` (helpdesk, crm,
 hrms, reimbursements, projects, invoicing, procurement) and two as `category: "optional"` (tender,
 vendor-approval). ADR-005 introduced the `core`/`optional` split, but it answers only "does this
 module auto-install on tenant creation?" It says nothing about:
@@ -194,7 +193,7 @@ whether `invoicing` and `tender` share that origin is OQ-2. They are **real prod
 Concretely:
 
 - They are not deprecated, frozen, migrated or reclassified by this ADR. Their `category` stays
-  as `seedRegistry()` has it today.
+  as `MODULE_CATALOG` has it today.
 - Changes follow normal review, test and isolation rules and the #673 caveat (Decision 2); they
   are not an experimentation area for coordination-native features (Decision 3).
 - Whether any of them should eventually become connector-backed rather than native is deferred.
@@ -257,7 +256,7 @@ Concretely:
 
 - #680 (merged 2026-09-28) is the first application of Decisions 1 and 3: `@modules/vendor-approval`,
   `category: "optional"`, config only. Its live walk-through is still open (#691).
-- There are no code or schema changes for this ADR itself. `seedRegistry()` categories are
+- There are no code or schema changes for this ADR itself. `MODULE_CATALOG` categories are
   unchanged. The #622 acceptance item "module-service.ts category updates (if any)" resolves to
   "none" unless a Deferred reclassification is later accepted.
 - On acceptance: tick #622's ADR criterion, update the 3H row in

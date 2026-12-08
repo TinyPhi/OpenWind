@@ -1,0 +1,264 @@
+# ADR-026: Line-items field type — a table of rows inside a record
+
+**Status:** Proposed
+**Date:** 2026-12-08
+**Owner calls already made (2026-12-08, recorded on PR #1245):** Decision 1 (JSON in the record), Decision 5 (new zero-dependency package) and Decision 7 (per-table revision, mandatory). The Engineering Lead still has to accept the ADR as a whole.
+**Deciders:** Engineering Lead and project owner (acceptance pending)
+**Related to:** ADR-001 (analytics role has no grant on `fields`), ADR-003 (field validation; Amendment 1 moves
+formulas onto this ADR's grammar), ADR-004 (config-first), ADR-006 and ADR-021 (`__`-prefixed keys in `fields` are
+reserved and client-unwritable), ADR-012 (third-party API), ADR-015 (erasure, retention), ADR-027 (reporting over
+item lines), `docs/specs/line-items-field.md` and
+`docs/specs/demo-packs.md` (N21–N23; both land with the demo-packs pull request and are not yet on `main`), `docs/specs/module-upgrade-workflow.md`
+**Supersedes:** —
+**Superseded by:** —
+
+---
+
+## Context
+
+### Problem
+
+A record often needs a list of rows, each with several values, that add up: the items used in a
+surgery and what to bill for them, the lines of an invoice or a purchase order, the claims on an
+expense report. The platform has no way to hold that. Every module that needs it today either
+types the total by hand or flattens the rows into text.
+
+The case that forced the question is the kit-consignment demo pack, where "count what
+was used, reconcile it, bill used items only" is the whole product promise. Eleven pieces in three
+line types (1 plate at ₹18,500, 8 screws at ₹1,200, 2 locking screws at ₹1,500 = ₹31,100) cannot
+be entered, shown or totalled by the platform today. The same gap exists in the invoicing,
+procurement and reimbursements modules, each of which carries a single `amount`.
+
+### Why the existing mechanisms do not fit
+
+| Mechanism                          | Why not                                                                                                                                                                                                                                                                                               |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| One record per item, plus a rollup | Entering 11 pieces means 11 create forms, each needing title, due date, remark and severity (mandatory-ticket-fields). `entity_ref` values create no link the record page shows. A type with no workflow can only be created by an admin. A rollup would add up records nobody can practically enter. |
+| Child tickets                      | Same four mandatory values per child, a default cap of 10 children, and no place for quantity, lot or price.                                                                                                                                                                                          |
+| Formula fields                     | JavaScript run by `isolated-vm`, which is neither installed nor declared in any `package.json`; the evaluator then returns `null` for every formula (ADR-003 open item EV-03). No module seed uses one.                                                                                               |
+| A text box plus a typed total      | The total is typed by hand: exactly the error class the product is meant to remove.                                                                                                                                                                                                                   |
+| Automation copying a total         | `set_field` writes a fixed value; it cannot read another field, computed or not.                                                                                                                                                                                                                      |
+
+### Evidence (verified in the repository, 2026-12-08)
+
+| Fact                                                                                                                                             | Where                                                                                                                      | Consequence                                                                                                             |
+| ------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `entity_fields.field_type` is plain `text`, no CHECK or enum                                                                                     | `packages/db/src/schema/entity-engine.ts:44`; no migration constrains it                                                   | A new type needs no migration.                                                                                          |
+| Updating an entity reads, merges top-level keys and writes; there is no row lock and no version or precondition                                  | `packages/entity-engine/src/engine.ts` (merge near `merged`); locks exist only in workflow transitions and child relations | A table replaced as one value loses concurrent edits silently. Locking precedent exists, so adding one is conventional. |
+| `listEntities` selects `fields` wholesale                                                                                                        | `engine.ts` list path                                                                                                      | A list page would carry every table in full.                                                                            |
+| `entity.created` / `entity.updated` events and outbox rows carry `fields`; audit `changed[key]` copies old and new whole; there is no size guard | `automation-engine/src/event-schemas.ts`, `engine.ts`                                                                      | A 200-row table would be copied into events, outbox and audit on every change.                                          |
+| The transition guard `requires_fields` treats only `null`, `undefined` and `""` as missing                                                       | `workflow-engine/src/engine.ts:493`                                                                                        | An empty array passes: "at least one row" would silently not be enforced.                                               |
+| Keys starting with `__` are reserved; clients cannot write them, and the engine already keeps `__accessUsers` there                              | `validation/schema-builder.ts` (`isReservedFieldName`), `engine.ts`                                                        | A per-table revision can live in a reserved key the client cannot forge.                                                |
+| `redactFields` replaces a `pii`/`financial` field's value wholesale, top-level only                                                              | `entity-engine/src/redact.ts`                                                                                              | A ready, consistent lever for hiding table contents from events and audit.                                              |
+| `analytics_user` has no grant on `entity_instances.fields`                                                                                       | ADR-001, migration 0122                                                                                                    | Tables never reach Superset. Item-level analytics would need a future projection.                                       |
+| `search_vector` is trigger-derived from the payload                                                                                              | migration 0024                                                                                                             | Cell values become searchable (useful: lot numbers).                                                                    |
+| `user-erasure` scrubs `user_ref` values, access grants and event metadata by id                                                                  | `apps/api/src/services/user-erasure.ts`                                                                                    | No user-reference columns in v1 means no erasure change. Free text is not scrubbed, as for every free-text field.       |
+| The third-party `workflow-fields` route returns `type` and `config` verbatim                                                                     | `apps/api/src/routes/third-party/workflow-fields.ts`                                                                       | Partners will see a new type.                                                                                           |
+| Module upgrades are insert-only (lint allowlist)                                                                                                 | `docs/specs/module-upgrade-workflow.md`                                                                                    | An upgrade can never change an existing field's columns.                                                                |
+| `admin-ui` depends only on `@platform/ui`; `entity-engine` is lint-restricted to `db`                                                            | `apps/admin-ui/package.json`, `eslint.config.mjs`                                                                          | Shared code needs a home that both may import.                                                                          |
+
+### Constraints that shaped the decision
+
+- Config-first (ADR-004): tenants define tables, not developers; no TypeScript in `modules/`.
+- No new native dependency: the repo's supply-chain policy is enforced on the lockfile, and
+  `isolated-vm` is a native addon with an unconfirmed fit for the Node version in use.
+- A table must be enterable on a phone (the owner's demos are on phones).
+- Money must be exact: a printed line sum must equal the printed total.
+- The audit trail must stay useful for billing disputes and must stay bounded.
+
+---
+
+## Decision
+
+### Decision 1 — A `line_items` field type; the table is a JSON array in the record's existing `fields`
+
+Value shape `[ { id, <column>: value, … }, … ]` under `fields[<name>]`. No new table, so tenant
+isolation (ADR-001 two layers), RLS, soft-delete, tenant purge and retention are inherited unchanged.
+An **empty table is stored as absent (`null`)**, so `is_required` and the transition guard
+`requires_fields` enforce "at least one row" with no change to the workflow engine.
+
+### Decision 2 — Columns are defined per field by an admin
+
+Each column has a `key`, `label`, `type` (text, number, currency, date, enum), optional
+`required`/`options`/`min`/`max`/`decimals`, and an optional `compute` expression. Totals
+(sum, count, min, max over a column) are defined on the field. Limits: ≤ 200 rows, ≤ 12 columns,
+cell text ≤ 500 characters, payload ≤ 256 KB. **Not allowed in v1:** `entity_ref`, `user_ref` and
+`file` columns (they pull in cross-tenant reference guards and user erasure).
+
+### Decision 3 — Every row has a stable, server-assigned `id`
+
+Edits keep the id; new rows get one; a client never chooses it; ids are never reused. This costs
+one UUID per row and buys row-level audit, future per-row references and reconcile.
+
+### Decision 4 — Computation: a closed arithmetic grammar, exact decimals, no JavaScript
+
+Expressions allow numbers, column keys, `+ − × ÷`, parentheses, unary minus and `round(x, n)`.
+Length ≤ 200, depth ≤ 8, only number or currency columns. A bad expression is rejected **when the
+field is defined**, never at read time. Arithmetic uses scaled integers (BigInt) with one documented
+rounding rule (half away from zero) applied per computed cell to the column's `decimals`; a total
+sums the rounded cells, so printed lines always add up to the printed total. Division by zero or a
+missing operand leaves that cell empty and never throws. Computed values are **never stored**.
+
+### Decision 5 — One evaluator, in one new zero-dependency package
+
+The browser must show live totals while a user edits; the server must compute on every read.
+Both call the same code in a new package (working name `@platform/line-items`), with a shared
+conformance set (≥ 60 cases) that must pass identically in both. The dependency rule changes from
+"entity-engine → db only; admin-ui → ui" to "entity-engine → db, line-items; admin-ui → ui,
+line-items; line-items → nothing". ESLint boundaries, `pnpm dep:check` and the CLAUDE.md table
+change with it.
+
+### Decision 6 — Reads: get returns rows and computed values; list returns a summary
+
+Get: `{ rows (stored plus computed), rowCount, totals }`. List: `{ rowCount, totals }`, **no rows**.
+Exports carry totals and a readable summary of rows. This bounds list responses regardless of table
+size (≤ 200 bytes per field per record) and makes the cost of a page predictable.
+
+### Decision 7 — Writes carry the table's own revision, under a row lock
+
+Each table has an integer revision kept by the engine in the record's reserved key
+`fields.__rev[<field>]` (starts at 1; incremented on every write to that table, including one that
+empties it). The table's value stays a plain list, so `is_required` and the transition guard are
+unaffected. A write that sets a line-items field must send `expectedRevs: { <field>: <rev> }`
+beside `fields`. The write takes a row lock (`SELECT … FOR UPDATE`, as transitions and child
+relations already do) and compares; **missing → 422 `EXPECTED_REV_REQUIRED`, mismatch → 409
+`STALE_WRITE` with the current `rev`, nothing written either way.** Edits to any other field, and
+state moves, never conflict. The admin UI turns the 409 into a plain message and keeps the user's
+unsaved rows. Stable row ids (Decision 3) allow row-level operations later without a migration.
+
+### Decision 8 — Audit, events and outbox carry a summary and a row-level diff, never the table
+
+`changed[<name>] = { rowCount: {old,new}, totals: {old,new}, diff: { added, removed, changed } }`
+where `diff` lists row ids and only the cells that changed. Its size follows the change, not the
+table. For fields tagged `pii` or `financial`, `diff` is replaced by `"[REDACTED]"` using the
+existing top-level rule; `rowCount` and `totals` stay. Default sensitivity of a new field is
+`internal`.
+
+### Decision 9 — Column changes after data exists are restricted
+
+Allowed: label; add an optional column; retire (hide) a column; change `compute`, `decimals`,
+`options`. Not allowed: change a key or a type; delete a column that holds data; make a new column
+required; add a reference or file column. Retired values stay in the record. Computed columns
+recompute on the next read, so changing `compute` never rewrites data. Because module upgrades are
+insert-only, a module cannot alter an installed tenant's table columns; that is a paired migration,
+and the upgrade guard's message says so.
+
+### Decision 10 — Privacy and security posture
+
+Tables sit in `fields`, which the analytics role cannot read (kept as an invariant with a test).
+Cell values are searchable through the existing `search_vector`, bounded by the row cap. Free-text
+cells are tenant content and are not scrubbed by user erasure (stated, as for every free-text
+field). The grammar parser is fuzz-tested and `/security-review` is a gate for Phase 1.
+
+### Decision 11 — Third-party API exposure
+
+The type and its column config are exposed unchanged through `workflow-fields`, and the entity
+routes accept and return the shapes above. This is additive; partners must tolerate an unknown
+field type, and the change is noted in ADR-012's change log. Partner writes follow Decision 7.
+
+### Decision 12 — The billed amount is a confirmed snapshot, not an automation copy
+
+A currency field may declare `prefill: { from, total }`. Create and transition forms pre-fill it
+with the live total; the person confirms or changes it (discounts and rate caps are real); what is
+submitted is what is stored. No change to the automation engine.
+
+### Decision 13 — The same grammar and package evaluate record-level formula fields
+
+The existing `formula` field type has never produced a value (`isolated-vm` is not installed; see
+ADR-003 Amendment 1). It is moved onto this ADR's grammar: an expression over the record's own number and
+currency fields, evaluated by the same package, with the same exact-decimal arithmetic and the same
+write-time validation. Differences from a table column: references are field names of the same entity
+type, not column keys; the result is computed on read and never stored; the evaluator returns a value, an
+empty result or an error code, so a caller can tell "no value" from "failed" (ADR-003 EV-03). Because the
+package serves tables and formulas, `@platform/line-items` is a working name; reviewers may prefer a neutral
+name such as `@platform/expressions` before the package is created.
+
+---
+
+## Alternatives considered
+
+**A1. Rows as database rows (a `line_items` table).** The strongest alternative: row-level
+locking, indexes, SQL aggregation and a direct route to analytics, with no JSON growth. Rejected for
+v1 because it adds a tenant-scoped table (RLS, grants, purge, retention, erasure coverage,
+analytics annotation, isolation tests) and a join on every list, for a feature whose first consumer
+needs 3–20 rows per record. **Revisit when** a consumer needs item-level reporting, tables beyond a
+few hundred rows, or cross-record queries over lines. Decision 3's row ids and Decision 6's summary
+shapes make that migration additive.
+
+**A2. Rollup over one-record-per-item.** Rejected: it does not solve entering the items (see
+Context). Superseded the earlier demo-packs requirement R6.
+
+**A3. Turn on JavaScript formulas (`isolated-vm`).** Rejected: a native addon of uncertain fit,
+arbitrary-code risk, and not needed for arithmetic. The existing formula type moves to this grammar
+instead (Decision 13).
+
+**A4. Child tickets as lines.** Rejected: mandatory ticket fields per line, a 10-child default cap,
+no typed columns.
+
+**A5. A JSON text field the user edits by hand.** Rejected: no validation, no totals, no phone UI.
+
+**A7. Guard on the record's `updatedAt`.** Rejected: `updatedAt` changes on every edit and every state move, so in a consignment flow a runner moving the case to "In surgery" would make the store keeper's table save fail although nobody touched a row. A per-table revision conflicts only on a real concurrent table change.
+
+**A6. A second copy of the evaluator in the admin UI.** Rejected: two implementations of money
+arithmetic drift; the conformance set is only meaningful against shared code.
+
+---
+
+## Consequences
+
+### Positive
+
+- The consignment flow's "count → bill used items" becomes real, and the same field serves invoicing,
+  purchase orders and reimbursements by configuration.
+- Money is exact and the audit answers "who changed which row".
+- No migration, no new table, no new dependency.
+
+### Costs
+
+- A new package, a dependency-rule change and an admin-UI table editor (a real component, with a
+  phone layout and translations in all 11 languages).
+- A new write contract (`expectedRevs`) that partner clients must adopt when they write tables (the type is new, so no existing client is affected until it uses one).
+- Some work is deliberately deferred (below); the ADR names it so nobody assumes otherwise.
+
+### Risks and mitigations
+
+| Risk                                     | Mitigation                                                         |
+| ---------------------------------------- | ------------------------------------------------------------------ |
+| Lost updates on concurrent edits         | Decision 7, with a two-writers test                                |
+| Payload growth in lists, events, audit   | Decisions 6 and 8, with tests that no payload contains a row array |
+| Server and browser totals disagree       | Decision 5, shared code and conformance set                        |
+| Admin changes a column and corrupts data | Decision 9                                                         |
+| Grammar parser becomes an attack surface | Closed grammar, limits, fuzz test, security review                 |
+| JSON growth if tables get large          | Hard caps; A1 is the exit                                          |
+| Reports wanted over item lines           | Deferred explicitly; needs its own projection and ADR              |
+
+---
+
+## Rollout and reversibility
+
+No database migration is required (verified). The type is additive and unused until a field is
+defined. If the type were ever removed, stored values remain valid JSON in `fields`. Phase order in
+the spec: engine and package (with security review), then admin-UI editor, then the first consumer
+(the kit-consignment module).
+
+## Out of scope (this ADR)
+
+Rollups over a table (aggregating across records); reference, user or file columns; nested tables; per-row
+attachments; CSV or Excel import; showing a table total as a list or board column; field-level
+locking after a state; analytics over lines (ADR-027); changing the automation engine; making existing
+modules (Invoice, Purchase Order) adopt the field.
+
+---
+
+## Open questions for the human reviewer
+
+| #   | Question                                                                             | Recommendation                                                                                                                                |
+| --- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Accept JSON-in-`fields` now with A1 as the stated exit?                              | **Owner: yes (2026-12-08, recorded on PR #1245).**                                                                                            |
+| 2   | Guard: per-table revision, required on every table write?                            | **Owner: yes (2026-12-08, recorded on PR #1245).**                                                                                            |
+| 3   | Shared package name and location, and who updates the dependency rule and CLAUDE.md. | **Owner: new zero-dependency package (2026-12-08, recorded on PR #1245);** name `packages/line-items`, updated in the same PR as the package. |
+| 4   | Default sensitivity `internal`, or `financial`?                                      | `internal`; admins can raise it per field.                                                                                                    |
+| 5   | Row cap 200 and payload cap 256 KB: right numbers?                                   | Yes for v1; revisit with data.                                                                                                                |
+| 6   | Allow `entity_ref` columns in a later version?                                       | Not in v1; revisit when a second consumer asks.                                                                                               |
+| 7   | Export format.                                                                       | Totals as columns plus one text cell per record; a second sheet of rows in Excel.                                                             |
+| 8   | Accept that item-level analytics is out of scope and is designed in ADR-027?         | Yes; ADR-027 (Proposed) records the projection. State it in the module docs.                                                                  |

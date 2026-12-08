@@ -3,9 +3,10 @@
 **Status:** Accepted  
 **Date:** 2025-05  
 **Deciders:** Engineering lead, Platform architect  
-**Related to:** ADR-007 (RLS on workflow config tables), ADR-019 (reporting tenant isolation)  
+**Related to:** ADR-007 (RLS on workflow config tables), ADR-019 (reporting tenant isolation), ADR-022 (platform-admin cross-tenant role), ADR-023 (secrets manager and database credentials)  
 **Supersedes:** —  
 **Superseded by:** —
+**Amended by:** Amendment 1 (2026-12-08), at the end of this document
 
 ---
 
@@ -275,6 +276,8 @@ These questions were surfaced during architecture review and have not yet been r
 | MT-04 | Is entity-type/workflow versioning needed at all (no version column on `entityTypes`/`workflows`)? | Still open         | Target phase: 2. Still open (confirmed 2026-08-24): `entityTypes` (`packages/db/src/schema/entity-engine.ts`) and `workflows` (`packages/db/src/schema/workflow-engine.ts`) have zero version columns between them — no `version`, `schemaVersion`, or migration-tracking field exists on either. There is no versioning concept for platform-wide entity types today; this is an unbuilt-feature gap, not something more code-reading will answer. 2026-09-28 review: confirmed unchanged; same root gap as ADR-002 WE-01 and ADR-004 CF-03. **Recommended (2026-09-28), pending acceptance:** a single `/spec` should decide entity-type _and_ workflow versioning together (they'll likely share a mechanism) rather than two separate efforts; owner = whoever next touches config-first module upgrades (ties to ADR-004 CF-03). **Update (2026-10-09):** ADR-004 CF-03 is now resolved for module seed config (a per-tenant, per-module version table plus additive SQL upgrade files; `docs/specs/module-upgrade-workflow.md`) and is no longer bundled with this question. That mechanism versions what a module's seed delivers into a tenant; it does not version entity-type or workflow definitions, so this question stays open and is unaffected. The 2026-09-28 recommendation to decide it together with CF-03 is superseded for CF-03: waiting for a platform-wide versioning spec would have left every new seed field unreachable for existing tenants. A later platform-wide spec may adopt the per-module mechanism. The "owner = whoever next touches config-first module upgrades" trigger is therefore met and no longer names anyone: a human names the owner. Tracked as D16 in the upgrade spec. |
 | MT-05 | Retention/archival for `workflow_events` and `automation_executions`                               | Partially resolved | Target phase: 2. Still open (confirmed 2026-08-24): issue #5 gives `outbox_events` a concrete retention design (7-day TTL delivered, 72h dead-letter threshold) — that part is real. Grepping migrations/schema for `retention`/`pg_cron`/`dead_letter` tied to `workflow_events` or `automation_executions` returns nothing — no cron job, TTL, or archival path exists for either. Issue #19 lists "pg_cron jobs for outbox + workflow event archival" as still-unshipped Phase 3 scope. No change from the ADR's original state. Superseded in part by the 2026-09-28 review: `apps/worker/src/retention-archival.ts` (#506, 3D Stage 3) deletes `workflow_events`, `outbox_events` and `tenant_usage_daily` rows older than the tenant's `retention_days` (default 90) in a daily 04:00 sweep; it is a worker job, not pg_cron. `automation_executions` and other tables are not swept — tracked in #636. **Recommended (2026-09-28), pending acceptance:** mark MT-05 resolved for the tables above and point the remainder at #636.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
+**Status update (2026-12-08):** MT-04 (versioning) is answered, pending acceptance, by ADR-028: no versioning in v1, with guard rails and a change record. MT-01: ADR-015's purge default and ADR-019 criterion 8 already use 30 days, but the owner has not yet confirmed it as policy.
+
 ---
 
 ## Addendum: Analytics Access Policy
@@ -342,3 +345,41 @@ Every migration that creates a new table **must** include one of these annotatio
 CI lint (implemented in migration `0009`) scans all migration files for new `CREATE TABLE` statements and fails if no `-- analytics:` annotation is present. PRs adding new tables without this annotation will not pass CI.
 
 This convention is enforced at the CI level; the `ALTER DEFAULT PRIVILEGES` in migration `0009` is the database-level backstop.
+
+---
+
+## Amendment 1 (2026-12-08): the reporting grant set as measured, and event-log protection
+
+**Status:** Recorded fact (owner, 2026-12-08, comment on PR #1245). Checked against a migrated database, the migrations and the code. This amendment contains no new decision.
+
+**Amends:** "Per-table access policy" and the `workflow_events` section of the Analytics Access Policy addendum. The principle (explicit opt-in, default deny, exclusion not redaction) is unchanged.
+
+### Why
+
+The per-table table above was written before migrations 0113 to 0124 and before the event-log hardening. A review on 2026-12-08 read the grants directly (a database migrated through 0171, `has_column_privilege('analytics_user', …)`) and found the table still correct about which tables are open but wrong about which columns, and silent about the view and the row policy.
+
+### Measured grant set (through migration 0171)
+
+`analytics_user` can read exactly seven relations. Migrations 0172 and 0173, which came after the database that was measured, change no analytics access (checked by reading them):
+
+| Relation                                               | Readable columns                                                                                                                                                                                                        | Withheld                                                                                                                 |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `entity_instances`                                     | `id`, `entity_type_id`, `tenant_id`, `workflow_id`, `current_state`, `created_by`, `assigned_to`, `created_at`, `updated_at`, `deleted_at`, `due_date`, `reporting_title`, `reporting_department`, `reporting_priority` | `fields`, `search_vector`, `severity`, `remark`, `origin_mechanism`, `origin_oidc_client_id`, `origin_performer_user_id` |
+| `reporting_instances` (view, `security_invoker`, 0124) | the same columns as above                                                                                                                                                                                               | the same                                                                                                                 |
+| `entity_types`, `workflows`, `workflow_states`         | all columns                                                                                                                                                                                                             | none                                                                                                                     |
+| `workflow_events`                                      | `id`, `instance_id`, `workflow_id`, `from_state`, `to_state`, `triggered_by`, `actor_id`, `comment`, `created_at`, `tenant_id`, `idempotency_key`, `event_type`                                                         | `metadata`, `origin_*`                                                                                                   |
+| `tenant_users`                                         | `tenant_id`, `user_id`, `display_name`                                                                                                                                                                                  | `id`, `created_at`, `email`                                                                                              |
+
+Notes:
+
+- `reporting_title`, `reporting_department` and `reporting_priority` are trigger-maintained mirrors of values charts need (`reporting_title` and `reporting_department` from 0121, `reporting_priority` from 0123), so the payload column stays unreadable.
+- A RESTRICTIVE policy, `reporting_own_rows` (0116), narrows `entity_instances` to rows the caller created or is assigned to, and `workflow_events` to the events of such records (through the parent record), when the session carries the "my work only" scope (`app.reporting_scope = 'own'`; ADR-019 Decision 6).
+- The `-- analytics: included(…)` annotations on migrations 0008 to 0102 (teams, services, labels, ticket labels, on-call schedules, notification policies, schedule rules and executions, usage, audit log, saved views, view configs) record the author's intent at creation time. Migration 0113 withdrew every grant outside the list above, so those annotations do **not** describe live access. The live grant set is the source of truth. A follow-up reconciles the annotation convention with the grants and checks the grant set in CI.
+
+### Event-log protection (migrations 0147 and 0148)
+
+`workflow_events` is the history of a case, so the request role can no longer rewrite it. `app_user` keeps SELECT and INSERT, plus UPDATE on `metadata`, `actor_id` and `origin_performer_user_id` only. A trigger lets the two identity columns change only to the redaction marker `[REDACTED]` (per-user erasure), so history can be anonymized but never re-attributed. DELETE belongs to `event_log_maintenance_role` (NOLOGIN, NOBYPASSRLS, `INHERIT FALSE`, tenant RLS still applies), entered through `withEventLogMaintenanceContext(tenantId)` by the retention sweep, tenant purge and sandbox reset. A second trigger, `workflow_events_metadata_guard` (0148), limits an UPDATE of `metadata` to the keys that comments, attachments and erasure legitimately edit (`fileIds`, `mentions`, `mentionIdentifiers`, `text`, `actorName`, `actingPersonId`, `changed`), so `type` and every other key are fixed once the event is written. See `docs/specs/event-log-protection.md`. Retention windows by event class (evidence, comment, noise), the per-tenant overrides and the hold flag are in `docs/specs/retention-classes.md` and ADR-015.
+
+### Not decided here
+
+MT-01 (the 30-day erasure SLA) is still formally open: ADR-015's purge default and ADR-019 criterion 8 both already use 30 days, and the owner should confirm it as policy.

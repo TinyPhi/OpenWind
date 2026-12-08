@@ -307,7 +307,7 @@ row-level lock duration at scale, not about protecting `SET NOT NULL` specifical
 1. A human moves this file to `docs/decisions/ADR-007-rls-workflow-config-tables.md` (or edits it
    first) and updates `CLAUDE.md`'s ADR reference list.
 2. Implement as a single migration (new file, e.g.
-   `packages/db/migrations/00XX_rls_workflow_config_tables.sql`) following the specification above,
+   `packages/db/migrations/0037_rls_workflow_config_tables.sql`) following the specification above,
    with the down-migration comment block per `db-conventions.md`'s migration checklist.
 3. Add isolation tests for all four tables, plus the `tenant-purge.ts` regression test, in the
    same PR.

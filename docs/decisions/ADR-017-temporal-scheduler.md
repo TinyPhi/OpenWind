@@ -206,8 +206,10 @@ to pause manually if the failure is persistent.
 
 ## Implementation status
 
+_Historical (noted 2026-12-08): this list was written when the ADR was accepted. Items are not re-verified here. Current delivery state is in `docs/tracker/roadmap-tracker.md` and `docs/tracker/week-log/`._
+
 1. Create GitHub issues for the 4-phase task breakdown in `docs/specs/temporal-scheduler.md`.
-2. Begin Phase 1 (DB migrations 0100–0102) once the ADR is accepted.
+2. Begin Phase 1 (DB migrations 0100–0102) once the ADR is accepted. **Done: Phases 1–4 are merged (CLAUDE.md, track 3F).** The scheduler tables landed as 0101 and 0102.
    (Migrations 0090–0091 are already occupied; 3E on-call routing takes 0092–0099;
    3F therefore starts at 0100 — see `docs/temporal-scheduler-design.md` §7.)
 
