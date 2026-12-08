@@ -235,6 +235,29 @@ export default [
     },
   },
 
+  // ─── Boundary rules: packages/org-directory (ADR-029) ────────────────────
+  {
+    files: ["packages/org-directory/**/*.ts"],
+    rules: {
+      "no-restricted-imports": ["error", {
+        patterns: [
+          {
+            group: [
+              "@platform/*",
+              "!@platform/db",
+              "!@platform/auth",
+              "!@platform/config",
+              "!@platform/logger",
+              "!@platform/org-directory",
+            ],
+            message:
+              "org-directory may depend only on db, auth, config and logger (ADR-029).",
+          },
+        ],
+      }],
+    },
+  },
+
   // ─── Boundary rules: apps/* (no cross-app imports) ───────────────────────
   ...appBoundaryBlocks,
 
