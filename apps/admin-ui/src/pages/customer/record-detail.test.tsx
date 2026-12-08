@@ -216,6 +216,62 @@ describe("CustomerRecordDetail — team_id is virtual", () => {
   });
 });
 
+describe("CustomerRecordDetail — formula fields without a value (#1246)", () => {
+  afterEach(() => {
+    cleanup();
+    mockFetchWithAuth.mockReset();
+  });
+
+  it("shows 'Not calculated' for an empty formula field and a dash for other empty fields", async () => {
+    mockFetchWithAuth.mockImplementation((url: string) => {
+      if (url === `/api/entities/${RECORD_ID}`) {
+        return Promise.resolve({
+          data: { ...BASE_RECORD, fields: { subject: "Test ticket" } },
+        });
+      }
+      if (url === `/api/entity-types/${ENTITY_TYPE_ID}/fields`) {
+        return Promise.resolve({
+          data: [
+            {
+              id: "f-calc",
+              name: "calc",
+              label: "Margin",
+              fieldType: "formula",
+              isRequired: false,
+              isSystem: false,
+              config: {},
+            },
+            {
+              id: "f-note",
+              name: "note",
+              label: "Note",
+              fieldType: "text",
+              isRequired: false,
+              isSystem: false,
+              config: {},
+            },
+          ],
+        });
+      }
+      return Promise.resolve({ data: [] });
+    });
+
+    renderRecordDetail();
+
+    await waitFor(() =>
+      expect(screen.getAllByText("Not calculated")).toHaveLength(1),
+    );
+    const valueOf = (label: string): string | undefined => {
+      const lbl = [...document.querySelectorAll(".rcd-field-lbl")].find(
+        (el) => el.textContent === label,
+      );
+      return lbl?.nextElementSibling?.textContent ?? undefined;
+    };
+    expect(valueOf("Margin")).toBe("Not calculated");
+    expect(valueOf("Note")).toBe("—");
+  });
+});
+
 describe("CustomerRecordDetail — access denied accessibility", () => {
   afterEach(() => {
     cleanup();

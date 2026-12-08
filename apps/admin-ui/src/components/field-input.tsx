@@ -78,6 +78,20 @@ export function FieldInput({
       );
 
     case "formula":
+      return (
+        <input
+          className={`${classPrefix}-input`}
+          type="text"
+          value={
+            value === null || value === undefined
+              ? t("fieldInput.formulaNotCalculated")
+              : formatReadOnlyValue(value)
+          }
+          disabled
+          readOnly
+        />
+      );
+
     case "lookup":
       return (
         <input
