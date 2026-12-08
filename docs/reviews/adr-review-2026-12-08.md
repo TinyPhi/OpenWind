@@ -264,4 +264,21 @@ After #1245 merged, the owner accepted the amendments one by one ([comment on #1
 | ADR-004 Amendment 1 | Accepted, with a fifth decision: ADR-009's `script` references describe a capability that was never built.                                                          |
 | ADR-022 Amendment 1 | All six decisions accepted. `/security-review` is required at implementation (#1261), and the history-shift UPDATE must be guarded in code to `is_sandbox` tenants. |
 
-ADR-026 to 029, ADR-018, 020, 021 and 023 remain Proposed.
+ADR-026 to 029, ADR-018, 020, 021 and 023 were still Proposed at that point; section 15 records what changed next.
+
+## 15. Acceptance of ADR-026, ADR-028 and ADR-021, and the answers it settled (owner, 2026-12-08)
+
+At ticket triage the owner decided ([#1264 comment](https://github.com/TinyPhi/OpenWind/issues/1264#issuecomment-7518945712)):
+
+| Item              | Decision                                                                                                                                                                                                                                                                                            |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ADR-026, 028, 021 | Accepted as written, so the recommendations in their open-question tables stand as decided. ADR-021's OQ-9 stays open until the private review outcome is recorded.                                                                                                                                 |
+| ADR-027, ADR-020  | Stay Proposed. ADR-029, 018 and 023 were not part of this decision and also stay Proposed.                                                                                                                                                                                                          |
+| ADR-001 MT-01     | 30 days is the policy for completing a tenant or user erasure.                                                                                                                                                                                                                                      |
+| ADR-002 WE-07     | Refuse to switch a workflow back on when no final step is reachable; no check on creation, edits or records. Shipped in #1280.                                                                                                                                                                      |
+| ADR-004 CF-02     | Uninstalling a module keeps its data. Review of #1282 showed the first wording was wrong: nothing but the catalogue and the sandbox reset reads the installed list, so automations keep running. The response and docs now say that. Pausing automations on uninstall would be a separate decision. |
+| ADR-001 MT-05     | Automation execution history is deleted after 90 days, with the per-tenant override and hold (#1251).                                                                                                                                                                                               |
+
+What this PR changed: the status lines of ADR-021, 026 and 028; the "pending acceptance" paragraphs in ADR-001 to 004 now say resolved; the open-question rows for MT-01, MT-04, MT-05, WE-01, WE-07, EV-01, EV-02 and CF-02; ADR-003 Amendment 1's decisions 1, 3 and 4 are now in effect; the index and its tables.
+
+Still for a human: ADR-021's on-acceptance steps (delete `docs/ticket-relations-design.md`, repoint `docs/specs/tender-management.md`, and ADR-006's wording, OQ-11), ADR-012 OQ-1 (the expiry notice is built in #1284 and #1286), and the ADR-023 follow-ups (#1275 to #1279).

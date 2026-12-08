@@ -1,8 +1,8 @@
 # ADR-021: Ticket Relations Taxonomy and Per-Ticket Participant Access
 
-**Status:** Proposed (drafted 2026-09-28 from docs/ticket-relations-design.md and shipped code; #620).  
+**Status:** Accepted (owner, 2026-12-08, as written: [owner decision on #1264](https://github.com/TinyPhi/OpenWind/issues/1264#issuecomment-7518945712); drafted 2026-09-28 from docs/ticket-relations-design.md and shipped code; #620).  
 **Date:** 2026-09-28.  
-**Deciders:** Engineering Lead (acceptance pending). Review requested: @PrabhuVijit (#620).  
+**Deciders:** Engineering Lead. Review requested: @PrabhuVijit (#620).  
 **Related to:** ADR-001 (multitenancy/RLS), ADR-002 (workflow engine — transition guards),
 ADR-004 (config-first — relation behaviour is engine-owned, not module code), ADR-006 (per-workflow
 ownership; Known gap #1: transition guards ignore `__accessUsers`), ADR-012 (third-party API —
@@ -233,6 +233,8 @@ never reads `entity_relations`. So `blocks` is advisory by absence, and ADR-006 
 
 ## Open Questions
 
+Accepted as written on 2026-12-08: the answers marked **Proposed** below are now the decided answers. OQ-9 stays open until the private review outcome is recorded here.
+
 | ID    | Question                                                                                | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | ----- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | OQ-1  | Should a child assignee get read (or read + comment) on ancestors?                      | **Proposed:** no by default. If demand appears, add a per-workflow opt-in (`none` default, or `read_only`) that derives ancestor read at check time through the existing `canUserReadInstance`, not a copied grant. Why: least privilege matches ADR-006 role gating, and a workflow setting keeps it config-first (ADR-004), like `max_child_depth`. Jira and Linear avoid the question because project-level visibility covers sub-tasks. Record-ACL systems such as ServiceNow need an explicit rule, which is our position. A new column changes the schema contract. Needs human confirmation.                                                                                                                                  |
@@ -252,6 +254,7 @@ never reads `entity_relations`. So `blocks` is advisory by absence, and ADR-006 
 
 - **Shipped:** Decisions 1–7 as described (PRs #144, #343, #415, #468 and ADR-012 Phase C).
 - **Not shipped:** everything in Deferred Decisions, including `ticket_participants`.
+- **Accepted 2026-12-08; the on-acceptance steps below are not done yet.**
 - **On acceptance:** delete `docs/ticket-relations-design.md` and repoint
   `docs/specs/tender-management.md` to this ADR (#620 asks 3–4). Close OQ-9 through the private review, and
   file issues for OQ-10 and OQ-11 through `docs/reviews/pending-review-findings.md`.
