@@ -202,7 +202,8 @@ describe("POST /modules/:slug/uninstall", () => {
       status: "uninstalled",
       dataRetained: true,
     });
-    expect(body.data.message).toContain("stay in your account");
+    expect(body.data.message).toContain("are not deleted and keep working");
+    expect(body.data.message).toContain("does not switch off its automations");
   });
 
   it("returns 500 with UNINSTALL_FAILED when the service throws", async () => {

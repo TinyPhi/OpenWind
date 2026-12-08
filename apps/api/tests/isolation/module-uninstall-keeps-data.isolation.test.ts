@@ -2,6 +2,10 @@
  * #1252 (owner decision, 2026-12-08): uninstalling a module removes its slug from the tenant's
  * installed list and nothing else. Real Postgres: the module's entity types, workflows and records
  * must all still be there afterwards, and uninstalling again changes nothing.
+ *
+ * Nothing else reads that list, so the module's automation rules also keep running (review of
+ * #1282). The second block installs the real helpdesk module, uninstalls it, checks its rules are
+ * still enabled, then installs it again and checks nothing was duplicated.
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { eq, sql } from "drizzle-orm";
@@ -13,12 +17,14 @@ import {
   entityFields,
   entityInstances,
   workflows,
+  automationRules,
 } from "@platform/db";
 import { createEntityType, createEntity } from "@platform/entity-engine";
 import { createWorkflow, addWorkflowState } from "@platform/workflow-engine";
 import { ModuleService } from "../../src/services/module-service.js";
 
 const TENANT = "aaaaaaaa-1252-4000-a000-000000000001";
+const REAL_TENANT = "aaaaaaaa-1252-4000-a000-000000000002";
 const SLUG = "helpdesk";
 const ADMIN = "u-1252-admin";
 
@@ -58,7 +64,8 @@ async function dataCounts(): Promise<Record<string, number>> {
 }
 
 beforeAll(async () => {
-  await sweepTenant();
+  await sweepTenant(TENANT);
+  await sweepTenant(REAL_TENANT);
   await db
     .insert(tenants)
     .values({
@@ -111,9 +118,14 @@ beforeAll(async () => {
   ).id;
 });
 
-async function sweepTenant(): Promise<void> {
+async function sweepTenant(tenantId: string): Promise<void> {
   // Sweep every tenant table, retrying so foreign keys resolve in any order, then the type and
   // the tenant. A fixed tenant id means a crashed run must not leave rows for the next one.
+  // Fields hang off the types, which carry the tenant id, so they go first.
+  await db.execute(sql`
+    DELETE FROM entity_fields WHERE entity_type_id IN
+      (SELECT id FROM entity_types WHERE tenant_id = ${tenantId})
+  `);
   const tables = await db.execute<{ table_name: string }>(sql`
     SELECT c.table_name FROM information_schema.columns c
     JOIN information_schema.tables t
@@ -125,18 +137,25 @@ async function sweepTenant(): Promise<void> {
     for (const { table_name } of tables) {
       await db
         .execute(
-          sql`DELETE FROM ${sql.identifier(table_name)} WHERE tenant_id = ${TENANT}`,
+          sql`DELETE FROM ${sql.identifier(table_name)} WHERE tenant_id = ${tenantId}`,
         )
-        .catch(() => undefined);
+        .catch((err: unknown) => {
+          // An append-only table refuses the delete; say so rather than leave rows silently.
+          if (pass === 3) {
+            console.warn(`sweep: could not clear ${table_name}`, String(err));
+          }
+        });
     }
   }
 }
 
 afterAll(async () => {
-  await sweepTenant();
+  await sweepTenant(TENANT);
+  await sweepTenant(REAL_TENANT);
   await db.delete(entityFields).where(eq(entityFields.entityTypeId, typeId));
   await db.delete(entityTypes).where(eq(entityTypes.id, typeId));
   await db.delete(tenants).where(eq(tenants.id, TENANT));
+  await db.delete(tenants).where(eq(tenants.id, REAL_TENANT));
 });
 
 describe("ModuleService.uninstallModule — keeps the module's data (#1252)", () => {
@@ -166,9 +185,83 @@ describe("ModuleService.uninstallModule — keeps the module's data (#1252)", ()
     expect(await dataCounts()).toEqual(before);
   });
 
-  it("keeps the data visible when the module is installed again", async () => {
+  it("keeps the data when the last module is uninstalled", async () => {
     await ModuleService.uninstallModule(TENANT, "crm");
     expect(await installedModules()).toEqual([]);
     expect((await dataCounts())["records"]).toBe(1);
+  });
+});
+
+async function realCounts(): Promise<{
+  entityTypes: number;
+  workflows: number;
+  rules: number;
+  enabledRules: number;
+}> {
+  const types = await db
+    .select({ id: entityTypes.id })
+    .from(entityTypes)
+    .where(eq(entityTypes.tenantId, REAL_TENANT));
+  const flows = await db
+    .select({ id: workflows.id })
+    .from(workflows)
+    .where(eq(workflows.tenantId, REAL_TENANT));
+  const rules = await db
+    .select({ id: automationRules.id, isEnabled: automationRules.isEnabled })
+    .from(automationRules)
+    .where(eq(automationRules.tenantId, REAL_TENANT));
+  return {
+    entityTypes: types.length,
+    workflows: flows.length,
+    rules: rules.length,
+    enabledRules: rules.filter((r) => r.isEnabled).length,
+  };
+}
+
+async function realInstalled(): Promise<string[]> {
+  const [row] = await db
+    .select({ config: tenants.config })
+    .from(tenants)
+    .where(eq(tenants.id, REAL_TENANT));
+  const list = (row?.config as Record<string, unknown> | null)?.[
+    "installed_modules"
+  ];
+  return Array.isArray(list) ? (list as string[]) : [];
+}
+
+describe("uninstall and reinstall of the real helpdesk module (#1252)", () => {
+  let afterInstall: Awaited<ReturnType<typeof realCounts>>;
+
+  beforeAll(async () => {
+    await db
+      .insert(tenants)
+      .values({
+        id: REAL_TENANT,
+        name: "#1252 real module",
+        slug: `uninstall-real-${REAL_TENANT}`,
+        config: { installed_modules: [] },
+      })
+      .onConflictDoNothing();
+    await ModuleService.installModule(REAL_TENANT, "helpdesk");
+    afterInstall = await realCounts();
+  });
+
+  it("installs a module that has seeded types, workflows and enabled automation rules", () => {
+    expect(afterInstall.entityTypes).toBeGreaterThan(0);
+    expect(afterInstall.workflows).toBeGreaterThan(0);
+    expect(afterInstall.rules).toBeGreaterThan(0);
+    expect(afterInstall.enabledRules).toBeGreaterThan(0);
+  });
+
+  it("leaves the automation rules in place and still enabled after uninstall", async () => {
+    await ModuleService.uninstallModule(REAL_TENANT, "helpdesk");
+    expect(await realInstalled()).not.toContain("helpdesk");
+    expect(await realCounts()).toEqual(afterInstall);
+  });
+
+  it("adds nothing when the module is installed again", async () => {
+    await ModuleService.installModule(REAL_TENANT, "helpdesk");
+    expect(await realInstalled()).toContain("helpdesk");
+    expect(await realCounts()).toEqual(afterInstall);
   });
 });
