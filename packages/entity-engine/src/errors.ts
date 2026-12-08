@@ -22,7 +22,8 @@ export type EntityErrorCode =
   | "TAG_NOT_FOUND"
   | "TAG_FORBIDDEN"
   | "TAG_ALREADY_EXISTS"
-  | "STATE_CHANGE_NOT_ALLOWED";
+  | "STATE_CHANGE_NOT_ALLOWED"
+  | "FIELD_LIMIT_EXCEEDED";
 
 export class EntityError extends Error {
   constructor(

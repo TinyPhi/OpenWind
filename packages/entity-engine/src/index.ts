@@ -120,3 +120,4 @@ export {
   type UserDataBundle,
   type CollectUserDataOptions,
 } from "./user-data-export.js";
+export { MAX_FIELDS_PER_ENTITY_TYPE } from "./field-limits.js";

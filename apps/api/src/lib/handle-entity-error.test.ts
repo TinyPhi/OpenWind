@@ -32,6 +32,27 @@ describe("handleEntityError", () => {
     expect(json.message).not.toContain("i-1");
   });
 
+  it("returns 409 FIELD_LIMIT_EXCEEDED naming the limit (#1250)", async () => {
+    const res = await makeApp(
+      new EntityError("FIELD_LIMIT_EXCEEDED", {
+        entityTypeId: "e-1",
+        limit: 200,
+        current: 200,
+      }),
+    ).request("/test");
+
+    expect(res.status).toBe(409);
+    const json = (await res.json()) as {
+      error: string;
+      message: string;
+      limit: number;
+    };
+    expect(json.error).toBe("FIELD_LIMIT_EXCEEDED");
+    expect(json.limit).toBe(200);
+    expect(json.message).toContain("maximum of 200 fields");
+    expect(json.message).not.toContain("e-1");
+  });
+
   it("returns 422 for a ValidationError", async () => {
     const res = await makeApp(
       new ValidationError([{ field: "x", code: "invalid", message: "bad" }]),
