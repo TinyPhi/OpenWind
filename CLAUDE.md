@@ -26,15 +26,17 @@ amendments. Statuses there are authoritative. Three rules apply everywhere:
 
 The security-relevant areas, in case you skip the index:
 
-| Area                                                                                              | Read                                    |
-| ------------------------------------------------------------------------------------------------- | --------------------------------------- |
-| Tenancy, RLS, `analytics_user` grants, reporting                                                  | ADR-001 (Amendment 1), ADR-019          |
-| `workflow_events`, retention and erasure sweeps                                                   | ADR-001 (Amendment 1), ADR-015          |
-| Workflow ownership, access grants (accepted limitation: transition guards ignore `__accessUsers`) | ADR-006                                 |
-| RLS on workflow config tables, `tenant-purge.ts` state deletion                                   | ADR-007                                 |
-| `api_keys` (audit, expiry, rotation, scopes)                                                      | ADR-008                                 |
-| Rate limiting                                                                                     | ADR-013                                 |
-| `packages/secrets`, OpenBao, production secrets                                                   | ADR-023, `docs/deployment-hardening.md` |
+| Area                                                                                              | Read                                         |
+| ------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| Tenancy, RLS, `analytics_user` grants, reporting                                                  | ADR-001 (Amendment 1), ADR-019               |
+| `workflow_events`, retention and erasure sweeps                                                   | ADR-001 (Amendment 1), ADR-015               |
+| Workflow ownership, access grants (accepted limitation: transition guards ignore `__accessUsers`) | ADR-006                                      |
+| RLS on workflow config tables, `tenant-purge.ts` state deletion                                   | ADR-007                                      |
+| `api_keys` (audit, expiry, rotation, scopes)                                                      | ADR-008                                      |
+| Connector runtime, webhook gateway, outbound delivery, SSRF guards                                | ADR-009, `.claude/context/phase-3-primer.md` |
+| Third-party ticket API and partner keys                                                           | ADR-012, `docs/third-party-api-design.md`    |
+| Rate limiting                                                                                     | ADR-013                                      |
+| `packages/secrets`, OpenBao, production secrets                                                   | ADR-023, `docs/deployment-hardening.md`      |
 
 Status and history: `docs/tracker/roadmap-tracker.md` and `docs/tracker/week-log/`, one file per
 session. The frozen pre-2026-08-14 log is `week-log/archive/week-log.md`; never edit it. Specs are

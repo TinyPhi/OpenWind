@@ -248,3 +248,7 @@ New things this PR found while applying it:
 ## 12. Second review round on #1245 (PrabhuVijit, 17:06 IST)
 
 The second review was written against the unchanged head `fa792b78`, before the follow-up commit. It asked for: every amendment's "takes effect when a human reviewer merges it" line replaced (done: facts-only amendments say "Recorded fact (owner, 2026-12-08, comment on PR #1245)", the others say Proposed until the owner accepts them), ADR-022's status line scoped to Decisions 1 to 10 (done), the owner decision referenced from the repository (done: the "Owner decisions recorded" table in `docs/decisions/README.md`), the compact security table in CLAUDE.md (done; CLAUDE.md is not code-owner-protected, so this matters), the formula defect linked (#1246), and the ADR-026 Q1 to Q3 source (an owner comment on #1245). The next free ADR number (030) is on line 10 of the index.
+
+## 13. Approval round (PrabhuVijit, round 3) and its two suggestions
+
+Approved on head `6ff353a5` with no blockers. Two non-blocking suggestions were taken before merging: R3-S1, the ADR-006 gap-1 row is now labelled as a reading recorded by the owner, not a recorded fact (gaps 2 and 3 stay facts), and the instruction that other ADRs "should say accepted limitation" was removed; R3-S2, rows for ADR-009 and ADR-012 were added to the security table in `CLAUDE.md`.
