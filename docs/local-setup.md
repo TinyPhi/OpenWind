@@ -297,6 +297,7 @@ new ones.
 | ow-frontend     | 3001          | 3001      | `http://localhost:3001`                                                                                                                         |
 | ow-worker       | —             | —         | No HTTP surface — outbox poller, automation execution, SLA/notification/retention jobs. Without it, BullMQ jobs queue but nothing consumes them |
 | ow-clamav       | —             | —         | No public port — file-attachment malware scanning, used by `ow-worker`/`ow-backend` internally                                                  |
+| ow-migrate      | —             | —         | One-shot: applies the migrations and syncs the module catalog; `ow-backend` and `ow-worker` wait for it                                         |
 | ow-bootstrap    | —             | —         | One-shot, `profile: bootstrap`                                                                                                                  |
 | ow-secrets      | 8200          | 8200      | `http://localhost:8200`                                                                                                                         |
 | ow-secrets-init | —             | —         | One-shot, initializes OpenBao (idempotent — see below)                                                                                          |
@@ -773,13 +774,15 @@ username" is off (and that the sandbox org has no override).
 ### API exits at startup: module catalog is empty
 
 The API reads the `modules` catalog as `app_user` before it listens and exits non-zero if it has
-no rows, because `app_user` cannot write it. Run the migration step as `migration_user`, which also
-syncs the catalog, then start the API again:
+no rows, because `app_user` cannot write it. `docker compose up -d` now runs the migration step for
+you through the one-shot `ow-migrate` service, and the backend and worker wait for it, so this only
+happens when that service failed (check `docker compose logs migrate`) or in host mode. To run the
+step yourself as `migration_user`, which also syncs the catalog, then start the API again:
 
 ```bash
 pnpm db:migrate        # host mode; needs MIGRATION_DATABASE_URL in .env.local
 # or, in the compose stack:
-docker compose --profile bootstrap up bootstrap
+docker compose run --rm migrate
 ```
 
 `pnpm reset:data` clears and re-syncs the catalog in one transaction, so it never leaves it empty.
