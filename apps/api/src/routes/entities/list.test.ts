@@ -160,6 +160,41 @@ describe("GET /entities", () => {
     );
   });
 
+  it("passes order=desc to the engine so the board can ask for newest first (#1255)", async () => {
+    mockListEntities.mockResolvedValue({ data: [], nextCursor: null });
+
+    const res = await makeApp().request(
+      `/?entityTypeId=${TYPE_ID}&order=desc&limit=100`,
+    );
+
+    expect(res.status).toBe(200);
+    expect(mockListEntities).toHaveBeenCalledWith(
+      {},
+      "t-aaa",
+      expect.objectContaining({ order: "desc", limit: 100 }),
+    );
+  });
+
+  it("leaves order unset when the query omits it, so existing callers keep oldest first", async () => {
+    mockListEntities.mockResolvedValue({ data: [], nextCursor: null });
+
+    await makeApp().request(`/?entityTypeId=${TYPE_ID}`);
+
+    const input = mockListEntities.mock.calls[0]?.[2] as
+      | { order?: string }
+      | undefined;
+    expect(input?.order).toBeUndefined();
+  });
+
+  it("returns 400 for an order other than asc or desc", async () => {
+    const res = await makeApp().request(
+      `/?entityTypeId=${TYPE_ID}&order=sideways`,
+    );
+
+    expect(res.status).toBe(400);
+    expect(mockListEntities).not.toHaveBeenCalled();
+  });
+
   it("passes includeDeleted=true when the query flag is set", async () => {
     mockListEntities.mockResolvedValue({ data: [], nextCursor: null });
 

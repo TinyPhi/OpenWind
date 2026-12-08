@@ -1654,7 +1654,8 @@
     "defaultRecordName": "Record",
     "emptyTitle": "No {{name}} yet",
     "createFirst": "Create the first one",
-    "updating": "Updating…"
+    "updating": "Updating…",
+    "truncatedNotice": "Showing the newest {{count}} records. Use the filters to narrow the list and see the rest."
   },
   "recordDetail": {
     "yes": "Yes",

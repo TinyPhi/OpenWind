@@ -225,6 +225,43 @@ function parseRecordsResponse(
   };
 }
 
+// A page is the API's largest (MAX_PAGE_SIZE). The board needs every card for its column counts,
+// so it follows the cursor, but stops at a ceiling and says so (#1255).
+const RECORDS_PAGE_SIZE = 100;
+const RECORDS_CEILING = 500;
+
+interface LoadedRecords extends ParsedRecords {
+  // More records exist than the board shows.
+  truncated: boolean;
+}
+
+// Newest first. /entities pages with a cursor; /entities/my-tickets already returns the newest
+// tickets in one response and flags `hasMore`.
+async function loadRecords(
+  url: string,
+  useMyTickets: boolean,
+): Promise<LoadedRecords> {
+  if (useMyTickets) {
+    const body = await fetchWithAuth(url);
+    const hasMore =
+      (body as { data?: { hasMore?: boolean } } | null)?.data?.hasMore === true;
+    return { ...parseRecordsResponse(body, true), truncated: hasMore };
+  }
+  const records: EntityInstance[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < RECORDS_CEILING / RECORDS_PAGE_SIZE; page++) {
+    const pageUrl: string = `${url}&order=desc&limit=${RECORDS_PAGE_SIZE}${
+      cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""
+    }`;
+    const body: unknown = await fetchWithAuth(pageUrl);
+    records.push(...parseRecordsResponse(body, false).records);
+    cursor =
+      (body as { nextCursor?: string | null } | null)?.nextCursor ?? null;
+    if (!cursor) return { records, childTickets: [], truncated: false };
+  }
+  return { records, childTickets: [], truncated: true };
+}
+
 // ── Child Ticket Card ──────────────────────────────────────────────────────────
 
 function ChildTicketCard({
@@ -689,6 +726,7 @@ export function WorkflowRecords(): React.ReactElement {
   // ticket list (this flag), never the full-page `loading` state, so the
   // board/filter panel/inputs never unmount and lose focus mid-type.
   const [recordsRefreshing, setRecordsRefreshing] = useState(false);
+  const [recordsTruncated, setRecordsTruncated] = useState(false);
   const [states, setStates] = useState<WorkflowState[]>([]);
   const [transitions, setTransitions] = useState<Transition[]>([]);
   // Drop targets only for transitions the viewer's roles allow (empty allowedRoles = anyone).
@@ -865,8 +903,8 @@ export function WorkflowRecords(): React.ReactElement {
           // The page still works without the user list (assignee names), so a
           // /users failure must not reject the whole shell load.
           fetchUsersShared().catch((): TenantUser[] => []),
-          fetchWithAuth(recordUrl).then(
-            (body) => ({ ok: true as const, body }),
+          loadRecords(recordUrl, useMyTickets).then(
+            (loaded) => ({ ok: true as const, loaded }),
             () => ({ ok: false as const }),
           ),
         ]);
@@ -894,9 +932,9 @@ export function WorkflowRecords(): React.ReactElement {
         setUsers(usersData);
 
         if (recResult.ok) {
-          const parsed = parseRecordsResponse(recResult.body, useMyTickets);
-          setRecords(parsed.records);
-          setChildTickets(parsed.childTickets);
+          setRecords(recResult.loaded.records);
+          setChildTickets(recResult.loaded.childTickets);
+          setRecordsTruncated(recResult.loaded.truncated);
           appliedRecordsUrlRef.current = recordUrl;
         } else {
           // Left unmarked so the list effect retries this URL (and surfaces
@@ -904,6 +942,7 @@ export function WorkflowRecords(): React.ReactElement {
           // as an empty board.
           setRecords([]);
           setChildTickets([]);
+          setRecordsTruncated(false);
         }
 
         setWorkflowId(wf.id);
@@ -961,12 +1000,12 @@ export function WorkflowRecords(): React.ReactElement {
 
     setRecordsRefreshing(true);
     let cancelled = false;
-    fetchWithAuth(url)
-      .then((recRes) => {
+    loadRecords(url, useMyTickets)
+      .then((loaded) => {
         if (cancelled) return;
-        const parsed = parseRecordsResponse(recRes, useMyTickets);
-        setRecords(parsed.records);
-        setChildTickets(parsed.childTickets);
+        setRecords(loaded.records);
+        setChildTickets(loaded.childTickets);
+        setRecordsTruncated(loaded.truncated);
         // Marked only once applied: if a dependency change keeps the URL but
         // cancels this request, the next run must still fetch it.
         appliedRecordsUrlRef.current = url;
@@ -2026,6 +2065,11 @@ export function WorkflowRecords(): React.ReactElement {
         </div>
       ) : (
         <div className="kb-board-scroll">
+          {recordsTruncated && (
+            <div className="kb-truncated-notice" role="note">
+              {t("workflowRecords.truncatedNotice", { count: records.length })}
+            </div>
+          )}
           {recordsRefreshing && (
             <div className="kb-records-refreshing-pill">
               {t("workflowRecords.updating")}
