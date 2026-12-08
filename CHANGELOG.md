@@ -3,6 +3,12 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — an API key's creator is told before it expires (#1254)]
+
+### Added
+
+- The person who created an API key now gets an in-app notification and an e-mail at 14 days and again at 3 days before the key expires, so a partner integration does not stop without warning. A key that is revoked, already expired, or already replaced by a live successor is skipped, and a threshold is never sent twice. A key with no recorded creator (minted before creators were stored) cannot be notified. Tenant admins also see a dashboard banner for keys expiring within 14 days (#1284). Migration 0174 adds `api_keys.expiry_notice_days` and the `api_key.expiring` notification type.
+
 ## [Unreleased — Superset account name and email follow Zitadel at login (#1075, #728 T15)]
 
 ### Fixed

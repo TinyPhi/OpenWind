@@ -85,6 +85,10 @@ import {
   stopOncallRotationWorker,
 } from "./oncall-rotation-worker.js";
 import {
+  startApiKeyExpiryWorker,
+  stopApiKeyExpiryWorker,
+} from "./api-key-expiry-worker.js";
+import {
   startOrgDirectorySyncScheduler,
   stopOrgDirectorySyncScheduler,
 } from "./org-directory-sync-scheduler.js";
@@ -105,6 +109,7 @@ startNotificationPoller();
 startConnectorPollScheduler();
 startScheduleTickWorker();
 startOncallRotationWorker();
+startApiKeyExpiryWorker();
 startOrgDirectorySyncScheduler();
 
 // Schedule recurring file cleanup (idempotent — safe to call on every restart)
@@ -175,6 +180,7 @@ async function shutdown(): Promise<void> {
     stopScheduleExecutionsSizeWorker(),
     stopScheduleTickWorker(),
     stopOncallRotationWorker(),
+    stopApiKeyExpiryWorker(),
     stopOrgDirectorySyncScheduler(),
     stopSandboxProvisioningWorker(),
     stopSandboxResetWorker(),
