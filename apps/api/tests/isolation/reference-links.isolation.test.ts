@@ -8,7 +8,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { Hono } from "hono";
 import type { Context, Next } from "hono";
-import { eq, and } from "drizzle-orm";
+import { eq, and, sql } from "drizzle-orm";
 import {
   db,
   withTenantContext,
@@ -264,5 +264,106 @@ describe("reference-link routes — real Postgres, RLS enforced", () => {
       tx.select().from(outboxEvents).where(eq(outboxEvents.tenantId, TENANT_A)),
     );
     expect(rows).toHaveLength(baselineOutboxCount);
+  });
+});
+
+// ADR-021 OQ-10: the tests above exercise the explicit tenant filter in the engine. These run raw
+// SQL with no WHERE tenant_id, so only the RLS policy on entity_relations (driven by the
+// app.tenant_id setting that withTenantContext sets) can keep another tenant's links out of reach.
+describe("entity_relations — RLS enforcement independent of explicit filter (layer 2)", () => {
+  let relationA: string;
+  let relationB: string;
+  let ticketB2: string;
+
+  beforeAll(async () => {
+    const second = await createEntity(db, TENANT_B, {
+      entityTypeId,
+      fields: {},
+      createdBy: "owner-other-tenant-2",
+      workflowId: null,
+      currentState: "initial",
+    });
+    ticketB2 = second.id;
+
+    const [a] = await db
+      .insert(entityRelations)
+      .values({
+        tenantId: TENANT_A,
+        fromInstanceId: ticketA,
+        toInstanceId: ticketB,
+        relationType: "references",
+      })
+      .returning({ id: entityRelations.id });
+    const [b] = await db
+      .insert(entityRelations)
+      .values({
+        tenantId: TENANT_B,
+        fromInstanceId: ticketOtherTenant,
+        toInstanceId: ticketB2,
+        relationType: "references",
+      })
+      .returning({ id: entityRelations.id });
+    relationA = a?.id ?? "";
+    relationB = b?.id ?? "";
+    expect(relationA).not.toBe("");
+    expect(relationB).not.toBe("");
+  });
+
+  afterAll(async () => {
+    await db
+      .delete(entityRelations)
+      .where(eq(entityRelations.tenantId, TENANT_B));
+  });
+
+  it("a query as Tenant A for Tenant B's relation returns 0 rows, with no WHERE tenant_id clause", async () => {
+    const rows = await withTenantContext(TENANT_A, (tx) =>
+      tx.execute<{ id: string }>(
+        sql`SELECT id FROM entity_relations WHERE id = ${relationB}`,
+      ),
+    );
+    expect(rows).toHaveLength(0);
+  });
+
+  it("a query as Tenant B for Tenant A's relation returns 0 rows, with no WHERE tenant_id clause", async () => {
+    const rows = await withTenantContext(TENANT_B, (tx) =>
+      tx.execute<{ id: string }>(
+        sql`SELECT id FROM entity_relations WHERE id = ${relationA}`,
+      ),
+    );
+    expect(rows).toHaveLength(0);
+  });
+
+  it("an UPDATE as Tenant A cannot touch Tenant B's relation", async () => {
+    const changed = await withTenantContext(TENANT_A, (tx) =>
+      tx.execute<{ id: string }>(
+        sql`UPDATE entity_relations SET deleted_at = now() WHERE id = ${relationB} RETURNING id`,
+      ),
+    );
+    expect(changed).toHaveLength(0);
+    const [stillThere] = await db
+      .select({ deletedAt: entityRelations.deletedAt })
+      .from(entityRelations)
+      .where(eq(entityRelations.id, relationB));
+    expect(stillThere?.deletedAt).toBeNull();
+  });
+
+  it("WITH CHECK rejects an INSERT whose tenant_id does not match the active tenant", async () => {
+    await expect(
+      withTenantContext(TENANT_A, (tx) =>
+        tx.execute(
+          sql`INSERT INTO entity_relations (tenant_id, from_instance_id, to_instance_id, relation_type)
+              VALUES (${TENANT_B}, ${ticketOtherTenant}, ${ticketB2}, 'references')`,
+        ),
+      ),
+    ).rejects.toThrow();
+  });
+
+  it("a tenant still sees its own relation (the policy narrows, it does not block)", async () => {
+    const rows = await withTenantContext(TENANT_A, (tx) =>
+      tx.execute<{ id: string }>(
+        sql`SELECT id FROM entity_relations WHERE id = ${relationA}`,
+      ),
+    );
+    expect(rows).toHaveLength(1);
   });
 });
