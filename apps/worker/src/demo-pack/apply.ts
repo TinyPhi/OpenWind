@@ -1,0 +1,535 @@
+/**
+ * Applies a loaded demo pack to an existing sandbox tenant (docs/specs/demo-packs.md R2/R3).
+ *
+ * Config SQL runs first (idempotent, its own transaction). Everything else — personas, teams,
+ * services, on-call, entities and their transitions, schedule and automation rules — runs in ONE
+ * tenant transaction, so a failure leaves no half-applied pack. A plan problem the database can
+ * reveal (unknown type, field, state, transition) is collected in a preflight and reported all at
+ * once before the first write.
+ *
+ * Records go through createEntity and executeTransition with the system actor, and every outbox
+ * row they write is marked delivered, exactly as sandbox provisioning's own data seed does, so no
+ * automation, notification or webhook fires from demo data (spec §V).
+ *
+ * History (spec N14, option D): after the engine has created a record and moved it through its
+ * states, its created_at, due_date and updated_at are shifted into the past with a direct UPDATE.
+ * This is what makes "Overdue 5d" and the analytics trend read correctly. The record's history
+ * tab still shows the seed-time events; DEMO.md covers that.
+ */
+import { and, eq, inArray, sql } from "drizzle-orm";
+import {
+  db,
+  entityFields,
+  entityInstances,
+  entityTypes,
+  executeRawInTenantContext,
+  tenants,
+  tenantUsers,
+  withTenantContext,
+  workflows,
+  workflowTransitions,
+  type DbOrTx,
+} from "@platform/db";
+import { createEntity } from "@platform/entity-engine";
+import { executeTransition } from "@platform/workflow-engine";
+import { logger } from "@platform/logger";
+import { suppressOutboxEventsWrittenByThisTransaction } from "../sandbox-module-data-seed.js";
+import {
+  applyAutomationRules,
+  applyOnCall,
+  applyScheduleRules,
+  applyTeamsAndServices,
+  PackApplyError,
+  type ConfigApplyContext,
+} from "./apply-config.js";
+import { expandEntities, type ExpandedEntity } from "./expand.js";
+import type { LoadedPack } from "./loader.js";
+import { createRng } from "./rng.js";
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_DUE_MS = 3 * DAY_MS;
+const HOURS_PER_HOP_MS = 3 * 60 * 60 * 1000;
+const ACTOR_ROLES = ["admin", "agent", "user"];
+const PACK_COMMENT = "Sample data";
+
+export interface ApplyOptions {
+  tenantId: string;
+  /** persona id -> Zitadel user id. Personas left out are bound from the tenant's accounts. */
+  personaUsers?: Record<string, string>;
+  now?: Date;
+}
+
+export interface PersonaBinding {
+  personaId: string;
+  label: string;
+  role: "admin" | "agent" | "user";
+  userId: string;
+  email: string | null;
+  /** The account's display name, so the operator can tell which login plays which part. */
+  name: string | null;
+}
+
+export interface ApplyResult {
+  tenantId: string;
+  packId: string;
+  packVersion: number;
+  personas: PersonaBinding[];
+  entities: number;
+  /** entity type name -> state name -> record count. */
+  byState: Record<string, Record<string, number>>;
+  teams: number;
+  services: number;
+  onCallSchedules: number;
+  scheduleRules: number;
+  automationRules: number;
+}
+
+export async function assertApplicableTenant(
+  tenantId: string,
+  requiresModules: readonly string[],
+): Promise<void> {
+  if (!UUID_RE.test(tenantId)) {
+    throw new PackApplyError([`"${tenantId}" is not a tenant id`]);
+  }
+  const [tenant] = await db
+    .select({ isSandbox: tenants.isSandbox, config: tenants.config })
+    .from(tenants)
+    .where(eq(tenants.id, tenantId))
+    .limit(1);
+  if (!tenant) throw new PackApplyError(["tenant not found"]);
+  if (!tenant.isSandbox) {
+    throw new PackApplyError([
+      "tenant is not a sandbox — demo packs only apply to sandboxes",
+    ]);
+  }
+  const config = (tenant.config ?? {}) as Record<string, unknown>;
+  const installed = Array.isArray(config["installed_modules"])
+    ? (config["installed_modules"] as unknown[]).map(String)
+    : [];
+  const missing = requiresModules.filter((m) => !installed.includes(m));
+  if (missing.length > 0) {
+    throw new PackApplyError([
+      `required modules not installed: ${missing.join(", ")}`,
+    ]);
+  }
+}
+
+async function runConfigSql(pack: LoadedPack, tenantId: string): Promise<void> {
+  for (const file of pack.configSql) {
+    // tenantId is a validated UUID (assertApplicableTenant), so the substitution cannot inject SQL.
+    const processed = file.sql.replaceAll(
+      "'{TENANT_ID}'",
+      `'${tenantId}'::uuid`,
+    );
+    if (processed.trim().length > 0) {
+      await executeRawInTenantContext(tenantId, processed);
+    }
+  }
+}
+
+async function bindPersonas(
+  tenantId: string,
+  pack: LoadedPack,
+  explicit: Record<string, string>,
+): Promise<PersonaBinding[]> {
+  const accounts = await withTenantContext(tenantId, (tx) =>
+    tx
+      .select({
+        userId: tenantUsers.userId,
+        email: tenantUsers.email,
+        displayName: tenantUsers.displayName,
+      })
+      .from(tenantUsers)
+      .where(eq(tenantUsers.tenantId, tenantId))
+      .orderBy(tenantUsers.createdAt, tenantUsers.userId),
+  );
+  const byUser = new Map(accounts.map((a) => [a.userId, a.email]));
+  const nameOf = new Map(accounts.map((a) => [a.userId, a.displayName]));
+  const used = new Set<string>();
+  const personaIds = new Set(pack.manifest.personas.map((p) => p.id));
+  const problems: string[] = [];
+
+  for (const [persona, user] of Object.entries(explicit)) {
+    if (!personaIds.has(persona))
+      problems.push(`--persona names unknown persona "${persona}"`);
+    else if (!byUser.has(user))
+      problems.push(
+        `account "${user}" (persona "${persona}") is not a member of this tenant`,
+      );
+    else if (used.has(user))
+      problems.push(`account "${user}" is bound to two personas`);
+    else used.add(user);
+  }
+
+  const free = accounts.filter((a) => !used.has(a.userId));
+  let next = 0;
+  const bindings: PersonaBinding[] = [];
+  for (const p of pack.manifest.personas) {
+    let userId = explicit[p.id];
+    if (userId === undefined) {
+      const account = free[next++];
+      if (!account) {
+        problems.push(
+          `not enough accounts: ${pack.manifest.personas.length} personas need accounts, tenant has ${accounts.length}`,
+        );
+        break;
+      }
+      userId = account.userId;
+    }
+    bindings.push({
+      personaId: p.id,
+      label: p.label,
+      role: p.role,
+      userId,
+      email: byUser.get(userId) ?? null,
+      name: nameOf.get(userId) ?? null,
+    });
+  }
+  if (problems.length > 0) throw new PackApplyError(problems);
+  return bindings;
+}
+
+interface TypeInfo {
+  entityTypeId: string;
+  workflowId: string | null;
+  initialState: string | null;
+  fields: Map<string, string>;
+  transitions: Map<string, string>;
+}
+
+async function loadTypeInfo(
+  tx: DbOrTx,
+  tenantId: string,
+  names: readonly string[],
+): Promise<Map<string, TypeInfo>> {
+  const out = new Map<string, TypeInfo>();
+  if (names.length === 0) return out;
+  const types = await tx
+    .select({ id: entityTypes.id, name: entityTypes.name })
+    .from(entityTypes)
+    .where(
+      and(
+        eq(entityTypes.tenantId, tenantId),
+        inArray(entityTypes.name, [...names]),
+      ),
+    );
+  for (const t of types) {
+    const [wf] = await tx
+      .select({ id: workflows.id, initialState: workflows.initialState })
+      .from(workflows)
+      .where(
+        and(eq(workflows.tenantId, tenantId), eq(workflows.entityTypeId, t.id)),
+      )
+      .limit(1);
+    const fieldRows = await tx
+      .select({ name: entityFields.name, fieldType: entityFields.fieldType })
+      .from(entityFields)
+      .where(
+        and(
+          eq(entityFields.tenantId, tenantId),
+          eq(entityFields.entityTypeId, t.id),
+        ),
+      );
+    const transitions = new Map<string, string>();
+    if (wf) {
+      const rows = await tx
+        .select({
+          id: workflowTransitions.id,
+          fromState: workflowTransitions.fromState,
+          toState: workflowTransitions.toState,
+        })
+        .from(workflowTransitions)
+        .where(
+          and(
+            eq(workflowTransitions.tenantId, tenantId),
+            eq(workflowTransitions.workflowId, wf.id),
+          ),
+        );
+      for (const r of rows)
+        transitions.set(`${r.fromState}->${r.toState}`, r.id);
+    }
+    out.set(t.name, {
+      entityTypeId: t.id,
+      workflowId: wf?.id ?? null,
+      initialState: wf?.initialState ?? null,
+      fields: new Map(fieldRows.map((f) => [f.name, f.fieldType])),
+      transitions,
+    });
+  }
+  return out;
+}
+
+function preflightEntities(
+  expanded: readonly ExpandedEntity[],
+  types: ReadonlyMap<string, TypeInfo>,
+  personaUsers: ReadonlyMap<string, string>,
+): string[] {
+  const problems: string[] = [];
+  const seenType = new Set<string>();
+  for (const e of expanded) {
+    const info = types.get(e.type);
+    if (!info) {
+      if (!seenType.has(e.type))
+        problems.push(`entity type "${e.type}" does not exist in this tenant`);
+      seenType.add(e.type);
+      continue;
+    }
+    if (e.states.length > 0 && (!info.workflowId || !info.initialState)) {
+      problems.push(
+        `${e.key}: "${e.type}" has no workflow, so it cannot move through states`,
+      );
+      continue;
+    }
+    if ("title" in e.fields)
+      problems.push(`${e.key}: set the title with "title", not fields.title`);
+    for (const name of Object.keys(e.fields)) {
+      if (!info.fields.has(name))
+        problems.push(`${e.key}: "${e.type}" has no field "${name}"`);
+    }
+    for (const name of Object.keys(e.refs)) {
+      const kind = info.fields.get(name);
+      if (kind === undefined)
+        problems.push(`${e.key}: "${e.type}" has no field "${name}"`);
+      else if (kind !== "entity_ref")
+        problems.push(
+          `${e.key}: field "${name}" is ${kind}, refs need entity_ref`,
+        );
+    }
+    if (
+      e.assignee.startsWith("persona:") &&
+      !personaUsers.has(e.assignee.slice(8))
+    ) {
+      problems.push(`${e.key}: unknown persona in assignee "${e.assignee}"`);
+    }
+    if (e.createdBy !== null && !personaUsers.has(e.createdBy.slice(8))) {
+      problems.push(`${e.key}: unknown persona in createdBy "${e.createdBy}"`);
+    }
+    let state = info.initialState ?? "";
+    for (const to of e.states) {
+      if (!info.transitions.has(`${state}->${to}`)) {
+        problems.push(
+          `${e.key}: no transition ${state} -> ${to} on "${e.type}"`,
+        );
+        break;
+      }
+      state = to;
+    }
+  }
+  return problems;
+}
+
+async function assertNoExistingRecords(
+  tx: DbOrTx,
+  tenantId: string,
+  types: ReadonlyMap<string, TypeInfo>,
+  typeNames: readonly string[],
+): Promise<void> {
+  const ids = typeNames.flatMap((n) => {
+    const id = types.get(n)?.entityTypeId;
+    return id ? [id] : [];
+  });
+  if (ids.length === 0) return;
+  const [row] = await tx
+    .select({ n: sql<number>`count(*)::int` })
+    .from(entityInstances)
+    .where(
+      and(
+        eq(entityInstances.tenantId, tenantId),
+        inArray(entityInstances.entityTypeId, ids),
+      ),
+    );
+  if ((row?.n ?? 0) > 0) {
+    throw new PackApplyError([
+      `tenant already has ${row?.n} record(s) of the pack's types — reset the sandbox first, then apply again`,
+    ]);
+  }
+}
+
+export async function applyPack(
+  pack: LoadedPack,
+  opts: ApplyOptions,
+): Promise<ApplyResult> {
+  const { tenantId } = opts;
+  const now = opts.now ?? new Date();
+  await assertApplicableTenant(tenantId, pack.manifest.requiresModules);
+
+  // Before the config SQL: module-style config deletes and re-inserts workflow states, which must
+  // never run over records a previous apply left behind.
+  const entityTypeNames = [...new Set(pack.plan.entities.map((e) => e.type))];
+  await withTenantContext(tenantId, async (tx) => {
+    const existing = await loadTypeInfo(tx, tenantId, entityTypeNames);
+    await assertNoExistingRecords(tx, tenantId, existing, entityTypeNames);
+  });
+
+  await runConfigSql(pack, tenantId);
+
+  const personas = await bindPersonas(tenantId, pack, opts.personaUsers ?? {});
+  const userOf = new Map(personas.map((p) => [p.personaId, p.userId]));
+  const admin = personas.find((p) => p.role === "admin") ?? personas[0];
+  if (!admin) throw new PackApplyError(["pack has no personas"]);
+  const nonAdminUsers = personas
+    .filter((p) => p.role !== "admin")
+    .map((p) => p.userId);
+  const autoPool =
+    nonAdminUsers.length > 0 ? nonAdminUsers : personas.map((p) => p.userId);
+
+  const rng = createRng(pack.manifest.rngSeed);
+  const expanded = expandEntities(pack.plan.entities, rng);
+  const typeNames = [
+    ...new Set([
+      ...expanded.map((e) => e.type),
+      ...pack.plan.scheduleRules.map((r) => r.type),
+    ]),
+  ];
+
+  const result = await withTenantContext(tenantId, async (tx) => {
+    const types = await loadTypeInfo(tx, tenantId, typeNames);
+    const problems = preflightEntities(expanded, types, userOf);
+    for (const r of pack.plan.scheduleRules) {
+      if (!types.get(r.type)?.workflowId)
+        problems.push(
+          `schedule rule "${r.name}": type "${r.type}" is missing or has no workflow`,
+        );
+    }
+    if (problems.length > 0) throw new PackApplyError(problems);
+
+    const ctx: ConfigApplyContext = {
+      tenantId,
+      now,
+      userOf,
+      actorUserId: admin.userId,
+      typeIds: new Map(
+        [...types.entries()].map(([name, t]) => [
+          name,
+          { entityTypeId: t.entityTypeId, workflowId: t.workflowId },
+        ]),
+      ),
+    };
+
+    const { teamIds, serviceIds } = await applyTeamsAndServices(
+      tx,
+      ctx,
+      pack.plan,
+    );
+    const onCall = await applyOnCall(tx, ctx, pack.plan, teamIds);
+
+    const idOfKey = new Map<string, string>();
+    const byState: Record<string, Record<string, number>> = {};
+    let auto = 0;
+    for (const e of expanded) {
+      // preflightEntities has proven the type exists and every transition on the path.
+      const info = types.get(e.type) as TypeInfo;
+      const createdAt = new Date(now.getTime() + (e.createdOffsetMs ?? 0));
+      const dueAt = new Date(
+        createdAt.getTime() + (e.dueOffsetMs ?? DEFAULT_DUE_MS),
+      );
+      const assignedTo = e.assignee.startsWith("persona:")
+        ? (userOf.get(e.assignee.slice(8)) as string) // proven by preflightEntities
+        : (autoPool[auto++ % autoPool.length] as string); // autoPool is non-empty (personas >= 1)
+
+      const createdByUser =
+        e.createdBy !== null ? userOf.get(e.createdBy.slice(8)) : undefined; // proven by preflightEntities
+
+      const fields: Record<string, unknown> = { ...e.fields, title: e.title };
+      for (const [field, key] of Object.entries(e.refs)) {
+        fields[field] = idOfKey.get(key); // expandEntities only emits keys created earlier
+      }
+
+      let instanceId: string;
+      let state: string;
+      try {
+        const instance = await createEntity(tx, tenantId, {
+          entityTypeId: info.entityTypeId,
+          ...(info.workflowId ? { workflowId: info.workflowId } : {}),
+          fields,
+          actorId: "system",
+          actorType: "system",
+          // The engine refuses a past due date at creation; the real dates are written below.
+          dueDate: new Date(now.getTime() + DAY_MS).toISOString(),
+          severity: e.severity,
+          remark: e.remark,
+          assignedTo,
+          ...(createdByUser ? { createdBy: createdByUser } : {}),
+        });
+        instanceId = instance.id;
+        state = instance.currentState;
+        await suppressOutboxEventsWrittenByThisTransaction(tx, tenantId);
+
+        for (const to of e.states) {
+          await executeTransition(tx, tenantId, {
+            instanceId,
+            transitionId: info.transitions.get(`${state}->${to}`) as string, // proven by preflight
+            actorId: "system",
+            actorRoles: ACTOR_ROLES,
+            comment: PACK_COMMENT,
+            triggeredBy: "system",
+          });
+          await suppressOutboxEventsWrittenByThisTransaction(tx, tenantId);
+          state = to;
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        throw new PackApplyError([`${e.key} (${e.type}): ${message}`]);
+      }
+
+      const updatedAt = new Date(
+        Math.min(
+          now.getTime(),
+          createdAt.getTime() + e.states.length * HOURS_PER_HOP_MS,
+        ),
+      );
+      await tx
+        .update(entityInstances)
+        .set({ createdAt, dueDate: dueAt, updatedAt })
+        .where(
+          and(
+            eq(entityInstances.tenantId, tenantId),
+            eq(entityInstances.id, instanceId),
+          ),
+        );
+
+      idOfKey.set(e.key, instanceId);
+      const perType = (byState[e.type] ??= {});
+      perType[state] = (perType[state] ?? 0) + 1;
+    }
+
+    const ruleCount = await applyScheduleRules(
+      tx,
+      ctx,
+      pack.plan,
+      teamIds,
+      serviceIds,
+    );
+    const automationCount = await applyAutomationRules(tx, ctx, pack.plan);
+    await suppressOutboxEventsWrittenByThisTransaction(tx, tenantId);
+
+    return {
+      entities: expanded.length,
+      byState,
+      teams: teamIds.size,
+      services: serviceIds.size,
+      onCallSchedules: onCall,
+      scheduleRules: ruleCount,
+      automationRules: automationCount,
+    };
+  });
+
+  logger.info(
+    {
+      tenantId,
+      pack: pack.manifest.id,
+      version: pack.manifest.version,
+      entities: result.entities,
+    },
+    "demo pack applied",
+  );
+  return {
+    tenantId,
+    packId: pack.manifest.id,
+    packVersion: pack.manifest.version,
+    personas,
+    ...result,
+  };
+}
