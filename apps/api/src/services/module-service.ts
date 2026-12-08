@@ -339,7 +339,10 @@ export class ModuleService {
   }
 
   /**
-   * uninstallModule - Uninstalls a module by removing from installed list
+   * uninstallModule - removes the module's slug from the tenant's installed list, and nothing else.
+   * The module's entity types, workflows, automation rules and records stay in the tenant and
+   * reappear unchanged if the module is installed again (owner decision of 2026-12-08, #1252).
+   * Deleting or archiving a module's data is not done here on purpose.
    */
   static async uninstallModule(tenantId: string, slug: string): Promise<void> {
     const [moduleRecord] = await db

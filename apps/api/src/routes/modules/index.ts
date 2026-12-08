@@ -95,7 +95,17 @@ router.post(
 
     try {
       await ModuleService.uninstallModule(auth.tenantId, slug);
-      return c.json({ data: { slug, status: "uninstalled" } });
+      // The module's records, workflows and rules are not removed (#1252); say so, so nobody
+      // reads "uninstalled" as "deleted".
+      return c.json({
+        data: {
+          slug,
+          status: "uninstalled",
+          dataRetained: true,
+          message:
+            "The module is uninstalled. Its records, workflows and rules stay in your account and reappear if you install it again.",
+        },
+      });
     } catch (err: unknown) {
       logger.error(
         { err, tenantId: auth.tenantId, slug },
