@@ -281,4 +281,6 @@ At ticket triage the owner decided ([#1264 comment](https://github.com/TinyPhi/O
 
 What this PR changed: the status lines of ADR-021, 026 and 028; the "pending acceptance" paragraphs in ADR-001 to 004 now say resolved; the open-question rows for MT-01, MT-04, MT-05, WE-01, WE-07, EV-01, EV-02 and CF-02; ADR-003 Amendment 1's decisions 1, 3 and 4 are now in effect; the index and its tables.
 
-Still for a human: ADR-021's on-acceptance steps (delete `docs/ticket-relations-design.md`, repoint `docs/specs/tender-management.md`, and ADR-006's wording, OQ-11), ADR-012 OQ-1 (the expiry notice is built in #1284 and #1286), and the ADR-023 follow-ups (#1275 to #1279).
+ADR-021's on-acceptance steps were then done on the owner's instruction: the design document is deleted (it stays in git history at `9192d9e9`), the tender spec points to the ADR, OQ-10 is done (#1273) and OQ-11 needed no edit. OQ-9 stays open.
+
+Still for a human: ADR-012 OQ-1 (the expiry notice is built in #1284 and #1286) and the ADR-023 follow-ups (#1275 to #1279).
