@@ -639,13 +639,14 @@ export const requireAuth = (db?: DbOrTx): MiddlewareHandler =>
             401,
           );
         }
-        const auth = await resolveApiKey(db, token);
-        if (!auth) {
+        const resolved = await resolveApiKey(db, token);
+        if (!resolved) {
           return c.json(
             { error: "UNAUTHORIZED", message: "Invalid API key" },
             401,
           );
         }
+        const { auth, expiresAt: keyExpiresAt } = resolved;
         const apiKeyTenant = await resolveTenantStatus(auth.tenantId, db);
         if (apiKeyTenant.status === "suspended") {
           return c.json(
@@ -701,6 +702,13 @@ export const requireAuth = (db?: DbOrTx): MiddlewareHandler =>
           applicationActorId,
         );
         if (apiKeyRateLimited) return apiKeyRateLimited;
+        // Phase A spec R12: only a request that passed every check above and is about to run
+        // carries the key's expiry. A refused request (unknown, revoked or expired key, suspended
+        // tenant, IP block, rate limit) never does, so the header cannot be used to probe a key.
+        // A key with no expiry has nothing to state.
+        if (keyExpiresAt) {
+          c.header(API_KEY_EXPIRES_HEADER, keyExpiresAt.toISOString());
+        }
         await next();
         return;
       }
@@ -1214,10 +1222,23 @@ async function verifyArgon2(
   return valid;
 }
 
+/** The response header that tells a partner when its API key stops working (spec R12). */
+export const API_KEY_EXPIRES_HEADER = "X-API-Key-Expires-At";
+
+function toDate(value: unknown): Date | null {
+  const d =
+    value instanceof Date
+      ? value
+      : typeof value === "string"
+        ? new Date(value)
+        : null;
+  return d !== null && !Number.isNaN(d.getTime()) ? d : null;
+}
+
 async function resolveApiKey(
   db: DbOrTx,
   rawKey: string,
-): Promise<AuthContext | null> {
+): Promise<{ auth: AuthContext; expiresAt: Date | null } | null> {
   const keyHash = hashApiKey(rawKey);
 
   // (#124-adjacent bug) api_keys has an RLS policy requiring app.tenant_id,
@@ -1225,7 +1246,8 @@ async function resolveApiKey(
   // can't go through withTenantContext like every other tenant-scoped query.
   // resolve_api_key_by_hash (migration 0031/0047) is a narrowly-scoped
   // SECURITY DEFINER function that bypasses RLS for this one lookup-by-secret
-  // and returns only id/tenant_id/scopes/key_hash_argon2, never key_hash itself.
+  // and returns only id/tenant_id/scopes/key_hash_argon2/expires_at (expires_at since
+  // migration 0174, for X-API-Key-Expires-At), never key_hash itself.
   //
   // TODO(ADR-008 Decision #6 ceiling-reopen): this function's RETURNS TABLE
   // does not include scopes_format, and AuthContext has no format field —
@@ -1240,8 +1262,9 @@ async function resolveApiKey(
     tenant_id: string;
     scopes: string[];
     key_hash_argon2: string | null;
+    expires_at?: Date | string | null;
   }>(
-    sql`select id, tenant_id, scopes, key_hash_argon2 from resolve_api_key_by_hash(${keyHash}::text)`,
+    sql`select id, tenant_id, scopes, key_hash_argon2, expires_at from resolve_api_key_by_hash(${keyHash}::text)`,
   );
   const row = result[0];
 
@@ -1272,12 +1295,15 @@ async function resolveApiKey(
   const orgId = await lookupOrgIdByTenantId(row.tenant_id, db);
 
   return {
-    userId: `apikey:${row.id}`,
-    tenantId: row.tenant_id,
-    roles: row.scopes,
-    email: "",
-    displayName: `API Key ${row.id.slice(0, 8)}`,
-    orgId: orgId ?? undefined,
+    auth: {
+      userId: `apikey:${row.id}`,
+      tenantId: row.tenant_id,
+      roles: row.scopes,
+      email: "",
+      displayName: `API Key ${row.id.slice(0, 8)}`,
+      orgId: orgId ?? undefined,
+    },
+    expiresAt: toDate(row.expires_at),
   };
 }
 

@@ -140,6 +140,7 @@ investigation (screen itself is Phase F scope; this phase just guarantees the ID
 is queryable)
 
 R12: Successful authenticated responses carry an expiry header; failed ones never do
+**Built (2026-12-09)** in the auth middleware: the value is the key's `expires_at` as an ISO 8601 UTC time, set only after every check has passed and just before the request runs, and omitted for a key that never expires. Migration 0174 makes `resolve_api_key_by_hash` return `expires_at`.
 ✓ Every successful, authenticated API response includes an `X-API-Key-Expires-At` header with
 the key's `expires_at` value
 ✓ A failed/unauthenticated response (bad key, expired, revoked) never includes this header —

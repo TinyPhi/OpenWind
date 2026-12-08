@@ -1928,3 +1928,141 @@ describe("requirePlatformAdminIdentity", () => {
     }
   });
 });
+
+// ── X-API-Key-Expires-At (ADR-012 OQ-1, Phase A spec R12) ─────────────────────
+
+describe("X-API-Key-Expires-At on an API-key request", () => {
+  const TENANT = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const HEADER = "X-API-Key-Expires-At";
+  const expiry = new Date("2027-03-01T10:20:30.000Z");
+
+  function keyApp(row: Record<string, unknown>) {
+    const mockDb = {
+      execute: vi.fn().mockResolvedValue([row]),
+      select: mockModuleDbSelect,
+    };
+    return makeApp([
+      requireAuth(mockDb as unknown as Parameters<typeof requireAuth>[0]),
+    ]);
+  }
+  const baseRow = {
+    id: "key-id-1",
+    tenant_id: TENANT,
+    scopes: ["read"],
+    key_hash_argon2: null,
+  };
+
+  it("states the key's expiry, as an ISO 8601 UTC time, on a successful request", async () => {
+    const res = await get(keyApp({ ...baseRow, expires_at: expiry }), "sk_key");
+    expect(res.status).toBe(200);
+    expect(res.headers.get(HEADER)).toBe("2027-03-01T10:20:30.000Z");
+  });
+
+  it("writes the same time when the driver hands the expiry back as text", async () => {
+    const res = await get(
+      keyApp({ ...baseRow, expires_at: "2027-03-01T12:20:30+02:00" }),
+      "sk_key",
+    );
+    expect(res.headers.get(HEADER)).toBe("2027-03-01T10:20:30.000Z");
+  });
+
+  it("sends no header for a key that never expires", async () => {
+    const res = await get(keyApp({ ...baseRow, expires_at: null }), "sk_key");
+    expect(res.status).toBe(200);
+    expect(res.headers.has(HEADER)).toBe(false);
+  });
+
+  it("sends no header when the lookup returned no expiry column at all", async () => {
+    const res = await get(keyApp(baseRow), "sk_key");
+    expect(res.status).toBe(200);
+    expect(res.headers.has(HEADER)).toBe(false);
+  });
+
+  it("sends no header when the stored value is not a date", async () => {
+    const res = await get(
+      keyApp({ ...baseRow, expires_at: "never" }),
+      "sk_key",
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.has(HEADER)).toBe(false);
+  });
+
+  it("never sets it for an unknown key", async () => {
+    const mockDb = {
+      execute: vi.fn().mockResolvedValue([]),
+      select: mockModuleDbSelect,
+    };
+    const app = makeApp([
+      requireAuth(mockDb as unknown as Parameters<typeof requireAuth>[0]),
+    ]);
+    const res = await get(app, "sk_unknown");
+    expect(res.status).toBe(401);
+    expect(res.headers.has(HEADER)).toBe(false);
+  });
+
+  it("never sets it when the key fails its argon2 check", async () => {
+    mockArgon2Verify.mockResolvedValueOnce(false);
+    const res = await get(
+      keyApp({
+        ...baseRow,
+        key_hash_argon2: "$argon2id$stored",
+        expires_at: expiry,
+      }),
+      "sk_tampered",
+    );
+    expect(res.status).toBe(401);
+    expect(res.headers.has(HEADER)).toBe(false);
+  });
+
+  it("never sets it for a suspended tenant", async () => {
+    // tenant status is cached per tenant id, so this test uses an id no earlier test did
+    mockTenantRow = { status: "suspended", zitadelOrgId: "org-ccc" };
+    const res = await get(
+      keyApp({
+        ...baseRow,
+        tenant_id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        expires_at: expiry,
+      }),
+      "sk_key",
+    );
+    expect(res.status).toBe(403);
+    expect(res.headers.has(HEADER)).toBe(false);
+  });
+
+  it("never sets it when the caller's IP is not allowlisted", async () => {
+    mockTenantRow = {
+      status: "active",
+      plan: "standard",
+      config: { ip_allowlist: ["1.2.3.4"] },
+      zitadelOrgId: "org-ccc",
+    };
+    const res = await keyApp({
+      ...baseRow,
+      tenant_id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+      expires_at: expiry,
+    }).request("/test", {
+      headers: { Authorization: "Bearer sk_key", "x-real-ip": "9.9.9.9" },
+    });
+    expect(res.status).toBe(403);
+    expect(res.headers.has(HEADER)).toBe(false);
+  });
+
+  it("never sets it on a rate-limited request", async () => {
+    mockCheckRateLimit.mockResolvedValueOnce({
+      allowed: false,
+      remaining: 0,
+      resetAt: 123,
+    });
+    const res = await get(keyApp({ ...baseRow, expires_at: expiry }), "sk_key");
+    expect(res.status).toBe(429);
+    expect(res.headers.has(HEADER)).toBe(false);
+  });
+
+  it("is never set for a request authenticated with a user token", async () => {
+    mockVerifyJwt.mockResolvedValueOnce({ sub: "user-123" });
+    mockExtractAuthContext.mockReturnValueOnce(VALID_AUTH);
+    const res = await get(makeApp([requireAuth()]), "valid.jwt");
+    expect(res.status).toBe(200);
+    expect(res.headers.has(HEADER)).toBe(false);
+  });
+});

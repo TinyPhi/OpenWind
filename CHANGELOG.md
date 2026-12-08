@@ -3,6 +3,12 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — partner responses state when the API key expires (X-API-Key-Expires-At, ADR-012 OQ-1)]
+
+### Added
+
+- A request authenticated with an API key now gets an `X-API-Key-Expires-At` response header (ISO 8601 UTC, for example `2027-03-01T10:20:30.000Z`) when the key has an expiry, so a partner integration can see how long it has left and warn its own operators. A key with no expiry gets no header. It is set only after every check has passed and the request is about to run, so an unknown, revoked or expired key, a suspended tenant, an IP block or a rate limit never returns it, and it cannot be used to probe a key. Migration 0174 makes the key lookup function return `expires_at`; the code and the migration can ship in either order.
+
 ## [Unreleased — Superset account name and email follow Zitadel at login (#1075, #728 T15)]
 
 ### Fixed

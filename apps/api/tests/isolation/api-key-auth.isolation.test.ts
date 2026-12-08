@@ -33,6 +33,9 @@ const RAW_KEY_D = "sk_isolation_test_revoked_key";
 const RAW_KEY_E = "sk_isolation_test_expired_key";
 // Key F: explicit action-format scopes (ADR-008 Decision #6, migration 0054).
 const RAW_KEY_F = "sk_isolation_test_action_scopes_key";
+// Key G: has a future expiry, to check X-API-Key-Expires-At (spec R12, migration 0174).
+const RAW_KEY_G = "sk_isolation_test_expiry_header_key";
+const KEY_G_EXPIRES = new Date("2041-05-06T07:08:09.000Z");
 
 let keyAId: string;
 let keyBId: string;
@@ -40,6 +43,7 @@ let keyCId: string;
 let keyDId: string;
 let keyEId: string;
 let keyFId: string;
+let keyGId: string;
 
 beforeAll(async () => {
   // requireAuth's tenant-status check (resolveTenantStatus) reads the plain
@@ -138,7 +142,19 @@ beforeAll(async () => {
       })
       .returning(),
   );
-  if (!rowA || !rowB || !rowC || !rowD || !rowE || !rowF) {
+  const [rowG] = await withTenantContext(TENANT_A, (tx) =>
+    tx
+      .insert(apiKeys)
+      .values({
+        tenantId: TENANT_A,
+        name: "isolation-test-expiry-header",
+        keyHash: hashApiKey(RAW_KEY_G),
+        scopes: ["agent"],
+        expiresAt: KEY_G_EXPIRES,
+      })
+      .returning(),
+  );
+  if (!rowA || !rowB || !rowC || !rowD || !rowE || !rowF || !rowG) {
     throw new Error("api key insert failed");
   }
   keyAId = rowA.id;
@@ -147,6 +163,7 @@ beforeAll(async () => {
   keyDId = rowD.id;
   keyEId = rowE.id;
   keyFId = rowF.id;
+  keyGId = rowG.id;
 });
 
 afterAll(async () => {
@@ -167,6 +184,9 @@ afterAll(async () => {
   );
   await withTenantContext(TENANT_B, (tx) =>
     tx.delete(apiKeys).where(eq(apiKeys.id, keyFId)),
+  );
+  await withTenantContext(TENANT_A, (tx) =>
+    tx.delete(apiKeys).where(eq(apiKeys.id, keyGId)),
   );
   await db.delete(tenants).where(eq(tenants.id, TENANT_A));
   await db.delete(tenants).where(eq(tenants.id, TENANT_B));
@@ -211,6 +231,43 @@ describe("resolve_api_key_by_hash (migration 0031)", () => {
       sql`select * from resolve_api_key_by_hash(${hashApiKey(RAW_KEY_A)}::text)`,
     );
     expect(Object.keys(rows[0] ?? {})).not.toContain("key_hash");
+  });
+
+  it("returns the key's expiry, and null for a key that never expires (migration 0174)", async () => {
+    const withExpiry = await db.execute<{ expires_at: Date | string | null }>(
+      sql`select expires_at from resolve_api_key_by_hash(${hashApiKey(RAW_KEY_G)}::text)`,
+    );
+    expect(new Date(withExpiry[0]?.expires_at ?? "").toISOString()).toBe(
+      KEY_G_EXPIRES.toISOString(),
+    );
+    const withoutExpiry = await db.execute<{ expires_at: Date | null }>(
+      sql`select expires_at from resolve_api_key_by_hash(${hashApiKey(RAW_KEY_A)}::text)`,
+    );
+    expect(withoutExpiry[0]?.expires_at).toBeNull();
+  });
+
+  it("returns exactly the documented columns, never key_hash (migration 0174)", async () => {
+    const rows = await db.execute<Record<string, unknown>>(
+      sql`select * from resolve_api_key_by_hash(${hashApiKey(RAW_KEY_A)}::text)`,
+    );
+    expect(Object.keys(rows[0] ?? {}).sort()).toEqual([
+      "expires_at",
+      "id",
+      "key_hash_argon2",
+      "scopes",
+      "tenant_id",
+    ]);
+  });
+
+  it("is not executable by PUBLIC, and app_user can execute it (migration 0174)", async () => {
+    const rows = await db.execute<{
+      public_can: boolean;
+      app_can: boolean;
+    }>(sql`
+      select has_function_privilege('public', 'resolve_api_key_by_hash(text)', 'EXECUTE') as public_can,
+             has_function_privilege('app_user', 'resolve_api_key_by_hash(text)', 'EXECUTE') as app_can
+    `);
+    expect(rows[0]).toEqual({ public_can: false, app_can: true });
   });
 
   it("returns key_hash_argon2 when the key was stored with one (migration 0047)", async () => {
@@ -319,6 +376,34 @@ describe("requireAuth end-to-end with an API key (real Postgres, no mocks)", () 
     expect(res.status).toBe(200);
     const body = (await res.json()) as { auth: AuthContext };
     expect(body.auth.tenantId).toBe(TENANT_A);
+  });
+
+  it("states the key's expiry on a successful request (spec R12)", async () => {
+    const res = await makeApp().request("/whoami", {
+      headers: { Authorization: `Bearer ${RAW_KEY_G}` },
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("X-API-Key-Expires-At")).toBe(
+      "2041-05-06T07:08:09.000Z",
+    );
+  });
+
+  it("sends no expiry header for a key that never expires", async () => {
+    const res = await makeApp().request("/whoami", {
+      headers: { Authorization: `Bearer ${RAW_KEY_A}` },
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.has("X-API-Key-Expires-At")).toBe(false);
+  });
+
+  it("never sends the expiry header on a refused request: unknown, revoked or expired key", async () => {
+    for (const bearer of ["sk_totally_unknown", RAW_KEY_D, RAW_KEY_E]) {
+      const res = await makeApp().request("/whoami", {
+        headers: { Authorization: `Bearer ${bearer}` },
+      });
+      expect(res.status).toBe(401);
+      expect(res.headers.has("X-API-Key-Expires-At")).toBe(false);
+    }
   });
 
   it("rejects an unknown API key with 401", async () => {
