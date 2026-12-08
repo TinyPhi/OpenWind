@@ -20,37 +20,37 @@ status and what amends it. Update it, including the routing table below, in the 
 
 ## Index
 
-| ADR                                                              | Title                                      | Status                    | Amended by                                         | Track         |
-| ---------------------------------------------------------------- | ------------------------------------------ | ------------------------- | -------------------------------------------------- | ------------- |
-| [001](ADR-001-multitenancy.md)                                   | Multi-tenancy architecture                 | Accepted                  | Amendment 1                                        | Core          |
-| [002](ADR-002-workflow-engine.md)                                | Workflow engine state machine design       | Accepted                  | Amendment 1 (facts; the WE-04 process is Proposed) | Core          |
-| [003](ADR-003-field-validation.md)                               | Entity field validation strategy           | Accepted                  | Amendment 1 (Proposed)                             | Core          |
-| [004](ADR-004-config-first-module-design.md)                     | Config-first module design                 | Accepted                  | Amendment 1 (Proposed)                             | Core          |
-| [005](ADR-005-module-optionality-and-tender.md)                  | Core vs. optional modules, and `tender`    | Accepted                  | Amendment 1 (2026-10-31)                           | Core          |
-| [006](ADR-006-per-workflow-ownership-admin-model.md)             | Per-workflow ownership/admin model         | Accepted                  | Amendment 1                                        | Core          |
-| [007](ADR-007-rls-workflow-config-tables.md)                     | RLS on workflow config tables              | Accepted                  | —                                                  | Core          |
-| [008](ADR-008-api-key-credential-lifecycle-hardening.md)         | API key and credential lifecycle hardening | Accepted                  | —                                                  | 3A            |
-| [009](ADR-009-connector-runtime-webhook-gateway-architecture.md) | Connector runtime and webhook gateway      | Accepted                  | —                                                  | 3A            |
-| [010](ADR-010-inbound-partner-api-integration.md)                | Inbound partner API                        | Accepted                  | —                                                  | 3A            |
-| [011](ADR-011-plugin-system.md)                                  | Plugin system                              | Accepted                  | —                                                  | 3B            |
-| [012](ADR-012-third-party-api-ticket-access.md)                  | Third-party API access to tickets          | Accepted                  | —                                                  | 3A            |
-| [013](ADR-013-unified-rate-limiting-strategy.md)                 | Unified rate limiting                      | Accepted                  | —                                                  | 3A            |
-| [014](ADR-014-notification-sla-retry-escalation.md)              | Notification SLA, retry, escalation        | Accepted                  | —                                                  | 3E            |
-| [015](ADR-015-observability-compliance.md)                       | Observability and compliance               | Accepted                  | —                                                  | 3D            |
-| [016](ADR-016-oncall-routing.md)                                 | On-call routing and severity dispatch      | Accepted                  | —                                                  | 3E            |
-| [017](ADR-017-temporal-scheduler.md)                             | Temporal scheduler                         | Accepted                  | —                                                  | 3F            |
-| [018](ADR-018-ai-layer.md)                                       | AI layer                                   | Proposed (3C not started) | —                                                  | 3C            |
-| [019](ADR-019-reporting-tenant-isolation.md)                     | Reporting tenant isolation (Superset)      | Accepted (Stage 2 gated)  | — (amended in place 2026-11-02)                    | 3G            |
-| [020](ADR-020-module-ownership-model.md)                         | Module ownership model                     | Proposed                  | —                                                  | 3H            |
-| [021](ADR-021-ticket-relations-and-participant-access.md)        | Ticket relations and participant access    | Proposed                  | —                                                  | 3H            |
-| [022](ADR-022-sandboxing.md)                                     | Platform admin and the sandbox lifecycle   | Accepted                  | Amendment 1 (Proposed, demo packs)                 | Sandbox       |
-| [023](ADR-023-openbao-secrets-manager.md)                        | OpenBao as the secrets manager             | Proposed (#911)           | —                                                  | Ops           |
-| [024](ADR-024-multi-lingual-ui.md)                               | Multi-lingual UI                           | Accepted                  | —                                                  | UI            |
-| [025](ADR-025-whatsapp-ticket-alerts.md)                         | WhatsApp ticket alerts                     | Accepted (2026-12-08)     | —                                                  | 3E            |
-| [026](ADR-026-line-items-field.md)                               | Line-items field type                      | Proposed                  | —                                                  | Entity engine |
-| [027](ADR-027-line-items-reporting-projection.md)                | Reporting over line items                  | Proposed                  | —                                                  | 3G            |
-| [028](ADR-028-workflow-and-entity-type-versioning.md)            | Workflow and entity-type versioning        | Proposed                  | —                                                  | Core          |
-| [029](ADR-029-org-directory.md)                                  | Org directory                              | Proposed                  | —                                                  | Platform      |
+| ADR                                                              | Title                                      | Status                    | Amended by                                               | Track         |
+| ---------------------------------------------------------------- | ------------------------------------------ | ------------------------- | -------------------------------------------------------- | ------------- |
+| [001](ADR-001-multitenancy.md)                                   | Multi-tenancy architecture                 | Accepted                  | Amendment 1                                              | Core          |
+| [002](ADR-002-workflow-engine.md)                                | Workflow engine state machine design       | Accepted                  | Amendment 1                                              | Core          |
+| [003](ADR-003-field-validation.md)                               | Entity field validation strategy           | Accepted                  | Amendment 1 (decisions 1, 3, 4 take effect with ADR-026) | Core          |
+| [004](ADR-004-config-first-module-design.md)                     | Config-first module design                 | Accepted                  | Amendment 1                                              | Core          |
+| [005](ADR-005-module-optionality-and-tender.md)                  | Core vs. optional modules, and `tender`    | Accepted                  | Amendment 1 (2026-10-31)                                 | Core          |
+| [006](ADR-006-per-workflow-ownership-admin-model.md)             | Per-workflow ownership/admin model         | Accepted                  | Amendment 1                                              | Core          |
+| [007](ADR-007-rls-workflow-config-tables.md)                     | RLS on workflow config tables              | Accepted                  | —                                                        | Core          |
+| [008](ADR-008-api-key-credential-lifecycle-hardening.md)         | API key and credential lifecycle hardening | Accepted                  | —                                                        | 3A            |
+| [009](ADR-009-connector-runtime-webhook-gateway-architecture.md) | Connector runtime and webhook gateway      | Accepted                  | —                                                        | 3A            |
+| [010](ADR-010-inbound-partner-api-integration.md)                | Inbound partner API                        | Accepted                  | —                                                        | 3A            |
+| [011](ADR-011-plugin-system.md)                                  | Plugin system                              | Accepted                  | —                                                        | 3B            |
+| [012](ADR-012-third-party-api-ticket-access.md)                  | Third-party API access to tickets          | Accepted                  | —                                                        | 3A            |
+| [013](ADR-013-unified-rate-limiting-strategy.md)                 | Unified rate limiting                      | Accepted                  | —                                                        | 3A            |
+| [014](ADR-014-notification-sla-retry-escalation.md)              | Notification SLA, retry, escalation        | Accepted                  | —                                                        | 3E            |
+| [015](ADR-015-observability-compliance.md)                       | Observability and compliance               | Accepted                  | —                                                        | 3D            |
+| [016](ADR-016-oncall-routing.md)                                 | On-call routing and severity dispatch      | Accepted                  | —                                                        | 3E            |
+| [017](ADR-017-temporal-scheduler.md)                             | Temporal scheduler                         | Accepted                  | —                                                        | 3F            |
+| [018](ADR-018-ai-layer.md)                                       | AI layer                                   | Proposed (3C not started) | —                                                        | 3C            |
+| [019](ADR-019-reporting-tenant-isolation.md)                     | Reporting tenant isolation (Superset)      | Accepted (Stage 2 gated)  | — (amended in place 2026-11-02)                          | 3G            |
+| [020](ADR-020-module-ownership-model.md)                         | Module ownership model                     | Proposed                  | —                                                        | 3H            |
+| [021](ADR-021-ticket-relations-and-participant-access.md)        | Ticket relations and participant access    | Proposed                  | —                                                        | 3H            |
+| [022](ADR-022-sandboxing.md)                                     | Platform admin and the sandbox lifecycle   | Accepted                  | Amendment 1 (demo packs)                                 | Sandbox       |
+| [023](ADR-023-openbao-secrets-manager.md)                        | OpenBao as the secrets manager             | Proposed (#911)           | —                                                        | Ops           |
+| [024](ADR-024-multi-lingual-ui.md)                               | Multi-lingual UI                           | Accepted                  | —                                                        | UI            |
+| [025](ADR-025-whatsapp-ticket-alerts.md)                         | WhatsApp ticket alerts                     | Accepted (2026-12-08)     | —                                                        | 3E            |
+| [026](ADR-026-line-items-field.md)                               | Line-items field type                      | Proposed                  | —                                                        | Entity engine |
+| [027](ADR-027-line-items-reporting-projection.md)                | Reporting over line items                  | Proposed                  | —                                                        | 3G            |
+| [028](ADR-028-workflow-and-entity-type-versioning.md)            | Workflow and entity-type versioning        | Proposed                  | —                                                        | Core          |
+| [029](ADR-029-org-directory.md)                                  | Org directory                              | Proposed                  | —                                                        | Platform      |
 
 ## Read when touching
 
@@ -101,17 +101,17 @@ Decisions taken by the owner outside the ADR text are recorded here, with where 
 | 2026-12-07 | ADR-025 open questions OQ-1 to OQ-8 decided                                                                                                                                                                                                                                                                                          | [comment on #1230](https://github.com/TinyPhi/OpenWind/pull/1230#issuecomment-7473698960) |
 | 2026-12-08 | ADR-022 Decisions 1 to 10 and ADR-024 accepted. ADR-022 Amendment 1 and the amendments to ADR-002 (the WE-04 process), ADR-003 and ADR-004 stay Proposed. The ADR-001 amendment records facts only. The ADR-006 amendment records facts for gaps 2 and 3 and, for gap 1, a reading of the ADR's own wording that the owner recorded. | [comment on #1245](https://github.com/TinyPhi/OpenWind/pull/1245#issuecomment-7515554432) |
 | 2026-12-08 | ADR-026 Q1 to Q3 (JSON in the record, per-table revision, new shared package), the closed-grammar computation and the billing snapshot                                                                                                                                                                                               | [comment on #1245](https://github.com/TinyPhi/OpenWind/pull/1245#issuecomment-7515940420) |
+| 2026-12-08 | The four Proposed amendments accepted: ADR-002 (WE-04 process, as written), ADR-003 (decisions 2 and 5 now, 1, 3 and 4 with ADR-026), ADR-004 (with the ADR-009 clarification), ADR-022 Amendment 1 (all six decisions; `/security-review` at implementation)                                                                        | [comment on #1245](https://github.com/TinyPhi/OpenWind/pull/1245#issuecomment-7516558578) |
 
 ## Waiting on a human decision
 
-| Item                           | Needed                                                                                                                                                                           |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| ADR-018, 020, 021, 023         | Accept, amend or leave Proposed. 020 and 021 describe shipped behaviour. 023 is not implemented (#911).                                                                          |
-| ADR-026 to 029                 | Review and accept. 026 is the prerequisite for the consignment demo pack's item table and for formula fields (ADR-003 Amendment 1).                                              |
-| Proposed amendments            | ADR-002 (the WE-04 process), ADR-003 (closed grammar), ADR-004 (script action withdrawn) and ADR-022 Amendment 1 (demo packs). Each takes effect only when the owner accepts it. |
-| ADR-001 MT-01                  | Confirm the 30-day erasure SLA as policy. ADR-015 and ADR-019 already use it.                                                                                                    |
-| Source model and edition split | Tracked in #778. Deliberately not written here: the detail is held in the maintainers' local notes.                                                                              |
-| Parallel approval (#65)        | Off-limits; ADR-002 WE-06 stays open until a human lifts it.                                                                                                                     |
+| Item                           | Needed                                                                                                                              |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| ADR-018, 020, 021, 023         | Accept, amend or leave Proposed. 020 and 021 describe shipped behaviour. 023 is not implemented (#911).                             |
+| ADR-026 to 029                 | Review and accept. 026 is the prerequisite for the consignment demo pack's item table and for formula fields (ADR-003 Amendment 1). |
+| ADR-001 MT-01                  | Confirm the 30-day erasure SLA as policy. ADR-015 and ADR-019 already use it.                                                       |
+| Source model and edition split | Tracked in #778. Deliberately not written here: the detail is held in the maintainers' local notes.                                 |
+| Parallel approval (#65)        | Off-limits; ADR-002 WE-06 stays open until a human lifts it.                                                                        |
 
 ## Verification
 
