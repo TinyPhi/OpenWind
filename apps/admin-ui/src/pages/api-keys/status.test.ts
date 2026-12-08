@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   computeApiKeyStatus,
   computeExpiryBadge,
+  keysExpiringSoon,
   summarizeScopes,
   type ApiKeyRow,
 } from "./status.js";
@@ -135,5 +136,54 @@ describe("summarizeScopes (ADR-012 Phase A spec R8)", () => {
 
   it("joins role-format scopes verbatim, never a preset label", () => {
     expect(summarizeScopes(["admin"], "role")).toBe("admin");
+  });
+});
+
+describe("keysExpiringSoon (#1254)", () => {
+  const now = new Date("2026-06-01T00:00:00Z");
+  const inDays = (n: number): string =>
+    new Date(now.getTime() + n * 24 * 60 * 60 * 1000).toISOString();
+
+  it("returns active keys expiring inside the window, soonest first", () => {
+    const later = makeKey({ id: "later", expiresAt: inDays(10) });
+    const sooner = makeKey({ id: "sooner", expiresAt: inDays(2) });
+    const outside = makeKey({ id: "outside", expiresAt: inDays(15) });
+    const result = keysExpiringSoon([later, outside, sooner], now);
+    expect(result.map((k) => k.id)).toEqual(["sooner", "later"]);
+  });
+
+  it("includes a key expiring exactly at the end of the window", () => {
+    const edge = makeKey({ id: "edge", expiresAt: inDays(14) });
+    expect(keysExpiringSoon([edge], now)).toHaveLength(1);
+  });
+
+  it("leaves out keys that never expire", () => {
+    expect(keysExpiringSoon([makeKey({ expiresAt: null })], now)).toEqual([]);
+  });
+
+  it("leaves out revoked and already expired keys", () => {
+    const revoked = makeKey({
+      id: "revoked",
+      expiresAt: inDays(3),
+      revokedAt: "2026-05-30T00:00:00Z",
+    });
+    const expired = makeKey({ id: "expired", expiresAt: inDays(-1) });
+    expect(keysExpiringSoon([revoked, expired], now)).toEqual([]);
+  });
+
+  it("leaves out a key that is already being replaced by a live successor", () => {
+    const old = makeKey({ id: "old", expiresAt: inDays(1) });
+    const successor = makeKey({
+      id: "new",
+      rotatedFrom: "old",
+      expiresAt: inDays(365),
+    });
+    expect(keysExpiringSoon([old, successor], now)).toEqual([]);
+  });
+
+  it("honours a custom window", () => {
+    const key = makeKey({ expiresAt: inDays(20) });
+    expect(keysExpiringSoon([key], now, 30)).toHaveLength(1);
+    expect(keysExpiringSoon([key], now, 14)).toHaveLength(0);
   });
 });
