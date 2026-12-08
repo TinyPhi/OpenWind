@@ -339,7 +339,13 @@ export class ModuleService {
   }
 
   /**
-   * uninstallModule - Uninstalls a module by removing from installed list
+   * uninstallModule - removes the module's slug from the tenant's installed list, and nothing else
+   * (owner decision of 2026-12-08, #1252). The list only drives the "installed" flag in the module
+   * catalogue and the sandbox reset; no engine, route or worker reads it. So the module's entity
+   * types, workflows, records and automation rules are not deleted AND keep working: records stay
+   * listable and editable, workflows keep transitioning, and automation and schedule rules keep
+   * firing. A later install finds the slug absent and re-runs the idempotent seed over the same data.
+   * Pausing a module's automations on uninstall would be a separate behaviour change.
    */
   static async uninstallModule(tenantId: string, slug: string): Promise<void> {
     const [moduleRecord] = await db
