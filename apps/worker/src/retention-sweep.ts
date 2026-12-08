@@ -18,6 +18,7 @@ export interface RetentionSweepResult {
   notificationRecipients: number;
   notifications: number;
   connectorDeliveryAttempts: number;
+  automationExecutions: number;
   deadLetterEvents: number;
   idempotencyKeys: number;
 }
@@ -109,6 +110,7 @@ export async function sweepTenant(
     notificationRecipients: 0,
     notifications: 0,
     connectorDeliveryAttempts: 0,
+    automationExecutions: 0,
     deadLetterEvents: 0,
     idempotencyKeys: 0,
   };
@@ -200,6 +202,20 @@ export async function sweepTenant(
       LIMIT ${limit}
     ) AND tenant_id = ${tenantId} RETURNING 1`,
     { table: "connector_delivery_attempts", class: "noise" },
+  );
+  // Each row keeps a copy of the triggering event, which mirrors record fields and can hold
+  // personal data (ADR-001 MT-05, #1251). Nothing references these rows and a replay of an event
+  // this old is not a case the dedupe index needs to cover.
+  result.automationExecutions = await drain(
+    tenantId,
+    withTenantContext,
+    (limit) => sql`DELETE FROM automation_executions WHERE id IN (
+      SELECT id FROM automation_executions
+      WHERE tenant_id = ${tenantId}
+        AND created_at < now() - make_interval(days => ${policy.noiseDays})
+      LIMIT ${limit}
+    ) AND tenant_id = ${tenantId} RETURNING 1`,
+    { table: "automation_executions", class: "noise" },
   );
   result.deadLetterEvents = await drain(
     tenantId,

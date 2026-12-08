@@ -60,6 +60,7 @@ describe("sweepTenant extended tables", () => {
       "notification_recipients",
       "notifications",
       "connector_delivery_attempts",
+      "automation_executions",
       "dead_letter_events",
       "idempotency_keys",
     ]);
@@ -68,11 +69,11 @@ describe("sweepTenant extended tables", () => {
   it("scopes every new delete to the tenant and the noise window", async () => {
     await sweepTenant(TENANT, policy);
     const added = executed.filter((e) =>
-      /^DELETE FROM (notification|connector|dead_letter|idempotency)/.test(
+      /^DELETE FROM (notification|connector|automation_executions|dead_letter|idempotency)/.test(
         e.text,
       ),
     );
-    expect(added).toHaveLength(5);
+    expect(added).toHaveLength(6);
     for (const e of added) {
       expect(e.ctx).toBe("tenant");
       expect(e.text).toMatch(/tenant_id = \$\d+/);

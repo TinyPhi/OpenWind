@@ -45,11 +45,13 @@ deleted case history by age alone.
 
 7. **Operational tables (issue #636).** The sweep also deletes, per tenant and under the noise
    window, rows past it from `notification_recipients` then `notifications` (children first;
-   recipients are matched through the parent's `created_at`), `connector_delivery_attempts` and
-   `dead_letter_events` (by `created_at`), and `idempotency_keys` (by `expires_at`, so the window runs
+   recipients are matched through the parent's `created_at`), `connector_delivery_attempts`,
+   `dead_letter_events` and `automation_executions` (by `created_at`; each execution keeps a copy of the
+   triggering event, which can hold personal data, #1251), and `idempotency_keys` (by `expires_at`, so the window runs
    from expiry, not creation). They use the same hold, batching and
    `openwind_retention_deleted_rows_total{table,class="noise"}` conventions. `app_user` already holds
-   DELETE on all five (migrations 0022, 0040, 0057, 0082), so no migration was needed. **Out of scope:**
+   DELETE on those five (migrations 0022, 0040, 0057, 0082) and on `automation_executions` (checked on a
+   freshly migrated database, #1251), so no migration was needed. **Out of scope:**
    `schedule_executions` is append-only and is not swept, by decision (ADR-017 addendum 2026-11-30,
    #1044): its rows hold no personal data, nothing reads them to decide a fire, and tenant purge
    and sandbox reset remove them.
