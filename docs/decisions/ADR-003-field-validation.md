@@ -608,7 +608,7 @@ These questions were surfaced during architecture review and have not yet been r
 
 ## Amendment 1 (2026-12-08): formula fields are evaluated by a closed grammar, not `isolated-vm`
 
-**Status:** Proposed. The description of what shipped is checked fact (2026-12-08). The decisions (a closed grammar instead of `isolated-vm`, and the interim UI rule) are new and take effect only when the owner accepts this amendment. The user-facing defect is tracked by #1246.
+**Status:** Accepted (owner, 2026-12-08, [comment on #1245](https://github.com/TinyPhi/OpenWind/pull/1245#issuecomment-7516558578)). The description of what shipped is checked fact. Decisions 2 (`isolated-vm` not adopted) and 5 (the interim UI rule) take effect now. Decisions 1, 3 and 4 (the closed grammar, the value/empty/error result, the shared package) take effect when ADR-026 is accepted. The user-facing defect is tracked by #1246.
 
 **Amends:** the formula evaluation design (the `isolated-vm` code and limits in "Detailed design"), the performance note on formula reads, and open question EV-03.
 

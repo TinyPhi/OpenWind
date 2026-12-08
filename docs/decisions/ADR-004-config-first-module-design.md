@@ -174,7 +174,7 @@ Platform-defined entity types (available to all tenants, not overridable) have `
 
 ## Amendment 1 (2026-12-08): the `script` action is not built
 
-**Status:** Proposed. The description of what is true is checked fact (2026-12-08). Withdrawing the `script` action as a described capability is a new decision and takes effect only when the owner accepts this amendment.
+**Status:** Accepted (owner, 2026-12-08, [comment on #1245](https://github.com/TinyPhi/OpenWind/pull/1245#issuecomment-7516558578)). The description of what is true is checked fact. The `script` action is withdrawn as a described capability.
 
 **Amends:** "The escape hatches", item 1 (script action, `isolated-vm` sandbox).
 
@@ -188,6 +188,7 @@ The action schema (`apps/api/src/routes/automation-rules/schemas.ts`) has no `sc
 2. Arithmetic that rules or fields need is covered by the closed grammar in ADR-003 Amendment 1 and ADR-026, not by tenant-authored code.
 3. **Reinstating any tenant-authored code execution** needs its own ADR and a `/security-review`. ADR-009's deferral of a connector marketplace "until an isolation mechanism is decided" is unaffected: it still waits for one.
 4. The rule of thumb stands: if three tenants need the same logic, it becomes an engine primitive.
+5. ADR-009's references to `script` actions (its context section, its deferred-decisions table and its decision text) describe a capability that was never built. Its deferral of a connector marketplace until an isolation mechanism exists is unchanged.
 
 ### Open questions CF-03 and CF-04
 
