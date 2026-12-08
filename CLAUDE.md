@@ -126,6 +126,7 @@ workflow-engine    → db, entity-engine
 automation-engine  → db, workflow-engine, entity-engine, teams, audit
 teams              → db only
 scheduler          → db, teams, config, logger   (no package-specific boundary rule yet)
+org-directory      → db, auth, config, logger    (ESLint and `pnpm dep:check` both enforce it, ADR-029)
 ```
 
 Cross-module communication goes through the event bus, the entity-engine relations API, or tRPC

@@ -126,6 +126,18 @@ module.exports = {
       from: { path: "^packages/workflow-engine/" },
       to: { path: "^(?:packages/automation-engine/|@platform/automation-engine(?:$|/))" },
     },
+    {
+      name: "org-directory-allowed-packages",
+      comment:
+        "org-directory may depend only on db, auth, config and logger (ADR-029). Everything else reaches the org chart through its query interface, never the other way round.",
+      severity: "error",
+      from: { path: "^packages/org-directory/" },
+      to: {
+        path: "^(?:packages/|@platform/)",
+        pathNot:
+          "^(?:packages/(?:org-directory|db|auth|config|logger)/|@platform/(?:org-directory|db|auth|config|logger)(?:$|/))",
+      },
+    },
     ...noCrossAppRules,
   ],
   options: {
