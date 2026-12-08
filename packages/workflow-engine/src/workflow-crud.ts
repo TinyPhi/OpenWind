@@ -8,6 +8,7 @@ import {
 } from "@platform/db";
 import { logger } from "@platform/logger";
 import { WorkflowError } from "./errors.js";
+import { hasReachableTerminal } from "./graph.js";
 import { collectRuleStates } from "./condition-evaluator.js";
 import { isWorkflowAdmin, isWorkflowAdminListEditor } from "./authorization.js";
 import type {
@@ -421,6 +422,18 @@ export async function updateWorkflow(
       });
   }
 
+  // Switching a workflow back on is the one moment worth checking that its records can still
+  // finish. New workflows are created active, so this does not run on every edit or every record
+  // (#1249).
+  if (input.isActive === true && !row.isActive) {
+    await assertTerminalReachable(
+      db,
+      tenantId,
+      workflowId,
+      input.initialState ?? row.initialState,
+    );
+  }
+
   const updates: Partial<typeof workflows.$inferInsert> = {};
   if (input.isActive !== undefined) updates.isActive = input.isActive;
   if (input.assignedTo !== undefined) updates.assignedTo = input.assignedTo;
@@ -460,6 +473,44 @@ export async function updateWorkflow(
     "Workflow updated",
   );
   return rowToWorkflow(updated);
+}
+
+async function assertTerminalReachable(
+  db: DbOrTx,
+  tenantId: string,
+  workflowId: string,
+  initialState: string,
+): Promise<void> {
+  const states = await db
+    .select({
+      name: workflowStates.name,
+      isTerminal: workflowStates.isTerminal,
+    })
+    .from(workflowStates)
+    .where(
+      and(
+        eq(workflowStates.workflowId, workflowId),
+        eq(workflowStates.tenantId, tenantId),
+      ),
+    );
+  const transitions = await db
+    .select({
+      fromState: workflowTransitions.fromState,
+      toState: workflowTransitions.toState,
+    })
+    .from(workflowTransitions)
+    .where(
+      and(
+        eq(workflowTransitions.workflowId, workflowId),
+        eq(workflowTransitions.tenantId, tenantId),
+      ),
+    );
+  if (!hasReachableTerminal(initialState, states, transitions)) {
+    throw new WorkflowError("WORKFLOW_NO_TERMINAL_PATH", {
+      workflowId,
+      initialState,
+    });
+  }
 }
 
 export async function deleteWorkflow(

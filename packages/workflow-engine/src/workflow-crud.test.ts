@@ -529,3 +529,90 @@ describe("updateWorkflow — initialState validation", () => {
     expect(updateCalls).toHaveLength(0);
   });
 });
+
+describe("updateWorkflow — switching a workflow back on needs a path to a final step (#1249)", () => {
+  const offWorkflow = { ...workflowRow, isActive: false };
+  const open = { name: "open", isTerminal: false };
+  const review = { name: "review", isTerminal: false };
+  const done = { name: "done", isTerminal: true };
+
+  it("refuses to re-activate a workflow whose steps never reach a final step", async () => {
+    selectQueue = [
+      () => [offWorkflow], // load
+      () => [open, review, done], // states
+      () => [
+        { fromState: "open", toState: "review" },
+        { fromState: "review", toState: "open" },
+      ], // transitions: a loop, and nothing leads to "done"
+    ];
+
+    await expect(
+      updateWorkflow(dbMock as never, TENANT_ID, WORKFLOW_ID, CALLER, {
+        isActive: true,
+      }),
+    ).rejects.toMatchObject({
+      code: "WORKFLOW_NO_TERMINAL_PATH",
+      meta: { workflowId: WORKFLOW_ID, initialState: "open" },
+    });
+    expect(updateCalls).toHaveLength(0);
+  });
+
+  it("re-activates when a final step can be reached", async () => {
+    selectQueue = [
+      () => [offWorkflow],
+      () => [open, review, done],
+      () => [
+        { fromState: "open", toState: "review" },
+        { fromState: "review", toState: "done" },
+      ],
+    ];
+
+    await updateWorkflow(dbMock as never, TENANT_ID, WORKFLOW_ID, CALLER, {
+      isActive: true,
+    });
+
+    const call = updateCalls.find((c) => c.table === "workflows_mock");
+    expect(call?.setVals.isActive).toBe(true);
+  });
+
+  it("never checks the graph when a workflow is switched off", async () => {
+    selectQueue = [() => [workflowRow]]; // only the load; a graph check would need more selects
+
+    await updateWorkflow(dbMock as never, TENANT_ID, WORKFLOW_ID, CALLER, {
+      isActive: false,
+    });
+
+    const call = updateCalls.find((c) => c.table === "workflows_mock");
+    expect(call?.setVals.isActive).toBe(false);
+  });
+
+  it("never checks the graph for a workflow that is already on", async () => {
+    selectQueue = [() => [workflowRow]]; // isActive is already true
+
+    await updateWorkflow(dbMock as never, TENANT_ID, WORKFLOW_ID, CALLER, {
+      isActive: true,
+    });
+
+    expect(updateCalls).toHaveLength(1);
+  });
+
+  it("checks from the starting step named in the same update", async () => {
+    selectQueue = [
+      () => [offWorkflow], // load: initialState "open"
+      () => [{ isTerminal: false }], // the new initial state is a real, non-final step
+      () => [open, review, done], // states
+      () => [{ fromState: "review", toState: "done" }], // only "review" leads to "done"
+    ];
+
+    await updateWorkflow(dbMock as never, TENANT_ID, WORKFLOW_ID, CALLER, {
+      isActive: true,
+      initialState: "review",
+    });
+
+    const call = updateCalls.find((c) => c.table === "workflows_mock");
+    expect(call?.setVals).toMatchObject({
+      isActive: true,
+      initialState: "review",
+    });
+  });
+});
