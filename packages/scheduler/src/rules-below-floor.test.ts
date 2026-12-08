@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   findRulesBelowFloor,
+  formatBelowFloorLine,
   parseFloorArgs,
   type RuleForFloorCheck,
 } from "./rules-below-floor.js";
@@ -98,5 +99,36 @@ describe("parseFloorArgs (the operator script's flags)", () => {
     expect(() => parseFloorArgs([], "soon")).toThrow(
       /SCHEDULE_MIN_INTERVAL_MINUTES must be a whole number/,
     );
+  });
+});
+
+describe("paused rules in the report", () => {
+  it("carries a rule's status through to the result and the printed line", () => {
+    const found = findRulesBelowFloor(
+      [
+        { ...rule("paused-5", "*/5 * * * *"), status: "paused" },
+        { ...rule("active-5", "*/5 * * * *"), status: "active" },
+      ],
+      60,
+      FROM,
+    );
+
+    expect(found.map((r) => r.status)).toEqual(["paused", "active"]);
+    expect(formatBelowFloorLine(found[0]!)).toBe(
+      't-1\tpaused-5\t"rule paused-5"\t"*/5 * * * *"\tUTC\tclosest gap 5 min\tpaused\n',
+    );
+    expect(formatBelowFloorLine(found[1]!).endsWith("\tactive\n")).toBe(true);
+  });
+
+  it("prints `unknown` when the status is not known, so every row has the same columns", () => {
+    const [found] = findRulesBelowFloor([rule("r", "*/5 * * * *")], 60, FROM);
+    expect(formatBelowFloorLine(found!)).toBe(
+      't-1\tr\t"rule r"\t"*/5 * * * *"\tUTC\tclosest gap 5 min\tunknown\n',
+    );
+  });
+
+  it("marks an unparseable stored expression", () => {
+    const [found] = findRulesBelowFloor([rule("b", "not a cron")], 60, FROM);
+    expect(formatBelowFloorLine(found!)).toContain("\tUNPARSEABLE");
   });
 });

@@ -372,9 +372,8 @@ before writing code.
 
 ## Architecture decision records
 
-Key technical decisions are documented as ADRs in [`docs/decisions/`](docs/decisions/) — 23 as of
-this writing, humans-only to write or modify. ADR-018 through ADR-023 are
-Proposed, not yet accepted:
+Key technical decisions are documented as ADRs in [`docs/decisions/`](docs/decisions/),
+humans-only to write or modify. Each ADR's `Status:` line says whether it is accepted:
 
 - [ADR-001: Multi-tenancy architecture](docs/decisions/ADR-001-multitenancy.md)
 - [ADR-002: Workflow engine state machine design](docs/decisions/ADR-002-workflow-engine.md)
@@ -399,6 +398,8 @@ Proposed, not yet accepted:
 - [ADR-021: Ticket relations & participant access](docs/decisions/ADR-021-ticket-relations-and-participant-access.md)
 - [ADR-022: Sandboxing](docs/decisions/ADR-022-sandboxing.md)
 - [ADR-023: OpenBao secrets manager](docs/decisions/ADR-023-openbao-secrets-manager.md)
+- [ADR-024: Multi-lingual UI](docs/decisions/ADR-024-multi-lingual-ui.md)
+- [ADR-025: WhatsApp ticket alerts](docs/decisions/ADR-025-whatsapp-ticket-alerts.md)
 
 This list drifts — if it's missing a recent ADR, check [`docs/decisions/`](docs/decisions/)
 directly rather than trusting the count above.

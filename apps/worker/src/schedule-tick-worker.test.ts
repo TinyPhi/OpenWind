@@ -167,7 +167,8 @@ vi.mock("@platform/db", () => ({
   workflowEvents: "workflow_events_table",
 }));
 
-const { schedulerTick } = await import("./schedule-tick-worker.js");
+const { schedulerTick, clearThinnedWarningMemory, firstSighting } =
+  await import("./schedule-tick-worker.js");
 const { logger } = await import("@platform/logger");
 const { env } = await import("@platform/config");
 
@@ -810,6 +811,7 @@ describe("schedulerTick", () => {
       mockComputeNextFireAt.mockImplementation(real.computeNextFireAt);
       mockScheduleThinnedAdd.mockClear();
       vi.mocked(logger.warn).mockClear();
+      clearThinnedWarningMemory();
       mockCreateEntity.mockResolvedValue({ id: "ticket-1" });
       vi.useFakeTimers({ toFake: ["Date"] });
       vi.setSystemTime(AT);
@@ -852,6 +854,52 @@ describe("schedulerTick", () => {
         }),
         expect.stringContaining("held a rule to the minimum fire interval"),
       );
+    });
+
+    it("drops only the oldest remembered rule at the cap, so a full fleet does not re-warn all at once", () => {
+      const seen = new Set<string>();
+
+      expect(firstSighting(seen, "a", 3)).toBe(true);
+      expect(firstSighting(seen, "b", 3)).toBe(true);
+      expect(firstSighting(seen, "c", 3)).toBe(true);
+      expect(firstSighting(seen, "a", 3)).toBe(false);
+
+      // "d" arrives at the cap: only the oldest ("a") makes room.
+      expect(firstSighting(seen, "d", 3)).toBe(true);
+      expect(seen.size).toBe(3);
+      expect(firstSighting(seen, "b", 3)).toBe(false);
+      expect(firstSighting(seen, "c", 3)).toBe(false);
+      expect(firstSighting(seen, "d", 3)).toBe(false);
+      expect(firstSighting(seen, "a", 3)).toBe(true);
+    });
+
+    it("warns once per rule but counts every thinned fire", async () => {
+      configured.SCHEDULE_MIN_INTERVAL_MINUTES = 60;
+      const heldWarnings = () =>
+        vi
+          .mocked(logger.warn)
+          .mock.calls.filter(([, msg]) =>
+            String(msg).includes("held a rule to the minimum fire interval"),
+          ).length;
+
+      // The DB mock hands the poll transaction out once, so each tick restarts its counter.
+      const tick = async (cronExpr: string, extra: object = {}) => {
+        transactionCallCount = 0;
+        dueAt("2026-11-30T10:00:00Z", cronExpr, extra);
+        await schedulerTick();
+      };
+
+      await tick("* * * * *");
+      await tick("* * * * *");
+
+      expect(mockScheduleThinnedAdd).toHaveBeenCalledTimes(2);
+      expect(heldWarnings()).toBe(1);
+
+      // A different rule, and the same rule with an edited cron, are new news.
+      await tick("* * * * *", { id: "rule-2" });
+      await tick("*/2 * * * *");
+
+      expect(heldWarnings()).toBe(3);
     });
 
     it("stays quiet for a rule that already fires no more often than the floor", async () => {

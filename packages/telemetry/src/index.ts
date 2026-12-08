@@ -17,6 +17,10 @@ export {
   supersetErasureTotal,
   supersetErasureSelfcheckTotal,
   retentionDeletedRowsTotal,
+  securityAuthFailuresTotal,
+  securityRlsDenialsTotal,
+  securityExportVolumeTotal,
+  securityExportRowsTotal,
   getSerializedMetrics,
 } from "./metrics.js";
 export { Queue, Worker } from "./bullmq.js";

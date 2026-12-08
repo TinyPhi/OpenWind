@@ -13,6 +13,115 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Settings: every user now sees the Notifications tab, where they give consent, choose which alerts they get and see recent WhatsApp activity; an admin can switch WhatsApp alerts off for the whole organization (`/admin/whatsapp-settings`). A consent pop-up asks once before any message is sent.
 - A ticket link from a WhatsApp alert now opens that ticket after login, not the dashboard (same-origin paths only).
 
+## [Unreleased — Superset account name and email follow Zitadel at login (#1075, #728 T15)]
+
+### Fixed
+
+- A Superset account's first name, last name and email are now refreshed from the Zitadel claims at every login, not only when the account is first created, so a correction made in Zitadel reaches Superset (right to correction, `docs/specs/superset-gdpr-erasure.md` F8, R9). A missing or empty claim is never applied, so a token without a name or email cannot blank the field. Email is unique in Superset: if another account already holds the new address, the old one is kept and the clash is logged by account id only, and the login still succeeds.
+
+## [Unreleased — hardening guide: the worker-to-Superset link (#1231)]
+
+### Changed
+
+- `docs/deployment-hardening.md` says `SUPERSET_INTERNAL_URL` (plain http by default) carries the Superset service-account password and the answers the erasure sweep relies on, so it must stay on a private network or be https, and the go-live checklist has a line for it.
+
+## [Unreleased — next-fires `local` is in the rule's timezone, and the preview shows it there (#1227)]
+
+### Fixed
+
+- `GET /admin/schedule-rules/:id/next-fires` returned the UTC instant in `local` for every rule. `local` is now an ISO-8601 string in the rule's IANA timezone with that zone's offset (`2026-11-01T12:00:00.000-05:00`), for the stored next fire and for the computed ones, and the offset changes across a daylight-saving change.
+- The schedule rule detail page showed each upcoming fire in the browser's timezone and then labelled it with the rule's timezone, so an admin outside that zone read their own clock time under the rule's zone name. It now shows each fire in the rule's timezone.
+
+## [Unreleased — the below-floor rule listing moves out of @platform/scheduler (#1208, item 1)]
+
+### Changed
+
+- `rules:below-floor` is now a root script (`pnpm rules:below-floor [--floor N]`) running `scripts/list-rules-below-floor.ts`. It no longer lives in `@platform/scheduler`, which drops its direct `postgres` dependency and no longer carries a cross-tenant read path (`SET LOCAL ROLE schedule_sweeper`) that goes around `@platform/db`. Behaviour and output are unchanged, except that the query now runs in a read-only transaction, so the borrowed `schedule_sweeper` role (which can UPDATE `schedule_rules`) cannot write through it. The scheduler needs a build first (`pnpm --filter @platform/scheduler build`), and the runbook says so.
+
+## [Unreleased — the Superset "not owed" close asks Superset itself, not Redis (#1231)]
+
+### Changed
+
+- The reconcile sweep no longer closes erasure requests as `not_owed` on the strength of the stored self-check alone. That value lives in Redis unsigned, so anyone who could write the key could have made the sweep close requests and clear the user ids they held. The sweep now asks Superset directly (`confirmStage2Off`: status route reports Stage 2 off and erasure available, and the smoke erase is a no-op) and closes only when that answer agrees; if Superset cannot confirm, it closes nothing and logs a warning. The close uses the time of that live check. No new secret or config.
+- The probe helpers (`fetchStatus`, `smokeErase`, `compareEnablement`) moved from `superset-erasure-selfcheck.ts` to `superset-selfcheck-probe.ts`, so the sweep can use them without starting the self-check's worker. The self-check job behaves as before.
+
+### Notes
+
+- The API and the tenant purge still read the stored check to pick their erasure mode; only the destructive close was moved off it.
+
+## [Unreleased — drop the unused breached-marker index on admin_audit_log (#1232)]
+
+### Removed
+
+- Migration 0173 drops `admin_audit_log_superset_breached_idx`, the partial index on `action = 'superset_erasure.breached'` that migration 0169 added for the old reconcile sweep. Since #1217 the sweep reads `superset_erasure_requests` and only writes the breached row, so it no longer reads this index. `DROP INDEX IF EXISTS`, so a database where it was already dropped by hand is unaffected. The rollback statement is in the migration's comment.
+
+### Notes
+
+- `admin_audit_log_erasure_source_idx` (also from 0169) is kept on purpose. The sweep no longer reads it either, but `GET /admin/audit` does when an admin filters by `action=deleted` and `resourceType=user` or by `purge.completed`: on a 2M-row table with one 1.5M-row tenant that query takes 0.013 ms with the index and 99 ms without, while the index is 80 kB and adds about 0.5% to a 1M-row insert. Dropping it as well is a one-line follow-up if the owners prefer.
+
+## [Unreleased — schedule_executions size gauges, alerts, runbook and dashboard panels (#1205)]
+
+### Added
+
+- `openwind_schedule_executions_bytes` and `openwind_schedule_executions_rows`, the size of the `schedule_executions` table with its indexes and the planner estimate of its rows, and `openwind_schedule_executions_measured_timestamp_seconds`, when the worker last measured them. The worker measures hourly (and once at start) from the catalog, with no table read and no new grant, and the API and the worker both expose the values from the Redis report (`ops:schedule-executions-size:report`, kept 6 hours). The rows are absent until Postgres has analyzed the table.
+- The alerts `ScheduleExecutionsRowsHigh` and `ScheduleExecutionsSizeHigh` (warning), one per limit of the ADR-017 addendum of 2026-11-30 that keeps the table unswept: 50 million rows and 10 GiB, each over its limit for an hour. `ScheduleExecutionsSizeNotMeasured` (warning) when the newest measurement is more than 3 hours old or none has been exposed for 12, because a running API keeps its last value and a stopped check would otherwise look like a table that has stopped growing.
+- The runbook `docs/runbooks/schedule-executions-size.md`, linked from the alerts: what crossing a limit means (a decision for the ADR's owner, with no supported manual delete) and how to find out why the measurement stopped.
+- Two panels on the OpenWind Platform dashboard, rows and size, each with its limit drawn as a line.
+
+### Changed
+
+- A scrape that cannot read the stored measurement (Redis down, or a corrupt report) now logs a warning, at most once every 10 minutes, instead of failing silently. A table that is missing from the catalog is logged and skipped rather than failing the hourly job.
+
+## [Unreleased — Schedule rules: next-fires preview applies the minimum interval (#1207)]
+
+### Fixed
+
+- `GET /admin/schedule-rules/:id/next-fires` now thins the listed fires to `SCHEDULE_MIN_INTERVAL_MINUTES`, as the tick does, so a rule set below the floor no longer shows fires that will not happen. For an active rule the first entry is its stored next fire and the rest are phased from it; a paused rule is listed from now. `getNextFires` in `@platform/scheduler` takes an optional `minIntervalMinutes` (default 1, the old output) and an optional stored next fire.
+- `PATCH /admin/schedule-rules/:id` on an archived rule that is given a status now answers `archived_terminal` (409) before it checks `cronExpr` against the floor (422).
+
+## [Unreleased — Schedule minimum interval: quieter warning, paused rules labelled (#1208, items 2 to 4)]
+
+### Changed
+
+- The tick's "held a rule to the minimum fire interval" warning is logged once per rule (and per cron expression) per worker process, not on every thinned fire. `openwind_schedule_fires_thinned_total` still counts every one.
+- `pnpm --filter @platform/scheduler rules:below-floor` prints each rule's status (`active` or `paused`) as a last column, so a paused rule is not mistaken for one that is firing.
+- The comment on `openwind_schedule_fires_thinned_total` says `floor_minutes` must stay config-derived, never per tenant.
+
+## [Unreleased — the Superset erasure sweep reads the requests table, and nothing holds an erased person's id unseen (#1212 part 2, #1217)]
+
+### Changed
+
+- The reconcile sweep reads `superset_erasure_requests` instead of `admin_audit_log`, with **no 90-day look-back**: an erasure that stays open past day 90 keeps being listed, aged, alerted and retried until it completes. This corrects the earlier claims (#1203 and its runbook text) that a breach marker kept an erasure visible beyond 90 days: the marker was itself an audit row that the retention sweep deleted.
+- The 30-day breach sets `breached_at` on the request and still writes the `superset_erasure.breached` audit row, once, in one transaction.
+- The sweep now reads and publishes the snapshot in every mode. Before, outside mode `full` it published nothing, so a request opened while Superset's state was unverified was never aged and the 7-day and 25-day alerts could not fire for an id that was being held. Only the actions differ by mode: re-queue in `full`, the close below in a verified `cache-only`; the operator's `SUPERSET_DEPLOYMENT=off` re-queues and closes nothing, and no longer clears the last-sweep time (the sweep runs, so the stalled-monitor alert always means a fault).
+
+### Added
+
+- The confirmed-off close: when Superset itself reports Stage 2 off in a fresh, `ok` self-check (this service in `cache-only`), the sweep closes the **open** requests that were **opened while Superset's state was unverified** and made at least 5 minutes before the check, clears the user ids they hold, and writes a `superset_erasure.not_owed` audit row for each (the subject hash, never the id; migration 0172). Counted as `openwind_superset_erasure_total{outcome="not_owed"}`. It never closes a request opened in mode `full`, a failed one, a backfilled one, or anything under `SUPERSET_DEPLOYMENT=off`: Superset's `stage2` is a present-tense config switch (`bool(SUPERSET_OAUTH_CLIENT_ID)`) that says nothing about accounts that already exist, so closing those on a config fault would have destroyed real erasure debts. Found in the security review of this change.
+- `superset_erasure_requests.opened_unverified` (migration 0172), set by the user erase route and the tenant purge. One ask in mode `full`, a failed request being asked for again, and a sweep in mode `full` (which re-queues against Superset) each clear it for good, so a later "Stage 2 is off" cannot close a request that is being retried.
+- An operator abandon statement in `docs/runbooks/superset-erasure.md`, with a required reason and operator in the request's summary, covered by a test that runs the statement from the runbook.
+- `listOwedSupersetErasureRequests` and `markSupersetErasureRequestsBreached` in `@platform/db`.
+
+### Removed
+
+- `MONITOR_WINDOW_DAYS`, the audit-sibling SQL of the sweep, and `clearSupersetSweptAt` (`@platform/redis`).
+
+### Notes
+
+- Ends the release hold in #1217: with this change an erased person's id no longer stays in an open request without a bound that someone sees.
+- Migration 0169's two partial indexes on `admin_audit_log` are no longer read by the sweep; a later migration can drop them.
+
+## [Unreleased — Superset erasure Stage 2 gate closeout & spec reconciliation (#728)]
+
+### Added
+
+- Added unit tests in `apps/worker/src/superset-erasure.test.ts` covering HTTP `403 Forbidden` (retryable without entering the 429 delay path) and `AbortSignal` `TimeoutError` (without leaking service-account credentials) (#728, T23).
+- Added the ADR-019 Stage 2 gate sign-off record at `docs/tracker/superset-stage2-signoff.md` linking verified repository/CI evidence for Criteria 1–16 and 18, and tracking remaining human/ops sign-off items (Criteria 17, 19, 20/#639, 21, 22) plus the `OQ-3` resolution text (#728).
+
+### Documentation
+
+- Reconciled `docs/specs/superset-standalone-with-zitadel.md`, `docs/specs/superset-embedded-dashboarding.md`, `docs/specs/superset-gdpr-erasure.md`, and `docs/specs/superset-gdpr-erasure-tasks.md` with landed Stage 2 isolation, masking-exclusion, backup-exclusion (D5), and erasure PRs (#728).
+
 ## [Unreleased — Superset erasure requests: a durable record of what Superset still owes (#1212, part 1 of 2)]
 
 ### Added

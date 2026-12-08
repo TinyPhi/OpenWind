@@ -1,4 +1,6 @@
 import React, { useEffect, useState, useCallback } from "react";
+import i18next from "i18next";
+import { useTranslation } from "react-i18next";
 import {
   AlertDialog,
   AlertDialogContent,
@@ -33,28 +35,36 @@ interface AlertRequest extends AlertDialogEventDetail {
 
 let _nextId = 0;
 
-export function showAlert(message: string, title = "Notice"): void {
+export function showAlert(message: string, title?: string): void {
   window.dispatchEvent(
     new CustomEvent<AlertDialogEventDetail>("ui:alert-dialog", {
-      detail: { kind: "alert", title, message, resolve: () => undefined },
+      detail: {
+        kind: "alert",
+        title: title ?? i18next.t("globalAlert.alertTitle"),
+        message,
+        resolve: () => undefined,
+      },
     }),
   );
 }
 
-export function showConfirm(
-  message: string,
-  title = "Confirm",
-): Promise<boolean> {
+export function showConfirm(message: string, title?: string): Promise<boolean> {
   return new Promise((resolve) => {
     window.dispatchEvent(
       new CustomEvent<AlertDialogEventDetail>("ui:alert-dialog", {
-        detail: { kind: "confirm", title, message, resolve },
+        detail: {
+          kind: "confirm",
+          title: title ?? i18next.t("globalAlert.confirmTitle"),
+          message,
+          resolve,
+        },
       }),
     );
   });
 }
 
 export function GlobalAlertDialog(): React.ReactElement | null {
+  const { t } = useTranslation();
   const [queue, setQueue] = useState<AlertRequest[]>([]);
 
   useEffect(() => {
@@ -95,10 +105,12 @@ export function GlobalAlertDialog(): React.ReactElement | null {
               since resolve() and the queue filter are both no-ops on a
               second call, but there's no reason to rely on that). */}
           {current.kind === "confirm" && (
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{t("globalAlert.cancel")}</AlertDialogCancel>
           )}
           <AlertDialogAction onClick={() => dismiss(current.id, true)}>
-            {current.kind === "confirm" ? "Confirm" : "OK"}
+            {current.kind === "confirm"
+              ? t("globalAlert.confirm")
+              : t("globalAlert.ok")}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

@@ -272,6 +272,49 @@ groups:
           summary: "Schedule rule fire p99 duration is over 10s"
           description: 'P99 time to fire one schedule rule is {{ $value | printf "%.0f" }}ms over the last 15 minutes.'
 
+      # ADR-017 addendum 2026-11-30, Decision A1 and its first revisit trigger (#1205): the table is
+      # never swept, so past 50 million rows or 10 GiB (10737418240 bytes, as pg_size_pretty counts a
+      # GB) the decision not to sweep it is due for another look. Two rules, so the page says which
+      # limit was crossed. max(): the API and the worker each report the same value from Redis. The
+      # size is measured hourly and `for: 1h` waits for a second reading, so it can take up to about
+      # two hours to fire. Runbook: docs/runbooks/schedule-executions-size.md.
+      - alert: ScheduleExecutionsRowsHigh
+        expr: max(openwind_schedule_executions_rows) > 50000000
+        for: 1h
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "schedule_executions has passed 50 million rows"
+          description: "schedule_executions has an estimated {{ $value | humanize }} rows, over the 50 million limit of ADR-017 (addendum 2026-11-30, Decision A1). It is measured hourly, so this can lag by up to two hours. Revisit not sweeping it: docs/runbooks/schedule-executions-size.md."
+
+      - alert: ScheduleExecutionsSizeHigh
+        expr: max(openwind_schedule_executions_bytes) > 10737418240
+        for: 1h
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "schedule_executions has passed 10 GiB"
+          description: "schedule_executions (with its indexes) is {{ $value | humanize1024 }}B, over the 10 GiB limit of ADR-017 (addendum 2026-11-30, Decision A1). It is measured hourly, so this can lag by up to two hours. Revisit not sweeping it: docs/runbooks/schedule-executions-size.md."
+
+      # The size alerts above cannot fire without a measurement, and a running API keeps the last
+      # value it exposed, so a stopped check looks like a table that is not growing. The measurement
+      # time shows it: it is more than 3 hours old (the check runs hourly), or no process has exposed
+      # it for 12 hours (every process restarted after the stored report expired). Runbook:
+      # docs/runbooks/schedule-executions-size.md.
+      - alert: ScheduleExecutionsSizeNotMeasured
+        expr:
+          time() - max(openwind_schedule_executions_measured_timestamp_seconds) > 3 * 60 * 60
+          or absent_over_time(openwind_schedule_executions_measured_timestamp_seconds[12h])
+        for: 30m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "The schedule_executions size has not been measured for hours"
+          description: "The worker has not measured schedule_executions for more than 3 hours (or no measurement has been exposed for 12), so the size alerts cannot be trusted. Check the worker and the schedule-executions-size queue (docs/runbooks/schedule-executions-size.md)."
+
       # OpenBao (ADR-023 Decision 4; docs/runbooks/openbao-secrets.md). OpenWind
       # services can't start while OpenBao is down or sealed. Both rules stay
       # quiet until the "openbao" scrape job in prometheus.yml is enabled: with
@@ -297,3 +340,60 @@ groups:
         annotations:
           summary: "OpenBao is sealed"
           description: "{{ $labels.instance }} has been sealed for more than 2 minutes. OpenWind services cannot start until it is unsealed."
+
+      # #641 (GDPR/security alerting): security signals beyond the third-party
+      # API surface, routed through Alertmanager to support Article 33 detection
+      # (docs/runbooks/breach-notification.md).
+      - alert: SecurityAuthFailuresHigh
+        expr: >
+          (
+            sum by (surface) (increase(openwind_auth_failures_total{surface!="third_party"}[5m]))
+            / on() group_left
+            clamp_min(sum(increase(http_requests_total{route!~"/api/v1.*"}[5m])), 1)
+          ) > 0.15
+          and
+          sum by (surface) (increase(openwind_auth_failures_total{surface!="third_party"}[5m])) >= 30
+        for: 2m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "High authentication/authorization failure ratio on {{ $labels.surface }}"
+          description: "Auth/role failure ratio on {{ $labels.surface }} exceeded 15% (with >= 30 failures in 5m). Follow docs/runbooks/breach-notification.md if probing or credential stuffing is suspected."
+
+      - alert: SecurityRlsDenialBurst
+        expr: sum by (code) (increase(openwind_rls_denials_total{code="rls_violation"}[5m])) >= 5
+        for: 1m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Burst of Postgres RLS policy violations ({{ $labels.code }})"
+          description: '{{ $value | printf "%.0f" }} RLS violation(s) ({{ $labels.code }}) occurred in the last 5 minutes. Investigate immediately and follow docs/runbooks/breach-notification.md.'
+
+      - alert: SecurityCrossTenantProbingBurst
+        expr: sum by (code) (increase(openwind_rls_denials_total{code="cross_tenant_not_found"}[5m])) >= 5
+        for: 1m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Burst of cross-tenant resource access denials ({{ $labels.code }})"
+          description: '{{ $value | printf "%.0f" }} cross-tenant access denial(s) ({{ $labels.code }}) occurred in the last 5 minutes. Investigate and follow docs/runbooks/breach-notification.md if probing is suspected.'
+
+      - alert: SecurityExportVolumeAbnormal
+        expr: >
+          (
+            sum by (export_kind, includes_pii) (increase(openwind_export_volume_total{export_kind!="download"}[15m])) >= 25
+            and
+            sum by (export_kind, includes_pii) (increase(openwind_export_volume_total{export_kind!="download"}[15m])) > 5 * (sum by (export_kind, includes_pii) (increase(openwind_export_volume_total{export_kind!="download"}[7d])) / 672)
+          )
+          or
+          sum by (export_kind, includes_pii) (increase(openwind_export_rows_total{includes_pii="true"}[15m])) >= 200000
+        for: 2m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Abnormal data export volume detected ({{ $labels.export_kind }}, PII={{ $labels.includes_pii }})"
+          description: "Platform-wide export volume spiked (>5x 7d baseline with >=25 exports, or >=200,000 PII rows in 15m) for {{ $labels.export_kind }} (includes_pii={{ $labels.includes_pii }}). Review export audit logs and follow docs/runbooks/breach-notification.md if exfiltration is suspected."

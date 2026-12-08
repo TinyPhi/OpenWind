@@ -228,29 +228,82 @@ export function computePreviousFireAt(
 }
 
 /**
- * Dry-run: the next `count` fire times from now, both as UTC ISO strings
- * and as the rule's local timezone would render them (design doc §2.3's
+ * `date` as an ISO-8601 string in the IANA `timeZone`, with that zone's offset at that instant
+ * (`2026-11-01T12:00:00.000-05:00`). `CronDate.toISOString()` cannot be used for this: it is the
+ * UTC instant whatever timezone the parser was given.
+ */
+function isoInTimeZone(date: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    fractionalSecondDigits: 3,
+    timeZoneName: "longOffset",
+  }).formatToParts(date);
+  const part = (type: Intl.DateTimeFormatPartTypes): string =>
+    parts.find((p) => p.type === type)?.value ?? "";
+  // longOffset renders "GMT-05:00", or plain "GMT" for a zone at +00:00.
+  const offset = part("timeZoneName").replace("GMT", "") || "+00:00";
+  return (
+    `${part("year")}-${part("month")}-${part("day")}` +
+    `T${part("hour")}:${part("minute")}:${part("second")}.${part("fractionalSecond")}` +
+    offset
+  );
+}
+
+/**
+ * Dry-run: the next `count` fire times, both as UTC ISO strings and as the
+ * rule's local timezone would render them: an ISO-8601 string with that zone's
+ * offset, such as `2026-11-01T12:00:00.000-05:00` (design doc §2.3's
  * GET /admin/schedule-rules/:id/next-fires).
+ *
+ * `minIntervalMinutes` thins the list the way the tick does (ADR-017 addendum,
+ * Decision A2): each search starts from `fireSearchStart`, so a rule set to fire
+ * more often than the floor lists the fires that will actually happen. With the
+ * default of 1 the list is every cron slot.
+ *
+ * `storedNextFire` is an active rule's stored `next_fire_at`. The tick fires that
+ * slot, then searches from it, so the list starts there and is phased from it; from
+ * "now" a thinned list would be out of step with the fires the tick makes. Leave it
+ * out for a rule that is not active (a resume computes from now). A stored fire that is already
+ * overdue (the tick is lagging) is still listed first: the tick fires it at its next run.
  */
 export function getNextFires(
   cronExpr: string,
   timezone: string,
   count: number,
+  minIntervalMinutes = 1,
+  storedNextFire?: Date,
 ): { utc: string; local: string }[] {
-  const interval = CronExpressionParser.parse(cronExpr, {
-    currentDate: new Date(),
-    tz: timezone,
-  });
   const fires: { utc: string; local: string }[] = [];
-  for (let i = 0; i < count; i++) {
-    const next = interval.next();
+  let from = new Date();
+  let listed = 0;
+  if (storedNextFire !== undefined && count > 0) {
+    fires.push({
+      utc: storedNextFire.toISOString(),
+      local: isoInTimeZone(storedNextFire, timezone),
+    });
+    from = fireSearchStart(storedNextFire, storedNextFire, minIntervalMinutes);
+    listed = 1;
+  }
+  // Parsed afresh for every entry because the start moves each step; one parsed
+  // `.next()` loop would list every slot and quietly undo the thinning.
+  for (; listed < count; listed++) {
+    const next = CronExpressionParser.parse(cronExpr, {
+      currentDate: from,
+      tz: timezone,
+    }).next();
     const date = next.toDate();
     fires.push({
       utc: date.toISOString(),
-      // CronDate.toISOString() renders in the parser's configured tz per
-      // cron-parser's own semantics; toDate() always gives the UTC instant.
-      local: next.toISOString() ?? date.toISOString(),
+      local: isoInTimeZone(date, timezone),
     });
+    from = fireSearchStart(date, date, minIntervalMinutes);
   }
   return fires;
 }

@@ -4,7 +4,7 @@
 > erasure that is still open at day 90 silently leaves the monitoring and the evidence goes with it.
 > This spec moves "what Superset still owes" into a table of its own, and keeps it out of that sweep.
 
-status: PR 1 (expand) built; PR 2 (switch) not started
+status: PR 1 (expand, #1213) merged; PR 2 (switch, #1217) built
 created: 2026-12-01
 issue: #1212 (finding), builds on #728, #1138, #1141, #1195
 
@@ -117,15 +117,56 @@ The `subject` column needs no `USER_REFERENCE_COLUMNS_EXEMPT` entry (see §C).
 
 ### PR 2 -- switch
 
-**R7 -- the sweep reads the table.** The reconcile sweep reads non-completed requests (open to re-queue, failed to count),
-oldest first, with no look-back window. It takes the subject from the row, not from audit metadata. The 30-day breach
-sets `breached_at` (and still writes the `superset_erasure.breached` audit row as the trail). The gauges, the snapshot and the alerts are unchanged.
+**R7 -- the sweep reads the table.** The reconcile sweep reads non-completed requests per tenant, oldest first, with no
+look-back window: `open` ones to re-queue (using the subject on the row), `failed` ones to count and never re-queue. The
+30-day breach sets `breached_at` and still writes the `superset_erasure.breached` audit row as the trail, in one
+transaction, once. The gauges, the snapshot and the alerts keep their names.
 
-- ✓ an erasure open at day 91, 200, ... keeps alerting until it completes
+- ✓ an erasure open at day 91, 200, 400 keeps being listed, aged, alerted and retried until it completes
 - ✓ the audit-sibling SQL (completed, failed and breached siblings, the time ordering, `MONITOR_WINDOW_DAYS`) is deleted
+- ✓ two overlapping sweeps write one breach audit row (only the sweep that stamps `breached_at` writes it)
 
-**R8 -- documentation.** The runbook's step 1 reads the table (and says that closed rows hold no identifier); the CHANGELOG
-and the #1195 write-up no longer claim what the sweep could not do.
+**R9 -- the confirmed-off close.** When Superset itself reports Stage 2 off (a fresh self-check whose outcome is `ok` and
+whose `stage2` is false, with this service in `cache-only`), the sweep closes, in every tenant, the requests that are
+`open`, were **opened while Superset's state was unverified** (`opened_unverified`, migration 0172) and were made, or
+asked for again, at least 5 minutes before the check; it clears their user ids and counts `outcome="not_owed"`.
+`stage2` is `bool(SUPERSET_OAUTH_CLIENT_ID)` on Superset's side: a present-tense switch that says nothing about accounts
+that already exist. So the close never touches a request opened in mode `full` (Superset really held the account), a
+`failed` one, one made by the backfill, or anything under the operator's `SUPERSET_DEPLOYMENT=off`; those need the
+abandon statement (R11), a decision. `opened_unverified` is set by the user route and the tenant purge, and one ask in
+mode `full` clears it for good; so does a failed request being asked for again (a job already ran against Superset), and so does a sweep in mode `full` (Superset is expected to hold accounts and the sweep re-queues against it). The 5-minute margin covers the check stamping its time after it has asked Superset, and
+the API and the worker having different clocks.
+
+- ✓ a request opened in mode full, a failed one and a backfilled one survive a confirmed-off sweep
+- ✓ a request made after the check, or inside the margin before it, stays
+- ✓ a request that a full-mode sweep re-queued, or a failed one that was asked for again, is no longer closable
+- ✓ a check that is not `ok`, has no answer about Stage 2, is stale or says Stage 2 is on closes nothing
+- ✓ a failing close fails that tenant's sweep, so its previous snapshot is kept and the request is not reported as closed
+
+**R10 -- unverified requests are visible.** In every mode the sweep reads the table and publishes the snapshot. Before, a sweep
+outside mode `full` published nothing, so a request opened while Superset's state was unverified was never aged and the
+7-day and 25-day alerts could not fire for an id that was being held. Now only the actions depend on the mode: re-queue in
+`full`, the R9 close in a verified `cache-only`.
+
+- ✓ in an unverified `cache-only`, and with `off`, the table is read, the snapshot is published, nothing is queued or closed
+
+**R11 -- the abandon path.** An operator closes one request with the statement in the runbook (database owner): it sets
+`state = completed`, clears the id, and records `closedBy: operator` and a reason in `summary`. A test runs the statement
+from the runbook text against the real table, so the runbook and the CHECKs cannot drift apart. No audit action or route is
+added: the statement is as available as the manual erase it follows, and a platform-admin route can come later if
+operators need it.
+
+**R12 -- the close leaves a trail.** Each request the sweep closes this way gets a `superset_erasure.not_owed` audit row
+(migration 0172; as the system, the request's resource type, the subject **hash** read before it is cleared, or the tenant
+id; metadata: request id, kind, reason, the check's time and outcome), in the same transaction as the close, and the
+request's `summary` carries the check time and outcome. A dropped debt can therefore be reconstructed without the user id.
+
+**R8 -- documentation.** The runbook (the lasting record, the 30-day section, the mode table, step 1, the abandon and failed
+queries) reads the table and says that closed rows hold no identifier; the claims about visibility beyond 90 days are
+corrected; the CHANGELOG and the week-log record it. The release hold in #1217 ends with this PR.
+
+Known follow-up: the two partial indexes on `admin_audit_log` that migration 0169 added for the audit-based sweep are no
+longer read by anything. They cost a little on every audit write; a later migration can drop them.
 
 ## §V Invariants
 

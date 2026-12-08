@@ -4,6 +4,7 @@ import {
   uuid,
   text,
   jsonb,
+  boolean,
   timestamp,
   index,
   uniqueIndex,
@@ -25,6 +26,9 @@ export const supersetErasureRequests = pgTable(
     subjectHash: uuid("subject_hash"),
     requestedAt: timestamp("requested_at", { withTimezone: true }).notNull(),
     renewedAt: timestamp("renewed_at", { withTimezone: true }),
+    // Opened while Superset's Stage 2 state could not be confirmed (migration 0172). Only such a
+    // request may be closed by the sweep when Superset later reports Stage 2 off.
+    openedUnverified: boolean("opened_unverified").default(false).notNull(),
     state: text("state")
       .$type<"open" | "failed" | "completed">()
       .default("open")

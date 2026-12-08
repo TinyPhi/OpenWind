@@ -22,16 +22,20 @@ occurs beyond its sample.
 ## Before upgrading: which rules will be thinned
 
 ```bash
-DATABASE_URL=postgres://... pnpm --filter @platform/scheduler rules:below-floor            # the floor you run with
-DATABASE_URL=postgres://... pnpm --filter @platform/scheduler rules:below-floor --floor 30  # a floor you are considering
+pnpm --filter @platform/scheduler build                                  # once per checkout
+DATABASE_URL=postgres://... pnpm rules:below-floor            # the floor you run with
+DATABASE_URL=postgres://... pnpm rules:below-floor --floor 30  # a floor you are considering
 ```
 
-Read-only. It needs only `DATABASE_URL`, which must be the application's own (its user is a member of
+Run it from a repository checkout with dependencies installed (`pnpm install`): the script is `scripts/list-rules-below-floor.ts`,
+run through `tsx`, and it is not in the runtime images. Read-only. It needs only `DATABASE_URL`, which must be the application's own (its user is a member of
 the `schedule_sweeper` role, migration 0107; any other user gets "permission denied"). It reads across
 tenants as that role, as the tick does, and prints the number of active and paused rules and one tab-separated line per rule that would be thinned:
-tenant id, rule id, name, cron expression, timezone and the closest gap. A line ending `UNPARSEABLE` is a
-stored expression that no longer parses. Paused rules are included, because resuming one does not
-re-check its cron: the tick thins it from its first fire. Archived and deleted rules are not listed.
+tenant id, rule id, name, cron expression, timezone, the closest gap and the rule's status (`active` or `paused`).
+The output is cross-tenant customer data (tenant ids, rule names, cron expressions): treat it as confidential operator data and do not paste it into tickets or chat.
+A line whose gap column reads `UNPARSEABLE` is a stored expression that no longer parses. Paused rules are
+included, because resuming one does not re-check its cron: the tick thins it from its first fire; the status
+column tells you which ones are not firing now. Archived and deleted rules are not listed.
 
 With no way to run the script, this lists every active and paused rule so you can read the expressions by eye
 (look for `*/n` in the minute field, a comma list in it, or a `*` in the hour field):
@@ -67,10 +71,13 @@ environment, which CodeQL treats as sensitive in a log payload):
 | `live`     | the tick's next fire for a rule is later than its cron alone would give                                                                                  |
 | `catch_up` | once per step of a catch-up window that dropped missed fires to keep the rule at the floor, and once more if slots were dropped after the last fire kept |
 
-A late tick can count both paths (it pushed the next fire out and dropped missed fires), and a rule held to
-the floor warns on every fire it is held back on, so one set to every 15 minutes under a 60-minute floor
-warns hourly. The counter has no tenant or rule label (cardinality); the log has them. A rule that keeps showing up
-is one whose cron is below the floor: ask the tenant to change it, or raise the interval it needs.
+A late tick can count both paths (it pushed the next fire out and dropped missed fires). The live warning is
+logged once per rule (and per cron expression) per worker process, so a rule set to every 15 minutes under a
+60-minute floor does not warn hourly for ever; the counter still counts every fire it holds back, so use its rate,
+not the log, to see how much thinning is going on. A restart, or an edit to the rule's cron, warns again. The
+catch-up warning is not limited this way. The limit is per worker process, so with several worker replicas the same rule is warned about once by each; that is the limit working, not failing. The counter has no tenant or rule label (cardinality); the log has them.
+A rule that keeps showing up is one whose cron is below the floor: ask the tenant to change it, or raise the
+interval it needs.
 
 ## Limits
 
@@ -78,5 +85,7 @@ is one whose cron is below the floor: ask the tenant to change it, or raise the 
   together, and catch-up caps that burst at `SCHEDULE_CATCH_UP_MAX`.
 - A resume or a timezone change computes the next fire from now, so it is not spaced from the last fire;
   the tick thins every fire after it.
-- The next-fires preview (`GET /admin/schedule-rules/:id/next-fires`) does not apply the floor yet, so it
-  can list fires a thinned rule will not make.
+- The next-fires preview (`GET /admin/schedule-rules/:id/next-fires`) applies the floor the way the tick does. For
+  an active rule the first entry is its stored next fire and the rest are phased from it, so it lists the fires the tick
+  will make; for a paused rule it lists from now, because a resume computes from now. The response does not say a rule
+  is being thinned.

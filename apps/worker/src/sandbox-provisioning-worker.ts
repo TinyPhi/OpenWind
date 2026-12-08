@@ -140,9 +140,9 @@ function sandboxEmailDomain(): string {
 }
 
 /**
- * Meets Zitadel's default password policy (min length, upper/lower/digit/symbol) without
- * needing T5's still-open policy spike resolved first — generous on every character class
- * so it clears whatever the actual configured policy turns out to require.
+ * Meets Zitadel's default password policy (min length 8, upper, lower, digit, symbol): the
+ * fixed parts carry every class, so no random segment can miss one. Verified against Zitadel
+ * v4.15.1 (T5, #915): 60 of 60 accepted. A tenant policy with a longer minimum is not covered.
  */
 function generateSandboxPassword(): string {
   const randomSegment = randomBytes(9).toString("base64url");
@@ -164,7 +164,8 @@ async function createAccountWithRetry(
   for (let attempt = 0; attempt < MAX_ACCOUNT_CONFLICT_ATTEMPTS; attempt++) {
     const email = nextEmailCandidate(template, domain, attempt);
     // The username is the email's local part, so the two always match -- including the
-    // suffixed candidate after a clash (usernames are instance-unique, like emails).
+    // suffixed candidate after a clash (usernames are instance-unique in Zitadel; emails are not, so a username clash is the only
+    // conflict there is to retry on, #915).
     const username = email.slice(0, email.indexOf("@"));
     const result = await createHumanUser({
       orgId,

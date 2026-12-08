@@ -9,52 +9,52 @@ const {
   mockListSweepTenants,
   mockForEachTenant,
   mockReadSelfcheck,
+  mockConfirmOff,
   mockResolveMode,
   mockWriteUnreconciled,
   mockReadEntries,
   mockReadTenantCounts,
-  mockClearSweptAt,
   mockEnqueueErasure,
   mockJobId,
   mockEnv,
-  mockTxSelect,
+  mockList,
+  mockMarkBreached,
+  mockCloseUnverified,
+  mockClearFlag,
   mockWriteAudit,
   fakeTx,
-} = vi.hoisted(() => {
-  const mockTxSelect = vi.fn();
-  const fakeTx = {
-    select: mockTxSelect,
-  };
-  return {
-    mockAddQueue: vi.fn(),
-    mockGetJob: vi.fn(),
-    mockCount: vi.fn(),
-    mockLogger: {
-      info: vi.fn(),
-      warn: vi.fn(),
-      error: vi.fn(),
-      debug: vi.fn(),
-    },
-    mockWithTenantContext: vi.fn(),
-    mockListSweepTenants: vi.fn(),
-    mockForEachTenant: vi.fn(),
-    mockReadSelfcheck: vi.fn(),
-    mockResolveMode: vi.fn(),
-    mockWriteUnreconciled: vi.fn(),
-    mockReadEntries: vi.fn(),
-    mockReadTenantCounts: vi.fn(),
-    mockClearSweptAt: vi.fn(),
-    mockEnqueueErasure: vi.fn(),
-    mockJobId: vi.fn(),
-    mockEnv: {
-      SUPERSET_DEPLOYMENT: "on" as "on" | "off",
-      SUPERSET_OAUTH_CLIENT_ID: "client-id" as string | undefined,
-    },
-    mockTxSelect,
-    mockWriteAudit: vi.fn(),
-    fakeTx,
-  };
-});
+} = vi.hoisted(() => ({
+  mockAddQueue: vi.fn(),
+  mockGetJob: vi.fn(),
+  mockCount: vi.fn(),
+  mockLogger: {
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    debug: vi.fn(),
+  },
+  mockWithTenantContext: vi.fn(),
+  mockListSweepTenants: vi.fn(),
+  mockForEachTenant: vi.fn(),
+  mockReadSelfcheck: vi.fn(),
+  mockConfirmOff: vi.fn(),
+  mockResolveMode: vi.fn(),
+  mockWriteUnreconciled: vi.fn(),
+  mockReadEntries: vi.fn(),
+  mockReadTenantCounts: vi.fn(),
+  mockEnqueueErasure: vi.fn(),
+  mockJobId: vi.fn(),
+  mockEnv: {
+    SUPERSET_DEPLOYMENT: "on" as "on" | "off",
+    SUPERSET_OAUTH_CLIENT_ID: "client-id" as string | undefined,
+  },
+  mockList: vi.fn(),
+  mockMarkBreached: vi.fn(),
+  mockCloseUnverified: vi.fn(),
+  mockClearFlag: vi.fn(),
+  mockWriteAudit: vi.fn(),
+  fakeTx: { tx: true },
+}));
 
 vi.mock("@platform/telemetry", () => ({
   Worker: class {
@@ -89,16 +89,11 @@ vi.mock("@platform/audit", () => ({
 }));
 
 vi.mock("@platform/db", () => ({
-  adminAuditLog: {
-    id: "id",
-    tenantId: "tenant_id",
-    resourceType: "resource_type",
-    resourceId: "resource_id",
-    action: "action",
-    metadata: "metadata",
-    createdAt: "created_at",
-  },
   withTenantContext: mockWithTenantContext,
+  listOwedSupersetErasureRequests: mockList,
+  markSupersetErasureRequestsBreached: mockMarkBreached,
+  closeUnverifiedSupersetErasureRequests: mockCloseUnverified,
+  clearSupersetErasureUnverifiedFlag: mockClearFlag,
 }));
 
 vi.mock("@platform/redis", () => ({
@@ -107,7 +102,6 @@ vi.mock("@platform/redis", () => ({
   writeSupersetUnreconciled: mockWriteUnreconciled,
   readSupersetUnreconciledEntries: mockReadEntries,
   readSupersetUnreconciledTenantCounts: mockReadTenantCounts,
-  clearSupersetSweptAt: mockClearSweptAt,
 }));
 
 vi.mock("./queues.js", () => ({
@@ -122,9 +116,17 @@ vi.mock("./superset-erasure.js", () => ({
   supersetErasureJobId: mockJobId,
 }));
 
+vi.mock("./superset-selfcheck-probe.js", () => ({
+  confirmStage2Off: mockConfirmOff,
+}));
+
 vi.mock("./tenant-sweep.js", () => ({
   listSweepTenants: mockListSweepTenants,
   forEachTenant: mockForEachTenant,
+}));
+
+vi.mock("./superset-erasure-failed-cleanup.js", () => ({
+  cleanSupersetErasureFinishedJobs: vi.fn().mockResolvedValue(0),
 }));
 
 const {
@@ -135,41 +137,47 @@ const {
   RECONCILE_REPEAT_JOB_ID,
   RECONCILE_START_JOB_ID,
   BATCH_LIMIT,
-  MONITOR_WINDOW_DAYS,
   BREACH_AFTER_DAYS,
+  CONFIRMED_OFF_MARGIN_MS,
 } = await import("./superset-erasure-reconcile.js");
 
 const TENANT_1 = "aaaaaaaa-1111-4000-a000-000000000001";
 const TENANT_2 = "bbbbbbbb-2222-4000-b000-000000000002";
 const SUBJECT = "393014043322875906";
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
+const NOW = new Date("2026-12-02T12:00:00Z");
+const ago = (ms: number): Date => new Date(NOW.getTime() - ms);
 
-/**
- * The sweep reads four times per tenant: retryable then terminally failed rows inside the window,
- * then the same two for rows older than the window that carry a breach marker (#1195). A row's
- * `terminalFailed` flag decides which read of a pair returns it; `beyondWindow` rows are returned
- * only by the last two reads.
- */
-function mockDbRows(
-  rows: { terminalFailed?: boolean }[],
-  beyondWindow: { terminalFailed?: boolean }[] = [],
-) {
-  let call = 0;
-  const chain = {
-    from: vi.fn().mockReturnThis(),
-    where: vi.fn().mockReturnThis(),
-    orderBy: vi.fn().mockReturnThis(),
-    limit: vi.fn().mockImplementation(() => {
-      // Four reads per tenant, repeating for each tenant swept.
-      const source = call % 4 < 2 ? rows : beyondWindow;
-      const wantTerminal = call % 2 === 1;
-      call += 1;
-      return Promise.resolve(
-        source.filter((r) => Boolean(r.terminalFailed) === wantTerminal),
-      );
-    }),
+interface Req {
+  id: string;
+  kind: "user" | "tenant";
+  subject: string | null;
+  subjectHash: string | null;
+  requestedAt: Date;
+  state: "open" | "failed";
+  breachedAt: Date | null;
+}
+
+function req(overrides: Partial<Req> = {}): Req {
+  return {
+    id: "req-1",
+    kind: "user",
+    subject: SUBJECT,
+    subjectHash: "hash-1",
+    requestedAt: ago(2 * HOUR),
+    state: "open",
+    breachedAt: null,
+    ...overrides,
   };
-  mockTxSelect.mockReturnValue(chain);
-  return chain;
+}
+
+/** What the table holds for every tenant swept: the list helper filters by state and honours the limit. */
+function mockDbRows(rows: Req[]): void {
+  mockList.mockImplementation(
+    async (_tx: unknown, input: { state: "open" | "failed"; limit: number }) =>
+      rows.filter((r) => r.state === input.state).slice(0, input.limit),
+  );
 }
 
 afterEach(() => {
@@ -186,6 +194,7 @@ beforeEach(() => {
     overridden: false,
   });
   mockReadSelfcheck.mockResolvedValue(null);
+  mockConfirmOff.mockResolvedValue(null);
   mockListSweepTenants.mockResolvedValue([
     { id: TENANT_1, trialEndsAt: null },
     { id: TENANT_2, trialEndsAt: null },
@@ -212,597 +221,563 @@ beforeEach(() => {
   mockWriteUnreconciled.mockResolvedValue(undefined);
   mockReadEntries.mockResolvedValue(null);
   mockReadTenantCounts.mockResolvedValue(null);
-  mockClearSweptAt.mockResolvedValue(undefined);
   mockWriteAudit.mockResolvedValue(undefined);
+  mockMarkBreached.mockImplementation(
+    async (_tx: unknown, input: { ids: string[] }) =>
+      input.ids.map((id) => req({ id })),
+  );
+  mockCloseUnverified.mockResolvedValue([]);
+  mockClearFlag.mockResolvedValue(0);
+  mockDbRows([]);
 });
 
-describe("runSupersetErasureReconcile (#1138)", () => {
-  it.each(["cache-only", "off"] as const)(
-    "keeps the last snapshot and warns when mode is %s with erasures pending",
-    async (mode) => {
-      mockResolveMode.mockReturnValue({
-        mode,
-        verified: true,
-        overridden: false,
-      });
-      mockReadEntries.mockResolvedValue([
-        { tenantId: TENANT_1, subjectHash: "hash-1", createdAt: 1_000 },
-        { tenantId: TENANT_2, subjectHash: "hash-2", createdAt: 2_000 },
-      ]);
-
-      const summary = await runSupersetErasureReconcile();
-
-      expect(summary.skipped).toBe(true);
-      expect(mockListSweepTenants).not.toHaveBeenCalled();
-      expect(mockWriteUnreconciled).not.toHaveBeenCalled();
-      expect(mockLogger.warn).toHaveBeenCalledWith(
-        expect.objectContaining({ mode, pendingErasures: 2 }),
-        expect.stringContaining("last snapshot is kept"),
-      );
-    },
-  );
-
-  // #1195 S-N1: an operator who sets `off` retires Superset on purpose; a stale self-check or a
-  // cache-only worker is a fault the stalled-monitor alert should show.
-  it("forgets the last sweep time when the operator sets SUPERSET_DEPLOYMENT=off, and only then", async () => {
-    mockEnv.SUPERSET_DEPLOYMENT = "off";
-    mockResolveMode.mockReturnValue({
-      mode: "off",
-      verified: true,
-      overridden: false,
-    });
-    await runSupersetErasureReconcile();
-    expect(mockClearSweptAt).toHaveBeenCalledTimes(1);
-
-    mockClearSweptAt.mockClear();
-    mockEnv.SUPERSET_DEPLOYMENT = "on";
-    mockEnv.SUPERSET_OAUTH_CLIENT_ID = undefined;
-    mockResolveMode.mockReturnValue({
-      mode: "cache-only",
-      verified: false,
-      overridden: false,
-    });
-    await runSupersetErasureReconcile();
-    expect(mockClearSweptAt).not.toHaveBeenCalled();
-  });
-
-  it("logs a failure to forget the sweep time and still returns skipped", async () => {
-    mockEnv.SUPERSET_DEPLOYMENT = "off";
-    mockResolveMode.mockReturnValue({
-      mode: "off",
-      verified: true,
-      overridden: false,
-    });
-    mockClearSweptAt.mockRejectedValueOnce(new Error("redis down"));
-
-    const summary = await runSupersetErasureReconcile();
-
-    expect(summary.skipped).toBe(true);
-    expect(mockLogger.error).toHaveBeenCalledWith(
-      expect.objectContaining({ err: expect.stringContaining("redis down") }),
-      expect.stringContaining("could not clear the last-sweep time"),
-    );
-  });
-
-  it("skips quietly without writing when mode is not full and nothing is pending", async () => {
-    mockResolveMode.mockReturnValue({
-      mode: "cache-only",
-      verified: true,
-      overridden: false,
-    });
-
-    const summary = await runSupersetErasureReconcile();
-
-    expect(summary.skipped).toBe(true);
-    expect(mockListSweepTenants).not.toHaveBeenCalled();
-    expect(mockWriteUnreconciled).not.toHaveBeenCalled();
-    expect(mockLogger.warn).not.toHaveBeenCalled();
-    expect(mockLogger.debug).toHaveBeenCalled();
-  });
-
+describe("runSupersetErasureReconcile: which mode does what (#1217)", () => {
   it("includes tenants in their deletion grace period, so their open erasures stay monitored (#1195)", async () => {
-    mockDbRows([]);
-
     await runSupersetErasureReconcile();
-
     expect(mockListSweepTenants).toHaveBeenCalledWith({
       includeDeleted: true,
     });
   });
 
-  it("sweeps active tenants when mode is full and writes total older than 1h to Redis", async () => {
-    const now = new Date();
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(now);
-    // Tenant 1 has 1 reconciled row (older than 1h), Tenant 2 has 1 reconciled row (newer)
-    mockDbRows([
-      {
-        id: "audit-1",
-        resourceType: "user",
-        resourceId: "res-1",
-        metadata: { userId: SUBJECT, wasMember: true },
-        createdAt: new Date(now.getTime() - 2 * 60 * 60 * 1000), // 2 hours old
-      },
-    ]);
+  it("in mode full sweeps every tenant, re-queues, and writes the total older than 1h to Redis", async () => {
+    mockDbRows([req({ requestedAt: ago(2 * HOUR) })]);
 
     const summary = await runSupersetErasureReconcile();
-    expect(summary.skipped).toBe(false);
-    expect(summary.tenantCount).toBe(2);
-    expect(mockForEachTenant).toHaveBeenCalledWith(
-      "superset-erasure-reconcile",
-      [TENANT_1, TENANT_2],
-      expect.any(Function),
-    );
-    const createdAt = now.getTime() - 2 * 60 * 60 * 1000;
+
+    expect(summary).toMatchObject({ tenantCount: 2, totalReconciled: 2 });
+    expect(mockEnqueueErasure).toHaveBeenCalledTimes(2);
     expect(mockWriteUnreconciled).toHaveBeenCalledWith(
       2,
       [
-        { tenantId: TENANT_1, subjectHash: "res-1", createdAt },
-        { tenantId: TENANT_2, subjectHash: "res-1", createdAt },
+        {
+          tenantId: TENANT_1,
+          subjectHash: "hash-1",
+          createdAt: ago(2 * HOUR).getTime(),
+        },
+        {
+          tenantId: TENANT_2,
+          subjectHash: "hash-1",
+          createdAt: ago(2 * HOUR).getTime(),
+        },
       ],
       { [TENANT_1]: 1, [TENANT_2]: 1 },
     );
+    expect(mockCloseUnverified).not.toHaveBeenCalled();
     expect(mockLogger.info).toHaveBeenCalledWith(
-      expect.objectContaining({
-        tenantCount: 2,
-        failedTenants: 0,
-      }),
+      expect.objectContaining({ tenantCount: 2, failedTenants: 0 }),
       "superset-erasure-reconcile: sweep complete",
+    );
+  });
+
+  it.each([
+    ["the operator's off", { mode: "off", verified: true }],
+    [
+      "cache-only that Superset has not confirmed",
+      { mode: "cache-only", verified: false },
+    ],
+  ] as const)(
+    "with %s it still reads and publishes what is owed, but re-queues and closes nothing",
+    async (_label, resolved) => {
+      mockResolveMode.mockReturnValue({ ...resolved, overridden: false });
+      mockDbRows([req({ requestedAt: ago(9 * DAY) })]);
+
+      const summary = await runSupersetErasureReconcile();
+
+      expect(summary).toMatchObject({ totalReconciled: 0 });
+      expect(mockEnqueueErasure).not.toHaveBeenCalled();
+      expect(mockCloseUnverified).not.toHaveBeenCalled();
+      expect(mockWriteUnreconciled).toHaveBeenCalledWith(
+        2,
+        expect.arrayContaining([
+          expect.objectContaining({ createdAt: ago(9 * DAY).getTime() }),
+        ]),
+        { [TENANT_1]: 1, [TENANT_2]: 1 },
+      );
+      expect(mockLogger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ pendingErasures: 2 }),
+        expect.stringContaining("retries are paused"),
+      );
+    },
+  );
+
+  it("does not warn when mode is not full and nothing is owed", async () => {
+    mockResolveMode.mockReturnValue({
+      mode: "off",
+      verified: true,
+      overridden: false,
+    });
+    await runSupersetErasureReconcile();
+    expect(mockWriteUnreconciled).toHaveBeenCalledWith(0, [], {});
+    expect(mockLogger.warn).not.toHaveBeenCalled();
+  });
+
+  describe("when Superset itself reports Stage 2 off (#1217)", () => {
+    const checkedAt = ago(5 * 60 * 1000).getTime();
+    const confirmedOff = (
+      check: Partial<{ outcome: string; stage2: boolean | null }> = {},
+    ): void => {
+      mockResolveMode.mockReturnValue({
+        mode: "cache-only",
+        verified: true,
+        overridden: false,
+      });
+      mockReadSelfcheck.mockResolvedValue({
+        checkedAt,
+        outcome: "ok",
+        stage2: false,
+        mismatch: false,
+        ...check,
+      });
+      mockConfirmOff.mockResolvedValue(checkedAt);
+    };
+
+    it("closes the requests opened while unverified, in every tenant, with the check time less the skew margin", async () => {
+      confirmedOff();
+      mockCloseUnverified.mockResolvedValue([
+        { id: "r1", kind: "user", subjectHash: "hash-1" },
+      ]);
+
+      await runSupersetErasureReconcile();
+
+      expect(mockCloseUnverified).toHaveBeenCalledTimes(2);
+      for (const call of mockCloseUnverified.mock.calls) {
+        expect(call[1]).toMatchObject({
+          erasedAt: new Date(checkedAt - CONFIRMED_OFF_MARGIN_MS),
+          summary: {
+            closedBy: "sweep",
+            reason: "stage2_confirmed_off",
+            outcome: "ok",
+            checkedAt: new Date(checkedAt).toISOString(),
+          },
+        });
+      }
+      expect(mockEnqueueErasure).not.toHaveBeenCalled();
+      expect(mockCount).toHaveBeenCalledWith(1, { outcome: "not_owed" });
+      expect(mockCount).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      ["a check that is not ok", { outcome: "smoke_failed" }],
+      ["a check with no answer about Stage 2", { stage2: null }],
+    ])("closes nothing on %s", async (_label, check) => {
+      confirmedOff(check);
+      await runSupersetErasureReconcile();
+      expect(mockCloseUnverified).not.toHaveBeenCalled();
+    });
+
+    it("closes nothing when the stored check says Stage 2 is off but Superset does not confirm it now (a planted or stale value, #1231)", async () => {
+      confirmedOff();
+      mockConfirmOff.mockResolvedValue(null);
+
+      await runSupersetErasureReconcile();
+
+      expect(mockConfirmOff).toHaveBeenCalledTimes(1);
+      expect(mockCloseUnverified).not.toHaveBeenCalled();
+      expect(mockLogger.warn).toHaveBeenCalledWith(
+        {},
+        expect.stringContaining("did not confirm it just now"),
+      );
+    });
+
+    it("takes the time of the live check, not the stored one, for the close (#1231)", async () => {
+      confirmedOff();
+      const liveAt = checkedAt + 60_000;
+      mockConfirmOff.mockResolvedValue(liveAt);
+      mockCloseUnverified.mockResolvedValue([]);
+
+      await runSupersetErasureReconcile();
+
+      for (const call of mockCloseUnverified.mock.calls) {
+        expect(call[1]).toMatchObject({
+          erasedAt: new Date(liveAt - CONFIRMED_OFF_MARGIN_MS),
+          summary: { checkedAt: new Date(liveAt).toISOString() },
+        });
+      }
+    });
+
+    it("does not ask Superset when the stored check is not one that could close anything", async () => {
+      confirmedOff({ outcome: "smoke_failed" });
+      await runSupersetErasureReconcile();
+      expect(mockConfirmOff).not.toHaveBeenCalled();
+    });
+
+    it("closes nothing when this service is in mode full, even if the check says Stage 2 is off", async () => {
+      mockResolveMode.mockReturnValue({
+        mode: "full",
+        verified: true,
+        overridden: false,
+      });
+      mockReadSelfcheck.mockResolvedValue({
+        checkedAt,
+        outcome: "ok",
+        stage2: false,
+        mismatch: true,
+      });
+      await runSupersetErasureReconcile();
+      expect(mockCloseUnverified).not.toHaveBeenCalled();
+    });
+  });
+
+  it("passes force when Superset reports Stage 2 on although this service says otherwise", async () => {
+    mockResolveMode.mockReturnValue({
+      mode: "full",
+      verified: true,
+      overridden: true,
+    });
+    mockDbRows([req()]);
+    await runSupersetErasureReconcile();
+    expect(mockEnqueueErasure).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "user" }),
+      { force: true },
     );
   });
 });
 
-describe("reconcileTenantSupersetErasure (#1138)", () => {
-  it("re-enqueues unreconciled deleted user audit row and bumps counter", async () => {
-    const now = new Date();
-    mockDbRows([
-      {
-        id: "audit-1",
-        resourceId: "res-1",
-        metadata: { userId: SUBJECT, wasMember: true },
-        createdAt: new Date(now.getTime() - 30 * 60 * 1000), // 30m old
-      },
-    ]);
+describe("reconcileTenantSupersetErasure (#1217)", () => {
+  it("re-enqueues an open user request using the subject on the row, and bumps the counter", async () => {
+    mockDbRows([req()]);
 
-    const result = await reconcileTenantSupersetErasure(TENANT_1, now);
+    const result = await reconcileTenantSupersetErasure(TENANT_1, NOW);
+
     expect(result.reconciled).toBe(1);
-    expect(result.olderThan1h).toBe(0);
     expect(mockEnqueueErasure).toHaveBeenCalledWith(
       { kind: "user", tenantId: TENANT_1, subject: SUBJECT },
-      { force: undefined },
-    );
-    expect(mockCount).toHaveBeenCalledWith(1, { outcome: "reconciled" });
-  });
-
-  it("passes force: true when mode is overridden by Superset selfcheck", async () => {
-    const now = new Date();
-    mockDbRows([
-      {
-        id: "audit-1",
-        resourceId: "res-1",
-        metadata: { userId: SUBJECT, wasMember: true },
-        createdAt: new Date(now.getTime() - 30 * 60 * 1000),
-      },
-    ]);
-
-    await reconcileTenantSupersetErasure(TENANT_1, now, { force: true });
-    expect(mockEnqueueErasure).toHaveBeenCalledWith(
-      { kind: "user", tenantId: TENANT_1, subject: SUBJECT },
-      { force: true },
-    );
-  });
-
-  it("counts rows older than 1 hour for the gauge and collects entries", async () => {
-    const now = new Date();
-    mockDbRows([
-      {
-        id: "audit-1",
-        resourceType: "user",
-        resourceId: "res-1",
-        metadata: { userId: SUBJECT, wasMember: true },
-        createdAt: new Date(now.getTime() - 90 * 60 * 1000), // 1.5h old
-      },
-      {
-        id: "audit-2",
-        resourceType: "user",
-        resourceId: "res-2",
-        metadata: { userId: "other-user", wasMember: true },
-        createdAt: new Date(now.getTime() - 20 * 60 * 1000), // 20m old
-      },
-    ]);
-
-    const result = await reconcileTenantSupersetErasure(TENANT_1, now);
-    expect(result.reconciled).toBe(2);
-    expect(result.olderThan1h).toBe(1);
-    expect(result.entries).toEqual([
-      {
-        tenantId: TENANT_1,
-        subjectHash: "res-1",
-        createdAt: now.getTime() - 90 * 60 * 1000,
-      },
-    ]);
-  });
-
-  it("re-enqueues unreconciled tenant purge rows (#1141)", async () => {
-    const now = new Date();
-    mockDbRows([
-      {
-        id: "audit-tenant-purge",
-        resourceType: "tenant",
-        resourceId: TENANT_1,
-        metadata: {},
-        createdAt: new Date(now.getTime() - 90 * 60 * 1000), // 1.5h old
-      },
-    ]);
-
-    const result = await reconcileTenantSupersetErasure(TENANT_1, now);
-    expect(result.reconciled).toBe(1);
-    expect(result.olderThan1h).toBe(1);
-    expect(result.entries).toEqual([
-      {
-        tenantId: TENANT_1,
-        subjectHash: TENANT_1,
-        createdAt: now.getTime() - 90 * 60 * 1000,
-      },
-    ]);
-    expect(mockEnqueueErasure).toHaveBeenCalledWith(
-      { kind: "tenant", tenantId: TENANT_1 },
       {},
     );
     expect(mockCount).toHaveBeenCalledWith(1, { outcome: "reconciled" });
   });
 
-  it("skips re-enqueuing when job is already active or waiting in queue", async () => {
-    const now = new Date();
-    mockDbRows([
-      {
-        id: "audit-1",
-        resourceId: "res-1",
-        metadata: { userId: SUBJECT, wasMember: true },
-        createdAt: new Date(now.getTime() - 30 * 60 * 1000),
-      },
-    ]);
-    mockGetJob.mockResolvedValueOnce({
-      getState: vi.fn().mockResolvedValue("active"),
-    });
+  it("re-enqueues an open tenant request", async () => {
+    mockDbRows([req({ kind: "tenant", subject: null, subjectHash: null })]);
+    mockJobId.mockReturnValue("job-tenant");
 
-    const result = await reconcileTenantSupersetErasure(TENANT_1, now);
-    expect(result.reconciled).toBe(0);
-    expect(mockEnqueueErasure).not.toHaveBeenCalled();
-    expect(mockCount).not.toHaveBeenCalled();
-    expect(mockLogger.info).toHaveBeenCalledWith(
-      expect.objectContaining({ state: "active" }),
-      "superset-erasure-reconcile: job already in queue and active; skipping re-enqueue",
-    );
-  });
+    const result = await reconcileTenantSupersetErasure(TENANT_1, NOW);
 
-  it("re-enqueues if existing job in BullMQ had failed or completed", async () => {
-    const now = new Date();
-    mockDbRows([
-      {
-        id: "audit-1",
-        resourceId: "res-1",
-        metadata: { userId: SUBJECT, wasMember: true },
-        createdAt: new Date(now.getTime() - 30 * 60 * 1000),
-      },
-    ]);
-    mockGetJob.mockResolvedValueOnce({
-      getState: vi.fn().mockResolvedValue("failed"),
-    });
-
-    const result = await reconcileTenantSupersetErasure(TENANT_1, now);
-    expect(result.reconciled).toBe(1);
-    expect(mockEnqueueErasure).toHaveBeenCalled();
-  });
-
-  it("skips rows with missing or non-string metadata.userId", async () => {
-    const now = new Date();
-    mockDbRows([
-      {
-        id: "audit-corrupt",
-        resourceId: "res-corrupt",
-        metadata: { wasMember: true }, // missing userId
-        createdAt: new Date(now.getTime() - 30 * 60 * 1000),
-      },
-    ]);
-
-    const result = await reconcileTenantSupersetErasure(TENANT_1, now);
-    expect(result.reconciled).toBe(0);
-    expect(mockEnqueueErasure).not.toHaveBeenCalled();
-    expect(mockLogger.warn).toHaveBeenCalledWith(
-      expect.objectContaining({ auditId: "audit-corrupt" }),
-      expect.stringContaining("has no valid metadata.userId; skipping"),
-    );
-  });
-
-  it("does not increment reconciled counter if enqueueSupersetErasure returns false", async () => {
-    const now = new Date();
-    mockDbRows([
-      {
-        id: "audit-1",
-        resourceId: "res-1",
-        metadata: { userId: SUBJECT, wasMember: true },
-        createdAt: new Date(now.getTime() - 30 * 60 * 1000),
-      },
-    ]);
-    mockEnqueueErasure.mockResolvedValueOnce(false);
-
-    const result = await reconcileTenantSupersetErasure(TENANT_1, now);
-    expect(result.reconciled).toBe(0);
-    expect(mockCount).not.toHaveBeenCalled();
-  });
-});
-
-describe("monitoring what stays open (#1141)", () => {
-  const HOUR = 60 * 60 * 1000;
-  const DAY = 24 * HOUR;
-
-  it("reads retryable and terminally failed rows separately, in the window and beyond it, oldest first, with a batch limit each", async () => {
-    const chain = mockDbRows([]);
-    await reconcileTenantSupersetErasure(TENANT_1, new Date());
-    expect(chain.orderBy).toHaveBeenCalledTimes(4);
-    expect(chain.limit).toHaveBeenCalledTimes(4);
-    for (const n of [1, 2, 3, 4]) {
-      expect(chain.limit).toHaveBeenNthCalledWith(n, BATCH_LIMIT);
-    }
-    expect(MONITOR_WINDOW_DAYS).toBe(90);
-  });
-
-  describe("breach records (#1195 G-N4)", () => {
-    const DAYS = 24 * HOUR;
-    // One clock for the rows and for the sweep: building a row from Date.now() after taking `now`
-    // let the age floor to 30 instead of 31 whenever the millisecond ticked over in between.
-    const NOW = new Date();
-    const openRow = (ageDays: number, extra: object = {}) => ({
-      id: `row-${ageDays}`,
-      resourceType: "user",
-      resourceId: `res-${ageDays}`,
-      metadata: { userId: `u-${ageDays}`, wasMember: true },
-      createdAt: new Date(NOW.getTime() - ageDays * DAYS - 60_000),
-      terminalFailed: false,
-      breached: false,
-      ...extra,
-    });
-
-    it("pins the target at 30 days", () => {
-      expect(BREACH_AFTER_DAYS).toBe(30);
-    });
-
-    it("writes one breached audit row for an erasure open past 30 days, and counts it", async () => {
-      mockDbRows([openRow(31), openRow(10)]);
-
-      await reconcileTenantSupersetErasure(TENANT_1, NOW);
-
-      expect(mockWriteAudit).toHaveBeenCalledTimes(1);
-      expect(mockWriteAudit).toHaveBeenCalledWith(
-        fakeTx,
-        expect.objectContaining({
-          tenantId: TENANT_1,
-          actorType: "system",
-          resourceType: "user",
-          resourceId: "res-31",
-          action: "superset_erasure.breached",
-          metadata: expect.objectContaining({
-            sourceAuditId: "row-31",
-            kind: "user",
-            targetDays: 30,
-            ageDays: 31,
-            terminalFailed: false,
-          }),
-        }),
-      );
-      expect(mockCount).toHaveBeenCalledWith(1, { outcome: "breached" });
-    });
-
-    it("does not write again for a row that already has a marker, or for one under 30 days", async () => {
-      mockDbRows([openRow(45, { breached: true }), openRow(29)]);
-
-      await reconcileTenantSupersetErasure(TENANT_1, NOW);
-
-      expect(mockWriteAudit).not.toHaveBeenCalled();
-    });
-
-    it("keeps a marked row older than the window in the entries and re-queues it", async () => {
-      mockDbRows([], [openRow(120, { breached: true })]);
-
-      const result = await reconcileTenantSupersetErasure(TENANT_1, NOW);
-
-      expect(result.entries).toHaveLength(1);
-      expect(result.olderThan1h).toBe(1);
-      expect(mockEnqueueErasure).toHaveBeenCalledTimes(1);
-    });
-
-    it("keeps a terminally failed marked row in the entries without re-queueing it", async () => {
-      mockDbRows([], [openRow(120, { breached: true, terminalFailed: true })]);
-
-      const result = await reconcileTenantSupersetErasure(TENANT_1, NOW);
-
-      expect(result.entries).toHaveLength(1);
-      expect(mockEnqueueErasure).not.toHaveBeenCalled();
-    });
-
-    it("logs a failed marker write and still re-queues the erasures", async () => {
-      mockWriteAudit.mockRejectedValueOnce(new Error("db down"));
-      mockDbRows([openRow(40)]);
-
-      const result = await reconcileTenantSupersetErasure(TENANT_1, NOW);
-
-      expect(result.reconciled).toBe(1);
-      expect(mockLogger.error).toHaveBeenCalledWith(
-        expect.objectContaining({ tenantId: TENANT_1, rows: 1 }),
-        expect.stringContaining("could not record breached erasures"),
-      );
-    });
-  });
-
-  it("warns when the batch limit is reached, for either kind of row", async () => {
-    const now = new Date();
-    const rowsOf = (terminalFailed: boolean) =>
-      Array.from({ length: 3 }, (_, i) => ({
-        id: `a${i}`,
-        resourceType: "user",
-        resourceId: `res-${terminalFailed}-${i}`,
-        metadata: { userId: `u${i}`, wasMember: true },
-        createdAt: new Date(now.getTime() - 2 * HOUR),
-        terminalFailed,
-      }));
-    mockDbRows([...rowsOf(false), ...rowsOf(true)]);
-
-    const result = await reconcileTenantSupersetErasure(TENANT_1, now, {
-      batchLimit: 3,
-    });
-
-    expect(result.olderThan1h).toBe(6);
-    expect(mockLogger.warn).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: "retryable", batchLimit: 3 }),
-      expect.stringContaining("batch limit reached"),
-    );
-    expect(mockLogger.warn).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: "terminally failed", batchLimit: 3 }),
-      expect.stringContaining("batch limit reached"),
-    );
-  });
-
-  it("keeps a row past the 30-day target in the entries, with its original created_at", async () => {
-    const now = new Date();
-    const created = new Date(now.getTime() - 45 * DAY);
-    mockDbRows([
-      {
-        id: "audit-old",
-        resourceType: "user",
-        resourceId: "res-old",
-        metadata: { userId: SUBJECT, wasMember: true },
-        createdAt: created,
-        terminalFailed: false,
-      },
-    ]);
-
-    const result = await reconcileTenantSupersetErasure(TENANT_1, now);
-    expect(result.entries).toEqual([
-      {
-        tenantId: TENANT_1,
-        subjectHash: "res-old",
-        createdAt: created.getTime(),
-      },
-    ]);
-    expect(result.reconciled).toBe(1);
-  });
-
-  it("keeps a terminally failed row in the entries but does not re-enqueue it", async () => {
-    const now = new Date();
-    mockDbRows([
-      {
-        id: "audit-failed",
-        resourceType: "user",
-        resourceId: "res-failed",
-        metadata: { userId: SUBJECT, wasMember: true },
-        createdAt: new Date(now.getTime() - 3 * DAY),
-        terminalFailed: true,
-      },
-      {
-        id: "audit-failed-tenant",
-        resourceType: "tenant",
-        resourceId: TENANT_1,
-        metadata: {},
-        createdAt: new Date(now.getTime() - 4 * DAY),
-        terminalFailed: true,
-      },
-    ]);
-
-    const result = await reconcileTenantSupersetErasure(TENANT_1, now);
-    expect(result.olderThan1h).toBe(2);
-    expect(result.entries.map((e) => e.subjectHash)).toEqual([
-      TENANT_1,
-      "res-failed",
-    ]);
-    expect(result.reconciled).toBe(0);
-    expect(mockEnqueueErasure).not.toHaveBeenCalled();
-    expect(mockGetJob).not.toHaveBeenCalled();
-  });
-
-  it("does not list a row younger than an hour, which is still in flight", async () => {
-    const now = new Date();
-    mockDbRows([
-      {
-        id: "audit-young",
-        resourceType: "user",
-        resourceId: "res-young",
-        metadata: { userId: SUBJECT, wasMember: true },
-        createdAt: new Date(now.getTime() - 10 * 60 * 1000),
-        terminalFailed: false,
-      },
-    ]);
-    const result = await reconcileTenantSupersetErasure(TENANT_1, now);
-    expect(result.entries).toEqual([]);
-    expect(result.olderThan1h).toBe(0);
-    expect(result.reconciled).toBe(1);
-  });
-
-  it("skips a tenant purge job that is already active or waiting", async () => {
-    const now = new Date();
-    mockDbRows([
-      {
-        id: "audit-tenant",
-        resourceType: "tenant",
-        resourceId: TENANT_1,
-        metadata: {},
-        createdAt: new Date(now.getTime() - 2 * HOUR),
-        terminalFailed: false,
-      },
-    ]);
-    mockGetJob.mockResolvedValueOnce({
-      getState: vi.fn().mockResolvedValue("waiting"),
-    });
-
-    const result = await reconcileTenantSupersetErasure(TENANT_1, now);
-    expect(result.reconciled).toBe(0);
-    expect(result.olderThan1h).toBe(1);
-    expect(mockEnqueueErasure).not.toHaveBeenCalled();
-  });
-
-  it("re-enqueues a tenant purge job whose previous run failed, and passes force when overridden", async () => {
-    const now = new Date();
-    mockDbRows([
-      {
-        id: "audit-tenant",
-        resourceType: "tenant",
-        resourceId: TENANT_1,
-        metadata: {},
-        createdAt: new Date(now.getTime() - 2 * HOUR),
-        terminalFailed: false,
-      },
-    ]);
-    mockGetJob.mockResolvedValueOnce({
-      getState: vi.fn().mockResolvedValue("failed"),
-    });
-
-    const result = await reconcileTenantSupersetErasure(TENANT_1, now, {
-      force: true,
-    });
     expect(result.reconciled).toBe(1);
     expect(mockEnqueueErasure).toHaveBeenCalledWith(
       { kind: "tenant", tenantId: TENANT_1 },
-      { force: true },
+      {},
+    );
+    // A tenant request is listed under the tenant id.
+    expect(result.entries[0]).toMatchObject({ subjectHash: TENANT_1 });
+  });
+
+  it("re-queues nothing when asked not to, but still lists what is owed", async () => {
+    mockDbRows([req()]);
+    const result = await reconcileTenantSupersetErasure(TENANT_1, NOW, {
+      requeue: false,
+    });
+    expect(mockEnqueueErasure).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ reconciled: 0, olderThan1h: 1 });
+  });
+
+  it("passes force when mode is overridden by the Superset self-check", async () => {
+    mockDbRows([req()]);
+    await reconcileTenantSupersetErasure(TENANT_1, NOW, { force: true });
+    expect(mockEnqueueErasure).toHaveBeenCalledWith(expect.anything(), {
+      force: true,
+    });
+  });
+
+  it("skips re-enqueuing when the job is already active or waiting", async () => {
+    mockDbRows([req()]);
+    mockGetJob.mockResolvedValue({ getState: async () => "active" });
+    const result = await reconcileTenantSupersetErasure(TENANT_1, NOW);
+    expect(mockEnqueueErasure).not.toHaveBeenCalled();
+    expect(result.reconciled).toBe(0);
+  });
+
+  it("re-enqueues when the previous job had failed or completed", async () => {
+    mockDbRows([req()]);
+    for (const state of ["failed", "completed"]) {
+      mockEnqueueErasure.mockClear();
+      mockGetJob.mockResolvedValue({ getState: async () => state });
+      await reconcileTenantSupersetErasure(TENANT_1, NOW);
+      expect(mockEnqueueErasure).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("does not count a request as reconciled when enqueue returns false", async () => {
+    mockDbRows([req()]);
+    mockEnqueueErasure.mockResolvedValue(false);
+    const result = await reconcileTenantSupersetErasure(TENANT_1, NOW);
+    expect(result.reconciled).toBe(0);
+    expect(mockCount).not.toHaveBeenCalled();
+  });
+
+  it("skips a user request that somehow has no subject", async () => {
+    mockDbRows([req({ subject: null })]);
+    const result = await reconcileTenantSupersetErasure(TENANT_1, NOW);
+    expect(mockEnqueueErasure).not.toHaveBeenCalled();
+    expect(result.reconciled).toBe(0);
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ requestId: "req-1" }),
+      expect.stringContaining("no subject"),
+    );
+  });
+});
+
+describe("monitoring what stays open (#1217)", () => {
+  it("lists a request at any age: day 29, 91 and 200 are all counted, oldest first, and still retried", async () => {
+    mockDbRows([
+      req({ id: "d29", subjectHash: "h29", requestedAt: ago(29 * DAY) }),
+      req({ id: "d200", subjectHash: "h200", requestedAt: ago(200 * DAY) }),
+      req({ id: "d91", subjectHash: "h91", requestedAt: ago(91 * DAY) }),
+    ]);
+
+    const result = await reconcileTenantSupersetErasure(TENANT_1, NOW);
+
+    expect(result.olderThan1h).toBe(3);
+    expect(result.entries.map((e) => e.subjectHash)).toEqual([
+      "h200",
+      "h91",
+      "h29",
+    ]);
+    expect(result.entries[0]?.createdAt).toBe(ago(200 * DAY).getTime());
+    expect(result.reconciled).toBe(3);
+  });
+
+  it("reads open and failed requests separately, each with the batch limit", async () => {
+    await reconcileTenantSupersetErasure(TENANT_1, NOW);
+    expect(mockList.mock.calls.map((c) => c[1])).toEqual([
+      { tenantId: TENANT_1, state: "open", limit: BATCH_LIMIT },
+      { tenantId: TENANT_1, state: "failed", limit: BATCH_LIMIT },
+    ]);
+    mockList.mockClear();
+    await reconcileTenantSupersetErasure(TENANT_1, NOW, { batchLimit: 7 });
+    expect(mockList.mock.calls.every((c) => c[1].limit === 7)).toBe(true);
+  });
+
+  it("warns when the batch limit is reached, for either state", async () => {
+    mockDbRows([req({ id: "a" }), req({ id: "b", subjectHash: "h2" })]);
+    await reconcileTenantSupersetErasure(TENANT_1, NOW, { batchLimit: 2 });
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ state: "open", batchLimit: 2 }),
+      expect.stringContaining("batch limit reached"),
     );
   });
 
-  it("does not count a tenant purge as reconciled when enqueue returns false", async () => {
-    const now = new Date();
+  it("keeps a failed request in the entries but never re-enqueues it", async () => {
+    mockDbRows([req({ state: "failed", requestedAt: ago(10 * DAY) })]);
+    const result = await reconcileTenantSupersetErasure(TENANT_1, NOW);
+    expect(result).toMatchObject({ olderThan1h: 1, reconciled: 0 });
+    expect(mockEnqueueErasure).not.toHaveBeenCalled();
+  });
+
+  it("does not list a request younger than an hour, which is still in flight", async () => {
+    mockDbRows([req({ requestedAt: ago(30 * 60 * 1000) })]);
+    const result = await reconcileTenantSupersetErasure(TENANT_1, NOW);
+    expect(result.olderThan1h).toBe(0);
+    expect(result.entries).toEqual([]);
+    expect(mockEnqueueErasure).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the 30-day breach record (#1217)", () => {
+  it("stamps and audits each request past the target that has no record yet, in one transaction", async () => {
+    const oldRow = req({
+      id: "old",
+      subjectHash: "h-old",
+      requestedAt: ago(45 * DAY),
+    });
+    mockMarkBreached.mockResolvedValueOnce([oldRow]);
     mockDbRows([
-      {
-        id: "audit-tenant",
-        resourceType: "tenant",
-        resourceId: TENANT_1,
-        metadata: {},
-        createdAt: new Date(now.getTime() - 2 * HOUR),
+      oldRow,
+      req({
+        id: "done",
+        subjectHash: "h-done",
+        requestedAt: ago(50 * DAY),
+        breachedAt: ago(15 * DAY),
+      }),
+      req({ id: "young", subjectHash: "h-young", requestedAt: ago(10 * DAY) }),
+    ]);
+
+    await reconcileTenantSupersetErasure(TENANT_1, NOW);
+
+    expect(mockMarkBreached).toHaveBeenCalledTimes(1);
+    expect(mockMarkBreached.mock.calls[0]?.[1]).toMatchObject({
+      tenantId: TENANT_1,
+      ids: ["old"],
+      breachedAt: NOW,
+    });
+    expect(mockWriteAudit).toHaveBeenCalledTimes(1);
+    expect(mockWriteAudit.mock.calls[0]?.[0]).toBe(fakeTx);
+    expect(mockWriteAudit.mock.calls[0]?.[1]).toMatchObject({
+      tenantId: TENANT_1,
+      actorType: "system",
+      resourceType: "user",
+      resourceId: "h-old",
+      action: "superset_erasure.breached",
+      metadata: {
+        requestId: "old",
+        kind: "user",
+        targetDays: BREACH_AFTER_DAYS,
+        ageDays: 45,
         terminalFailed: false,
       },
-    ]);
-    mockEnqueueErasure.mockResolvedValueOnce(false);
+    });
+    expect(mockCount).toHaveBeenCalledWith(1, { outcome: "breached" });
+  });
 
-    const result = await reconcileTenantSupersetErasure(TENANT_1, now);
-    expect(result.reconciled).toBe(0);
-    expect(mockCount).not.toHaveBeenCalled();
+  it("audits only the requests this call stamped, so two overlapping sweeps do not write it twice", async () => {
+    mockDbRows([req({ id: "a", requestedAt: ago(40 * DAY) })]);
+    mockMarkBreached.mockResolvedValueOnce([]);
+    await reconcileTenantSupersetErasure(TENANT_1, NOW);
+    expect(mockWriteAudit).not.toHaveBeenCalled();
+    expect(mockCount).not.toHaveBeenCalledWith(1, { outcome: "breached" });
+  });
+
+  it("records a tenant request under the tenant id and a failed one as terminally failed", async () => {
+    mockDbRows([
+      req({
+        id: "t",
+        kind: "tenant",
+        subject: null,
+        subjectHash: null,
+        state: "failed",
+        requestedAt: ago(40 * DAY),
+      }),
+    ]);
+    mockMarkBreached.mockResolvedValueOnce([
+      req({
+        id: "t",
+        kind: "tenant",
+        subject: null,
+        subjectHash: null,
+        state: "failed",
+        requestedAt: ago(40 * DAY),
+      }),
+    ]);
+    await reconcileTenantSupersetErasure(TENANT_1, NOW);
+    expect(mockWriteAudit.mock.calls[0]?.[1]).toMatchObject({
+      resourceType: "tenant",
+      resourceId: TENANT_1,
+      metadata: { kind: "tenant", terminalFailed: true },
+    });
+  });
+
+  it("asks for nothing when every request already has its record", async () => {
+    mockDbRows([req({ requestedAt: ago(40 * DAY), breachedAt: ago(5 * DAY) })]);
+    await reconcileTenantSupersetErasure(TENANT_1, NOW);
+    expect(mockMarkBreached).not.toHaveBeenCalled();
+  });
+
+  it("logs a failure to record it and still re-queues the erasure", async () => {
+    mockDbRows([req({ requestedAt: ago(40 * DAY) })]);
+    mockMarkBreached.mockRejectedValueOnce(new Error("db down"));
+    const result = await reconcileTenantSupersetErasure(TENANT_1, NOW);
+    expect(mockLogger.error).toHaveBeenCalledWith(
+      expect.objectContaining({ err: expect.stringContaining("db down") }),
+      expect.stringContaining("could not record breached"),
+    );
+    expect(result.reconciled).toBe(1);
+  });
+});
+
+describe("clearing the unverified flag once Superset is expected to hold the accounts (#1217)", () => {
+  it("clears it before reading and re-queueing in mode full", async () => {
+    mockDbRows([req()]);
+    await reconcileTenantSupersetErasure(TENANT_1, NOW);
+    expect(mockClearFlag).toHaveBeenCalledTimes(1);
+    expect(mockClearFlag.mock.calls[0]?.[1]).toEqual({ tenantId: TENANT_1 });
+    expect(mockClearFlag.mock.invocationCallOrder[0]).toBeLessThan(
+      mockList.mock.invocationCallOrder[0] ?? 0,
+    );
+  });
+
+  it("does not clear it when nothing is re-queued (unverified or off), or the close would have nothing to close", async () => {
+    await reconcileTenantSupersetErasure(TENANT_1, NOW, { requeue: false });
+    expect(mockClearFlag).not.toHaveBeenCalled();
+  });
+
+  it("does not clear it in the confirmed-off sweep either", async () => {
+    await reconcileTenantSupersetErasure(TENANT_1, NOW, {
+      requeue: false,
+      confirmedOff: { checkedAt: ago(HOUR), outcome: "ok" },
+    });
+    expect(mockClearFlag).not.toHaveBeenCalled();
+  });
+});
+
+describe("the confirmed-off close (#1217)", () => {
+  const check = { checkedAt: ago(HOUR), outcome: "ok" };
+
+  it("closes before it reads, so the snapshot never counts what was just closed", async () => {
+    mockCloseUnverified.mockResolvedValue([
+      { id: "a", kind: "user", subjectHash: "hash-a" },
+      { id: "b", kind: "tenant", subjectHash: null },
+    ]);
+    await reconcileTenantSupersetErasure(TENANT_1, NOW, {
+      requeue: false,
+      confirmedOff: check,
+    });
+    expect(mockCloseUnverified).toHaveBeenCalledTimes(1);
+    expect(mockCloseUnverified.mock.calls[0]?.[1]).toMatchObject({
+      tenantId: TENANT_1,
+      erasedAt: new Date(check.checkedAt.getTime() - CONFIRMED_OFF_MARGIN_MS),
+      completedAt: NOW,
+      limit: BATCH_LIMIT,
+    });
+    expect(mockCloseUnverified.mock.invocationCallOrder[0]).toBeLessThan(
+      mockList.mock.invocationCallOrder[0] ?? 0,
+    );
+    expect(mockCount).toHaveBeenCalledTimes(1);
+    expect(mockCount).toHaveBeenCalledWith(2, { outcome: "not_owed" });
+  });
+
+  it("writes one superset_erasure.not_owed audit row per closed request, naming the hash and the check, in the same transaction", async () => {
+    mockCloseUnverified.mockResolvedValue([
+      { id: "a", kind: "user", subjectHash: "hash-a" },
+      { id: "b", kind: "tenant", subjectHash: null },
+    ]);
+    await reconcileTenantSupersetErasure(TENANT_1, NOW, {
+      requeue: false,
+      confirmedOff: check,
+    });
+    expect(mockWriteAudit).toHaveBeenCalledTimes(2);
+    expect(mockWriteAudit.mock.calls[0]?.[0]).toBe(fakeTx);
+    expect(mockCloseUnverified.mock.calls[0]?.[0]).toBe(fakeTx);
+    expect(mockWriteAudit.mock.calls[0]?.[1]).toMatchObject({
+      tenantId: TENANT_1,
+      actorType: "system",
+      resourceType: "user",
+      resourceId: "hash-a",
+      action: "superset_erasure.not_owed",
+      metadata: {
+        requestId: "a",
+        kind: "user",
+        reason: "stage2_confirmed_off",
+        checkedAt: check.checkedAt.toISOString(),
+        outcome: "ok",
+      },
+    });
+    // A tenant request is recorded under the tenant id.
+    expect(mockWriteAudit.mock.calls[1]?.[1]).toMatchObject({
+      resourceType: "tenant",
+      resourceId: TENANT_1,
+    });
+    expect(JSON.stringify(mockWriteAudit.mock.calls)).not.toContain(SUBJECT);
+  });
+
+  it("writes no audit row and counts nothing when nothing was closed", async () => {
+    await reconcileTenantSupersetErasure(TENANT_1, NOW, {
+      confirmedOff: check,
+    });
+    expect(mockWriteAudit).not.toHaveBeenCalled();
+    expect(mockCount).not.toHaveBeenCalledWith(1, { outcome: "not_owed" });
+  });
+
+  it("closes nothing without a confirmation", async () => {
+    await reconcileTenantSupersetErasure(TENANT_1, NOW);
+    expect(mockCloseUnverified).not.toHaveBeenCalled();
+  });
+
+  it("fails the tenant's sweep when the close fails, so its previous snapshot is kept", async () => {
+    mockCloseUnverified.mockRejectedValueOnce(new Error("db down"));
+    await expect(
+      reconcileTenantSupersetErasure(TENANT_1, NOW, { confirmedOff: check }),
+    ).rejects.toThrow("db down");
+    expect(mockList).not.toHaveBeenCalled();
   });
 });
 

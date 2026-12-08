@@ -46,6 +46,7 @@ vi.mock("@platform/redis", async () => {
     readSupersetSelfcheck: mockReadSelfcheck,
     resolveSupersetErasureMode: real.resolveSupersetErasureMode,
     supersetErasureOwed: real.supersetErasureOwed,
+    supersetErasureOpenedUnverified: real.supersetErasureOpenedUnverified,
   };
 });
 
@@ -490,10 +491,20 @@ describe("tenant-purge Superset erasure request (#1212)", () => {
     expect(mockOpenRequest).toHaveBeenCalled();
   });
 
-  it("opens it when Superset's state could not be confirmed, then fails the purge for its retry", async () => {
+  it("opens it when Superset's state could not be confirmed, flagged unverified, then fails the purge for its retry", async () => {
     unverified();
     await expect(run()).rejects.toThrow("could not be verified");
     expect(mockOpenRequest).toHaveBeenCalled();
+    expect(mockOpenRequest.mock.calls[0]?.[1]).toMatchObject({
+      openedUnverified: true,
+    });
+  });
+
+  it("does not flag a request opened in mode full: Superset really holds the accounts, so the sweep never closes it (#1217)", async () => {
+    await run();
+    expect(mockOpenRequest.mock.calls[0]?.[1]).toMatchObject({
+      openedUnverified: false,
+    });
   });
 
   it("reads Superset's state once per purge run, so the request and the queueing cannot disagree", async () => {
