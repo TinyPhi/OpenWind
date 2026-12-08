@@ -31,6 +31,7 @@ import { logger } from "@platform/logger";
 import { getRedis, NOTIFICATION_PUSH_CHANNEL } from "@platform/redis";
 import { notifyOutboundQueue } from "./queues.js";
 
+// Log fields say keyRowId, not apiKeyId: it is a row id, and CodeQL treats an "apiKey" name as a secret.
 const WORKER_NAME = "api-key-expiry";
 const NOTICE_TYPE = "api_key.expiring";
 const NOTICE_LINK = "/api-keys";
@@ -123,7 +124,7 @@ async function sendNoticesForTenant(
     if (!row.expiresAt) continue;
     if (!row.createdBy) {
       logger.warn(
-        { tenantId, apiKeyId: row.id },
+        { tenantId, keyRowId: row.id },
         "api-key-expiry: key has no recorded creator -- no one to notify",
       );
       continue;
@@ -146,7 +147,7 @@ async function sendNoticesForTenant(
     } catch (err) {
       failed++;
       logger.error(
-        { err, tenantId, apiKeyId: candidate.id },
+        { err, tenantId, keyRowId: candidate.id },
         "api-key-expiry: notice failed, will retry on the next run",
       );
     }
@@ -233,7 +234,7 @@ export async function sendOneNotice(
       });
   }
   logger.info(
-    { tenantId, apiKeyId: key.id, thresholdDays: days },
+    { tenantId, keyRowId: key.id, thresholdDays: days },
     "api-key-expiry: notice sent",
   );
   return true;
