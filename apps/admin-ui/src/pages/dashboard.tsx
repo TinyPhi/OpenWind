@@ -15,6 +15,7 @@ import { relativeTime, toWorkflowSlug } from "../lib/format.js";
 import { withAlpha } from "../lib/theme.js";
 import { Button, TOKENS } from "@platform/ui";
 import { useOrgView, OrgDashboardBody } from "./dashboard-org.js";
+import { ApiKeyExpiryBanner } from "../components/api-key-expiry-banner.js";
 
 // ── Personal dashboard ("My View") — docs/specs/personal-dashboard.md ─────────
 // Reachable by every authenticated role. Gives the logged-in user a status
@@ -1254,6 +1255,8 @@ export function Dashboard(): React.ReactElement {
           </Button>
         </div>
       )}
+
+      {!isViewingAs && <ApiKeyExpiryBanner />}
 
       {isViewingAs && view.truncated && (
         <div
