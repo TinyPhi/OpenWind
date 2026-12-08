@@ -372,9 +372,8 @@ before writing code.
 
 ## Architecture decision records
 
-Key technical decisions are documented as ADRs in [`docs/decisions/`](docs/decisions/) — 25 as of
-this writing, humans-only to write or modify. ADR-018 and ADR-020 through ADR-025 are
-Proposed, not yet accepted:
+Key technical decisions are documented as ADRs in [`docs/decisions/`](docs/decisions/),
+humans-only to write or modify. Each ADR's `Status:` line says whether it is accepted:
 
 - [ADR-001: Multi-tenancy architecture](docs/decisions/ADR-001-multitenancy.md)
 - [ADR-002: Workflow engine state machine design](docs/decisions/ADR-002-workflow-engine.md)

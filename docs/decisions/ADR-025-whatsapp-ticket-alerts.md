@@ -1,9 +1,9 @@
 # ADR-025: WhatsApp Ticket Alerts — A Notification Channel Through an External Messaging Provider
 
-**Status:** Proposed
+**Status:** Accepted.
 **Date:** 2026-12-04
-**Deciders:** Tushar Sharma (Engineering Lead). Author: Bikash (@bikash-barnwal). Review requested:
-@PrabhuVijit, @abmish.
+**Deciders:** Abhinav Mishra. Tushar Sharma (Engineering Lead). Author: Bikash (@bikash-barnwal). Review requested:
+@PrabhuVijit
 **Tracking issue:** #1228
 **Related to:** ADR-009 (connector runtime — WhatsApp Business as a v1 _connector_; Transit-encrypted
 `connector_credentials`), ADR-023 (OpenBao, Proposed — **this ADR depends on it**, see Decision 6),
@@ -47,7 +47,7 @@ any of that themselves.
   `encryptCredential` has no caller yet (ADR-023, "Gaps verified in code").
 - **#570 T29** (open) plans "Novu channel wiring: SMS + WhatsApp + call channel configurations +
   Twilio Voice credentials" for on-call delivery.
-- **User erasure** (`apps/api/src/services/user-erasure.ts`) does not touch `tenants.config`.
+- **User erasure** (`apps/api/src/services/user-erasure.ts`) does not touch `tenants.config` today (Decision 5 fixes this).
   **Audit scrubbing** (`packages/audit/src/person-identifiers.ts`) matches user ids and emails only.
 
 ### What's already decided (not re-litigated here)
@@ -126,19 +126,35 @@ on WhatsApp is still in the inbox.
   that number in at the organisation's NMS project first and saves only if NMS accepts it. A
   number change opts the old number out.
 - A new policy version asks the user again.
-- **Withdrawal follows OQ-1, which must be decided before this ADR is accepted.** The accepted
-  version of this ADR states the chosen option here as a decision, and #1220 is changed to match
-  it before it leaves draft.
+- **Withdrawal (decided, OQ-1 (a)).** Each user can withdraw at any time in Settings, and so can
+  the organisation. A user's withdrawal calls `optOut` at the organisation's NMS project, is audited
+  with the masked number, and leaves their alerts in the app and by email. The organisation's admin
+  switch can turn the channel off for everyone, but can never turn it on for a user who has not
+  agreed. The sign-in pop-up has a "No thanks". The lawful basis is consent (OQ-2).
+- **Writes.** A consent change writes its own key with `jsonb_set`, never a read-modify-write of the
+  whole `tenants.config`, so two writes to different keys cannot lose each other.
+- **Queued copies.** The queue holds only the `userId`, never the number. The flush job re-reads the
+  user's consent and number at send time, so a user who withdraws is not messaged from the current
+  collect window. The alert queues set `removeOnComplete` and `removeOnFail` limits, so the number
+  does not linger in finished jobs.
 
 ### Decision 5 — Erasure removes the number and the consent
 
 - User erasure removes the user's `whatsapp_consent` entry and summary schedule from
   `tenants.config`, and opts the number out at the organisation's NMS project (best effort, logged
   by masked number).
-- Tenant purge deletes the organisation's `tenant_messaging_credentials` row (Decision 6) and the
-  consent and schedules with the tenant row.
+- Tenant purge deletes the organisation's `tenant_messaging_credentials` row (Decision 6). It keeps
+  the `tenants` row as a tombstone (`status = 'purged'`, `logo` cleared) and does not clear `config`
+  today, so purge must also **strip the `whatsapp_consent` and `whatsapp_summary` keys from
+  `tenants.config`**, as it already clears `logo`. `tenant_lifecycle_role` therefore needs
+  column-level UPDATE on `config` (migrations 0143 and 0155 grant it only `status`,
+  `suspended_at`, `deletion_scheduled_at`, `updated_at` and `logo`). An isolation test asserts the
+  keys are gone from the purged tombstone.
+- Erasure and withdrawal also reach copies already queued: the flush job re-reads consent and the
+  number at send time and queued items carry only the `userId` (Decision 4), so an erased user is
+  not messaged and the number is not kept in Redis or in finished jobs.
 - The audit entries hold only masked numbers (Decision 4), so nothing else needs scrubbing.
-- Both paths get tests.
+- Each path gets tests: user erasure, tenant purge (the tombstone), and withdrawal reaching the queue.
 
 ### Decision 6 — Each organisation's NMS credentials live in a dedicated, encrypted tenant table
 
@@ -160,10 +176,14 @@ on WhatsApp is still in the inbox.
   cross-tenant isolation test.
 - **Encryption:** the key is encrypted with OpenBao Transit before it is written, with
   `tenant_id` as derived context, so a ciphertext copied to another tenant's row does not decrypt
-  (ADR-009, ADR-023 Decision 8). The plaintext exists only in the worker's memory while sending.
+  (ADR-009, ADR-023 Decision 8). The plaintext exists only in memory while a request or job uses it: in the worker when it sends, and in the API process when it opts a number in or out at NMS for the signed-in user (agree, number change, withdrawal). Both decrypt with the same Transit derived context. The key is never returned, logged or written to disk.
 - **Access:** only an admin of that organisation can save, replace or remove the key. The API never
   returns it, not even masked; the UI shows only "key saved" and when. It is never logged. Saving,
   replacing and removing are audited without the value.
+- **Migration conventions** (`.claude/prompts/new-migration.md`): forced RLS, an
+  `-- analytics: excluded (secret)` annotation, an isolation test, an entry in the tenant purge list
+  with a fixture row in the purge and erasure coverage tests, and column-level grants so that only
+  the code paths that decrypt can read `api_key_ciphertext`.
 - **No credentials row means WhatsApp is unavailable for that organisation.**
 - The server-wide `NOTIFY_WABA_ACCESS_TOKEN`, `NOTIFY_WHATSAPP_SENDER_NUMBER` and
   `NOTIFY_WHATSAPP_TEMPLATES` in #1220 are removed.
@@ -182,16 +202,16 @@ on restart. Therefore:
 
 **Server config** (all validated at startup, safe defaults):
 
-| Key                                     | Default      | Purpose                                                     |
-| --------------------------------------- | ------------ | ----------------------------------------------------------- |
-| `NOTIFY_WHATSAPP_ENABLED`               | `false`      | Server-level switch                                         |
-| `NOTIFY_BASE_URL`                       | —            | NMS base URL, `https` only; required when enabled           |
-| `NOTIFY_WHATSAPP_COOLDOWN_MINUTES`      | `15`         | Minimum gap between repeats of the same alert               |
-| `NOTIFY_WHATSAPP_BUNDLE_WINDOW_SECONDS` | `120`        | Collect window before sending                               |
-| `NOTIFY_WHATSAPP_BUNDLE_THRESHOLD`      | `5`          | From this many alerts in a window, send one bundled message |
-| `NOTIFY_WHATSAPP_SEND_GAP_SECONDS`      | `6`          | Gap between single messages to one person                   |
-| `NOTIFY_WHATSAPP_SUMMARY_CRON`          | `0 10 * * 1` | Default ticket-summary schedule                             |
-| `NOTIFY_WHATSAPP_SUMMARY_TIMEZONE`      | `UTC`        | Default summary time zone; users can pick their own         |
+| Key                                     | Default      | Purpose                                                                                      |
+| --------------------------------------- | ------------ | -------------------------------------------------------------------------------------------- |
+| `NOTIFY_WHATSAPP_ENABLED`               | `false`      | Server-level switch                                                                          |
+| `NOTIFY_BASE_URL`                       | —            | NMS base URL, `https` only; required when enabled                                            |
+| `NOTIFY_WHATSAPP_COOLDOWN_MINUTES`      | `15`         | Minimum gap between repeats of the same alert                                                |
+| `NOTIFY_WHATSAPP_BUNDLE_WINDOW_SECONDS` | `120`        | Collect window before sending                                                                |
+| `NOTIFY_WHATSAPP_BUNDLE_THRESHOLD`      | `5`          | From this many alerts in a window, send one bundled message                                  |
+| `NOTIFY_WHATSAPP_SEND_GAP_SECONDS`      | `6`          | Gap between single messages to one person                                                    |
+| `NOTIFY_WHATSAPP_SUMMARY_CRON`          | `0 10 * * 1` | Default ticket-summary schedule                                                              |
+| `NOTIFY_WHATSAPP_SUMMARY_TIMEZONE`      | `UTC`        | Default summary time zone; one value for every schedule in v1, a per-user zone is later work |
 
 ### Decision 7 — Templates are per organisation, scoped to its WABA
 
@@ -233,30 +253,36 @@ to the organisation's NMS project.
 
 ## Security
 
-| Threat                 | Example                                                   | Control                                                                                                     | Residual                                                    |
-| ---------------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| Spoofing               | Fake provider endpoint receives numbers or keys           | `https` only, `redirect: "error"`, base URL from server config only (an admin cannot set it)                | Provider certificate not pinned                             |
-| Tampering              | User changes another user's consent or number             | Routes act on the caller's own `userId`; number comes from the Zitadel profile, never from the request body | Admin who edits the profile number decides where it goes    |
-| Tampering              | Non-admin changes the organisation's key or templates     | Admin role required; changes audited                                                                        | —                                                           |
-| Repudiation            | "I never agreed"                                          | Audited consent with policy version and time                                                                | —                                                           |
-| Information disclosure | Phone numbers in logs, audit, errors; ticket text to Meta | Masked numbers in logs and audit; errors without number or provider details; OQ-5 on ticket text            | NMS and Meta are processors (OQ-4)                          |
-| Information disclosure | An organisation's NMS key read or used by another tenant  | Dedicated table with forced RLS; Transit with tenant context; never returned by the API, never logged       | Anyone holding a decrypt-capable token (ADR-023 Decision 8) |
-| Denial of service      | Burst of alerts to one phone; NMS down                    | Bundling, send gap, cooldown, 10 s timeout, bounded retry; in-app unaffected                                | NMS outage delays WhatsApp only                             |
-| Elevation of privilege | Cross-tenant read of consent, schedule or credentials     | `withTenantContext` (RLS) on every route and table; isolation tests                                         | —                                                           |
+| Threat                 | Example                                                                                   | Control                                                                                                                                                          | Residual                                                    |
+| ---------------------- | ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| Spoofing               | Fake provider endpoint receives numbers or keys                                           | `https` only, `redirect: "error"`, base URL from server config only (an admin cannot set it)                                                                     | Provider certificate not pinned                             |
+| Tampering              | User changes another user's consent or number                                             | Routes act on the caller's own `userId`; number comes from the Zitadel profile, never from the request body                                                      | Admin who edits the profile number decides where it goes    |
+| Tampering              | Non-admin changes the organisation's key or templates                                     | Admin role required; changes audited                                                                                                                             | —                                                           |
+| Repudiation            | "I never agreed"                                                                          | Audited consent with policy version and time                                                                                                                     | —                                                           |
+| Information disclosure | Phone numbers in logs, audit, errors; ticket text to Meta                                 | Masked numbers in logs and audit; errors without number or provider details; OQ-5 on ticket text                                                                 | NMS and Meta are processors (OQ-4)                          |
+| Information disclosure | An organisation's NMS key read or used by another tenant                                  | Dedicated table with forced RLS; Transit with tenant context, decrypted only in the worker (send) and the API (opt-in and opt-out); never returned, never logged | Anyone holding a decrypt-capable token (ADR-023 Decision 8) |
+| Information disclosure | A phone number outlives its purpose (purged tenant, withdrawn or erased user, queued job) | Purge strips the consent keys from the tombstone; the flush job re-reads consent at send time; queues hold only the `userId` and set removal limits              | Provider-side retention (OQ-4)                              |
+| Denial of service      | Burst of alerts to one phone; NMS down                                                    | Bundling, send gap, cooldown, 10 s timeout, bounded retry; in-app unaffected                                                                                     | NMS outage delays WhatsApp only                             |
+| Elevation of privilege | Cross-tenant read of consent, schedule or credentials                                     | `withTenantContext` (RLS) on every route and table; isolation tests                                                                                              | —                                                           |
 
 ### Gaps verified in #1220 (fixed in #1220 before it leaves draft)
 
-| Gap                                                                                    | Where                                                                 | Fixed by                       |
-| -------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------ |
-| Full phone number in audit `beforeSnapshot` / `afterSnapshot`                          | `saveConsent` in `routes/preferences/whatsapp.ts`                     | Decision 4                     |
-| Erasure leaves `whatsapp_consent` and the schedule in `tenants.config`                 | `user-erasure.ts`                                                     | Decision 5                     |
-| A user cannot withdraw (`PUT` with `enabled=false` returns 403)                        | `routes/preferences/whatsapp.ts`                                      | OQ-1                           |
-| One server-wide NMS key, named like a Meta token                                       | `env.ts` `NOTIFY_WABA_ACCESS_TOKEN`, `getNmsWhatsAppClient`           | Decision 6                     |
-| Sender number and templates are server config, not per organisation                    | `env.ts` `NOTIFY_WHATSAPP_SENDER_NUMBER`, `NOTIFY_WHATSAPP_TEMPLATES` | Decisions 6, 7                 |
-| Zitadel read on every `GET /preferences/whatsapp` (`fresh: true`)                      | `readProfilePhone`                                                    | Short cache                    |
-| Default summary time zone is `Asia/Kolkata`                                            | `env.ts` `NOTIFY_WHATSAPP_SUMMARY_TIMEZONE`                           | Decision 6                     |
-| Storage docstring says consent "starts off" and is set in Settings; route says sign-in | `whatsapp-tenant.ts` vs `routes/preferences/whatsapp.ts`              | OQ-1                           |
-| `Tests` and `Tenant isolation` skipped in CI on the fork PR                            | CI                                                                    | Local run or maintainer re-run |
+| Gap                                                                                                         | Where                                                                               | Fixed by                       |
+| ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------ |
+| Full phone number in audit `beforeSnapshot` / `afterSnapshot`                                               | `saveConsent` in `routes/preferences/whatsapp.ts`                                   | Decision 4                     |
+| Erasure leaves `whatsapp_consent` and the schedule in `tenants.config`                                      | `user-erasure.ts`                                                                   | Decision 5                     |
+| A user cannot withdraw (`PUT` with `enabled=false` returns 403)                                             | `routes/preferences/whatsapp.ts`                                                    | OQ-1                           |
+| One server-wide NMS key, named like a Meta token                                                            | `env.ts` `NOTIFY_WABA_ACCESS_TOKEN`, `getNmsWhatsAppClient`                         | Decision 6                     |
+| Sender number and templates are server config, not per organisation                                         | `env.ts` `NOTIFY_WHATSAPP_SENDER_NUMBER`, `NOTIFY_WHATSAPP_TEMPLATES`               | Decisions 6, 7                 |
+| Zitadel read on every `GET /preferences/whatsapp` (`fresh: true`)                                           | `readProfilePhone`                                                                  | Short cache                    |
+| Default summary time zone is `Asia/Kolkata`                                                                 | `env.ts` `NOTIFY_WHATSAPP_SUMMARY_TIMEZONE`                                         | Decision 6                     |
+| Storage docstring says consent "starts off" and is set in Settings; route says sign-in                      | `whatsapp-tenant.ts` vs `routes/preferences/whatsapp.ts`                            | OQ-1                           |
+| Tenant purge keeps the `tenants` row as a tombstone and does not clear `config`, so consent numbers survive | `apps/worker/src/tenant-purge.ts` (`UPDATE tenants SET status='purged', logo=NULL`) | Decision 5                     |
+| Phone number in queued job data and pending lists; the flush job re-checks only the organisation switch     | `whatsapp-alert-flush.ts`                                                           | Decisions 4, 5                 |
+| Opt-in and opt-out run in the API process, which then also needs the decrypted key                          | `routes/preferences/whatsapp.ts`                                                    | Decision 6                     |
+| Summary time zone is one server value, not per user                                                         | `env.ts`, summary sweep                                                             | Decision 6 (reworded)          |
+| The summary sweep reads `tenants` directly instead of through `listSweepTenants()` / `forEachTenant()`      | #1220                                                                               | Implementation plan            |
+| `Tests` and `Tenant isolation` skipped in CI on the fork PR                                                 | CI                                                                                  | Local run or maintainer re-run |
 
 ---
 
@@ -273,7 +299,8 @@ to the organisation's NMS project.
 **Negative / costs**
 
 - A new external processor holds users' phone numbers (OQ-4).
-- A new table and migration, with RLS, Transit and isolation tests.
+- A new table and migration, with RLS, Transit and isolation tests, and the conventions listed under Decision 6.
+- A consent number lives in `tenants.config` (the `notif_prefs` pattern), so tenant purge, user erasure and the queue must each clear it (Decision 5).
 - WhatsApp cannot be enabled in production until ADR-023's persistent OpenBao is in place.
 - Each organisation's admin must enter its NMS key and template mapping, and keep the mapping in
   line with what Meta approved for its WABA; a mismatch skips that alert (logged).
@@ -285,38 +312,41 @@ to the organisation's NMS project.
 
 ## Alternatives considered
 
-| Alternative                                                  | Trade-off                               | Why not chosen                                                                                      |
-| ------------------------------------------------------------ | --------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| ADR-009 connector per organisation                           | Each tenant uses its own Meta account   | Every organisation must set up Meta before any alert                                                |
-| Call Meta's Cloud API directly                               | No middle provider                      | OpenWind would own the Meta account, templates, quality rating and webhooks for every deployment    |
-| Turn on `channels.whatsapp` in the outbound contract         | No new client                           | The payload has no number, template or opt-in; free-text `title`/`body` can't be sent as a template |
-| Novu WhatsApp channel (#570 T29 direction)                   | One notification stack for all channels | Still needs a WhatsApp provider behind it; revisit if #570 T29 lands                                |
-| One server-wide NMS key, sender and templates                | Simpler config                          | Each organisation has its own NMS project, key, sender and WABA templates (Decisions 6, 7, 9)       |
-| Store the key in `tenants.config` or `connector_credentials` | No new table                            | See Decision 6                                                                                      |
+| Alternative                                                  | Trade-off                                    | Why not chosen                                                                                                                   |
+| ------------------------------------------------------------ | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| ADR-009 connector per organisation                           | Each tenant uses its own Meta account        | Every organisation must set up Meta before any alert                                                                             |
+| Call Meta's Cloud API directly                               | No middle provider                           | OpenWind would own the Meta account, templates, quality rating and webhooks for every deployment                                 |
+| Turn on `channels.whatsapp` in the outbound contract         | No new client                                | The payload has no number, template or opt-in; free-text `title`/`body` can't be sent as a template                              |
+| Novu WhatsApp channel (#570 T29 direction)                   | One notification stack for all channels      | Still needs a WhatsApp provider behind it; revisit if #570 T29 lands                                                             |
+| One server-wide NMS key, sender and templates                | Simpler config                               | Each organisation has its own NMS project, key, sender and WABA templates (Decisions 6, 7, 9)                                    |
+| Store the key in `tenants.config` or `connector_credentials` | No new table                                 | See Decision 6                                                                                                                   |
+| Consent in a dedicated table instead of `tenants.config`     | Clean purge and erasure, no shared JSON blob | Not chosen: the owner accepted the `notif_prefs` pattern. Revisit if per-key writes or purge coverage prove hard to keep correct |
 
 ---
 
-## Open questions
+## Decided questions
 
-| ID   | Question                                                                                                               | Options                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | Owner                                      | Status                                                 |
-| ---- | ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | ------------------------------------------------------ |
-| OQ-1 | **Who can withdraw consent: each user, or only the organisation?**                                                     | **(a) Each user and the organisation.** The user can turn WhatsApp off in Settings at any time; that opts their number out at NMS, is audited, and their alerts still arrive in-app and by email. The admin switch still turns it off for everyone, but can never turn it on for a user who hasn't agreed. The sign-in pop-up gets a "No thanks" option. This follows GDPR Art. 7(3) (withdrawing must be as easy as giving consent), WhatsApp's opt-out rules, and how Slack, Jira and PagerDuty handle channels. **(b) Only the organisation.** The user cannot turn it off (what #1220 does today); only an admin can, for everyone. Needs a lawful basis other than consent (OQ-2). Recommended: (a). | Engineering Lead                           | **Open — must be decided before this ADR is accepted** |
-| OQ-2 | **Lawful basis for sending: consent, or the organisation's legitimate interest?**                                      | Consent fits a personal WhatsApp number, but EDPB guidance says employee consent is rarely freely given. Legitimate interest needs a balancing test and still gives a right to object (Art. 21), so a user opt-out is needed either way. Recommended: consent, with OQ-1 (a).                                                                                                                                                                                                                                                                                                                                                                                                                             | Engineering Lead / GDPR owner (#639, #641) | **Open — decided together with OQ-1**                  |
-| OQ-3 | **What do deployments without an NMS account use?**                                                                    | (a) NMS only for v1; the client interface (Decision 2) and the `provider` column (Decision 6) let a second provider (for example Twilio) be added later, documented as such. (b) Ship a second provider now. Recommended: (a).                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | Engineering Lead                           | Open                                                   |
-| OQ-4 | **Processor record:** NMS and Meta receive phone numbers and ticket data. Who signs the DPA, and where is it listed?   | Add both to the processor table in `docs/client-onboarding.md`; each organisation's NMS project agreement covers its own data.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | Engineering Lead                           | Open — issue to file                                   |
-| OQ-5 | **May the ticket name (free text) be sent?**                                                                           | (a) Send it (more useful message). (b) Send only the short id, type and severity, like the outbound contract's "never raw free-text" rule. (c) (b) by default, (a) as a per-organisation option. Recommended: (c).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Engineering Lead                           | Open                                                   |
-| OQ-6 | **Which track is this?** 3A (#368) lists connectors as not started; 3E (#570 T29) holds the SMS/WhatsApp delivery gap. | Record it under 3E (notification delivery), not 3A (connectors), per Decision 1.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | Engineering Lead                           | Open — sign-off needed                                 |
-| OQ-7 | **Show delivery failures to users or admins?**                                                                         | Poll `getStatus` or take NMS callbacks, and show failed sends.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | —                                          | Deferred — #1229                                       |
-| OQ-8 | **Common number or the organisation's own number?**                                                                    | Both supported; the organisation chooses when its NMS project is created (Decision 9).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | Each organisation                          | Closed — Decision 9                                    |
+The owner decided these on 2026-12-07 (pull request #1230). The decisions above already reflect them.
+
+| ID   | Question                                | Decision                                                                                                                                                           |
+| ---- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| OQ-1 | Who can withdraw consent                | (a) Each user and the organisation. The admin switch can never turn it on for a user who has not agreed. The sign-in pop-up gets "No thanks".                      |
+| OQ-2 | Lawful basis                            | Consent, with OQ-1 (a). EDPB guidance that employee consent is rarely freely given is why withdrawal is always available and never affects in-app or email alerts. |
+| OQ-3 | Deployments without an NMS account      | (a) NMS only for v1. The client interface (Decision 2) and the `provider` column (Decision 6) leave room for a second provider.                                    |
+| OQ-4 | Processor record                        | Add NMS and Meta to the processor table in `docs/client-onboarding.md`. Each organisation's NMS project agreement covers its own data.                             |
+| OQ-5 | May the ticket name (free text) be sent | (c) Short id, type and severity by default; the ticket name as a per-organisation option.                                                                          |
+| OQ-6 | Which track                             | 3E (notification delivery, #570), not 3A (connectors, #368).                                                                                                       |
+| OQ-7 | Show delivery failures                  | Stays deferred (#1229).                                                                                                                                            |
+| OQ-8 | Common number or the organisation's own | Both, as written in Decision 9.                                                                                                                                    |
 
 ---
 
 ## Implementation plan
 
-After this ADR is accepted (with OQ-1 and OQ-2 decided), #1220 is brought in line with it, then
+Now that this ADR is accepted, #1220 is brought in line with it once it merges, then
 leaves draft:
 
-1. Consent withdrawal per OQ-1; "No thanks" on the pop-up if (a); masked numbers in audit entries.
+1. Consent withdrawal per OQ-1 (a), with "No thanks" on the pop-up; masked numbers in audit entries.
 2. `tenant_messaging_credentials` migration with forced RLS and isolation test; admin routes and UI
    to save, replace and remove the key, sender number and template mapping (Transit-encrypted,
    audited, never returned); the worker reads the organisation's row to send.
@@ -326,6 +356,14 @@ leaves draft:
 5. Short cache for the profile number read.
 6. Ticket name per OQ-5.
 7. Docs: `docs/client-onboarding.md` processor row (OQ-4); `docs/notification-outbound-contract.md`
-   note that WhatsApp does not go through it; `.env.example`, `docs/local-setup.md`; `CLAUDE.md`
-   table row; roadmap tracker.
+   note that WhatsApp does not go through it; `.env.example`, `docs/local-setup.md`; the routing
+   table in `docs/decisions/README.md`; roadmap tracker.
 8. Local test output attached to the PR, or a maintainer re-run.
+9. Tests for each personal-data path: tenant purge leaves no consent keys on the tombstone,
+   withdrawal and erasure reach queued items, audit snapshots hold masked numbers only.
+10. The summary sweep reads tenants through `listSweepTenants()` / `forEachTenant()`.
+11. A production guard in `env.ts`: `NOTIFY_WHATSAPP_ENABLED=true` is refused in production unless
+    the secrets provider is `openbao`. The persistent OpenBao of ADR-023 (#911) is a gate for
+    enabling it.
+12. Add a line to ADR-016 that its deferred SMS/WhatsApp delivery is answered for WhatsApp here,
+    and link this ADR from its row in `docs/decisions/README.md` once that index is on `main`.
