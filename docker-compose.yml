@@ -377,6 +377,29 @@ services:
     depends_on:
       - redis
 
+  # ── Migrations (one-shot) ───────────────────────────────────────────────────
+  # Applies the database migrations and syncs the module catalog (ADR-005 Amendment 1), so a fresh
+  # `docker compose up -d` is enough: the backend and the worker wait for this to finish.
+  # Apart from the bootstrap profile it is the only service that holds MIGRATION_DATABASE_URL; the
+  # worker does not (ADR-001, ADR-023). docker-compose.prod.yml turns it off: production migrates through the
+  # bootstrap step with its own credentials.
+  migrate:
+    container_name: ow-migrate
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+      target: dev
+    working_dir: /app/packages/db
+    command: ["pnpm", "exec", "tsx", "src/run-migrations.ts"]
+    environment:
+      MIGRATION_DATABASE_URL: postgres://migration_user:migration_user_dev_password@postgres:5432/platform
+      # Synced into reporting_binding_key by migration 0128.
+      REPORTING_BINDING_SECRET: ${REPORTING_BINDING_SECRET:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
   # ── API (Hono / Node) ─────────────────────────────────────────────────────
   # Runs with tsx so source changes are picked up on container restart.
   # env_file provides all secrets; environment overrides service URLs so
@@ -457,6 +480,8 @@ services:
       - default
       - openwind_zitadel
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       pgbouncer:
         condition: service_healthy
       redis:
@@ -493,7 +518,6 @@ services:
       # Session advisory locks (org-directory sync, sandbox reset) must pin one Postgres
       # backend; PgBouncer transaction pooling cannot, so locks go straight to Postgres (#752).
       DATABASE_DIRECT_URL: postgres://app_user:app_user_dev_password@postgres:5432/platform
-      MIGRATION_DATABASE_URL: postgresql://migration_user:migration_user_dev_password@postgres:5432/platform
       REDIS_URL: redis://redis:6379
       SUPERSET_REDIS_URL: redis://redis:6379/2
       # #728: the worker logs in to Superset as the service account to erase a user's or a
@@ -522,6 +546,8 @@ services:
       - default
       - openwind_zitadel
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       pgbouncer:
         condition: service_healthy
       redis:
