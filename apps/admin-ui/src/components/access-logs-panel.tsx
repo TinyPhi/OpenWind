@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import {
   Button,
   Table,
@@ -40,6 +41,7 @@ export interface AccessLogsPanelProps {
 export function AccessLogsPanel({
   lockedApplicationIds,
 }: AccessLogsPanelProps): React.ReactElement {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const { getTypeById } = useEntityTypes();
   const baseFilters: AccessLogFilters = lockedApplicationIds
@@ -102,12 +104,12 @@ export function AccessLogsPanel({
           ?.entityTypeId;
         const type = entityTypeId ? getTypeById(entityTypeId) : undefined;
         if (!type) {
-          setError("Could not resolve this ticket's record type.");
+          setError(t("accessLogs.couldNotResolveTicket"));
           return;
         }
         void navigate(`/records/${toTypeSlug(type.name)}/${ticketId}`);
       })
-      .catch(() => setError("Failed to open ticket — it may be deleted."))
+      .catch(() => setError(t("accessLogs.failedToOpenTicket")))
       .finally(() => setResolvingTicketId(null));
   }
 
@@ -124,7 +126,7 @@ export function AccessLogsPanel({
       })
       .catch((err: unknown) =>
         setError(
-          err instanceof Error ? err.message : "Failed to load access logs",
+          err instanceof Error ? err.message : t("accessLogs.failedToLoad"),
         ),
       )
       .finally(() => setLoading(false));
@@ -149,7 +151,7 @@ export function AccessLogsPanel({
       })
       .catch((err: unknown) =>
         setError(
-          err instanceof Error ? err.message : "Failed to load access logs",
+          err instanceof Error ? err.message : t("accessLogs.failedToLoad"),
         ),
       )
       .finally(() => setPaginating(false));
@@ -183,10 +185,12 @@ export function AccessLogsPanel({
         >
           {!lockedApplicationIds && (
             <div className="form-group" style={{ margin: 0 }}>
-              <label className="form-label">Application (key id)</label>
+              <label className="form-label">
+                {t("accessLogs.filterApplication")}
+              </label>
               <input
                 className="form-input"
-                placeholder="api key uuid"
+                placeholder={t("accessLogs.placeholderApplication")}
                 value={
                   typeof filters.application === "string"
                     ? filters.application
@@ -199,10 +203,10 @@ export function AccessLogsPanel({
             </div>
           )}
           <div className="form-group" style={{ margin: 0 }}>
-            <label className="form-label">Person</label>
+            <label className="form-label">{t("accessLogs.filterPerson")}</label>
             <input
               className="form-input"
-              placeholder="acting person id"
+              placeholder={t("accessLogs.placeholderPerson")}
               value={filters.personId ?? ""}
               onChange={(e) =>
                 setFilters((f) => ({ ...f, personId: e.target.value }))
@@ -210,10 +214,10 @@ export function AccessLogsPanel({
             />
           </div>
           <div className="form-group" style={{ margin: 0 }}>
-            <label className="form-label">Ticket</label>
+            <label className="form-label">{t("accessLogs.filterTicket")}</label>
             <input
               className="form-input"
-              placeholder="ticket uuid"
+              placeholder={t("accessLogs.placeholderTicket")}
               value={filters.ticketId ?? ""}
               onChange={(e) =>
                 setFilters((f) => ({ ...f, ticketId: e.target.value }))
@@ -221,7 +225,9 @@ export function AccessLogsPanel({
             />
           </div>
           <div className="form-group" style={{ margin: 0 }}>
-            <label className="form-label">Outcome</label>
+            <label className="form-label">
+              {t("accessLogs.filterOutcome")}
+            </label>
             <select
               className="form-input"
               value={filters.outcome ?? ""}
@@ -235,13 +241,13 @@ export function AccessLogsPanel({
                 }))
               }
             >
-              <option value="">Any</option>
-              <option value="allowed">Allowed</option>
-              <option value="denied">Denied</option>
+              <option value="">{t("accessLogs.any")}</option>
+              <option value="allowed">{t("accessLogs.allowed")}</option>
+              <option value="denied">{t("accessLogs.denied")}</option>
             </select>
           </div>
           <div className="form-group" style={{ margin: 0 }}>
-            <label className="form-label">Type</label>
+            <label className="form-label">{t("accessLogs.filterType")}</label>
             <select
               className="form-input"
               value={filters.type ?? ""}
@@ -255,13 +261,13 @@ export function AccessLogsPanel({
                 }))
               }
             >
-              <option value="">Any</option>
-              <option value="read">Read</option>
-              <option value="write">Write</option>
+              <option value="">{t("accessLogs.any")}</option>
+              <option value="read">{t("accessLogs.read")}</option>
+              <option value="write">{t("accessLogs.write")}</option>
             </select>
           </div>
           <div className="form-group" style={{ margin: 0 }}>
-            <label className="form-label">From</label>
+            <label className="form-label">{t("accessLogs.filterFrom")}</label>
             <input
               className="form-input"
               type="datetime-local"
@@ -276,7 +282,7 @@ export function AccessLogsPanel({
             />
           </div>
           <div className="form-group" style={{ margin: 0 }}>
-            <label className="form-label">To</label>
+            <label className="form-label">{t("accessLogs.filterTo")}</label>
             <input
               className="form-input"
               type="datetime-local"
@@ -307,10 +313,10 @@ export function AccessLogsPanel({
               load(baseFilters);
             }}
           >
-            Clear
+            {t("accessLogs.clear")}
           </Button>
           <Button type="button" onClick={() => load(filters)}>
-            Apply filters
+            {t("accessLogs.applyFilters")}
           </Button>
         </div>
       </div>
@@ -318,7 +324,7 @@ export function AccessLogsPanel({
       {loading && (
         <div className="loading-center">
           <div className="spinner" />
-          <span className="loader-text">Loading access logs…</span>
+          <span className="loader-text">{t("accessLogs.loading")}</span>
         </div>
       )}
 
@@ -327,9 +333,9 @@ export function AccessLogsPanel({
       {!loading && !error && logs.length === 0 && (
         <div className="empty-state">
           <div className="empty-state-icon">🔍</div>
-          <div className="empty-state-title">No matching requests</div>
+          <div className="empty-state-title">{t("accessLogs.emptyTitle")}</div>
           <div className="empty-state-subtitle">
-            No third-party API activity matches the current filters.
+            {t("accessLogs.emptySubtitle")}
           </div>
         </div>
       )}
@@ -343,19 +349,22 @@ export function AccessLogsPanel({
             <TableHeader>
               <TableRow>
                 {[
-                  "",
-                  "Application",
-                  "Person",
-                  "Ticket",
-                  "Type",
-                  "Action",
-                  "When",
+                  { key: "outcome", label: "" },
+                  {
+                    key: "application",
+                    label: t("accessLogs.colApplication"),
+                  },
+                  { key: "person", label: t("accessLogs.colPerson") },
+                  { key: "ticket", label: t("accessLogs.colTicket") },
+                  { key: "type", label: t("accessLogs.colType") },
+                  { key: "action", label: t("accessLogs.colAction") },
+                  { key: "when", label: t("accessLogs.colWhen") },
                 ].map((h) => (
                   <TableHead
-                    key={h}
+                    key={h.key}
                     style={{ padding: "10px 16px", whiteSpace: "nowrap" }}
                   >
-                    {h}
+                    {h.label}
                   </TableHead>
                 ))}
               </TableRow>
@@ -374,7 +383,11 @@ export function AccessLogsPanel({
                             ? TOKENS.danger
                             : "var(--success, hsl(142, 60%, 40%))",
                       }}
-                      title={log.outcome === "denied" ? "Denied" : "Allowed"}
+                      title={
+                        log.outcome === "denied"
+                          ? t("accessLogs.denied")
+                          : t("accessLogs.allowed")
+                      }
                     />
                   </TableCell>
                   <TableCell
@@ -386,7 +399,7 @@ export function AccessLogsPanel({
                     }}
                     title={log.applicationKeyId}
                   >
-                    {log.applicationName ?? "(unknown application)"}
+                    {log.applicationName ?? t("accessLogs.unknownApplication")}
                   </TableCell>
                   <TableCell
                     style={{
@@ -429,7 +442,7 @@ export function AccessLogsPanel({
                         }}
                       >
                         {resolvingTicketId === log.ticketId
-                          ? "Opening…"
+                          ? t("accessLogs.opening")
                           : log.ticketId}
                       </button>
                     ) : (
@@ -463,7 +476,9 @@ export function AccessLogsPanel({
                         color: log.type === "write" ? "#8b5cf6" : "#3b82f6",
                       }}
                     >
-                      {log.type === "write" ? "Write" : "Read"}
+                      {log.type === "write"
+                        ? t("accessLogs.write")
+                        : t("accessLogs.read")}
                     </span>
                   </TableCell>
                   <TableCell
@@ -504,8 +519,10 @@ export function AccessLogsPanel({
             }}
           >
             <span>
-              Page {pageIndex + 1} · {logs.length} entr
-              {logs.length !== 1 ? "ies" : "y"}
+              {t("accessLogs.pageSummary", {
+                page: pageIndex + 1,
+                count: logs.length,
+              })}
             </span>
             <div style={{ display: "flex", gap: "8px" }}>
               <Button
@@ -514,7 +531,7 @@ export function AccessLogsPanel({
                 onClick={goPrev}
                 disabled={pageIndex === 0 || paginating}
               >
-                ← Previous
+                {t("accessLogs.previous")}
               </Button>
               <Button
                 type="button"
@@ -522,7 +539,9 @@ export function AccessLogsPanel({
                 onClick={goNext}
                 disabled={!nextCursor || paginating}
               >
-                {paginating ? "Loading…" : "Next →"}
+                {paginating
+                  ? t("accessLogs.loadingMore")
+                  : t("accessLogs.next")}
               </Button>
             </div>
           </div>

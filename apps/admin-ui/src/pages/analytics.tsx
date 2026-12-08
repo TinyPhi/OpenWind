@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useGetIdentity } from "@refinedev/core";
 import { useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import { fetchWithAuth, API_URL } from "../lib/api.js";
 import { relativeTime } from "../lib/format.js";
 import { withAlpha } from "../lib/theme.js";
@@ -83,16 +84,7 @@ function getTodayLabel(locale: string): string {
 
 // Zitadel role claims are internal identifiers, not product terminology —
 // never render them raw in UI text.
-const ROLE_LABELS: Record<string, string> = {
-  admin: "Administrator",
-  agent: "Agent",
-  user: "User",
-  customer: "Customer",
-  superadmin: "Super Admin",
-};
-function roleLabel(role: string): string {
-  return ROLE_LABELS[role] ?? role;
-}
+const KNOWN_ROLES = ["admin", "agent", "user", "customer", "superadmin"];
 
 function recordTitle(rec: EntityRecord): string {
   const f = rec.fields ?? {};
@@ -354,6 +346,7 @@ function Donut({
   size?: number;
   strokeWidth?: number;
 }): React.ReactElement {
+  const { t } = useTranslation();
   const total = segments.reduce((sum, s) => sum + s.value, 0);
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
@@ -412,7 +405,7 @@ function Donut({
           letterSpacing="0.05em"
           fill="var(--text-muted)"
         >
-          RECORDS
+          {t("analytics.donutRecords")}
         </text>
       </svg>
       <div
@@ -464,7 +457,7 @@ function Donut({
         ))}
         {total === 0 && (
           <span style={{ fontSize: "12px", color: "var(--text-muted)" }}>
-            No records yet
+            {t("analytics.donutNoRecords")}
           </span>
         )}
       </div>
@@ -516,6 +509,7 @@ function WorkflowPerfRow({
   index: number;
   onClick: () => void;
 }): React.ReactElement {
+  const { t } = useTranslation();
   const palette = WORKFLOW_COLORS[index % WORKFLOW_COLORS.length];
 
   return (
@@ -663,7 +657,9 @@ function WorkflowPerfRow({
             letterSpacing: "0.04em",
           }}
         >
-          {stat.workflow.isActive ? "Active" : "Off"}
+          {stat.workflow.isActive
+            ? t("analytics.statusActive")
+            : t("analytics.statusOff")}
         </span>
       </div>
     </div>
@@ -888,6 +884,7 @@ function QuickActionButton({
 // same admin/agent gating, same KPI computation — see analytics.test.tsx).
 
 export function Analytics(): React.ReactElement {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const { locale } = useLocale();
   const { data: identity } = useGetIdentity<{
@@ -986,7 +983,9 @@ export function Analytics(): React.ReactElement {
   const totalOpen = stats.reduce((sum, s) => sum + s.open, 0);
   const totalClosed = stats.reduce((sum, s) => sum + s.closed, 0);
   const installedCount = modules.filter((m) => m.installed).length;
-  const firstName = (identity?.name ?? "Admin").split(" ")[0] ?? "Admin";
+  const defaultName = t("analytics.defaultName");
+  const firstName =
+    (identity?.name ?? defaultName).split(" ")[0] ?? defaultName;
   const activeWorkflows = stats.filter((s) => s.workflow.isActive).length;
 
   // recent records across all workflows (latest 8)
@@ -1006,7 +1005,9 @@ export function Analytics(): React.ReactElement {
             null,
           createdAt: r.createdAt,
           assigneeLabel: r.assignedTo
-            ? (assignee?.displayName ?? assignee?.email ?? "Unknown")
+            ? (assignee?.displayName ??
+              assignee?.email ??
+              t("analytics.unknownAssignee"))
             : null,
         };
       }),
@@ -1041,7 +1042,7 @@ export function Analytics(): React.ReactElement {
       ? [
           ...sortedStates.slice(0, 5),
           {
-            label: "Other",
+            label: t("analytics.donutOther"),
             value: sortedStates.slice(5).reduce((sum, s) => sum + s.value, 0),
             color: "var(--text-muted)",
           },
@@ -1120,7 +1121,7 @@ export function Analytics(): React.ReactElement {
               margin: 0,
             }}
           >
-            Welcome back, {firstName}
+            {t("analytics.welcomeBack", { name: firstName })}
           </h2>
           <p
             style={{
@@ -1129,7 +1130,7 @@ export function Analytics(): React.ReactElement {
               margin: "2px 0 0",
             }}
           >
-            Platform overview — workflows, records & installed modules.
+            {t("analytics.overview")}
           </p>
         </div>
         <div
@@ -1142,7 +1143,7 @@ export function Analytics(): React.ReactElement {
               size="sm"
               onClick={() => void navigate("/workflows/new")}
             >
-              + New Workflow
+              {t("analytics.newWorkflowButton")}
             </Button>
           )}
           <Button
@@ -1150,7 +1151,7 @@ export function Analytics(): React.ReactElement {
             size="sm"
             onClick={() => void navigate("/modules")}
           >
-            Browse Modules
+            {t("analytics.browseModules")}
           </Button>
         </div>
       </div>
@@ -1166,18 +1167,20 @@ export function Analytics(): React.ReactElement {
         }}
       >
         <KpiCard
-          label="Total Workflows"
+          label={t("analytics.kpiTotalWorkflows")}
           value={loading ? "—" : stats.length}
-          sub={`${activeWorkflows} active`}
+          sub={t("analytics.kpiActive", { count: activeWorkflows })}
           icon="⟳"
           color="hsl(211,100%,45%)"
           onClick={() => void navigate("/workflows")}
         />
         <KpiCard
-          label="Total Records"
+          label={t("analytics.kpiTotalRecords")}
           value={loading ? "—" : totalRecords}
           sub={
-            createdToday > 0 ? `+${createdToday} today` : "across all workflows"
+            createdToday > 0
+              ? t("analytics.kpiToday", { count: createdToday })
+              : t("analytics.kpiAcrossWorkflows")
           }
           icon="📋"
           color="hsl(265,84%,60%)"
@@ -1185,14 +1188,14 @@ export function Analytics(): React.ReactElement {
           {...(loading ? {} : { spark: sparkTotal })}
         />
         <KpiCard
-          label="Open / In-Progress"
+          label={t("analytics.kpiOpen")}
           value={loading ? "—" : totalOpen}
           sub={
             needsAttention.length > 0
-              ? `${needsAttention.length} overdue`
+              ? t("analytics.kpiOverdue", { count: needsAttention.length })
               : totalClosed > 0
-                ? `${totalClosed} resolved`
-                : "none resolved yet"
+                ? t("analytics.kpiResolved", { count: totalClosed })
+                : t("analytics.kpiNoneResolved")
           }
           icon="🔄"
           color={
@@ -1201,9 +1204,9 @@ export function Analytics(): React.ReactElement {
           onClick={() => void navigate("/records")}
         />
         <KpiCard
-          label="Installed Modules"
+          label={t("analytics.kpiInstalledModules")}
           value={loading ? "—" : installedCount}
-          sub={`of ${modules.length} available`}
+          sub={t("analytics.kpiOfAvailable", { count: modules.length })}
           icon="🧩"
           color="hsl(150,75%,40%)"
           onClick={() => void navigate("/modules")}
@@ -1235,7 +1238,7 @@ export function Analytics(): React.ReactElement {
             style={{ padding: "22px 24px", marginBottom: 0 }}
           >
             <SectionHeader
-              title="Workflow Performance"
+              title={t("analytics.workflowPerformance")}
               action={
                 <Button
                   variant="secondary"
@@ -1249,7 +1252,7 @@ export function Analytics(): React.ReactElement {
                   }}
                   onClick={() => void navigate("/workflows")}
                 >
-                  View all →
+                  {t("analytics.viewAll")}
                 </Button>
               }
             />
@@ -1263,12 +1266,12 @@ export function Analytics(): React.ReactElement {
               </div>
             ) : stats.length === 0 ? (
               <div className="empty-state-inline" style={{ padding: "40px 0" }}>
-                No workflows yet.{" "}
+                {t("analytics.noWorkflows")}{" "}
                 <span
                   style={{ color: "var(--accent-primary)", cursor: "pointer" }}
                   onClick={() => void navigate("/workflows/new")}
                 >
-                  Create one →
+                  {t("analytics.createOne")}
                 </span>
               </div>
             ) : (
@@ -1293,36 +1296,36 @@ export function Analytics(): React.ReactElement {
                     borderBottom: "1px solid var(--border-color)",
                   }}
                 >
-                  <span>Workflow</span>
+                  <span>{t("analytics.colWorkflow")}</span>
                   <span
                     className="dash-perf-col-num"
                     style={{ textAlign: "right" }}
                   >
-                    Total
+                    {t("analytics.colTotal")}
                   </span>
                   <span
                     className="dash-perf-col-num"
                     style={{ textAlign: "right" }}
                   >
-                    Open
+                    {t("analytics.colOpen")}
                   </span>
                   <span
                     className="dash-perf-col-num"
                     style={{ textAlign: "right" }}
                   >
-                    Done
+                    {t("analytics.colDone")}
                   </span>
                   <span
                     className="dash-perf-col-bar"
                     style={{ paddingLeft: "4px" }}
                   >
-                    Completion
+                    {t("analytics.colCompletion")}
                   </span>
                   <span
                     className="dash-perf-col-status"
                     style={{ textAlign: "center" }}
                   >
-                    Status
+                    {t("analytics.colStatus")}
                   </span>
                 </div>
 
@@ -1349,7 +1352,7 @@ export function Analytics(): React.ReactElement {
             style={{ padding: "22px 24px", marginBottom: 0 }}
           >
             <SectionHeader
-              title="Recent Records"
+              title={t("analytics.recentRecords")}
               action={
                 <Button
                   variant="secondary"
@@ -1363,7 +1366,7 @@ export function Analytics(): React.ReactElement {
                   }}
                   onClick={() => void navigate("/records")}
                 >
-                  View all →
+                  {t("analytics.viewAll")}
                 </Button>
               }
             />
@@ -1376,7 +1379,9 @@ export function Analytics(): React.ReactElement {
                 />
               </div>
             ) : recentRecords.length === 0 ? (
-              <div className="empty-state-inline">No records created yet.</div>
+              <div className="empty-state-inline">
+                {t("analytics.noRecordsCreated")}
+              </div>
             ) : (
               <div
                 style={{ display: "flex", flexDirection: "column", gap: "0" }}
@@ -1403,29 +1408,29 @@ export function Analytics(): React.ReactElement {
             className="data-panel"
             style={{ padding: "20px", marginBottom: 0 }}
           >
-            <SectionHeader title="System Summary" />
+            <SectionHeader title={t("analytics.systemSummary")} />
             <div style={{ display: "flex", flexDirection: "column", gap: "0" }}>
               {[
                 {
-                  label: "Workflows",
+                  label: t("analytics.summaryWorkflows"),
                   value: stats.length,
                   icon: "⟳",
                   link: "/workflows",
                 },
                 {
-                  label: "Total Records",
+                  label: t("analytics.kpiTotalRecords"),
                   value: totalRecords,
                   icon: "📋",
                   link: "/records",
                 },
                 {
-                  label: "Modules Available",
+                  label: t("analytics.summaryModulesAvailable"),
                   value: modules.length,
                   icon: "🧩",
                   link: "/modules",
                 },
                 {
-                  label: "Modules Installed",
+                  label: t("analytics.summaryModulesInstalled"),
                   value: installedCount,
                   icon: "✅",
                   link: "/modules",
@@ -1448,7 +1453,7 @@ export function Analytics(): React.ReactElement {
             className="data-panel"
             style={{ padding: "20px", marginBottom: 0 }}
           >
-            <SectionHeader title="Records by State" />
+            <SectionHeader title={t("analytics.recordsByState")} />
             {loading ? (
               <div className="loading-center" style={{ height: "108px" }}>
                 <div
@@ -1466,7 +1471,7 @@ export function Analytics(): React.ReactElement {
             className="data-panel"
             style={{ padding: "20px", marginBottom: 0 }}
           >
-            <SectionHeader title="Quick Actions" />
+            <SectionHeader title={t("analytics.quickActions")} />
             <div
               style={{ display: "flex", flexDirection: "column", gap: "8px" }}
             >
@@ -1474,14 +1479,22 @@ export function Analytics(): React.ReactElement {
                 ...(roles.includes("admin")
                   ? [
                       {
-                        label: "New Workflow",
+                        label: t("analytics.quickNewWorkflow"),
                         path: "/workflows/new",
                         icon: "+",
                       },
                     ]
                   : []),
-                { label: "Browse Modules", path: "/modules", icon: "🧩" },
-                { label: "View Records", path: "/records", icon: "📋" },
+                {
+                  label: t("analytics.browseModules"),
+                  path: "/modules",
+                  icon: "🧩",
+                },
+                {
+                  label: t("analytics.quickViewRecords"),
+                  path: "/records",
+                  icon: "📋",
+                },
               ].map((a) => (
                 <QuickActionButton
                   key={a.path}
@@ -1499,7 +1512,7 @@ export function Analytics(): React.ReactElement {
               className="data-panel"
               style={{ padding: "20px", marginBottom: 0 }}
             >
-              <SectionHeader title="Your Roles" />
+              <SectionHeader title={t("analytics.yourRoles")} />
               <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
                 {roles.map((r) => (
                   <span
@@ -1507,7 +1520,7 @@ export function Analytics(): React.ReactElement {
                     className="badge badge-primary"
                     style={{ fontSize: "11px" }}
                   >
-                    {roleLabel(r)}
+                    {KNOWN_ROLES.includes(r) ? t(`analytics.roles.${r}`) : r}
                   </span>
                 ))}
               </div>
@@ -1520,7 +1533,7 @@ export function Analytics(): React.ReactElement {
             style={{ padding: "20px", marginBottom: 0 }}
           >
             <SectionHeader
-              title="Needs Attention"
+              title={t("analytics.needsAttention")}
               action={
                 needsAttention.length > 0 ? (
                   <span
@@ -1534,7 +1547,9 @@ export function Analytics(): React.ReactElement {
                       border: "1px solid hsla(350,80%,60%,.25)",
                     }}
                   >
-                    {needsAttention.length} overdue
+                    {t("analytics.kpiOverdue", {
+                      count: needsAttention.length,
+                    })}
                   </span>
                 ) : undefined
               }
@@ -1548,7 +1563,7 @@ export function Analytics(): React.ReactElement {
               </div>
             ) : needsAttention.length === 0 ? (
               <div className="empty-state-inline" style={{ padding: "8px 0" }}>
-                Nothing overdue — all records are within SLA. ✅
+                {t("analytics.nothingOverdue")}
               </div>
             ) : (
               <div
@@ -1608,7 +1623,9 @@ export function Analytics(): React.ReactElement {
                         flexShrink: 0,
                       }}
                     >
-                      {Math.round(o.overdueHours)}h over
+                      {t("analytics.hoursOver", {
+                        count: Math.round(o.overdueHours),
+                      })}
                     </span>
                   </div>
                 ))}

@@ -128,4 +128,25 @@ describe("Analytics (renamed from Dashboard — R4 regression guard)", () => {
     expect(screen.getByText("Installed Modules")).toBeDefined();
     expect(screen.getByText("of 2 available")).toBeDefined();
   });
+
+  it("shows translated text everywhere: the greeting, the role badge, and no raw translation key (#1236)", async () => {
+    render(<Analytics />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Welcome back, Jane")).toBeDefined();
+      expect(screen.getByText("Administrator")).toBeDefined();
+      expect(screen.getByText("1 active")).toBeDefined();
+    });
+    // The workflow table's header row, the donut and the quick actions.
+    for (const text of [
+      "Completion",
+      "Workflow Performance",
+      "Quick Actions",
+    ]) {
+      expect(screen.getAllByText(text).length).toBeGreaterThan(0);
+    }
+    // A missing key renders as its own path, e.g. "analytics.kpiOpen". No word boundary: adjacent
+    // text nodes run together in textContent ("ActionaccessLogs.colWhen").
+    expect(document.body.textContent).not.toMatch(/analytics\.[A-Za-z]+/);
+  });
 });
