@@ -124,6 +124,22 @@ describe("FieldInput", () => {
     expect(input.disabled).toBe(true);
   });
 
+  it("shows 'Not calculated' for a formula field that has no value", () => {
+    render(
+      <FieldInput
+        moduleSlug="helpdesk"
+        entityId={undefined}
+        field={{ ...baseField, fieldType: "formula" }}
+        value={null}
+        onChange={vi.fn()}
+      />,
+    );
+    const input = screen.getByDisplayValue(
+      "Not calculated",
+    ) as HTMLInputElement;
+    expect(input.disabled).toBe(true);
+  });
+
   it("renders lookup fields as disabled read-only text with a dash placeholder when empty", () => {
     render(
       <FieldInput

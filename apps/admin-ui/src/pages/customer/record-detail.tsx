@@ -201,7 +201,11 @@ function FieldValue({
 }): React.ReactElement {
   const { t } = useTranslation();
   if (value === null || value === undefined)
-    return <span className="rcd-muted">—</span>;
+    return (
+      <span className="rcd-muted">
+        {fieldType === "formula" ? t("fieldInput.formulaNotCalculated") : "—"}
+      </span>
+    );
   if (fieldType === "file" || fieldType === "files") {
     // Stored as plain file-id string(s) - resolve against the entity's
     // already-loaded attachments list (same lookup pattern comment file

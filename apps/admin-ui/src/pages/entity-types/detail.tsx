@@ -54,6 +54,8 @@ type EntityField = {
   createdAt: string;
 };
 
+// `formula` is not offered: the evaluator never runs, so a new formula field would stay blank
+// (ADR-003 Amendment 1, #1246). Existing formula fields still render.
 const FIELD_TYPES = [
   "text",
   "longtext",
@@ -68,7 +70,6 @@ const FIELD_TYPES = [
   "entity_ref",
   "file",
   "files",
-  "formula",
   "lookup",
 ] as const;
 

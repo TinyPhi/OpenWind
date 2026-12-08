@@ -2058,7 +2058,8 @@
     "noMatches": "No matches",
     "selectUserPlaceholder": "Select a user…",
     "couldNotLoadUsers": "Couldn't load users.",
-    "retry": "Retry"
+    "retry": "Retry",
+    "formulaNotCalculated": "Not calculated"
   },
   "fileAttachment": {
     "malwareBlocked": "File blocked — malware detected",

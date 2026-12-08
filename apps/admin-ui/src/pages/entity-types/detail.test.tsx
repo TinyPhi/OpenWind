@@ -76,6 +76,26 @@ describe("EntityTypeDetail — protected fields", () => {
     expect(screen.getAllByTitle("Delete field")).toHaveLength(1);
   });
 
+  it("does not offer the formula type for a new field, because no evaluator runs (#1246)", async () => {
+    render(
+      <MemoryRouter initialEntries={["/entity-types/et-1"]}>
+        <Routes>
+          <Route path="/entity-types/:id" element={<EntityTypeDetail />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("Notes")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: /\+.*Add Field/i }));
+
+    const options = [
+      ...(screen.getByRole("combobox") as HTMLSelectElement).options,
+    ].map((o) => o.value);
+    expect(options).not.toContain("formula");
+    expect(options).toContain("text");
+    expect(options).toContain("lookup");
+  });
+
   it("renders enum option placeholders with index (e.g. Option 1, Option 2)", async () => {
     render(
       <MemoryRouter initialEntries={["/entity-types/et-1"]}>
