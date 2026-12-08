@@ -374,7 +374,9 @@ Notes:
 
 - `reporting_title`, `reporting_department` and `reporting_priority` are trigger-maintained mirrors of values charts need (`reporting_title` and `reporting_department` from 0121, `reporting_priority` from 0123), so the payload column stays unreadable.
 - A RESTRICTIVE policy, `reporting_own_rows` (0116), narrows `entity_instances` to rows the caller created or is assigned to, and `workflow_events` to the events of such records (through the parent record), when the session carries the "my work only" scope (`app.reporting_scope = 'own'`; ADR-019 Decision 6).
-- The `-- analytics: included(…)` annotations on migrations 0008 to 0102 (teams, services, labels, ticket labels, on-call schedules, notification policies, schedule rules and executions, usage, audit log, saved views, view configs) record the author's intent at creation time. Migration 0113 withdrew every grant outside the list above, so those annotations do **not** describe live access. The live grant set is the source of truth. A follow-up reconciles the annotation convention with the grants and checks the grant set in CI.
+- The `-- analytics: included(…)` annotations on migrations 0008 to 0102 (teams, services, labels, ticket labels, on-call schedules, notification policies, schedule rules and executions, usage, audit log, saved views, view configs) record the author's intent at creation time. Migration 0113 withdrew every grant outside the list above, so those annotations do **not** describe live access. The live grant set is the source of truth.
+
+**Decided (owner, 2026-12-09):** the convention is redefined and the old migrations are not edited. An `-- analytics:` annotation records intent when a table is created; it does not describe live access. The analytics grant-set isolation test (#1291) pins the live grant set, so a new grant fails CI and has to be added to the test's list in the same pull request as its migration.
 
 ### Event-log protection (migrations 0147 and 0148)
 
