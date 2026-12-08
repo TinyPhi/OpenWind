@@ -232,6 +232,36 @@ describe("ThirdPartyAccessLogsPage", () => {
     ).toBe(true);
   });
 
+  it("pluralises the page summary, labels the filters, and leaks no raw translation key (#1236)", async () => {
+    const row = (id: string): Record<string, unknown> => ({
+      id,
+      timestamp: "2026-08-25T10:00:00.000Z",
+      applicationName: "Acme Sync",
+      applicationKeyId: "11111111-1111-4111-1111-111111111111",
+      actingPersonId: "person-a",
+      ticketId: "22222222-2222-4222-2222-222222222222",
+      action: "comment.created",
+      outcome: "allowed",
+      type: "write",
+    });
+    queuedLogsResponse = {
+      data: [row("log-1"), row("log-2")],
+      nextCursor: null,
+    };
+
+    renderPage();
+    await waitFor(() => {
+      expect(screen.getByText("Page 1 · 2 entries")).toBeTruthy();
+    });
+    for (const label of ["Application (key id)", "Outcome", "Apply filters"]) {
+      expect(screen.getAllByText(label).length).toBeGreaterThan(0);
+    }
+    expect(screen.getAllByText("Write").length).toBeGreaterThan(0);
+    // A missing key renders as its own path, e.g. "accessLogs.colWhen". No word boundary: adjacent
+    // text nodes run together in textContent ("ActionaccessLogs.colWhen").
+    expect(document.body.textContent).not.toMatch(/accessLogs\.[A-Za-z]+/);
+  });
+
   it("shows the empty state when no rows match", async () => {
     queuedLogsResponse = { data: [], nextCursor: null };
 

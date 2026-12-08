@@ -1,4 +1,5 @@
 import React, { useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { useOutsideClick } from "../hooks/use-outside-click.js";
 
 export interface MultiSelectOption {
@@ -26,11 +27,12 @@ export function SearchableMultiSelect({
   options,
   selected,
   onChange,
-  placeholder = "Select…",
+  placeholder,
   ariaLabel,
   max,
   disabled,
 }: SearchableMultiSelectProps): React.ReactElement {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const containerRef = useRef<HTMLDivElement>(null);
@@ -71,7 +73,9 @@ export function SearchableMultiSelect({
         onClick={() => setOpen((v) => !v)}
         style={{ textAlign: "left", cursor: "pointer" }}
       >
-        {selected.length === 0 ? placeholder : `${selected.length} selected`}
+        {selected.length === 0
+          ? (placeholder ?? t("searchableSelect.selectPlaceholder"))
+          : t("searchableSelect.selected", { count: selected.length })}
       </button>
       {open && (
         <div
@@ -87,8 +91,10 @@ export function SearchableMultiSelect({
           <input
             className="form-input"
             type="text"
-            placeholder="Search…"
-            aria-label={`${ariaLabel} search`}
+            placeholder={t("searchableSelect.searchPlaceholder")}
+            aria-label={t("searchableSelect.searchAriaLabel", {
+              label: ariaLabel,
+            })}
             value={query}
             autoFocus
             onChange={(e) => setQuery(e.target.value)}
@@ -96,12 +102,14 @@ export function SearchableMultiSelect({
           <div
             role="listbox"
             aria-multiselectable="true"
-            aria-label={`${ariaLabel} options`}
+            aria-label={t("searchableSelect.optionsAriaLabel", {
+              label: ariaLabel,
+            })}
             style={{ maxHeight: 220, overflowY: "auto", marginTop: 6 }}
           >
             {shown.length === 0 ? (
               <p className="page-subtitle" style={{ margin: 4 }}>
-                No matches
+                {t("searchableSelect.noMatches")}
               </p>
             ) : (
               shown.map((o) => {

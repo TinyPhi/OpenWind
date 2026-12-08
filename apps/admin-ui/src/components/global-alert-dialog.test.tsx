@@ -1,4 +1,5 @@
 import { describe, it, expect, afterEach } from "vitest";
+import "../i18n.js";
 import {
   render,
   screen,
@@ -33,6 +34,27 @@ describe("GlobalAlertDialog", () => {
     expect(screen.getByText("Something went wrong")).toBeDefined();
     expect(screen.queryByText("Cancel")).toBeNull();
     expect(screen.getByText("OK")).toBeDefined();
+  });
+
+  it("uses a translated default title when the caller gives none (#1236)", () => {
+    render(<GlobalAlertDialog />);
+    act(() => {
+      showAlert("Heads up");
+    });
+    expect(screen.getByRole("alertdialog").textContent).toContain("Notice");
+    expect(screen.getByRole("alertdialog").textContent).not.toMatch(
+      /globalAlert\./,
+    );
+    fireEvent.click(screen.getByText("OK"));
+
+    act(() => {
+      void showConfirm("Delete this?");
+    });
+    // One "Confirm" is the default title, the other is the button.
+    expect(screen.getAllByText("Confirm")).toHaveLength(2);
+    expect(screen.getByRole("alertdialog").textContent).not.toMatch(
+      /globalAlert\./,
+    );
   });
 
   it("showAlert's dialog dismisses on OK", () => {
