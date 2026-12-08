@@ -6,6 +6,7 @@ import { addWorkflowState } from "@platform/workflow-engine";
 import { factory } from "../factory.js";
 import { handleWorkflowError } from "../../../lib/handle-workflow-error.js";
 import { toWorkflowCaller } from "../../../lib/workflow-caller.js";
+import { auditStatesAdded } from "../../../lib/audit-definition-edits.js";
 
 const CreateStateSchema = z.object({
   name: z.string().min(1).max(100),
@@ -26,15 +27,22 @@ export const createStateHandler = factory.createHandlers(
     const auth = c.get("auth");
     const { tenantId } = auth;
     try {
-      const state = await withTenantContext(tenantId, (tx) =>
-        addWorkflowState(
+      const state = await withTenantContext(tenantId, async (tx) => {
+        const created = await addWorkflowState(
           tx,
           tenantId,
           workflowId,
           toWorkflowCaller(auth),
           input,
-        ),
-      );
+        );
+        await auditStatesAdded(tx, {
+          tenantId,
+          actorId: auth.userId,
+          workflowId,
+          states: [created],
+        });
+        return created;
+      });
       return c.json({ data: state }, 201);
     } catch (err) {
       return handleWorkflowError(c, err);

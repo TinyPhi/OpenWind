@@ -94,6 +94,15 @@ const ALL_AUDIT_ACTIONS_EXHAUSTIVE: Record<AuditAction, true> = {
   "superset_erasure.failed": true,
   "superset_erasure.breached": true,
   "superset_erasure.not_owed": true,
+  "workflow.state_added": true,
+  "workflow.state_updated": true,
+  "workflow.state_removed": true,
+  "workflow.sla_hours_updated": true,
+  "workflow.transition_added": true,
+  "workflow.transition_removed": true,
+  "entity_field.added": true,
+  "entity_field.updated": true,
+  "entity_field.removed": true,
 };
 
 export const ALL_AUDIT_ACTIONS_FOR_REQUEST_KIND: readonly AuditAction[] =
@@ -171,6 +180,15 @@ const WRITE_ACTIONS: ReadonlySet<AuditAction> = new Set<AuditAction>([
   "workflow.transition_conditions_updated",
   "workflow.state_overridden",
   "workflow.override_policy_updated",
+  "workflow.state_added",
+  "workflow.state_updated",
+  "workflow.state_removed",
+  "workflow.sla_hours_updated",
+  "workflow.transition_added",
+  "workflow.transition_removed",
+  "entity_field.added",
+  "entity_field.updated",
+  "entity_field.removed",
   // Erasing personal data from Superset deletes rows; a breach marker records that it did not finish.
   "superset_erasure.completed",
   "superset_erasure.failed",

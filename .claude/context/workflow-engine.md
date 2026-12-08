@@ -47,6 +47,11 @@ an unidentified actor, an API-key (`apikey:`) or `system` identity satisfies non
 `metadata`. `getAvailableTransitions` takes the actor id so the list matches the guard. Automation rules
 cannot use them. Changes to a transition's conditions are audited. See `docs/specs/segregation-of-duties.md`.
 
+**Definition edits are audited** (ADR-028 Decision 3, #1248): states added, updated and removed, SLA hours, transitions
+added and removed, and entity fields added, updated and removed each write an `admin_audit_log` entry in the same
+transaction (`apps/api/src/lib/audit-definition-edits.ts`). Any new route or code path that edits a definition must call
+the same helpers; the engine packages cannot, because they may not import `audit`.
+
 **State override is the one sanctioned exception to "transitions are irreversible".**
 `overrideWorkflowState` needs an admin user (never an API key, `system` or automation), the workflow's
 `allow_state_override` switch on (off by default), a reason of 10-1000 characters, a real target step different from
