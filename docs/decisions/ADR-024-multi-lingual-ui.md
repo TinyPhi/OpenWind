@@ -1,6 +1,6 @@
 # ADR-024: Multi-Lingual UI — i18next + Client-Side Language Preference
 
-**Status:** Proposed
+**Status:** Accepted (approved 2026-10-26 by the deciders named below and shipped; the label was corrected from Proposed on 2026-12-08)
 **Date:** 2026-10-26
 **Deciders:** PrabhuVijit, approved 2026-10-26
 **Related to:** Issue #200, docs/specs/multi-lingual-support.md
@@ -61,7 +61,7 @@ key count, 10 non-English locale files add ~80–150 KB gzipped to the main bund
 `fallbackLng: "en"` ensures that partial extraction (shipping before all strings are translated)
 is always safe: untranslated keys render English, never `undefined` or the raw key string.
 
-If the bundle size threshold (`scripts/check-entry-size.mjs`, currently 680 KB uncompressed) is
+If the bundle size threshold (an entry-size check (planned as `scripts/check-entry-size.mjs`, which is not in the repository as of 2026-12-08), 680 KB uncompressed) is
 breached after Phase 2 extraction, the correct remediation is `i18next-resources-to-backend` to
 lazy-load non-English locales on first language switch. English remains bundled in all cases.
 

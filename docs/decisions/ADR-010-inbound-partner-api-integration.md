@@ -234,6 +234,8 @@ re-asking whenever Tier 2's trigger fires, not answering now.)_
 
 ## Implementation status
 
+_Historical (noted 2026-12-08): this list was written when the ADR was accepted. Items are not re-verified here. Current delivery state is in `docs/tracker/roadmap-tracker.md` and `docs/tracker/week-log/`._
+
 1. Tracked as issue #344 (OQ-4, resolved) — linked to #16, same tracked status as ADR-009's
    outbound work.
 2. Implement ADR-008's Decision #6 (`api_keys.scopes` re-shape) _before_ or _alongside_ Tier 1's

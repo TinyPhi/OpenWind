@@ -133,9 +133,11 @@ code rather than assuming:
 
 ## Implementation status
 
+_Historical (noted 2026-12-08): this list was written when the ADR was accepted. Items are not re-verified here. Current delivery state is in `docs/tracker/roadmap-tracker.md` and `docs/tracker/week-log/`._
+
 1. This draft should be reviewed and formally accepted (moved into
    `docs/decisions/ADR-014-notification-sla-retry-escalation.md` with `Status: Accepted`) by a
-   human, per this repo's own rule that ADR files are human-authored/committed.
+   human, per this repo's own rule that ADR files are human-authored/committed. **Done: Status is Accepted.**
 2. Add the `"notification.delivery_failed"` type to `notification-templates.ts`'s template
    registry and wire `notification-outbound-worker.ts`'s existing exhaustion path (the
    `job.attemptsMade >= (job.opts.attempts ?? 1)` check) to insert it via the existing

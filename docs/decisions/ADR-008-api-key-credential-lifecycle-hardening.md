@@ -200,6 +200,8 @@ direct hardening of the mechanism that's already live.
 
 ## Implementation status
 
+_Historical (noted 2026-12-08): this list was written when the ADR was accepted. Items are not re-verified here. Current delivery state is in `docs/tracker/roadmap-tracker.md` and `docs/tracker/week-log/`._
+
 1. Implement Decisions #2-#4 (`created_by`, audit-on-mint, expiry, soft-revoke) as their own PR,
    independent of and not blocked by ADR-009 — this is real, needed work regardless of connector
    runtime timing.

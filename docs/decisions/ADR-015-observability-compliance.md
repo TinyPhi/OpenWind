@@ -255,6 +255,8 @@ None open.
 
 ## Implementation status
 
+_Historical (noted 2026-12-08): this list was written when the ADR was accepted. Items are not re-verified here. Current delivery state is in `docs/tracker/roadmap-tracker.md` and `docs/tracker/week-log/`._
+
 1. Once accepted, update issue #19's Constraints section to drop the stale SRI cross-reference
    (Decision #4) and link this ADR.
 2. Follow the Stage 0–4 sequence in Decision #6, each stage through the normal

@@ -409,3 +409,16 @@ and `/security-review` (grants and API startup). Verify on a fresh throwaway dat
 | Runtime refresh      | Is a runtime-initiated catalog refresh (plugins registering modules) foreseeable? If so, revisit alternative 2.                                   |
 | Compose `migrate`    | Should compose gain a one-shot `migrate` service that `ow-backend` waits on, so `up -d` alone yields a catalog? Deferred; compose/CI gates.       |
 | ADR-020              | Confirm this amendment does not pre-empt ADR-020: it moves where the array lives and who writes it, not how a module is reclassified.             |
+
+### Recorded answers to the open questions (2026-12-08)
+
+These were settled in the implementation PR (#1151, which closed #1079) and are recorded here from its description.
+
+| Question                  | Answer                                                                                                                                                         |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Migrate entry point       | The compose bootstrap container or `pnpm db:migrate`; `docs/local-setup.md` documents it and the API exits with a message naming it when the catalog is empty. |
+| Assertion strictness      | Fail on an empty catalog only, not on a missing expected slug. No `NODE_ENV=test` skip, because no test runs `index.ts`.                                       |
+| Worker credential         | Not changed. `ow-worker` still receives `MIGRATION_DATABASE_URL`. Deferred.                                                                                    |
+| Runtime refresh           | Unchanged. Plugins registering modules would revisit alternative 2.                                                                                            |
+| Compose `migrate` service | Not added. Deferred.                                                                                                                                           |
+| ADR-020                   | Not pre-empted. The array moved to `packages/db/src/module-catalog.ts` (`MODULE_CATALOG`) and `ModuleService.seedRegistry` was removed.                        |

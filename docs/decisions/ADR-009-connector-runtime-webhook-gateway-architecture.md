@@ -60,7 +60,7 @@
   "Automation-triggered transitions absent from outbox — Phase 3A connector gap," assigned and
   open. Whoever picks up this ADR should close #143 first or account for it explicitly.
 
-### Cross-checked against issue #16 / `docs/roadmap.md` §3A
+### Cross-checked against issue #16 / `docs/roadmap.md` §3A (since removed; the live roadmap is `docs/tracker/roadmap-tracker.md`)
 
 Issue #16 and the roadmap table classify: **Core** — webhook gateway, outbound webhook+SSRF,
 credential decrypt via OpenBao with "connector code never sees raw secrets," OAuth token refresh,
@@ -253,7 +253,7 @@ forgotten. This changes what can be deferred:
   mail-provider distribution (OQ-3, resolved)**.
 - **The dedicated `connector-inbound` queue (Decision #3) is new infrastructure**, not reuse —
   the alternative (reusing `outbox_events`) was rejected because its allowlist would silently drop
-  connector events, and because this repo's own `docs/specs/api-request-observability.md` §I
+  connector events, and because this repo's own `docs/specs/api-request-observability.md` §I (not in this repository today)
   already reasoned through an analogous case ("sharing the outbox table risks its poller falling
   behind on real triggers during traffic spikes... a dedicated queue keeps the two concerns fully
   isolated") for a structurally similar high-volume/externally-driven workload. Cost: one more
@@ -311,6 +311,8 @@ Named explicitly, each with a trigger condition — not silent omissions, and no
 ---
 
 ## Implementation status
+
+_Historical (noted 2026-12-08): this list was written when the ADR was accepted. Items are not re-verified here. Current delivery state is in `docs/tracker/roadmap-tracker.md` and `docs/tracker/week-log/`._
 
 1. Fix the four independent housekeeping items above in their own small pass — don't gate them on
    this ADR's acceptance.

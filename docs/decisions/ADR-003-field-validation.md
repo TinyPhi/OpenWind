@@ -6,6 +6,7 @@
 **Related to:** —  
 **Supersedes:** —  
 **Superseded by:** —
+**Amended by:** Amendment 1 (2026-12-08), at the end of this document
 
 ---
 
@@ -600,3 +601,32 @@ These questions were surfaced during architecture review and have not yet been r
 | EV-03 | How does a caller distinguish a formula evaluation failure (`null`) from a legitimate `null` value?                                 | Still open | Target phase: 2. Still open (confirmed 2026-08-24): `formula-evaluator.ts`'s `evaluateFormula` returns `null` both when `isolated-vm` isn't installed and when the isolate throws/times out — the catch block just logs and returns `null`, with no accompanying status field. `applyFormulaFields` writes that `null` straight into the result with no evaluation-status metadata anywhere in the API response shape. Unchanged since the ADR was written. **Recommended (2026-09-28), pending acceptance:** add an `evaluationStatus: 'ok' \| 'error' \| 'timeout'` sibling field in the API response shape (Zod-schema-derived per `code-style.md`) rather than overloading `null`; small, low-risk addition.                                                                                                                                                                                                           |
 | EV-04 | Is there a cap on field count per entity type (`MAX_FIELD_COUNT`)?                                                                  | Still open | Target phase: 2. Still open (confirmed 2026-08-24): `MAX_FIELD_COUNT` is only the naming-convention example in `code-style.md` — grepping the actual codebase for it (or `maxFieldCount`/`max_field_count`) returns nothing. No cap, no benchmark at any field-count tier. Needs both a policy decision (should there be a cap) and real measurement. **Recommended (2026-09-28), pending acceptance:** defer a hard cap until a concrete performance complaint exists (consistent with ADR-009/010's deferred rate ceilings); if closed now, close as "no cap, revisit on perf signal," not silently.                                                                                                                                                                                                                                                                                                                     |
 | EV-05 | Should cross-field validators be data-driven / no-code registrable rather than an in-memory `Map`?                                  | Still open | Target phase: 3. Still open (confirmed 2026-08-24): `crossFieldValidators` (`packages/entity-engine/src/engine.ts`) is still an in-memory `Map` populated by module/engine code at startup — data-driven, no-code registration doesn't exist. No admin-ui builder or DB-backed rule table was found. Unchanged since the ADR, still an explicit no-code gap. **Recommended (2026-09-28), pending acceptance:** scope as its own `/spec` when Phase 3's no-code builder work is picked up, not ad hoc.                                                                                                                                                                                                                                                                                                                                                                                                                      |
+
+**Status update (2026-12-08):** EV-01 and EV-02 are covered, pending acceptance, by ADR-028 Decision 2 (a field's type does not change; deleting a referenced field is refused). EV-03 is answered by Amendment 1 (the evaluator returns a value, an empty result or an error). EV-04 and EV-05 are unchanged.
+
+---
+
+## Amendment 1 (2026-12-08): formula fields are evaluated by a closed grammar, not `isolated-vm`
+
+**Status:** Proposed in the ADR review PR of 2026-12-08 (`docs/reviews/adr-review-2026-12-08.md`); takes effect when a human reviewer merges it.
+
+**Amends:** the formula evaluation design (the `isolated-vm` code and limits in "Detailed design"), the performance note on formula reads, and open question EV-03.
+
+### What actually shipped
+
+`formula` is an accepted field type (`packages/entity-engine/src/field-types.ts`) and the admin UI offers it. The evaluator (`validation/formula-evaluator.ts`) imports `isolated-vm`, which is not declared in any `package.json` and is not installed. `evaluateFormula` therefore returns `null` for every formula, and a caller cannot tell that from a legitimate empty value (EV-03). No seeded module uses a formula field, so no shipped module is affected; a tenant that created one has a field that never shows a value.
+
+### Decision
+
+1. **Formulas are evaluated by a closed arithmetic expression grammar, not by running JavaScript.** The grammar and the evaluator are the ones defined for line items in ADR-026: numbers, field references, `+ - × ÷`, parentheses, unary minus and `round(x, n)`, with no loops, no property access and no host access. A closed grammar needs no sandbox, so the memory and time limits and the native dependency disappear.
+2. **`isolated-vm` is not adopted.** The `script` automation action that ADR-004 once described is likewise not built (see ADR-004 Amendment 1).
+3. **The evaluator returns a result that distinguishes "no value" from "failed"** (a value, an empty result, or an error with a code). This resolves EV-03.
+4. **The evaluator lives in the shared zero-dependency package defined in ADR-026**, so the API and the admin UI compute the same value from the same expression.
+5. **Interim.** Until the package ships, the admin UI must not offer `formula` for new fields, and existing formula fields display as "not calculated" rather than empty.
+6. **Not changed:** `lookup` fields, which follow `entity_relations` and do not use the evaluator.
+
+### Consequences
+
+- Formulas become useful for the first time, and become cheap (no isolate per read).
+- A formula cannot do anything the grammar does not list. Anything richer is a new function in the grammar, reviewed like any engine primitive.
+- Field type changes (EV-01) and referenced-field deletion (EV-02) remain open and matter more once formulas run.

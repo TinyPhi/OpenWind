@@ -11,7 +11,7 @@ ADR-001 (Multitenancy/RLS — tenant-match enforcement here reuses that model).
 **Superseded by:** —
 
 **Full behavioral detail lives in `docs/third-party-api-design.md` (canonical) and
-`docs/third-party-api-enablement-phases.md` (phased implementation plan) — this ADR captures
+`docs/specs/third-party-api-phase-*.md` (phased implementation specs, indexed in the design doc) — this ADR captures
 the decisions and their rationale, not every endpoint/limit/header. Read those two documents
 for anything this ADR doesn't answer.**
 
@@ -242,6 +242,6 @@ annotations and change log — not reproduced here.
 
 1. ~~This ADR should be reviewed and formally accepted...~~ **Resolved (2026-08-24):** this item was stale leftover text from when this document was drafted under a filename that collided with the separately-accepted plugin-system ADR-011 and had to be renumbered to ADR-012 (see issue #471 for the governance note on how acceptance happened — that issue also covers this exact stale-text finding). It's already filed under `ADR-012`, already `Status: Accepted`. Nothing further to do here.
 2. Phase A (`docs/specs/third-party-api-phase-a-key-management.md`) already reflects Decisions #3 and #10, including round 7's partial-unique-index carve-out for `zitadel_client_id` (active keys only) — its plan-lock is drafted and awaiting `approve-plan`.
-3. Phases B–G (per `docs/third-party-api-enablement-phases.md`) implement the remaining decisions in dependency order; each phase's `/spec` should cite this ADR alongside the design doc.
+3. Phases B–G (per `docs/third-party-api-design.md` (phase index)) implement the remaining decisions in dependency order; each phase's `/spec` should cite this ADR alongside the design doc.
 4. **Resolved (2026-08-24):** added to `CLAUDE.md`'s reference list, alongside ADR-011 (which had the same gap, unflagged). Not yet added to `.claude/context/` — no phase-3-primer-style content
    specific to this ADR exists yet; add if/when that's written.
