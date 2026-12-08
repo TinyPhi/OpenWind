@@ -127,5 +127,12 @@ overrides:
   # require()s it; uuid 11 still ships CJS. Revisit (drop or raise) when exceljs moves off
   # uuid 8 or is replaced.
   uuid: ">=11.1.1 <12"
+  # GHSA-2756-j7rr-9464 (high): unzipper zip-slip via a sibling-prefix path check bypass in the
+  # extract-to-disk helpers; patched in 0.12.4. Not reachable here: only exceljs@4.4.x pulls it in
+  # (it asks for ^0.10.11), and the export path only writes workbooks, it never extracts an archive
+  # to disk. Pinned so the daily audit stays green. Bounded to <0.13 to stay on the 0.12 line; the
+  # export tests exercise a written workbook read back through exceljs. Revisit (drop) when exceljs
+  # moves to a patched unzipper or is replaced.
+  unzipper: ">=0.12.4 <0.13"
   #
   # Deferred — NOT overridden, need major-version coordination first:
