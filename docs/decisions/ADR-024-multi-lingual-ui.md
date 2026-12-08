@@ -1,6 +1,6 @@
 # ADR-024: Multi-Lingual UI — i18next + Client-Side Language Preference
 
-**Status:** Accepted (approved 2026-10-26 by the deciders named below and shipped; the label was corrected from Proposed on 2026-12-08)
+**Status:** Accepted (approved 2026-10-26 by the deciders named below and shipped; the label was corrected from Proposed on 2026-12-08, and the owner confirmed the acceptance on PR #1245)
 **Date:** 2026-10-26
 **Deciders:** PrabhuVijit, approved 2026-10-26
 **Related to:** Issue #200, docs/specs/multi-lingual-support.md

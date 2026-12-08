@@ -350,7 +350,7 @@ This convention is enforced at the CI level; the `ALTER DEFAULT PRIVILEGES` in m
 
 ## Amendment 1 (2026-12-08): the reporting grant set as measured, and event-log protection
 
-**Status:** Proposed in the ADR review PR of 2026-12-08 (`docs/reviews/adr-review-2026-12-08.md`); takes effect when a human reviewer merges it.
+**Status:** Recorded fact (owner, 2026-12-08, comment on PR #1245). Checked against a migrated database, the migrations and the code. This amendment contains no new decision.
 
 **Amends:** "Per-table access policy" and the `workflow_events` section of the Analytics Access Policy addendum. The principle (explicit opt-in, default deny, exclusion not redaction) is unchanged.
 

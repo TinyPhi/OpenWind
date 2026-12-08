@@ -259,7 +259,7 @@ The questions below were raised during drafting and resolved with the human deci
 
 ## Amendment 1 (2026-12-08): status of the known gaps, and one wording for gap 1
 
-**Status:** Proposed in the ADR review PR of 2026-12-08 (`docs/reviews/adr-review-2026-12-08.md`); takes effect when a human reviewer merges it.
+**Status:** Recorded fact (owner, 2026-12-08, comment on PR #1245). Checked against a migrated database, the migrations and the code. This amendment contains no new decision.
 
 **Amends:** Known gaps 1 to 3 and Decision 3 and 6, to match what has shipped. No decision is reversed.
 

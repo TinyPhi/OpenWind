@@ -174,7 +174,7 @@ Platform-defined entity types (available to all tenants, not overridable) have `
 
 ## Amendment 1 (2026-12-08): the `script` action is not built
 
-**Status:** Proposed in the ADR review PR of 2026-12-08 (`docs/reviews/adr-review-2026-12-08.md`); takes effect when a human reviewer merges it.
+**Status:** Proposed. The description of what is true is checked fact (2026-12-08). Withdrawing the `script` action as a described capability is a new decision and takes effect only when the owner accepts this amendment.
 
 **Amends:** "The escape hatches", item 1 (script action, `isolated-vm` sandbox).
 
@@ -193,4 +193,4 @@ The action schema (`apps/api/src/routes/automation-rules/schemas.ts`) has no `sc
 
 They are answered in this ADR's table for module seed config. Their specification, `docs/specs/module-upgrade-workflow.md`, is still marked draft; a human should either accept it or fold its decisions into an amendment here.
 
-As of 2026-12-08 the per-tenant applied-version table that CF-03 decided (`tenant_module_versions`) does not exist in `packages/db/migrations` or the schema, and only a locked-transaction primitive for upgrades has merged (#858). #673 is closed, so confirm whether the remaining work is tracked. ADR-028 records the separate question of versioning workflow and entity-type definitions.
+As of 2026-12-08 the per-tenant applied-version table that CF-03 decided (`tenant_module_versions`) does not exist in `packages/db/migrations` or the schema, and only a locked-transaction primitive for upgrades has merged (#858). #673 is closed, so confirm whether the remaining work is tracked. ADR-028 records the separate question of versioning workflow and entity-type definitions. The module-version table is tracked by #1253.

@@ -45,7 +45,7 @@ Entity types, fields, workflows, states and transitions stay single-row, edited 
 
 ### Decision 2 — The guard rails that make in-place edits safe are required, not optional
 
-1. A state or transition that is in use cannot be removed (exists for states; extended to the reference checks below).
+1. A state or transition that is in use cannot be removed (exists for states; extended to the reference checks below). Tracked by #1247 (field deletion) and #1248 (audit entries).
 2. A rename cascades to everything that stores the name, except append-only events, which keep the name they were written with. The History view shows the recorded name.
 3. **Deleting an entity field is refused while an automation rule, a formula or a transition condition references it** (ADR-003 EV-02), with the references listed in the error.
 4. A field's type does not change after creation. A different type means a new field and a data move (ADR-003 EV-01).
@@ -107,8 +107,8 @@ Pinning instances to a definition; side-by-side workflows; rollback of a definit
 
 ## Open questions for the human reviewer
 
-| #   | Question                                                                                                                                                      | Recommendation                                            |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| 1   | Accept "no versioning in v1" with the guard rails and audit above?                                                                                            | Yes.                                                      |
-| 2   | Is CF-03's per-tenant module-version table still wanted? It decides module upgrades, not definition versions, and has not been built although #673 is closed. | Keep it, track it separately, and confirm #673's closure. |
-| 3   | Retention class for the new audit actions.                                                                                                                    | The same as other admin audit entries (ADR-015).          |
+| #   | Question                                                                                                                                                      | Recommendation                                          |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| 1   | Accept "no versioning in v1" with the guard rails and audit above?                                                                                            | Yes.                                                    |
+| 2   | Is CF-03's per-tenant module-version table still wanted? It decides module upgrades, not definition versions, and has not been built although #673 is closed. | Keep it, track it in #1253, and confirm #673's closure. |
+| 3   | Retention class for the new audit actions.                                                                                                                    | The same as other admin audit entries (ADR-015).        |

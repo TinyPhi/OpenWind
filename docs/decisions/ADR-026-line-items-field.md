@@ -2,7 +2,7 @@
 
 **Status:** Proposed
 **Date:** 2026-12-08
-**Owner calls already made (2026-12-08):** Decision 1 (JSON in the record), Decision 5 (new zero-dependency package) and Decision 7 (per-table revision, mandatory). The Engineering Lead still has to accept the ADR as a whole.
+**Owner calls already made (2026-12-08, recorded on PR #1245):** Decision 1 (JSON in the record), Decision 5 (new zero-dependency package) and Decision 7 (per-table revision, mandatory). The Engineering Lead still has to accept the ADR as a whole.
 **Deciders:** Engineering Lead and project owner (acceptance pending)
 **Related to:** ADR-001 (analytics role has no grant on `fields`), ADR-003 (field validation; Amendment 1 moves
 formulas onto this ADR's grammar), ADR-004 (config-first), ADR-006 and ADR-021 (`__`-prefixed keys in `fields` are
@@ -252,13 +252,13 @@ modules (Invoice, Purchase Order) adopt the field.
 
 ## Open questions for the human reviewer
 
-| #   | Question                                                                             | Recommendation                                                                                                          |
-| --- | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
-| 1   | Accept JSON-in-`fields` now with A1 as the stated exit?                              | **Owner: yes (2026-12-08).**                                                                                            |
-| 2   | Guard: per-table revision, required on every table write?                            | **Owner: yes (2026-12-08).**                                                                                            |
-| 3   | Shared package name and location, and who updates the dependency rule and CLAUDE.md. | **Owner: new zero-dependency package (2026-12-08);** name `packages/line-items`, updated in the same PR as the package. |
-| 4   | Default sensitivity `internal`, or `financial`?                                      | `internal`; admins can raise it per field.                                                                              |
-| 5   | Row cap 200 and payload cap 256 KB: right numbers?                                   | Yes for v1; revisit with data.                                                                                          |
-| 6   | Allow `entity_ref` columns in a later version?                                       | Not in v1; revisit when a second consumer asks.                                                                         |
-| 7   | Export format.                                                                       | Totals as columns plus one text cell per record; a second sheet of rows in Excel.                                       |
-| 8   | Accept that item-level analytics is out of scope and needs a future projection ADR?  | Yes; state it in the module docs.                                                                                       |
+| #   | Question                                                                             | Recommendation                                                                                                                                |
+| --- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Accept JSON-in-`fields` now with A1 as the stated exit?                              | **Owner: yes (2026-12-08, recorded on PR #1245).**                                                                                            |
+| 2   | Guard: per-table revision, required on every table write?                            | **Owner: yes (2026-12-08, recorded on PR #1245).**                                                                                            |
+| 3   | Shared package name and location, and who updates the dependency rule and CLAUDE.md. | **Owner: new zero-dependency package (2026-12-08, recorded on PR #1245);** name `packages/line-items`, updated in the same PR as the package. |
+| 4   | Default sensitivity `internal`, or `financial`?                                      | `internal`; admins can raise it per field.                                                                                                    |
+| 5   | Row cap 200 and payload cap 256 KB: right numbers?                                   | Yes for v1; revisit with data.                                                                                                                |
+| 6   | Allow `entity_ref` columns in a later version?                                       | Not in v1; revisit when a second consumer asks.                                                                                               |
+| 7   | Export format.                                                                       | Totals as columns plus one text cell per record; a second sheet of rows in Excel.                                                             |
+| 8   | Accept that item-level analytics is out of scope and is designed in ADR-027?         | Yes; ADR-027 (Proposed) records the projection. State it in the module docs.                                                                  |

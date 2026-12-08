@@ -1,6 +1,6 @@
 ﻿# ADR-022: Platform Admin — Cross-Tenant Sandbox Lifecycle Role
 
-**Status:** Accepted (2026-12-08, repo owner), with Amendment 1 below. The sandbox lifecycle this ADR covers has shipped.
+**Status:** Accepted (2026-12-08, repo owner; the decision is recorded on PR #1245) for Decisions 1 to 10. Amendment 1 below is Proposed. The sandbox lifecycle this ADR covers has shipped.
 **Date:** 2026-10-06
 **Deciders:** Tushar Sharma (Engineering Lead). Reviewed by: @PrabhuVijit.
 **Related to:** ADR-001 (multitenancy/RLS — this role is the first intentional exception to
@@ -319,7 +319,7 @@ ADR is accepted, to freeze Phase 2's plan-lock.
 
 ## Amendment 1 (2026-12-08): demo packs — pack selection, persona grants, sandbox-only history dating
 
-**Status:** Proposed in the ADR review PR of 2026-12-08 (`docs/reviews/adr-review-2026-12-08.md`); takes effect when a human reviewer merges it.
+**Status:** Proposed. It changes this ADR's trust model (column grants, an `agent` grant for persona accounts, direct date updates on sandbox rows) and takes effect only when the owner accepts it. `/security-review` is required when it is implemented, and the history-shift UPDATE must be guarded in code to `is_sandbox` tenants. Tracked by #1261.
 
 **Amends:** the trust model of Decisions 1 and 3 (column grants, response shape) and Decision 9 (what reset re-seeds). Spec: `docs/specs/demo-packs.md` (lands with the demo-packs pull request; not yet on `main`).
 

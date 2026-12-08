@@ -418,7 +418,7 @@ These were settled in the implementation PR (#1151, which closed #1079) and are 
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Migrate entry point       | The compose bootstrap container or `pnpm db:migrate`; `docs/local-setup.md` documents it and the API exits with a message naming it when the catalog is empty. |
 | Assertion strictness      | Fail on an empty catalog only, not on a missing expected slug. No `NODE_ENV=test` skip, because no test runs `index.ts`.                                       |
-| Worker credential         | Not changed. `ow-worker` still receives `MIGRATION_DATABASE_URL`. Deferred.                                                                                    |
+| Worker credential         | Not changed. `ow-worker` still receives `MIGRATION_DATABASE_URL`. Deferred (#1266).                                                                            |
 | Runtime refresh           | Unchanged. Plugins registering modules would revisit alternative 2.                                                                                            |
-| Compose `migrate` service | Not added. Deferred.                                                                                                                                           |
+| Compose `migrate` service | Not added. Deferred (#1267).                                                                                                                                   |
 | ADR-020                   | Not pre-empted. The array moved to `packages/db/src/module-catalog.ts` (`MODULE_CATALOG`) and `ModuleService.seedRegistry` was removed.                        |

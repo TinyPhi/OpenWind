@@ -63,7 +63,7 @@ id), `position`, `measures` (jsonb), `dimensions` (jsonb), `projected_at`. Index
 
 A line-items field has `reporting: { measures: [key…], dimensions: [key…] }`, empty by default.
 Measures are number or currency columns, including computed ones. Dimensions are enum or date
-columns. **Text columns can never be projected**, and a field tagged `pii` cannot opt in. Only an
+columns, and grants SELECT on the view only (analytics access is default-deny, ADR-001). **Text columns can never be projected**, and a field tagged `pii` cannot opt in. Only an
 admin can change this setting. `measures` and `dimensions` therefore contain only allow-listed,
 non-free-text values by construction: nothing else is ever written, so nothing else can be read.
 `financial` fields may opt in: reporting on money is the purpose, and analytics access is already
@@ -100,6 +100,8 @@ that allows a row when the session is tenant-wide, or when the **parent record**
 test as migration 0116). Deriving visibility from the parent, instead of copying owner columns into
 every row, means reassigning a case can never leave stale owners in the projection.
 
+**Fail closed (ADR-019).** The table carries the two policies every table `analytics_user` can read already carries: the RESTRICTIVE `reporting_tenant_binding`, which requires a tenant verified through `reporting_bound_tenant()` (migration 0128, an HMAC over tenant, scope and user id), and `reporting_own_rows`. A session whose binding is missing or does not verify sees no rows. When the scope setting is absent, the verified tenant sees all of its own rows, which is the staff and embedded behaviour of ADR-019 Decision 6. The session settings alone can be changed by anyone who can run SQL, so a client other than Superset must receive the same stamping and signature, or it must not be given access. The migration proves this with isolation tests that try to change the settings.
+
 ### Decision 6 — Lifecycle is wired in before the table exists
 
 Tenant purge: the table is added to the purge list and to the test fixture. Soft-delete: the
@@ -108,14 +110,17 @@ projection rows are removed with the record and restored with it. Retention: row
 reference is ever projected. The migration carries `-- analytics: included(…)` with the exact
 columns.
 
-### Decision 7 — No dashboards in this ADR; they arrive with the first request
+### Decision 7 — Consumers: embedded Superset first, no SQL clients, in-app reports later
 
-This decision provides the table, the view, the grants and the rebuild. Superset datasets and
-dashboards are added by the first consumer, under ADR-019's gating, and not while Stage 2 stays off.
+This ADR provides the table, the view, the grants and the rebuild, and defines no dashboards.
+
+- **First consumer:** fixed, provisioned dashboards embedded in admin-ui (ADR-019 Stage 1), with datasets over `reporting_line_items_v`. This works while Stage 2 is off.
+- **Not offered:** any client that gives users SQL, including SQL Lab, until ADR-019's Stage 2 gate is met.
+- **In-app reports** through the entity engine would read the projection with the application role, with an explicit `tenant_id` filter and visibility derived from the parent record in code. They are possible but not decided here; they need their own decision when first wanted.
 
 ### Decision 8 — Built when needed, not before
 
-Implementation waits for the first report that needs it, and for ADR-026's prerequisites (row ids,
+Implementation waits for the first request for an embedded report over item lines (Decision 7), and for ADR-026's prerequisites (row ids,
 the shared evaluator, the table revision). Nothing in ADR-026's first phases changes: its row ids and
 summary shapes are what make this additive.
 
@@ -177,7 +182,7 @@ has to read what it hides.
 
 ## Out of scope (this ADR)
 
-Superset datasets and dashboards; Stage 2 enablement; projecting text columns; a warehouse; reporting
+Superset datasets and dashboards; SQL Lab and any client that gives users SQL (ADR-019's Stage 2 gate); in-app reports over the projection; projecting text columns; a warehouse; reporting
 over formulas or rollups; cross-field computed measures beyond what a column's own `compute` gives;
 retrofitting existing modules.
 

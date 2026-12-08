@@ -440,7 +440,7 @@ These questions were surfaced during architecture review and have not yet been r
 
 ## Amendment 1 (2026-12-08): one sanctioned state override, and actor-aware transition conditions
 
-**Status:** Proposed in the ADR review PR of 2026-12-08 (`docs/reviews/adr-review-2026-12-08.md`); takes effect when a human reviewer merges it.
+**Status:** Decisions 1 and 2 record shipped behaviour, checked against the engine, the API routes and migrations 0145 to 0148 on 2026-12-08 (review PR #1245). The WE-04 process under "What this changes in the open questions" is a **new decision and is Proposed** until the owner accepts it.
 
 **Amends:** Open question WE-02 ("transitions are irreversible by design"), and extends the condition operator set (WE-04) and the guard sequence. Both changes shipped without an ADR; this records them.
 
@@ -473,4 +473,4 @@ Specified in `docs/specs/segregation-of-duties.md`. Three operators extend `cond
 ### What this changes in the open questions
 
 - WE-02: the answer becomes "irreversible for transitions; reversible only through the guarded override above".
-- WE-04: the operator set had no owner or process. **This amendment sets one:** an operator is added when a shipped module needs one (segregation of duties was driven by `vendor-approval`), through a spec that cites this ADR, and the operator is recorded here. A human confirms this process when accepting the amendment.
+- WE-04: the operator set had no owner or process. **This amendment sets one:** an operator is added when a shipped module needs one (segregation of duties was driven by `vendor-approval`), through a spec that cites this ADR, and the operator is recorded here. The owner accepts it by a recorded decision, or by changing this amendment's status.
