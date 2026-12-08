@@ -214,6 +214,11 @@ export type UpdateEntityInput = {
 
 export type ListEntitiesInput = {
   entityTypeId: string;
+  /**
+   * Sort by creation time: "asc" (oldest first, the default and the only order before #1255) or
+   * "desc" (newest first). A cursor is only valid with the order it was issued for.
+   */
+  order?: "asc" | "desc" | undefined;
   state?: string | undefined;
   assignedTo?: string | undefined;
   /** Only records with nobody assigned (the records list's "Unassigned" filter). */
