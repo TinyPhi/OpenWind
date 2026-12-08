@@ -44,7 +44,7 @@ status and what amends it. Update it, including the routing table below, in the 
 | [020](ADR-020-module-ownership-model.md)                         | Module ownership model                     | Proposed                  | —                               | 3H            |
 | [021](ADR-021-ticket-relations-and-participant-access.md)        | Ticket relations and participant access    | Accepted (2026-12-08)     | —                               | 3H            |
 | [022](ADR-022-sandboxing.md)                                     | Platform admin and the sandbox lifecycle   | Accepted                  | Amendment 1 (demo packs)        | Sandbox       |
-| [023](ADR-023-openbao-secrets-manager.md)                        | OpenBao as the secrets manager             | Proposed (#911)           | —                               | Ops           |
+| [023](ADR-023-openbao-secrets-manager.md)                        | OpenBao as the secrets manager             | Accepted (2026-12-09)     | —                               | Ops           |
 | [024](ADR-024-multi-lingual-ui.md)                               | Multi-lingual UI                           | Accepted                  | —                               | UI            |
 | [025](ADR-025-whatsapp-ticket-alerts.md)                         | WhatsApp ticket alerts                     | Accepted (2026-12-08)     | —                               | 3E            |
 | [026](ADR-026-line-items-field.md)                               | Line-items field type                      | Accepted (2026-12-08)     | —                               | Entity engine |
@@ -103,15 +103,16 @@ Decisions taken by the owner outside the ADR text are recorded here, with where 
 | 2026-12-08 | ADR-026 Q1 to Q3 (JSON in the record, per-table revision, new shared package), the closed-grammar computation and the billing snapshot                                                                                                                                                                                               | [comment on #1245](https://github.com/TinyPhi/OpenWind/pull/1245#issuecomment-7515940420) |
 | 2026-12-08 | The four Proposed amendments accepted: ADR-002 (WE-04 process, as written), ADR-003 (decisions 2 and 5 now, 1, 3 and 4 with ADR-026), ADR-004 (with the ADR-009 clarification), ADR-022 Amendment 1 (all six decisions; `/security-review` at implementation)                                                                        | [comment on #1245](https://github.com/TinyPhi/OpenWind/pull/1245#issuecomment-7516558578) |
 | 2026-12-08 | ADR-026, ADR-028 and ADR-021 accepted as written; ADR-027 and ADR-020 stay Proposed; ADR-001 MT-01 resolved (30 days is the policy for completing a tenant or user erasure). The same comment settled ADR-002 WE-07 (check at activation), ADR-004 CF-02 (uninstall keeps data) and ADR-001 MT-05 for execution history (90 days)    | [#1264 comment](https://github.com/TinyPhi/OpenWind/issues/1264#issuecomment-7518945712)  |
+| 2026-12-09 | ADR-023 accepted with an implementation-status section (most of its plan was already built); the ADR-001 annotation convention redefined (the grant-set test is the source of truth, the old migrations are not edited); the `X-API-Key-Expires-At` header is to be built (ADR-012 OQ-1)                                             | Owner, in conversation; recorded here and in the PRs that carry them                      |
 
 ## Waiting on a human decision
 
-| Item                           | Needed                                                                                                                           |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
-| ADR-018, 020, 023              | Accept, amend or leave Proposed. 020 describes shipped behaviour. 023 is not implemented (#911). 021 was accepted on 2026-12-08. |
-| ADR-027, 029                   | Review and accept. 027 stays Proposed until the first report needs item lines. 026 and 028 were accepted on 2026-12-08.          |
-| Source model and edition split | Tracked in #778. Deliberately not written here: the detail is held in the maintainers' local notes.                              |
-| Parallel approval (#65)        | Off-limits; ADR-002 WE-06 stays open until a human lifts it.                                                                     |
+| Item                           | Needed                                                                                                                  |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| ADR-018, 020                   | Accept, amend or leave Proposed. 020 describes shipped behaviour. 023 was accepted on 2026-12-09, 021 on 2026-12-08.    |
+| ADR-027, 029                   | Review and accept. 027 stays Proposed until the first report needs item lines. 026 and 028 were accepted on 2026-12-08. |
+| Source model and edition split | Tracked in #778. Deliberately not written here: the detail is held in the maintainers' local notes.                     |
+| Parallel approval (#65)        | Off-limits; ADR-002 WE-06 stays open until a human lifts it.                                                            |
 
 ## Verification
 

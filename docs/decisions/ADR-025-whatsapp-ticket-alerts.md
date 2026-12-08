@@ -6,7 +6,7 @@
 @PrabhuVijit
 **Tracking issue:** #1228
 **Related to:** ADR-009 (connector runtime — WhatsApp Business as a v1 _connector_; Transit-encrypted
-`connector_credentials`), ADR-023 (OpenBao, Proposed — **this ADR depends on it**, see Decision 6),
+`connector_credentials`), ADR-023 (OpenBao, Accepted 2026-12-09 — **this ADR depends on it**, see Decision 6),
 ADR-014 (notification retry and escalation), ADR-016 (on-call routing — SMS/WhatsApp delivery gap,
 #570 T29), ADR-015 (observability and GDPR erasure), ADR-001 (tenant isolation, RLS). Issues:
 #368, #570, #6, #639, #641, #1229. Implementation PR: #1220 (draft until this ADR is accepted).
