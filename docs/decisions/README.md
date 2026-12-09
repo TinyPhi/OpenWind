@@ -17,6 +17,10 @@ status and what amends it. Update it, including the routing table below, in the 
   names who decides and what would reopen it, or it is closed.
 - **Say what you verified.** Claims about code should name the file, migration or issue they were
   checked against, and the date.
+- **Cited paths and migrations must exist.** `pnpm check-adr-references` fails on a backticked repo path or
+  migration name that is not in the checkout. A planned file, or one an ADR already says is gone, goes on
+  `scripts/adr-reference-allowlist.json` with a reason; the entry must be removed in the PR that adds the file.
+  Running it in CI is a `.github/` change for a human (#1258).
 
 ## Index
 
