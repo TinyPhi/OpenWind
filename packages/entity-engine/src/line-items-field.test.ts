@@ -524,3 +524,148 @@ describe("lineItemsChange (audit, events, outbox)", () => {
     expect(text).not.toContain("unit_price");
   });
 });
+
+describe("columns that narrow after rows exist do not lock the record (#1311, #1306 G2)", () => {
+  const kinds = (options: string[], extra: Record<string, unknown> = {}) =>
+    ({
+      columns: [
+        { key: "kind", label: "Kind", type: "enum", options, ...extra },
+        { key: "qty", label: "Qty", type: "number", decimals: 0 },
+      ],
+      totals: [],
+    }) as LineItemsConfig;
+
+  const stored = [
+    { id: "r1", kind: "Loaner", qty: 2 },
+    { id: "r2", kind: "New", qty: 1 },
+  ];
+  // "Loaner" was removed from the options after r1 was stored.
+  const narrowed = kinds(["New", "Used"]);
+
+  it("lets a stored row that is no longer valid come back unchanged while another row is edited", () => {
+    const rows = prepareLineItemsWrite(
+      "used",
+      narrowed,
+      stored,
+      [
+        { id: "r1", kind: "Loaner", qty: 2 },
+        { id: "r2", kind: "New", qty: 5 },
+      ],
+      counter(),
+    );
+    expect(rows).toEqual([
+      { id: "r1", kind: "Loaner", qty: 2 },
+      { id: "r2", kind: "New", qty: 5 },
+    ]);
+  });
+
+  it("still refuses that row once someone changes it", () => {
+    const fields = validationFields(() =>
+      prepareLineItemsWrite("used", narrowed, stored, [
+        { id: "r1", kind: "Loaner", qty: 3 },
+        { id: "r2", kind: "New", qty: 1 },
+      ]),
+    );
+    expect(fields).toEqual([
+      expect.objectContaining({ field: "used[0].kind", code: "NOT_AN_OPTION" }),
+    ]);
+  });
+
+  it("refuses a new row with the removed option", () => {
+    const fields = validationFields(() =>
+      prepareLineItemsWrite("used", narrowed, stored, [
+        { id: "r1", kind: "Loaner", qty: 2 },
+        { id: "r2", kind: "New", qty: 1 },
+        { kind: "Loaner", qty: 1 },
+      ]),
+    );
+    expect(fields).toEqual([
+      expect.objectContaining({ field: "used[2].kind", code: "NOT_AN_OPTION" }),
+    ]);
+  });
+
+  it("treats a row sent with the same cells in another order, or with empty cells added, as unchanged", () => {
+    const rows = prepareLineItemsWrite(
+      "used",
+      narrowed,
+      stored,
+      [
+        { qty: 2, kind: "Loaner", id: "r1", note: null },
+        { id: "r2", kind: "New", qty: 1 },
+      ],
+      counter(),
+    );
+    expect(rows?.[0]).toEqual({ id: "r1", kind: "Loaner", qty: 2 });
+  });
+
+  it("works the same for a lower decimals limit and a narrower range", () => {
+    const fewer = kinds(["Loaner", "New"], {});
+    fewer.columns[1] = {
+      key: "qty",
+      label: "Qty",
+      type: "number",
+      decimals: 0,
+      max: 3,
+    };
+    const rows = prepareLineItemsWrite(
+      "used",
+      fewer,
+      [{ id: "r1", kind: "New", qty: 9 }],
+      [{ id: "r1", kind: "New", qty: 9 }],
+    );
+    expect(rows).toEqual([{ id: "r1", kind: "New", qty: 9 }]);
+    expect(
+      validationFields(() =>
+        prepareLineItemsWrite(
+          "used",
+          fewer,
+          [{ id: "r1", kind: "New", qty: 9 }],
+          [{ id: "r1", kind: "New", qty: 8 }],
+        ),
+      )[0],
+    ).toMatchObject({ code: "OUT_OF_RANGE" });
+  });
+
+  it("still applies the table-wide limits", () => {
+    const many = Array.from({ length: 201 }, (_, i) => ({
+      id: `r${i}`,
+      kind: "New",
+      qty: 1,
+    }));
+    expect(
+      validationFields(() =>
+        prepareLineItemsWrite("used", narrowed, many, many),
+      )[0],
+    ).toMatchObject({ code: "TOO_MANY_ROWS" });
+  });
+});
+
+describe("the audit cap counts bytes, not characters (#1311, #1306 G3)", () => {
+  it("falls back to counts for Devanagari text that passes a character count but not a byte count", () => {
+    const rowsBefore = Array.from({ length: 20 }, (_, i) => ({
+      id: `row-${String(i).padStart(2, "0")}`,
+      code: "क".repeat(30),
+    }));
+    const rowsAfter = rowsBefore.map((r) => ({ ...r, code: "ख".repeat(30) }));
+    const change = lineItemsChange(config, rowsBefore, rowsAfter);
+    // Two bytes or three per character: this would have been about 2,600 characters and about 5,000 bytes.
+    expect(change.diff).toEqual({
+      added: 0,
+      removed: 0,
+      changed: 20,
+      truncated: true,
+    });
+    expect(
+      new TextEncoder().encode(JSON.stringify(change)).length,
+    ).toBeLessThanOrEqual(MAX_AUDIT_BYTES);
+  });
+
+  it("keeps the row-level diff when the bytes fit", () => {
+    const change = lineItemsChange(
+      config,
+      [{ id: "a", code: "क" }],
+      [{ id: "a", code: "ख" }],
+    );
+    expect(change.diff).toMatchObject({ changed: [{ id: "a" }] });
+  });
+});

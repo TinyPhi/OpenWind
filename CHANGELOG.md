@@ -3,6 +3,13 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — engine-reserved field names are refused by the database too, and line-items rules are tightened before they are wired in (#1259)]
+
+### Changed
+
+- **Reserved field names (database).** `entity_fields.name` cannot start with `__` or be `constructor` or `prototype` (migration 0177). The engine already refused them; module seed SQL and direct inserts did not go through the engine. `__rev`, the per-table revision of the coming line-items field, shares the namespace with `__accessUsers`.
+- **Line-items rules, not yet reachable.** Cells are read from the row itself, never inherited (a column called `constructor` satisfied "required" with `Object.prototype.constructor`; `constructor` and `prototype` are no longer valid column keys); the audit size cap counts bytes, so Hindi or Tamil text cannot pass a character count and exceed it; a column change that makes a stored row invalid no longer locks the record, only new and changed rows are checked.
+
 ## [Unreleased — the record page forgets referenced titles at sign-out, and the analytics role guard sees every route a privilege can take (#1311)]
 
 ### Fixed
