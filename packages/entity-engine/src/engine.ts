@@ -76,6 +76,7 @@ import {
   resolveLookupFieldsBatch,
 } from "./lookup-resolver.js";
 import { fireEntityAuditHook } from "./audit-hook.js";
+import { assertFieldCapacity } from "./field-limits.js";
 import type { AuditFieldSensitivity } from "./audit-hook.js";
 import { getParentId } from "./child-relations.js";
 import {
@@ -1791,6 +1792,8 @@ export async function addEntityField(
   if (!entityType.allowCustomFields && entityType.tenantId !== null) {
     throw new EntityError("CUSTOM_FIELDS_NOT_ALLOWED", { entityTypeId });
   }
+
+  await assertFieldCapacity(db, tenantId, entityTypeId);
 
   const [row] = await db
     .insert(entityFields)

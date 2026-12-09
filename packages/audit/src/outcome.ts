@@ -128,6 +128,16 @@ const ALL_AUDIT_ACTIONS_EXHAUSTIVE: Record<AuditAction, true> = {
   "superset_erasure.failed": true,
   "superset_erasure.breached": true,
   "superset_erasure.not_owed": true,
+  // #1248: edits to a definition by its admin; nothing here is a request being denied.
+  "workflow.state_added": true,
+  "workflow.state_updated": true,
+  "workflow.state_removed": true,
+  "workflow.sla_hours_updated": true,
+  "workflow.transition_added": true,
+  "workflow.transition_removed": true,
+  "entity_field.added": true,
+  "entity_field.updated": true,
+  "entity_field.removed": true,
 };
 
 // Object.keys() widens to string[] -- safe to narrow back since

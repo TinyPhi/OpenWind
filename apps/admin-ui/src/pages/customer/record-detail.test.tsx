@@ -2374,3 +2374,70 @@ describe("CustomerRecordDetail — only permitted transitions are offered (#1133
     expect(screen.getByText("Reject")).toBeTruthy();
   });
 });
+
+// docs/specs/demo-packs.md N14 (option D): sample records are dated into the past but their event log
+// keeps the time they were loaded, so the History tab says so instead of looking like a fault.
+describe("CustomerRecordDetail — sample-record history notice", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+
+  function mockHistory(recordCreatedAt: string, eventAt: string): void {
+    mockFetchWithAuth.mockReset();
+    mockFetchWithAuth.mockImplementation((url: string) => {
+      if (url === `/api/entities/${RECORD_ID}`) {
+        return Promise.resolve({
+          data: { ...BASE_RECORD, createdAt: recordCreatedAt },
+        });
+      }
+      if (url.startsWith(`/api/entities/${RECORD_ID}/transitions/history`)) {
+        return Promise.resolve({
+          data: [
+            {
+              id: "ev-1",
+              fromState: null,
+              toState: "open",
+              actorId: "system",
+              comment: null,
+              triggeredAt: eventAt,
+              createdAt: eventAt,
+              metadata: {},
+            },
+          ],
+        });
+      }
+      return Promise.resolve({ data: [] });
+    });
+  }
+
+  async function openHistory(): Promise<void> {
+    renderRecordDetail();
+    fireEvent.click(await screen.findByRole("button", { name: /history/i }));
+  }
+
+  beforeEach(() => {
+    capturedRoomHandler = null;
+  });
+  afterEach(() => cleanup());
+
+  it("shows the notice when the first recorded step is days after the record's own created date", async () => {
+    mockHistory(
+      new Date(Date.now() - 5 * DAY).toISOString(),
+      new Date().toISOString(),
+    );
+    await openHistory();
+    expect(
+      await screen.findByText(/Sample record: the steps below were recorded/),
+    ).toBeTruthy();
+  });
+
+  it("does not show it for a record whose history lines up with its dates", async () => {
+    const now = new Date().toISOString();
+    mockHistory(now, now);
+    await openHistory();
+    await waitFor(() =>
+      expect(screen.queryByText(/No history yet|Loading history/)).toBeNull(),
+    );
+    expect(
+      screen.queryByText(/Sample record: the steps below were recorded/),
+    ).toBeNull();
+  });
+});

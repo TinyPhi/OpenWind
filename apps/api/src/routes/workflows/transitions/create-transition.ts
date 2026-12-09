@@ -20,6 +20,7 @@ import {
   auditTransitionRoleChanges,
   auditTransitionConditionChanges,
 } from "../../../lib/audit-workflow-access.js";
+import { auditTransitionsAdded } from "../../../lib/audit-definition-edits.js";
 
 const CreateTransitionSchema = z.object({
   fromState: z.string().min(1).max(100),
@@ -76,6 +77,12 @@ export const createTransitionHandler = factory.createHandlers(
             requiresFields: input.requiresFields,
           },
         );
+        await auditTransitionsAdded(tx, {
+          tenantId,
+          actorId: auth.userId,
+          workflowId,
+          transitions: [created],
+        });
         await auditTransitionRoleChanges(tx, {
           tenantId,
           actorId: auth.userId,
