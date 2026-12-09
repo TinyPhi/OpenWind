@@ -35,6 +35,7 @@ beforeEach(() => {
     senderNumber: "+919217842375",
     policy: { version: "1", text: "Policy text" },
     agreedPolicyVersion: "1",
+    declinedPolicyVersion: null,
     consentRequired: false,
     summary: null,
     defaultSummaryCron: "0 10 * * 1",
@@ -56,14 +57,25 @@ beforeEach(() => {
       return Promise.resolve({ data: pref });
     }
     if (options?.method === "PUT") {
-      putBodies.push(JSON.parse(String(options.body)));
-      pref = { ...pref, enabled: true, phone: pref.profilePhone };
+      const body = JSON.parse(String(options.body)) as {
+        enabled: boolean;
+        policyVersion?: string;
+      };
+      putBodies.push(body);
+      pref = body.enabled
+        ? {
+            ...pref,
+            enabled: true,
+            phone: pref.profilePhone,
+            agreedPolicyVersion: body.policyVersion ?? pref.agreedPolicyVersion,
+          }
+        : { ...pref, enabled: false, phone: null };
       activity = [
         {
           id: `a${putBodies.length}`,
           at: "2026-10-29T10:42:00.000Z",
-          event: "enabled",
-          phone: pref.profilePhone,
+          event: body.enabled ? "enabled" : "disabled",
+          phone: body.enabled ? "+91*******0119" : null,
           actorId: USER_ID,
           actorName: "Bob Tester",
         },
@@ -108,18 +120,63 @@ describe("WhatsAppAlertsSection (each user's own setting)", () => {
     ).toBeTruthy();
   });
 
-  it("shows alerts as on, managed by the organisation, with no switch to turn off", async () => {
+  it("shows alerts as on, with the policy version agreed to", async () => {
     render(<WhatsAppAlertsSection />);
     expect(
       await screen.findByText(
-        "On — your organisation manages WhatsApp alerts.",
+        "On — you can turn WhatsApp alerts off at any time.",
       ),
     ).toBeTruthy();
-    expect(screen.queryByRole("checkbox")).toBeNull();
-    expect(screen.queryByRole("button", { name: /turn off/i })).toBeNull();
     expect(
       screen.getByText(/You agreed to the communication policy \(version 1\)/),
     ).toBeTruthy();
+    expect(screen.queryByText(/organisation manages/)).toBeNull();
+  });
+
+  it("lets the user withdraw at any time (ADR-025 OQ-1 (a))", async () => {
+    render(<WhatsAppAlertsSection />);
+    fireEvent.click(await screen.findByRole("button", { name: "Turn off" }));
+    expect(await screen.findByText("Turn off WhatsApp alerts?")).toBeTruthy();
+    expect(
+      screen.getByText(/Your alerts in OpenWind and by email continue/),
+    ).toBeTruthy();
+    const confirm = screen
+      .getAllByRole("button", { name: "Turn off" })
+      .at(-1) as HTMLButtonElement;
+    fireEvent.click(confirm);
+    await waitFor(() => expect(putBodies).toEqual([{ enabled: false }]));
+    expect(
+      await screen.findByText(
+        "Off — your alerts in OpenWind and by email continue.",
+      ),
+    ).toBeTruthy();
+    expect(await screen.findByText("WhatsApp alerts turned off")).toBeTruthy();
+  });
+
+  it("asks a user who said No thanks to agree to the policy when turning on", async () => {
+    pref = {
+      ...pref,
+      enabled: false,
+      phone: null,
+      agreedPolicyVersion: null,
+      declinedPolicyVersion: "1",
+    };
+    render(<WhatsAppAlertsSection />);
+    fireEvent.click(await screen.findByRole("button", { name: "Turn on" }));
+    expect(
+      await screen.findByText(
+        /By turning on, you agree to the company communication policy/,
+      ),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Read the policy" }));
+    expect(screen.getByText("Policy text")).toBeTruthy();
+    const confirm = screen
+      .getAllByRole("button", { name: "Turn on" })
+      .at(-1) as HTMLButtonElement;
+    fireEvent.click(confirm);
+    await waitFor(() =>
+      expect(putBodies).toEqual([{ enabled: true, policyVersion: "1" }]),
+    );
   });
 
   it("shows the number from the user's profile, read-only", async () => {
@@ -131,18 +188,23 @@ describe("WhatsAppAlertsSection (each user's own setting)", () => {
     expect(screen.queryByRole("textbox")).toBeNull();
   });
 
-  it("lets the user turn alerts on again when NMS did not accept the number at sign-in", async () => {
+  it("lets a user who turned alerts off turn them on again", async () => {
     pref = { ...pref, enabled: false, phone: null };
     render(<WhatsAppAlertsSection />);
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Turn on again" }),
-    );
+    fireEvent.click(await screen.findByRole("button", { name: "Turn on" }));
     expect(await screen.findByText("Turn on WhatsApp alerts?")).toBeTruthy();
     expect(screen.getByText("+919217842375 (OpenWind)")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
-    await waitFor(() => expect(putBodies).toEqual([{ enabled: true }]));
+    // Already agreed to this version: no agreement note.
+    expect(screen.queryByText(/By turning on, you agree/)).toBeNull();
+    const confirm = screen
+      .getAllByRole("button", { name: "Turn on" })
+      .at(-1) as HTMLButtonElement;
+    fireEvent.click(confirm);
+    await waitFor(() =>
+      expect(putBodies).toEqual([{ enabled: true, policyVersion: "1" }]),
+    );
     expect(
-      await screen.findByText("WhatsApp alerts turned on for +918744810119"),
+      await screen.findByText("WhatsApp alerts turned on for +91*******0119"),
     ).toBeTruthy();
     expect(screen.getByText(`Bob Tester/${USER_ID}`)).toBeTruthy();
   });
@@ -150,9 +212,7 @@ describe("WhatsAppAlertsSection (each user's own setting)", () => {
   it("tells the user to ask their admin when the profile has no number", async () => {
     pref = { ...pref, enabled: false, phone: null, profilePhone: null };
     render(<WhatsAppAlertsSection />);
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Turn on again" }),
-    );
+    fireEvent.click(await screen.findByRole("button", { name: "Turn on" }));
     expect(
       await screen.findByText(
         "Your profile has no WhatsApp number yet. Ask your admin to add it.",
@@ -170,7 +230,9 @@ describe("WhatsAppAlertsSection (each user's own setting)", () => {
       await screen.findByText("Send WhatsApp alerts to your new number?"),
     ).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Use this number" }));
-    await waitFor(() => expect(putBodies).toEqual([{ enabled: true }]));
+    await waitFor(() =>
+      expect(putBodies).toEqual([{ enabled: true, policyVersion: "1" }]),
+    );
   });
 
   it("lists the policy agreement in Activity", async () => {
