@@ -11,6 +11,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **History tab:** a record whose first recorded step is dated more than an hour after the record itself (which only happens for sample data that was dated into the past) now shows a plain notice that the steps' times may not match the dates above. Real records never show it.
 - **Phone:** on touch screens up to phone width, the controls on the request path (header, request list and board toolbar, create form, request detail) get at least a 44px hit area; the small avatar and refresh icons keep their drawn size and only their tappable area grows. Mouse and desktop layouts are unchanged.
 
+## [Unreleased — the bootstrap image's tooling is pinned (#1279, ADR-023 OQ-8)]
+
+### Changed
+
+- `Dockerfile.bootstrap`, the image that creates secrets and seeds the database, no longer installs `pnpm`, `tsx` and `turbo` with an unpinned `npm install -g`, and no longer runs `pnpm install --no-frozen-lockfile`. pnpm now comes from the `packageManager` field in `package.json` through corepack (with its hash), every other tool is the version in `pnpm-lock.yaml` (`tsx` resolves from the workspace's `node_modules/.bin`, so the production override's bare `tsx` still works), and the install is `--frozen-lockfile`. A rebuild can no longer pick up different tool versions. A test in `packages/openbao-deploy` fails if the file goes back to an unpinned global install or a non-frozen install.
+
 ## [Unreleased — an entity field that a rule, workflow step or formula uses can no longer be deleted (#1247)]
 
 ### Changed
