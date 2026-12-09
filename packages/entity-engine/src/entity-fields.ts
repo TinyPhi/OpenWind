@@ -5,6 +5,7 @@ import { logger } from "@platform/logger";
 import type { EntityField, FieldSensitivity } from "./types.js";
 import { EntityError, ValidationError } from "./errors.js";
 import { invalidateSchemaCache, isSafeRegex } from "./validation/index.js";
+import { findFieldReferences } from "./field-references.js";
 
 export type UpdateEntityFieldInput = {
   label?: string | undefined;
@@ -126,6 +127,19 @@ export async function deleteEntityField(
 
   if (existing.isSystem) {
     throw new EntityError("SYSTEM_FIELD_IMMUTABLE", { fieldId });
+  }
+
+  // ADR-028 Decision 2 item 3: refuse while a rule, a transition or a formula names the field.
+  const references = await findFieldReferences(db, tenantId, entityTypeId, {
+    id: existing.id,
+    name: existing.name,
+  });
+  if (references.length > 0) {
+    throw new EntityError("FIELD_IN_USE", {
+      fieldId,
+      fieldName: existing.name,
+      references,
+    });
   }
 
   // Existing instance.fields JSONB retains the orphaned key after deletion.
