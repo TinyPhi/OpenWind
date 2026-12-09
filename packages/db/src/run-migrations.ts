@@ -8,7 +8,11 @@ import { migrate } from "drizzle-orm/postgres-js/migrator";
 import path from "path";
 import { config as loadDotenv } from "dotenv";
 import { syncModuleCatalog } from "./module-catalog.js";
-import { withMigrationLock } from "./migration-lock.js";
+import {
+  DEFAULT_TIMEOUT_MS,
+  assertDirectConnection,
+  withMigrationLock,
+} from "./migration-lock.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
@@ -75,6 +79,17 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
+  // A pooler would break the session lock below (#1311).
+  assertDirectConnection(url);
+  // How long to wait for another run that holds the lock; a long first run (a backfill) needs more.
+  const waitSeconds = Number(
+    process.env["MIGRATION_LOCK_TIMEOUT_SECONDS"] ?? "",
+  );
+  const timeoutMs =
+    Number.isFinite(waitSeconds) && waitSeconds > 0
+      ? waitSeconds * 1000
+      : DEFAULT_TIMEOUT_MS;
+
   // One connection, on purpose: the migration lock below belongs to that connection (#1311).
   const client = postgres(url, { max: 1 });
   const db = drizzle(client);
@@ -95,7 +110,7 @@ async function main(): Promise<void> {
         const synced = await syncModuleCatalog(db);
         console.error(`Module catalog synced (${synced} modules).`);
       },
-      { log: (message) => console.error(message) },
+      { log: (message) => console.error(message), timeoutMs },
     );
   } catch (err) {
     console.error("Migration failed:", err);

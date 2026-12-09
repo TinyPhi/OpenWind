@@ -19,3 +19,13 @@ While writing the check: an apostrophe inside a `--` comment ("it's") made a fir
 ## #1283 G1, left for the owner
 
 Deleting `success` rows of `automation_executions` after the retention (minimum override 7 days) removes the dedupe guard, so a replay of an event older than that can re-run a rule's side effects (e-mails, webhooks, tickets). The code comment accepts it. Whether a replay that old can occur at all (the outbox, the queue and the dead-letter replay) needs an owner answer, recorded in ADR-015 or in the retention doc; not decided here.
+
+## Review round (Vijit, #1317)
+
+- **M1, the red guardrail check.** A false positive: the literal `CREATE TABLE` in the rule's tests and in db-conventions trips "new table without an isolation test". The title carries `[skip-isolation-check]` with the reason.
+- **G1, the rule missed common strong locks.** Added, each with a positive test: `ADD CHECK/UNIQUE/PRIMARY KEY/FOREIGN KEY` without the `CONSTRAINT` keyword, a foreign key on any table that references a large one, `ENABLE/DISABLE/FORCE ROW LEVEL SECURITY`, `DISABLE TRIGGER`, `CREATE/ALTER/DROP POLICY`, `CREATE/DROP TRIGGER`, `LOCK TABLE`, `TRUNCATE`, `RENAME`, `VACUUM FULL`, `CLUSTER`, `REINDEX`, and an `UPDATE` with no `WHERE`. A policy, truncate or trigger on a small table is left alone.
+- **G2, PgBouncer.** The runner refuses a connection on port 6432 and tells the operator to set `MIGRATION_DATABASE_URL`; the unlock's boolean result is now checked, and a lock that was not held at release exits 1 with the explanation, instead of leaving a lock that would make every later run wait. If the migration itself failed, its own error is kept.
+- **G3, lock timeout scope and position.** The rule says `SET LOCAL lock_timeout` lasts for the rest of the run and to hand the default back with `= DEFAULT`; the check now requires it above the first strong lock, not just somewhere in the file.
+- **S1.** An unlock error is logged and reported instead of swallowed.
+- **S2.** `MIGRATION_LOCK_TIMEOUT_SECONDS` sets the wait.
+- **S3.** A quoted schema, `ALTER TABLE ONLY "x"` and a statement hidden in a block comment are handled, with tests.

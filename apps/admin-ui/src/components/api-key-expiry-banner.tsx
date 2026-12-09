@@ -27,7 +27,9 @@ export function ApiKeyExpiryBanner(): React.ReactElement | null {
   useEffect(() => {
     if (!isAdmin) return;
     let cancelled = false;
-    fetchWithAuth(`${API_URL}/api-keys`)
+    fetchWithAuth(
+      `${API_URL}/api-keys?expiringWithinDays=${EXPIRY_WARNING_DAYS}`,
+    )
       .then((res) => {
         if (cancelled) return;
         const keys = (res as { data?: ApiKeyRow[] } | undefined)?.data ?? [];
@@ -53,6 +55,7 @@ export function ApiKeyExpiryBanner(): React.ReactElement | null {
   return (
     <div
       role="status"
+      className="alert-warning"
       style={{
         display: "flex",
         alignItems: "center",
@@ -62,8 +65,6 @@ export function ApiKeyExpiryBanner(): React.ReactElement | null {
         padding: "10px 16px",
         marginBottom: "16px",
         borderRadius: "var(--radius-md)",
-        border: "1px solid hsla(35,90%,50%,.35)",
-        background: "hsla(35,90%,50%,.1)",
         color: "var(--text-primary)",
         fontSize: "13px",
       }}

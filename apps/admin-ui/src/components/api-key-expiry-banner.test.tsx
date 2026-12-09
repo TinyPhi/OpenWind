@@ -93,6 +93,24 @@ describe("ApiKeyExpiryBanner (#1254)", () => {
     expect(mockNavigate).toHaveBeenCalledWith("/api-keys");
   });
 
+  it("asks the server for the keys that expire within 14 days instead of a page of all keys (#1311)", async () => {
+    mockFetchWithAuth.mockResolvedValue({ data: [key("billing-sync", 3)] });
+    renderBanner();
+    await screen.findByRole("status");
+    expect(mockFetchWithAuth).toHaveBeenCalledTimes(1);
+    expect(mockFetchWithAuth.mock.calls[0]?.[0]).toMatch(
+      /\/api-keys\?expiringWithinDays=14$/,
+    );
+  });
+
+  it("uses the shared warning style, not colours of its own", async () => {
+    mockFetchWithAuth.mockResolvedValue({ data: [key("billing-sync", 3)] });
+    renderBanner();
+    const banner = await screen.findByRole("status");
+    expect(banner.className).toContain("alert-warning");
+    expect(banner.getAttribute("style") ?? "").not.toMatch(/hsla?\(/);
+  });
+
   it("shows the first three names, soonest first, and counts the rest", async () => {
     mockFetchWithAuth.mockResolvedValue({
       data: [key("e", 12), key("b", 2), key("d", 9), key("a", 1), key("c", 5)],

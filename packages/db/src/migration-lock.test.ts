@@ -1,12 +1,17 @@
 import { describe, it, expect, vi } from "vitest";
 import {
   MIGRATION_LOCK_NAME,
+  MigrationLockReleaseError,
   MigrationLockTimeoutError,
+  assertDirectConnection,
   withMigrationLock,
 } from "./migration-lock.js";
 
 /** A stand-in for the one-connection postgres client: answers try-lock from a queue and records unlocks. */
-function fakeClient(answers: boolean[]): {
+function fakeClient(
+  answers: boolean[],
+  unlock: "ok" | "not-held" | "error" = "ok",
+): {
   client: never;
   unlocks: number;
   tries: number;
@@ -21,7 +26,9 @@ function fakeClient(answers: boolean[]): {
     }
     if (text.includes("pg_advisory_unlock")) {
       state.unlocks++;
-      return Promise.resolve([{}]);
+      if (unlock === "error")
+        return Promise.reject(new Error("connection reset"));
+      return Promise.resolve([{ unlocked: unlock === "ok" }]);
     }
     return Promise.reject(new Error(`unexpected query: ${text}`));
   }) as never;
@@ -83,5 +90,60 @@ describe("withMigrationLock (#1311)", () => {
       withMigrationLock(c.client, () => Promise.reject(new Error("boom"))),
     ).rejects.toThrow("boom");
     expect(c.unlocks).toBe(1);
+  });
+
+  it("fails loudly when the lock was not held at release, because every later run would wait (G2, S1)", async () => {
+    const c = fakeClient([true], "not-held");
+    const log = vi.fn();
+    const fn = vi.fn(() => Promise.resolve("done"));
+    const attempt = withMigrationLock(c.client, fn, { log });
+    await expect(attempt).rejects.toBeInstanceOf(MigrationLockReleaseError);
+    await expect(attempt).rejects.toThrow(/PgBouncer/);
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls.map((x) => String(x[0])).join(" ")).toContain(
+      "not held on this connection",
+    );
+  });
+
+  it("reports an unlock that errors instead of swallowing it (S1)", async () => {
+    const c = fakeClient([true], "error");
+    const log = vi.fn();
+    await expect(
+      withMigrationLock(c.client, () => Promise.resolve(1), { log }),
+    ).rejects.toBeInstanceOf(MigrationLockReleaseError);
+    expect(log.mock.calls.map((x) => String(x[0])).join(" ")).toContain(
+      "connection reset",
+    );
+  });
+
+  it("keeps the migration's own error when it failed and the unlock also failed", async () => {
+    const c = fakeClient([true], "not-held");
+    const log = vi.fn();
+    await expect(
+      withMigrationLock(c.client, () => Promise.reject(new Error("boom")), {
+        log,
+      }),
+    ).rejects.toThrow("boom");
+    expect(log).toHaveBeenCalled();
+  });
+
+  describe("assertDirectConnection (G2)", () => {
+    it("refuses PgBouncer's port and says how to fix it", () => {
+      expect(() =>
+        assertDirectConnection(
+          "postgresql://app_user:x@localhost:6432/platform",
+        ),
+      ).toThrow(/MIGRATION_DATABASE_URL/);
+    });
+
+    it("accepts a direct Postgres URL, a URL with no port, and one it cannot parse", () => {
+      for (const url of [
+        "postgresql://migration_user:x@localhost:5432/platform",
+        "postgres://migration_user:x@postgres/platform",
+        "not a url",
+      ]) {
+        expect(() => assertDirectConnection(url), url).not.toThrow();
+      }
+    });
   });
 });

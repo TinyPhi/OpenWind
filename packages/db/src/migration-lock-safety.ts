@@ -15,6 +15,10 @@
  *   - a `-- Locking:` comment naming the table, the lock, how long it is held and why that is
  *     acceptable.
  *
+ * `SET LOCAL lock_timeout` stays in force for every later file in the same run (they share the
+ * transaction), so a later file could fail on a busy table it never asked about; put
+ * `SET LOCAL lock_timeout = DEFAULT;` after the statement to hand the default back.
+ *
  * Applies to migrations numbered above `LAST_UNCHECKED_MIGRATION`; earlier ones are applied and not edited.
  */
 
@@ -38,57 +42,141 @@ export const LARGE_TABLES: readonly string[] = [
 ];
 
 /**
- * Removes `--` comments and string literals, so a table named in a comment or a value does not
- * count. One left-to-right pass: a comment that contains an apostrophe is consumed as a comment
+ * Removes `--` and block comments and string literals, so a table named in a comment or a value does
+ * not count. One left-to-right pass: a comment that contains an apostrophe is consumed as a comment
  * before the apostrophe is seen, and a `--` inside a string stays part of the string.
  */
 function code(sql: string): string {
-  return sql.replace(/'(?:[^']|'')*'|--[^\n]*/g, (m) =>
-    m.startsWith("'") ? "''" : "",
+  return sql.replace(/'(?:[^']|'')*'|--[^\n]*|\/\*[\s\S]*?\*\//g, (m) =>
+    m.startsWith("'") ? "''" : " ",
   );
 }
 
-const TABLE = `(?:public\\.)?"?(${LARGE_TABLES.join("|")})"?`;
-const ALTER_HEAVY = new RegExp(
-  `\\balter\\s+table\\s+(?:only\\s+)?(?:if\\s+exists\\s+)?${TABLE}\\b[^;]*?\\b(add\\s+constraint|drop\\s+constraint|alter\\s+column\\b[^;]*?\\b(?:type|set\\s+not\\s+null))`,
-  "gi",
-);
-const CREATE_INDEX = new RegExp(
-  `\\bcreate\\s+(?:unique\\s+)?index\\s+(?:concurrently\\s+)?(?:if\\s+not\\s+exists\\s+)?[\\w"]+\\s+on\\s+(?:only\\s+)?${TABLE}\\b`,
-  "gi",
-);
-const DROP_INDEX = /\bdrop\s+index\b/gi;
+/** A large table's name, optionally schema-qualified, each part optionally quoted. */
+const TABLE = `(?:"?public"?\\.)?"?(${LARGE_TABLES.join("|")})"?`;
+const ALTER = `\\balter\\s+table\\s+(?:only\\s+)?(?:if\\s+exists\\s+)?`;
 
-export type LockFinding = { statement: string; table: string | null };
+type Rule = { label: (m: RegExpMatchArray) => string; re: RegExp };
+
+/** Statements that take a strong lock on a large table (or validate against one). */
+const RULES: readonly Rule[] = [
+  {
+    label: (m) =>
+      `ALTER TABLE ${m[1]} … ${m[2]?.toUpperCase().replace(/\s+/g, " ")}`,
+    re: new RegExp(
+      `${ALTER}${TABLE}\\b[^;]*?\\b(add\\s+constraint|drop\\s+constraint|add\\s+(?:primary\\s+key|foreign\\s+key|unique|check|exclude)|alter\\s+column\\b[^;]*?\\b(?:type|set\\s+not\\s+null)|rename\\b|(?:enable|disable|force|no\\s+force)\\s+(?:row\\s+level\\s+security|trigger))`,
+      "gi",
+    ),
+  },
+  {
+    label: (m) => `FOREIGN KEY added on any table referencing ${m[1]}`,
+    re: new RegExp(
+      `${ALTER}[^;]*?\\badd\\b[^;]*?\\breferences\\s+${TABLE}\\b`,
+      "gi",
+    ),
+  },
+  {
+    label: (m) => `CREATE INDEX on ${m[1]}`,
+    re: new RegExp(
+      `\\bcreate\\s+(?:unique\\s+)?index\\s+(?:concurrently\\s+)?(?:if\\s+not\\s+exists\\s+)?[\\w"]+\\s+on\\s+(?:only\\s+)?${TABLE}\\b`,
+      "gi",
+    ),
+  },
+  {
+    label: (m) => `${m[1]?.toUpperCase()} POLICY on ${m[2]}`,
+    re: new RegExp(
+      `\\b(create|alter|drop)\\s+policy\\s+(?:if\\s+exists\\s+)?[\\w"]+\\s+on\\s+${TABLE}\\b`,
+      "gi",
+    ),
+  },
+  {
+    label: (m) => `${m[1]?.toUpperCase()} TRIGGER on ${m[2]}`,
+    re: new RegExp(
+      `\\b(create|drop)\\s+(?:or\\s+replace\\s+)?(?:constraint\\s+)?trigger\\s+(?:if\\s+exists\\s+)?[\\w"]+\\s+(?:[^;]*?\\s)?on\\s+${TABLE}\\b`,
+      "gi",
+    ),
+  },
+  {
+    label: (m) => `LOCK TABLE ${m[1]}`,
+    re: new RegExp(`\\block\\s+table\\s+(?:only\\s+)?${TABLE}\\b`, "gi"),
+  },
+  {
+    label: (m) => `TRUNCATE ${m[1]}`,
+    re: new RegExp(
+      `\\btruncate\\s+(?:table\\s+)?(?:only\\s+)?${TABLE}\\b`,
+      "gi",
+    ),
+  },
+  {
+    label: (m) => `${m[1]?.toUpperCase()} ${m[2]}`,
+    re: new RegExp(
+      `\\b(vacuum\\s+full|cluster|reindex\\s+table)\\s+(?:only\\s+)?${TABLE}\\b`,
+      "gi",
+    ),
+  },
+];
+
+const DROP_INDEX = /\bdrop\s+index\b/gi;
+const UPDATE_LARGE = new RegExp(
+  `\\bupdate\\s+(?:only\\s+)?${TABLE}\\s+set\\b[^;]*`,
+  "gi",
+);
+
+export type LockFinding = {
+  statement: string;
+  table: string | null;
+  at: number;
+};
 
 /** The strong-lock statements a migration contains on a large table (a DROP INDEX names no table). */
 export function heavyStatements(sql: string): LockFinding[] {
   const stripped = code(sql);
   const found: LockFinding[] = [];
-  for (const m of stripped.matchAll(ALTER_HEAVY)) {
-    found.push({
-      statement: `ALTER TABLE ${m[1]} … ${m[2]?.toUpperCase().replace(/\s+/g, " ")}`,
-      table: m[1] ?? null,
-    });
+  for (const rule of RULES) {
+    for (const m of stripped.matchAll(rule.re)) {
+      const table =
+        [...m]
+          .slice(1)
+          .reverse()
+          .find(
+            (x: string | undefined) =>
+              x !== undefined && LARGE_TABLES.includes(x.replace(/"/g, "")),
+          ) ?? null;
+      found.push({ statement: rule.label(m), table, at: m.index });
+    }
   }
-  for (const m of stripped.matchAll(CREATE_INDEX)) {
-    found.push({ statement: `CREATE INDEX on ${m[1]}`, table: m[1] ?? null });
+  for (const m of stripped.matchAll(DROP_INDEX)) {
+    found.push({ statement: "DROP INDEX", table: null, at: m.index });
   }
-  for (const _ of stripped.matchAll(DROP_INDEX)) {
-    found.push({ statement: "DROP INDEX", table: null });
+  // A whole-table backfill: an UPDATE of a large table with no WHERE rewrites every row under a row lock.
+  for (const m of stripped.matchAll(UPDATE_LARGE)) {
+    if (!/\bwhere\b/i.test(m[0])) {
+      found.push({
+        statement: `UPDATE of all rows of ${m[1]}`,
+        table: m.at(1) ?? null,
+        at: m.index,
+      });
+    }
   }
-  return found;
+  return found.sort((a, b) => a.at - b.at);
 }
 
 /** What a migration is missing, as one message per problem; empty when it follows the rule. */
 export function lockSafetyProblems(sql: string): string[] {
   const heavy = heavyStatements(sql);
-  if (heavy.length === 0) return [];
+  const first = heavy[0];
+  if (first === undefined) return [];
+  const stripped = code(sql);
   const problems: string[] = [];
   const list = [...new Set(heavy.map((h) => h.statement))].join("; ");
-  if (!/\bset\s+local\s+lock_timeout\b/i.test(code(sql))) {
+  const timeout = /\bset\s+local\s+lock_timeout\b/i.exec(stripped);
+  if (timeout === null) {
     problems.push(
       `takes a strong lock (${list}) but has no SET LOCAL lock_timeout before it`,
+    );
+  } else if (timeout.index > first.at) {
+    problems.push(
+      `sets lock_timeout after its first strong lock (${first.statement}), where it has no effect: move it above`,
     );
   }
   if (!/^\s*--\s*locking:/im.test(sql)) {

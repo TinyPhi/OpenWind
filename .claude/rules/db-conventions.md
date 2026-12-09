@@ -68,10 +68,15 @@ Each migration file must include:
 **Strong locks on large tables (#1311).** The runner applies every pending migration in one transaction, so a statement that
 takes a strong lock keeps it until the whole run commits, and every later query on that table queues behind a waiting
 lock. `CREATE INDEX CONCURRENTLY` and `NOT VALID` then `VALIDATE` do not help: this runner cannot split them into
-their own transactions. A migration numbered above 0176 that does `ALTER TABLE ... ADD/DROP CONSTRAINT`,
-`ALTER COLUMN ... TYPE` or `SET NOT NULL` on a large table, a `CREATE INDEX` on one, or any `DROP INDEX` must have both:
+their own transactions. A migration numbered above 0176 that does any of these on a large table must have both of the
+two things below: `ADD`/`DROP CONSTRAINT` or `ADD CHECK/UNIQUE/PRIMARY KEY/FOREIGN KEY`, `ALTER COLUMN ... TYPE` or
+`SET NOT NULL`, `RENAME`, `ENABLE/DISABLE/FORCE ROW LEVEL SECURITY` or `DISABLE TRIGGER`, `CREATE/ALTER/DROP POLICY`,
+`CREATE/DROP TRIGGER`, `CREATE INDEX`, `LOCK TABLE`, `TRUNCATE`, `VACUUM FULL`, `CLUSTER`, `REINDEX`, an `UPDATE` with no
+`WHERE`; also an `ADD ... REFERENCES` a large table from any table; and any `DROP INDEX`.
 
-- `SET LOCAL lock_timeout = '5s';` before the statement, so a blocked lock fails the migration instead of queueing every write;
+- `SET LOCAL lock_timeout = '5s';` **above** the statement, so a blocked lock fails the migration instead of queueing
+  every write. It stays in force for every later file in the same run, so hand the default back afterwards with
+  `SET LOCAL lock_timeout = DEFAULT;`;
 - a `-- Locking:` comment: which table, which lock, how long it is held (a scan of N rows) and why that is acceptable.
 
 The large tables are listed in `packages/db/src/migration-lock-safety.ts` (`LARGE_TABLES`); add a new append-heavy table
@@ -79,7 +84,10 @@ there. `migration-lock-safety.test.ts` enforces this for every new migration and
 A migration that must run on a table too large for one transaction is not a fit for this runner: say so in the PR.
 
 Only one migration run proceeds at a time: `run-migrations.ts` takes a session advisory lock first
-(`openwind:run-migrations`), so the compose `migrate` service and `bootstrap` starting together do not collide.
+(`openwind:run-migrations`), so the compose `migrate` service and `bootstrap` starting together do not collide. A second run
+waits up to ten minutes (`MIGRATION_LOCK_TIMEOUT_SECONDS` changes that, for a long backfill). The lock belongs to one
+connection, so the runner refuses a PgBouncer URL (port 6432): set `MIGRATION_DATABASE_URL` to Postgres directly. If the
+lock cannot be released the run exits 1 and says so.
 
 Migration PR checklist:
 

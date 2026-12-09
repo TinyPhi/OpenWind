@@ -7,11 +7,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
-- **Starting two migration runs together (operators).** The compose `migrate` service and `bootstrap` can both start on a fresh setup. Without coordination one of them failed half way ("schema drizzle already exists", exit 1). `run-migrations.ts` now takes a session advisory lock first; the second run logs that it is waiting, then finds nothing pending and exits 0. It gives up after ten minutes with a message saying how to find the holder.
+- **Starting two migration runs together (operators).** The compose `migrate` service and `bootstrap` can both start on a fresh setup. Without coordination one of them failed half way ("schema drizzle already exists", exit 1). `run-migrations.ts` now takes a session advisory lock first; the second run logs that it is waiting, then finds nothing pending and exits 0. It gives up after ten minutes (`MIGRATION_LOCK_TIMEOUT_SECONDS` changes that, for a long backfill) with a message saying how to find the holder. The runner refuses a PgBouncer URL (port 6432), because a session lock cannot be held through a transaction pooler: set `MIGRATION_DATABASE_URL` to Postgres directly; and if the lock cannot be released the run exits 1 and says so, instead of leaving a lock that would make every later run wait.
 
 ### Changed
 
 - **Migration rule (developers).** A migration that takes a strong lock on a large table (a constraint or column-type change, an index, a `DROP INDEX`) must set `lock_timeout` and say in a `-- Locking:` comment what is locked and for how long. A test enforces it for every migration after 0176 and is shown to flag the two that caused trouble (0172, 0173).
+
+## [Unreleased — API key expiry notices reach someone who can act, and the banner sees every expiring key (#1311)]
+
+### Fixed
+
+- **Key expiry notice recipient.** The in-app and e-mail notice 14 and 3 days before a key expires went to the key's creator even if they had left the tenant or lost the admin role, so nobody who could rotate the key was told. It now goes to the creator while they are still an admin, and otherwise to the tenant's current admins (at most ten). When the admin list cannot be read, it goes to the creator, as before.
+- **Expiry banner.** The admin banner read the first page of keys (100, newest first) and filtered in the browser, so a tenant with many keys could miss the ones that expire first. `GET /api-keys` takes `expiringWithinDays` (1 to 365): the keys that expire within that window, soonest first, leaving out revoked and expired keys and keys whose replacement is live. The banner uses it, and its colours now come from the shared warning style.
 
 ## [Unreleased — superset keeps one account per person and applies only a verified email (#1222, #1224)]
 

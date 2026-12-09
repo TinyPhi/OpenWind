@@ -29,7 +29,39 @@ export type MigrationLockOptions = {
 };
 
 const DEFAULT_POLL_MS = 1_000;
-const DEFAULT_TIMEOUT_MS = 10 * 60 * 1_000;
+/** A long first run (a big backfill) needs a longer wait for the second: set it per run, see run-migrations.ts. */
+export const DEFAULT_TIMEOUT_MS = 10 * 60 * 1_000;
+
+export class MigrationLockReleaseError extends Error {
+  constructor(detail: string) {
+    super(
+      `The migration lock was not released (${detail}). The migrations themselves finished. If the connection goes through ` +
+        `PgBouncer in transaction pooling mode, the lock stays on a pooled backend and every later run will wait: ` +
+        `point MIGRATION_DATABASE_URL at Postgres directly, and clear a stuck lock with SELECT pg_terminate_backend(pid) ` +
+        `FROM pg_locks WHERE locktype = 'advisory' AND granted.`,
+    );
+    this.name = "MigrationLockReleaseError";
+  }
+}
+
+/**
+ * The lock belongs to one connection, so a transaction-pooling proxy cannot be used: it can send the
+ * lock and the unlock to different backends. PgBouncer's conventional port is refused, with the fix.
+ */
+export function assertDirectConnection(url: string): void {
+  let port = "";
+  try {
+    port = new URL(url).port;
+  } catch {
+    return; // not a URL we can read; leave it to the driver to report
+  }
+  if (port === "6432") {
+    throw new Error(
+      "The migration connection is on port 6432 (PgBouncer). Migrations take a session advisory lock that a " +
+        "transaction pooler cannot hold: set MIGRATION_DATABASE_URL to Postgres directly (port 5432).",
+    );
+  }
+}
 
 export class MigrationLockTimeoutError extends Error {
   constructor(waitedMs: number) {
@@ -72,11 +104,36 @@ export async function withMigrationLock<T>(
     }
     await sleep(pollMs);
   }
+  let result: T;
   try {
-    return await fn();
-  } finally {
-    await client`SELECT pg_advisory_unlock(hashtextextended(${MIGRATION_LOCK_NAME}, 0))`.catch(
-      () => undefined,
-    );
+    result = await fn();
+  } catch (err) {
+    await release(client, log).catch(() => undefined);
+    throw err;
+  }
+  // The run succeeded; a lock that could not be released is reported, because it would make every
+  // later run wait (a pooled connection, #1311) rather than failing quietly.
+  await release(client, log);
+  return result;
+}
+
+async function release(
+  client: postgres.Sql,
+  log: (message: string) => void,
+): Promise<void> {
+  try {
+    const [row] = await client<{ unlocked: boolean }[]>`
+      SELECT pg_advisory_unlock(hashtextextended(${MIGRATION_LOCK_NAME}, 0)) AS unlocked`;
+    if (row?.unlocked !== true) {
+      const message =
+        "pg_advisory_unlock reported the lock was not held on this connection";
+      log(message);
+      throw new MigrationLockReleaseError(message);
+    }
+  } catch (err) {
+    if (err instanceof MigrationLockReleaseError) throw err;
+    const message = `unlocking failed: ${err instanceof Error ? err.message : String(err)}`;
+    log(message);
+    throw new MigrationLockReleaseError(message);
   }
 }
