@@ -763,6 +763,9 @@ export const USER_ID_FIELD_TYPES: Readonly<
   files: false,
   formula: false,
   lookup: false,
+  // A table's columns are text, number, currency, date and enum only: a user_ref column is refused
+  // when the field is defined (ADR-026 Decision 2), so no user id is ever stored inside a table.
+  line_items: false,
 };
 
 const USER_ID_FIELD_TYPE_NAMES = Object.entries(USER_ID_FIELD_TYPES)

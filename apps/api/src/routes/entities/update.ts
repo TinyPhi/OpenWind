@@ -11,6 +11,9 @@ import { ensureUserRefsKnown } from "../../lib/ensure-user-refs.js";
 
 const UpdateEntitySchema = z.object({
   fields: z.record(z.string(), z.unknown()).optional(),
+  // The revision each line-items table in `fields` was read at (ADR-026 Decision 7): required for a
+  // table the request sets, ignored for any other field.
+  expectedRevs: z.record(z.string(), z.number().int().min(0)).optional(),
   // null unassigns; an unassigned ticket shows under the records list's "Unassigned" filter.
   assignedTo: z.string().nullable().optional(),
   // A ticket's due date can be changed, never removed (mandatory-ticket-fields R5).

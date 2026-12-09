@@ -192,6 +192,11 @@ function buildFieldSchema(field: EntityField): z.ZodTypeAny {
       return z.array(z.string().min(1)).max(maxCount);
     }
 
+    // Checked row by row by prepareLineItemsWrite (line-items-wiring.ts), which also enforces
+    // "at least one row" for a required field; the schema only lets the value through.
+    case "line_items":
+      return z.unknown();
+
     default:
       return z.unknown();
   }

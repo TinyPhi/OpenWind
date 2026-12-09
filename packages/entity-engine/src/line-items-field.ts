@@ -363,8 +363,9 @@ export interface LineItemsSummary {
   totals: Record<string, number | null>;
 }
 
+/** The stored rows that are objects: a corrupted entry (null, a number) is skipped, never thrown on. */
 function storedRows(stored: unknown): StoredRow[] {
-  return Array.isArray(stored) ? (stored as StoredRow[]) : [];
+  return Array.isArray(stored) ? stored.filter(isRecord) : [];
 }
 
 /** Rows with their computed cells and the totals; retired columns stay stored but are not shown. */
