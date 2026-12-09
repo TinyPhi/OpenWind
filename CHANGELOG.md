@@ -3,6 +3,12 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — an entity type holds at most 200 fields (#1250)]
+
+### Changed
+
+- Adding a field to an entity type that already has 200 fields is refused with `409 FIELD_LIMIT_EXCEEDED` and a message naming the limit. Every field adds validation work to every write and read of the type's records; a measurement found the cost linear at about 0.01 ms per field, and the most any shipped module type has is about 7. A type that already has more keeps working and can still delete fields, and two adds at the same moment cannot both pass the count (ADR-003 EV-04).
+
 ## [Unreleased — an API key's creator is told before it expires (#1254)]
 
 ### Added

@@ -99,6 +99,15 @@ export function handleEntityError(c: Context, err: unknown): Response {
           },
           409,
         ) as Response;
+      case "FIELD_LIMIT_EXCEEDED":
+        return c.json(
+          {
+            error: err.code,
+            message: `Cannot add a field: this entity type already has the maximum of ${String(err.meta?.["limit"] ?? "")} fields. Remove one first.`,
+            limit: err.meta?.["limit"],
+          },
+          409,
+        ) as Response;
       case "CHILD_ALREADY_HAS_PARENT":
         return c.json(
           { error: err.code, message: "Ticket already has a parent" },

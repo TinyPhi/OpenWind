@@ -101,6 +101,10 @@ const mockApplyFormulaFields = vi.fn(
   async (_fields: unknown[], values: Record<string, unknown>) => values,
 );
 
+vi.mock("./field-limits.js", () => ({
+  assertFieldCapacity: vi.fn().mockResolvedValue(undefined),
+}));
+
 vi.mock("./validation/index.js", () => ({
   getValidationSchema: (...args: unknown[]) => mockGetValidationSchema(...args),
   invalidateSchemaCache: vi.fn(),
@@ -1422,5 +1426,41 @@ describe("listEntities", () => {
     // called once for the unconditional cursor/ORDER BY truncation; a second
     // call would indicate the (empty, should-be-skipped) JSONB filter fired.
     expect(sql).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("addEntityField field limit (#1250)", () => {
+  const input = {
+    entityTypeId: ENTITY_TYPE_ID,
+    name: "priority",
+    label: "Priority",
+    fieldType: "text" as const,
+    config: {},
+    isRequired: false,
+    isIndexed: false,
+    isSystem: false,
+    sortOrder: 0,
+    sensitivity: "internal" as const,
+    createdAt: new Date(),
+  };
+
+  beforeEach(() => vi.clearAllMocks());
+
+  it("checks the type's capacity before inserting, and inserts nothing when it is full", async () => {
+    const { assertFieldCapacity } = await import("./field-limits.js");
+    dbMock.select.mockReturnValue(makeQueryBuilder(() => [fakeEntityType]));
+    vi.mocked(assertFieldCapacity).mockRejectedValueOnce(
+      new EntityError("FIELD_LIMIT_EXCEEDED", { limit: 200, current: 200 }),
+    );
+
+    await expect(
+      addEntityField(dbMock as never, TENANT_ID, ENTITY_TYPE_ID, input),
+    ).rejects.toMatchObject({ code: "FIELD_LIMIT_EXCEEDED" });
+    expect(assertFieldCapacity).toHaveBeenCalledWith(
+      dbMock,
+      TENANT_ID,
+      ENTITY_TYPE_ID,
+    );
+    expect(dbMock.insert).not.toHaveBeenCalled();
   });
 });
