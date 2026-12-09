@@ -102,6 +102,16 @@ describe("validateConfig names the offending column", () => {
       { key: "round", label: "Q", type: "text" },
       "RESERVED_KEY",
     ],
+    [
+      "the inherited member name constructor",
+      { key: "constructor", label: "Q", type: "text" },
+      "RESERVED_KEY",
+    ],
+    [
+      "the inherited member name prototype",
+      { key: "prototype", label: "Q", type: "text" },
+      "RESERVED_KEY",
+    ],
     ["no label", { key: "q", type: "text" }, "BAD_LABEL"],
     ["an unknown type", { key: "q", label: "Q", type: "blob" }, "BAD_TYPE"],
     [

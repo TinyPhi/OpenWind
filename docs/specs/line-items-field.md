@@ -159,6 +159,9 @@ R16: Changing a column after data exists is safe.
 ✓ allowed: change a label, add an optional column, retire (hide) a column, change `compute`, `decimals` or `options`. Not allowed: change a key or a type, delete a column that holds data, make a new column required, add an `entity_ref`, `user_ref` or `file` column. Each refusal names the rule.
 ✓ values stored under a retired column stay in the record and come back in an export of raw data; they are not shown.
 ✓ a computed column is recomputed from the stored rows on the next read, so changing `compute` never rewrites data.
+✓ a column change that makes a stored row invalid (a removed option, a lower decimals limit, a narrower range) does not lock the record: a row that comes back from the client exactly as stored is not checked again; every new row and every changed row is checked against the current rules (#1311).
+✓ "while rows exist" counts soft-deleted records too, because a restore brings their rows back, and looks at the caller's tenant only: a platform field cannot be changed by a tenant at all (`SYSTEM_FIELD_IMMUTABLE`), so no other tenant's rows are affected.
+✓ a field cannot be named like an engine key: the engine and the database both refuse a leading `__` (`__rev` holds the per-table revision), `constructor` and `prototype`; a column key cannot be `constructor` or `prototype`.
 
 R17: One evaluator, identical on the server and in the browser.
 ✓ the admin UI and the engine call the same code; a shared conformance set (≥ 60 cases covering precedence, unary minus, decimals, rounding ties, division by zero, missing operands, limits) passes in both.
