@@ -96,6 +96,30 @@ filed as GitHub issues; they're tracked here and via `CLAUDE.md`'s Phase 3 table
 - MT-02/WE-05 triage items (see git history for the original review for detail)
 - ADRs still needed for: AI layer (3C), observability (3D)
 
+### Found during the demo-pack phone audit (2026-12-08)
+
+Found by driving the real admin-ui at 390×844 and 360×800 against the real API and a pack-applied
+sandbox (harness in the local-only `demo-packs/_tools/phone-audit/`). Evidence is in
+`docs/specs/demo-packs.md` (N17–N20). None has an issue yet.
+
+- **Agent/admin board loads one page and never more.** `apps/admin-ui/src/pages/records/workflow-records.tsx`
+  fetches `/entities?entityTypeId=…&rootOnly=true` once; the API orders oldest first and returns 50
+  by default (100 max). With more than 50 records the board shows the 50 oldest, so the newest work —
+  the part people open the board for — is missing, and the count badge reads 50. A comment in the file
+  already admits a ticket "past the first page" is a known edge. Highest impact: affects any customer
+  past 50 requests per workflow.
+- **Raising a request is not quick.** The create form requires title, due date and remark (severity
+  defaults to Medium). Defaults (due date from the SLA, remark optional or pre-filled) would change
+  the ease-of-raising story for residents and floor staff; the mandatory-ticket-fields spec owns this.
+- **Request detail asks an admin-only endpoint for ordinary users.** `GET /admin/labels` returns 403 for
+  the `user` role on every request page load (noise, and one more call against the access-check rate limit).
+- **Phone polish.** Attachment box says "Click or drag files" on a touch screen; the file picker has no
+  type hint, so Android may not offer the camera; text is 9–11px on board, list and detail screens; the
+  create form's "Mandate" tab label is jargon to a resident; completing work means choosing a state in a
+  dropdown (no one-tap "mark done"); the board is a sideways-scrolling set of columns with no list view.
+- **Access check is rate limited at 10 per minute per client**, and every full page load calls it, so
+  rapid reloads or a shared office address can lock a user out for a minute.
+
 ---
 
 ## How to use this doc

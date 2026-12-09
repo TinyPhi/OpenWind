@@ -1,0 +1,333 @@
+import { describe, expect, it } from "vitest";
+import { lintPackFiles, parseDenylist } from "./lint.js";
+import { DataPlanSchema, PackManifestSchema, type DataPlan } from "./schema.js";
+import { validateDataPlan } from "./validate.js";
+
+const manifest = PackManifestSchema.parse({
+  id: "demo",
+  version: 1,
+  title: "Demo",
+  vertical: "test",
+  personas: [
+    { id: "boss", label: "Boss", role: "admin" },
+    { id: "lead", label: "Lead", role: "agent" },
+    { id: "lead2", label: "Lead 2", role: "agent" },
+    { id: "staff", label: "Staff", role: "user" },
+  ],
+});
+
+function planOf(raw: unknown): DataPlan {
+  return DataPlanSchema.parse(raw);
+}
+const messages = (raw: unknown): string[] =>
+  validateDataPlan(manifest, planOf(raw)).map((i) => `${i.path}: ${i.message}`);
+
+describe("validateDataPlan", () => {
+  it("accepts a coherent plan", () => {
+    expect(
+      messages({
+        teams: [{ name: "North", members: ["lead"] }],
+        services: [{ name: "Cleaning", team: "North" }],
+        onCallSchedules: [
+          {
+            team: "North",
+            label: "Week",
+            primary: "lead",
+            backup: "boss",
+            starts: "-1d",
+            ends: "+6d",
+          },
+        ],
+        entities: [
+          { key: "area", type: "Area", count: 2, title: "Area {n}" },
+          {
+            key: "req",
+            type: "Task",
+            title: "R",
+            refs: { area: "area-1" },
+            assignee: "persona:staff",
+          },
+        ],
+      }),
+    ).toEqual([]);
+  });
+
+  it("reports duplicate keys, including a counted group colliding with a plain key", () => {
+    const out = messages({
+      entities: [
+        { key: "a", type: "T", count: 2, title: "A {n}" },
+        { key: "a-1", type: "T", title: "clash" },
+        { key: "a-1", type: "T", title: "dupe" },
+      ],
+    });
+    expect(
+      out.filter((m) => m.includes('duplicate entity key "a-1"')).length,
+    ).toBe(2);
+  });
+
+  it("reports refs to keys defined later, unknown groups and unknown personas", () => {
+    const out = messages({
+      entities: [
+        {
+          key: "a",
+          type: "T",
+          title: "A",
+          refs: { f: "later" },
+          assignee: "persona:ghost",
+        },
+        { key: "later", type: "T", title: "L", refs: { g: "@missing" } },
+      ],
+    });
+    expect(
+      out.some((m) => m.includes("not an entity key defined earlier")),
+    ).toBe(true);
+    expect(
+      out.some((m) => m.includes("does not name an earlier entity group")),
+    ).toBe(true);
+    expect(out.some((m) => m.includes('unknown persona "ghost"'))).toBe(true);
+  });
+
+  it("refuses a plain user persona on a team or on call, and a person on two teams", () => {
+    const out = messages({
+      teams: [
+        { name: "A", members: ["staff", "lead"] },
+        { name: "B", members: ["lead"] },
+      ],
+      onCallSchedules: [
+        { team: "A", label: "w", primary: "staff", starts: "-1d", ends: "+1d" },
+      ],
+    });
+    expect(out.some((m) => m.includes('"staff" has role "user"'))).toBe(true);
+    expect(out.some((m) => m.includes("belongs to one team at a time"))).toBe(
+      true,
+    );
+  });
+
+  it("checks schedule rules: cron, timezone, exactly one of assignee/team, known team and service", () => {
+    const out = messages({
+      teams: [{ name: "A", members: ["lead2"] }],
+      scheduleRules: [
+        {
+          name: "bad",
+          cron: "not a cron",
+          timezone: "Mars/Base",
+          type: "Task",
+          template: {
+            title: "t",
+            due_days: 1,
+            remark: "r",
+            assignee: "lead",
+            team: "A",
+            service: "nope",
+          },
+        },
+      ],
+    });
+    expect(out.some((m) => m.startsWith("scheduleRules.0.cron"))).toBe(true);
+    expect(out.some((m) => m.includes("IANA"))).toBe(true);
+    expect(out.some((m) => m.includes("exactly one of assignee or team"))).toBe(
+      true,
+    );
+    expect(out.some((m) => m.includes('unknown service "nope"'))).toBe(true);
+  });
+
+  it("checks createdBy names a known persona", () => {
+    const out = messages({
+      entities: [
+        { key: "a", type: "T", title: "A", createdBy: "persona:ghost" },
+        { key: "b", type: "T", title: "B", createdBy: "someone" },
+      ],
+    });
+    expect(out.some((m) => m.includes('unknown persona "ghost"'))).toBe(true);
+    expect(
+      out.some((m) => m.includes('createdBy must be "persona:<id>"')),
+    ).toBe(true);
+  });
+
+  it("refuses a webhook action in a pack automation rule", () => {
+    const out = messages({
+      automationRules: [
+        {
+          name: "Calls out",
+          trigger: "workflow.transitioned",
+          triggerConfig: {},
+          actions: [
+            { type: "set_field", config: {} },
+            { type: "webhook", config: { url: "https://x.test" } },
+          ],
+        },
+      ],
+    });
+    expect(out).toEqual([
+      "automationRules.0.actions.1.type: webhook actions are not allowed in a demo pack",
+    ]);
+  });
+
+  it("warns when a counted entity has a fixed title with no {n}", () => {
+    expect(
+      messages({
+        entities: [{ key: "a", type: "T", count: 3, title: "Same" }],
+      }).some((m) => m.includes("every record gets the same title")),
+    ).toBe(true);
+  });
+});
+
+describe("DataPlanSchema", () => {
+  it("rejects an unknown key rather than ignoring it", () => {
+    expect(DataPlanSchema.safeParse({ entites: [] }).success).toBe(false);
+    expect(
+      DataPlanSchema.safeParse({
+        entities: [{ key: "a", type: "T", title: "A", asignee: "auto" }],
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe("lintPackFiles", () => {
+  const lint = (path: string, text: string, deny: string[] = []): string[] =>
+    lintPackFiles([{ path, text }], deny).map((i) => i.message);
+
+  it("flags an email address and a phone-looking number", () => {
+    expect(lint("data/a.json", '{"x":"someone@example.com"}')[0]).toMatch(
+      /email/,
+    );
+    expect(lint("data/a.json", '{"x":"98765 43210"}')[0]).toMatch(/phone/);
+  });
+
+  it("flags a denylisted term as a whole word, case-insensitively, and not inside another word", () => {
+    expect(
+      lint("DEMO.md", "Meeting with ACME Towers tomorrow", ["acme towers"])
+        .length,
+    ).toBe(1);
+    expect(lint("DEMO.md", "acmetowers", ["acme"]).length).toBe(0);
+  });
+
+  it("flags hard-coded UUIDs and unsupported placeholders in config SQL only", () => {
+    const sql =
+      "INSERT INTO t VALUES ('3f2b8c1e-1111-4222-8333-444455556666', '{MODULE_ID}');";
+    expect(lint("config/001.sql", sql).length).toBe(2);
+    expect(
+      lint("data/a.json", '{"id":"3f2b8c1e-1111-4222-8333-444455556666"}'),
+    ).toEqual([]);
+  });
+
+  it("flags statements that change the role, the schema, grants or reach outside the database", () => {
+    const bad = [
+      "SET LOCAL ROLE platform;",
+      "reset role;",
+      "SET SESSION AUTHORIZATION postgres;",
+      "SELECT set_config('app.tenant_id', 'x', true);",
+      "DROP TABLE tenants;",
+      "ALTER TABLE entity_types DISABLE ROW LEVEL SECURITY;",
+      "GRANT ALL ON tenants TO PUBLIC;",
+      "CREATE FUNCTION f() RETURNS void AS $$ select 1 $$ LANGUAGE sql;",
+      "COPY tenants TO '/tmp/x';",
+      "SELECT pg_read_file('/etc/passwd');",
+      "INSERT INTO t VALUES ('--'); DROP TABLE x;",
+    ];
+    for (const sql of bad) {
+      expect(
+        lint("config/001.sql", sql).some((m) =>
+          m.includes("not allowed in pack config SQL"),
+        ),
+      ).toBe(true);
+    }
+  });
+
+  it("matches the whole file, so a statement split across lines, a procedural block or a custom setting is still refused (review of #1298)", () => {
+    const bad = [
+      "SELECT set_config\n('app.tenant_id', 'x', true);",
+      "SELECT pg_catalog.set_config(\n  'app.tenant_id',\n  'x', true);",
+      "DO LANGUAGE plpgsql $$ BEGIN NULL; END $$;",
+      "DO\n$$ BEGIN NULL; END $$;",
+      "DO 'begin null; end';",
+      "SET LOCAL app.tenant_id = 'x';",
+      "set app.tenant_id to 'x';",
+      "SET\nLOCAL\napp.tenant_id = 'x';",
+      "RESET app.tenant_id;",
+      "SET LOCAL\nROLE platform;",
+    ];
+    for (const sql of bad) {
+      expect(
+        lint("config/001.sql", sql).some((m) =>
+          m.includes("not allowed in pack config SQL"),
+        ),
+        sql,
+      ).toBe(true);
+    }
+  });
+
+  it("refuses statements that end the transaction, which the post-run guard cannot undo", () => {
+    const bad = [
+      "INSERT INTO a VALUES (1); COMMIT; INSERT INTO a VALUES (2);",
+      "INSERT INTO a VALUES (1);\nROLLBACK;",
+      "BEGIN; INSERT INTO a VALUES (1);",
+      "INSERT INTO a VALUES (1); END;",
+      "START TRANSACTION;",
+      "SAVEPOINT s1;",
+      "PREPARE TRANSACTION 'x';",
+      "INSERT INTO a VALUES (1);\nabort;",
+    ];
+    for (const sql of bad) {
+      expect(
+        lint("config/001.sql", sql).some((m) =>
+          m.includes("not allowed in pack config SQL"),
+        ),
+        sql,
+      ).toBe(true);
+    }
+  });
+
+  it("still accepts a CASE expression's END", () => {
+    expect(
+      lint(
+        "config/001.sql",
+        "UPDATE a SET x = CASE WHEN y THEN 1 ELSE 2 END;\nSELECT CASE WHEN true THEN 1 END;",
+      ),
+    ).toEqual([]);
+  });
+
+  it("reports the line a refused statement starts on", () => {
+    const issues = lintPackFiles(
+      [
+        {
+          path: "config/001.sql",
+          text: "INSERT INTO a VALUES (1);\n\nSELECT set_config\n('app.tenant_id', 'x', true);",
+        },
+      ],
+      [],
+    );
+    expect(issues.map((i) => i.path)).toEqual(["line 3"]);
+  });
+
+  it("still accepts ON CONFLICT ... DO NOTHING and DO UPDATE SET, which are not procedural blocks", () => {
+    const ok = [
+      "INSERT INTO a (x) VALUES (1) ON CONFLICT (x) DO NOTHING;",
+      "INSERT INTO a (x, name) VALUES (1, 'n')\n  ON CONFLICT (x) DO UPDATE SET name = 'n', updated_at = now();",
+    ];
+    for (const sql of ok) expect(lint("config/001.sql", sql)).toEqual([]);
+  });
+
+  it("accepts the insert, update and delete statements module seed SQL is made of", () => {
+    const ok = [
+      "INSERT INTO entity_types (id, tenant_id, name) SELECT gen_random_uuid(), '{TENANT_ID}', 'Area' WHERE NOT EXISTS (SELECT 1 FROM entity_types WHERE name = 'Area');",
+      "DELETE FROM workflow_states WHERE workflow_id = (SELECT id FROM workflows WHERE tenant_id = '{TENANT_ID}');",
+      "UPDATE workflows SET name = 'x' WHERE tenant_id = '{TENANT_ID}';",
+      "INSERT INTO a VALUES (1) ON CONFLICT (x, y) DO NOTHING;",
+    ];
+    for (const sql of ok) expect(lint("config/001.sql", sql)).toEqual([]);
+  });
+
+  it("does not apply the SQL statement rules to JSON or markdown", () => {
+    expect(lint("DEMO.md", "Do not drop the tables; alter nothing.")).toEqual(
+      [],
+    );
+  });
+
+  it("ignores comments and blanks when parsing a denylist", () => {
+    expect(parseDenylist("# names\n\nAcme\n  Beta Corp  \n")).toEqual([
+      "acme",
+      "beta corp",
+    ]);
+  });
+});
