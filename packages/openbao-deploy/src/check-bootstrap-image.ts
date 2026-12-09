@@ -4,7 +4,9 @@
  *   - no unpinned global install (`npm install -g tsx turbo`, `npm i -g pnpm`);
  *   - the dependency install is frozen to pnpm-lock.yaml;
  *   - pnpm comes from the `packageManager` field through corepack;
- *   - the workspace's node_modules/.bin is on PATH, so a bare `tsx` is the lockfile's.
+ *   - the workspace's node_modules/.bin is on PATH, so a bare `tsx` is the lockfile's;
+ *   - nothing is fetched at build time outside the lockfile: no `npx`, `pnpm dlx`, `yarn dlx`, and no
+ *     `@latest` (for example `corepack prepare pnpm@latest`), because each pulls whatever is newest that day.
  * Returns the problems found; an empty list means the file follows the rules.
  */
 export function checkBootstrapDockerfile(text: string): string[] {
@@ -25,6 +27,12 @@ export function checkBootstrapDockerfile(text: string): string[] {
     }
     if (/\b(npm|yarn|pnpm)\s+(install|i|add)\s+(-g|--global)\b/.test(run)) {
       problems.push(`unpinned global install: ${run}`);
+    }
+    if (/(^|[\s&|;(])(npx|pnpm\s+dlx|yarn\s+dlx|bunx)\s/.test(run)) {
+      problems.push(`fetches a tool outside the lockfile: ${run}`);
+    }
+    if (/@latest\b/.test(run)) {
+      problems.push(`an unpinned @latest version: ${run}`);
     }
     if (/\bpnpm\s+install\b/.test(run)) {
       if (/--no-frozen-lockfile/.test(run) || !/--frozen-lockfile/.test(run)) {
