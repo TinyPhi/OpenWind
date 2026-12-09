@@ -3,7 +3,7 @@
 > What a tenant purge should do about the customer's Zitadel organisation and users, what Zitadel
 > keeps after a deletion, and three decisions for the owner. Issue [#1265](../../issues/1265).
 
-status: draft (design for decision; nothing built)
+status: draft (D1 decided: operator checklist; D2 and D3 open; nothing built)
 created: 2026-12-09
 
 Related: [client onboarding](../client-onboarding.md) section 10.6 and open question 5, ADR-015
@@ -59,9 +59,13 @@ customer's provider, which is theirs. An instance-wide provider definition is un
 | **B. Purge only records what is left and the operator deletes it** (a checklist step with a confirm button)                                              | Safe against the irreversible case; fits a self-hosted customer's Zitadel; the operator decides with the customer. | A human step that can be skipped. Needs the purge result to say plainly "identity cleanup outstanding" so it is not forgotten.             |
 | **C. Automatic for organisations OpenWind created, checklist for the rest**                                                                              | Gets A's reliability where it is safe and B's care where it is not.                                                | Needs a record of who created each organisation (a column, set at provisioning; existing tenants default to "not ours"). One more concept. |
 
-**Recommendation: C, built in two steps.** First B (record the outstanding cleanup in the purge result
-and the audit row, a platform-admin confirm that calls `deleteOrg()` with the same safeguards as sandbox
-delete, and the procedure in client onboarding 10.6). Then the automatic path for organisations
+**Decided (owner, 2026-12-09, in conversation): B.** Do what is right for OpenWind and keep it cheap and
+non-destructive; if a customer later needs more, look at it then. The purge records that identity
+cleanup is outstanding, and an operator deletes the organisation through a guarded confirm step. There is
+no automatic deletion, so there is no "who created this organisation" record to build. The earlier
+recommendation (C, in two steps) is kept below for the day this is revisited.
+
+_Earlier recommendation: C, built in two steps._ First B. Then the automatic path for organisations
 OpenWind created, switched on per deployment. Do not ship A for everyone: F3 makes it dangerous for a
 self-hosted customer.
 
@@ -86,19 +90,17 @@ provider is outside it.
 **Recommendation: A now, with C considered when ADR-025 is built.** B only if a customer's counsel
 requires it, and then as a one-off procedure with its own review. Counsel should see D3 either way.
 
-## §R Requirements (if D1 = C and D2 = B)
+## §R Requirements (D1 = B, D2 = B)
 
 R1: A purge never leaves the identity cleanup unnoticed.
 ✓ the purge result and its audit row say whether a Zitadel organisation is outstanding, its id, and who must act.
 ✓ a purged tenant with an outstanding organisation shows in a list the platform admin can see.
 
-R2: Deleting the organisation is a separate, guarded step for a customer-owned Zitadel.
+R2: Deleting the organisation is a separate, guarded step.
 ✓ a platform-admin action calls `deleteOrg()` after a confirm that names the organisation and the tenant, and writes an audit row.
-✓ refused unless the tenant is `purged` and the id matches the tenant row; never for an organisation not marked as created by OpenWind unless the operator confirms by typing its id.
+✓ refused unless the tenant is `purged` and the id matches the tenant row; the operator confirms by typing the organisation's id, so a customer-owned organisation is never deleted by accident.
 
-R3: For an organisation OpenWind created, the purge deletes it itself (step two).
-✓ a failure is logged and alerted and does not stop or undo the OpenWind-side purge; the result then reads "outstanding".
-✓ can be switched off per deployment.
+R3 (not built, not planned): an automatic delete for organisations OpenWind created. Revisit only if a customer needs it.
 
 R4: The documents say what is true.
 ✓ client onboarding 10.6 has the real procedure, no longer `UNVERIFIED`; 10.10 names what is kept (F1, F4).
