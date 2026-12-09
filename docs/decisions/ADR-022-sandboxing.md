@@ -1,6 +1,6 @@
 ﻿# ADR-022: Platform Admin — Cross-Tenant Sandbox Lifecycle Role
 
-**Status:** Accepted (2026-12-08, repo owner; the decision is recorded on PR #1245) for Decisions 1 to 10. Amendment 1 below is Proposed. The sandbox lifecycle this ADR covers has shipped.
+**Status:** Accepted (2026-12-08, repo owner; the decision is recorded on PR #1245) for Decisions 1 to 10 and for Amendment 1 below (decisions recorded on PR #1245). The sandbox lifecycle this ADR covers has shipped.
 **Date:** 2026-10-06
 **Deciders:** Tushar Sharma (Engineering Lead). Reviewed by: @PrabhuVijit.
 **Related to:** ADR-001 (multitenancy/RLS — this role is the first intentional exception to
@@ -74,7 +74,7 @@ exposed to platform-admin needs its own explicit GRANT rather than falling out o
 tenant-scoped query path for free.
 
 **Implemented** (PR1, `feat/sandbox-01-platform-admin-foundation`): migration
-`0134_platform_admin_sandbox_columns.sql` creates `platform_admin_role` with
+`0135_platform_admin_sandbox_columns.sql` creates `platform_admin_role` with
 `NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`, column-scoped `GRANT SELECT` on
 exactly `id, name, created_at, is_sandbox, trial_ends_at, created_by_platform_admin`, and
 `GRANT platform_admin_role TO app_user WITH INHERIT FALSE` — the `WITH INHERIT FALSE` is
@@ -319,7 +319,7 @@ ADR is accepted, to freeze Phase 2's plan-lock.
 
 ## Amendment 1 (2026-12-08): demo packs — pack selection, persona grants, sandbox-only history dating
 
-**Status:** Proposed. It changes this ADR's trust model (column grants, an `agent` grant for persona accounts, direct date updates on sandbox rows) and takes effect only when the owner accepts it. `/security-review` is required when it is implemented, and the history-shift UPDATE must be guarded in code to `is_sandbox` tenants. Tracked by #1261.
+**Status:** Accepted (owner, 2026-12-08, all six decisions, [comment on #1245](https://github.com/TinyPhi/OpenWind/pull/1245#issuecomment-7516558578)). It changes this ADR's trust model (column grants, an `agent` grant for persona accounts, direct date updates on sandbox rows) and `/security-review` is required when it is implemented, and the history-shift UPDATE must be guarded in code to `is_sandbox` tenants. Tracked by #1261.
 
 **Amends:** the trust model of Decisions 1 and 3 (column grants, response shape) and Decision 9 (what reset re-seeds). Spec: `docs/specs/demo-packs.md` (lands with the demo-packs pull request; not yet on `main`).
 

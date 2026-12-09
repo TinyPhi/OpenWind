@@ -65,6 +65,11 @@ services:
     command: !reset []
     healthcheck: !reset {}
     restart: "no"
+  # The dev stack's one-shot migration runner carries the dev migration credential. Production
+  # migrates through the bootstrap step, so this never starts here.
+  migrate:
+    profiles: [migrate-dev-disabled]
+
   openbao-init:
     profiles: [openbao-dev-disabled]
     entrypoint:

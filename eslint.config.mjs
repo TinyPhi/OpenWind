@@ -235,6 +235,50 @@ export default [
     },
   },
 
+  // ─── Boundary rules: packages/org-directory (ADR-029) ────────────────────
+  {
+    files: ["packages/org-directory/**/*.ts"],
+    rules: {
+      "no-restricted-imports": ["error", {
+        patterns: [
+          {
+            group: [
+              "@platform/*",
+              "!@platform/db",
+              "!@platform/auth",
+              "!@platform/config",
+              "!@platform/logger",
+              "!@platform/org-directory",
+            ],
+            message:
+              "org-directory may depend only on db, auth, config and logger (ADR-029).",
+          },
+        ],
+      }],
+    },
+  },
+
+  // ─── Boundary rules: packages/line-items (ADR-026 Decision 5) ────────────
+  // The browser and the server run this package's code, so it imports nothing at all:
+  // no workspace package, no npm package, no Node built-in.
+  {
+    files: ["packages/line-items/**/*.ts"],
+    ignores: ["**/*.test.ts"],
+    rules: {
+      "no-restricted-imports": ["error", {
+        patterns: [
+          {
+            // anything that is not a relative import: a workspace package, an npm package or a
+            // Node built-in
+            regex: "^(?!\\.{1,2}/)",
+            message:
+              "line-items imports nothing outside itself: no workspace package, no npm package, no Node built-in; the same code runs in the browser and on the server (ADR-026).",
+          },
+        ],
+      }],
+    },
+  },
+
   // ─── Boundary rules: apps/* (no cross-app imports) ───────────────────────
   ...appBoundaryBlocks,
 

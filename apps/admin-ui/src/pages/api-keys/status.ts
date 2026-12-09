@@ -52,6 +52,32 @@ export function computeApiKeyStatus(
   return "active";
 }
 
+export const EXPIRY_WARNING_DAYS = 14;
+
+/**
+ * Active keys that expire within `windowDays`, soonest first. Revoked and expired keys need no
+ * warning, and a "rotating" key is already being replaced.
+ */
+export function keysExpiringSoon(
+  keys: readonly ApiKeyRow[],
+  now: Date = new Date(),
+  windowDays: number = EXPIRY_WARNING_DAYS,
+): ApiKeyRow[] {
+  const limit = now.getTime() + windowDays * 24 * 60 * 60 * 1000;
+  return keys
+    .filter(
+      (key) =>
+        key.expiresAt !== null &&
+        new Date(key.expiresAt).getTime() <= limit &&
+        computeApiKeyStatus(key, keys, now) === "active",
+    )
+    .sort(
+      (a, b) =>
+        new Date(a.expiresAt ?? 0).getTime() -
+        new Date(b.expiresAt ?? 0).getTime(),
+    );
+}
+
 export type ExpiryBadge = { level: "none" | "amber" | "red"; label: string };
 
 /** Spec R10 — computed client-side from expiresAt, no new backend field. */

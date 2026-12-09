@@ -252,3 +252,16 @@ The second review was written against the unchanged head `fa792b78`, before the 
 ## 13. Approval round (PrabhuVijit, round 3) and its two suggestions
 
 Approved on head `6ff353a5` with no blockers. Two non-blocking suggestions were taken before merging: R3-S1, the ADR-006 gap-1 row is now labelled as a reading recorded by the owner, not a recorded fact (gaps 2 and 3 stay facts), and the instruction that other ADRs "should say accepted limitation" was removed; R3-S2, rows for ADR-009 and ADR-012 were added to the security table in `CLAUDE.md`.
+
+## 14. Acceptance of the four Proposed amendments (owner, 2026-12-08)
+
+After #1245 merged, the owner accepted the amendments one by one ([comment on #1245](https://github.com/TinyPhi/OpenWind/pull/1245#issuecomment-7516558578)):
+
+| Amendment           | Decision                                                                                                                                                            |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ADR-002 Amendment 1 | The WE-04 process, accepted as written.                                                                                                                             |
+| ADR-003 Amendment 1 | Accepted. Decisions 2 and 5 take effect now; decisions 1, 3 and 4 take effect when ADR-026 is accepted.                                                             |
+| ADR-004 Amendment 1 | Accepted, with a fifth decision: ADR-009's `script` references describe a capability that was never built.                                                          |
+| ADR-022 Amendment 1 | All six decisions accepted. `/security-review` is required at implementation (#1261), and the history-shift UPDATE must be guarded in code to `is_sandbox` tenants. |
+
+ADR-026 to 029, ADR-018, 020, 021 and 023 remain Proposed.

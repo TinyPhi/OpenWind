@@ -792,3 +792,179 @@ describe("buildRecordsRequest", () => {
     expect(adminRes.url).toContain("origin=internal");
   });
 });
+
+describe("WorkflowRecords — newest first, paging and the 500-record ceiling (#1255)", () => {
+  afterEach(() => {
+    cleanup();
+    mockFetchWithAuth.mockReset();
+    mockProfileRoles = ["user"];
+    mockUserId = "u-random";
+  });
+
+  function page(
+    prefix: string,
+    count: number,
+    nextCursor: string | null,
+  ): unknown {
+    return {
+      data: Array.from({ length: count }, (_, i) => ticket(`${prefix}-${i}`)),
+      nextCursor,
+    };
+  }
+
+  // Answers each records request from the cursor in its URL ("" is the first page).
+  function servePages(pages: Record<string, unknown>): void {
+    interceptRecords((url) => {
+      const cursor = new URL(`http://x${url}`).searchParams.get("cursor") ?? "";
+      return Promise.resolve(pages[cursor] ?? { data: [], nextCursor: null });
+    });
+  }
+
+  function listCalls(): string[] {
+    return recordCalls().filter((url) =>
+      url.includes("/entities?entityTypeId="),
+    );
+  }
+
+  function notice(container: HTMLElement): string | undefined {
+    return (
+      container.querySelector(".kb-truncated-notice")?.textContent ?? undefined
+    );
+  }
+
+  it("asks for newest first in pages of 100 and follows the cursor to the last page, with no notice", async () => {
+    mockProfileRoles = ["admin"];
+    mockUserId = "admin-1";
+    mockRoutes([]);
+    servePages({
+      "": page("a", 100, "c1"),
+      c1: page("b", 100, "c2"),
+      c2: page("c", 30, null),
+    });
+
+    const container = renderPage();
+
+    await waitFor(() => expect(cardCount(container)).toBe(230));
+    expect(
+      listCalls().some(
+        (url) =>
+          url.includes("order=desc") &&
+          url.includes("limit=100") &&
+          !url.includes("cursor="),
+      ),
+    ).toBe(true);
+    expect(listCalls().some((url) => url.includes("cursor=c1"))).toBe(true);
+    expect(listCalls().some((url) => url.includes("cursor=c2"))).toBe(true);
+    expect(notice(container)).toBeUndefined();
+  });
+
+  it("stops at 500 records, shows how many, and points to the filters", async () => {
+    mockProfileRoles = ["admin"];
+    mockUserId = "admin-1";
+    mockRoutes([]);
+    servePages({
+      "": page("a", 100, "c1"),
+      c1: page("b", 100, "c2"),
+      c2: page("c", 100, "c3"),
+      c3: page("d", 100, "c4"),
+      c4: page("e", 100, "c5"),
+      c5: page("f", 100, "c6"),
+    });
+
+    const container = renderPage();
+
+    await waitFor(() => expect(cardCount(container)).toBe(500));
+    expect(notice(container)).toBe(
+      "Showing the newest 500 records. Use the filters to narrow the list and see the rest.",
+    );
+    expect(listCalls().some((url) => url.includes("cursor=c5"))).toBe(false);
+  });
+
+  it("shows no notice when exactly 500 records exist", async () => {
+    mockProfileRoles = ["admin"];
+    mockUserId = "admin-1";
+    mockRoutes([]);
+    servePages({
+      "": page("a", 100, "c1"),
+      c1: page("b", 100, "c2"),
+      c2: page("c", 100, "c3"),
+      c3: page("d", 100, "c4"),
+      c4: page("e", 100, null),
+    });
+
+    const container = renderPage();
+
+    await waitFor(() => expect(cardCount(container)).toBe(500));
+    expect(notice(container)).toBeUndefined();
+  });
+
+  it("shows the notice for a user-role caller when my-tickets reports more records", async () => {
+    mockProfileRoles = ["user"];
+    mockUserId = "u-random";
+    mockRoutes(["some-other-admin"]);
+    interceptRecords((url) =>
+      Promise.resolve(
+        url.includes("/my-tickets")
+          ? {
+              data: {
+                parentTickets: [ticket("m1"), ticket("m2"), ticket("m3")],
+                childTickets: [],
+                hasMore: true,
+              },
+            }
+          : { data: [] },
+      ),
+    );
+
+    const container = renderPage();
+
+    await waitFor(() => expect(cardCount(container)).toBe(3));
+    expect(notice(container)).toContain("Showing the newest 3 records.");
+  });
+
+  it("shows no notice for a user-role caller when my-tickets has nothing more", async () => {
+    mockProfileRoles = ["user"];
+    mockUserId = "u-random";
+    mockRoutes(["some-other-admin"]);
+    interceptRecords((url) =>
+      Promise.resolve(
+        url.includes("/my-tickets")
+          ? {
+              data: {
+                parentTickets: [ticket("m1")],
+                childTickets: [],
+                hasMore: false,
+              },
+            }
+          : { data: [] },
+      ),
+    );
+
+    const container = renderPage();
+
+    await waitFor(() => expect(cardCount(container)).toBe(1));
+    expect(notice(container)).toBeUndefined();
+  });
+
+  it("surfaces the error, not a partial board, when a later page fails", async () => {
+    mockProfileRoles = ["admin"];
+    mockUserId = "admin-1";
+    mockRoutes([]);
+    interceptRecords((url) => {
+      const cursor = new URL(`http://x${url}`).searchParams.get("cursor");
+      return cursor === "c1"
+        ? Promise.reject(new Error("page two failed"))
+        : Promise.resolve(page("a", 100, "c1"));
+    });
+
+    const container = renderPage();
+
+    await waitFor(() => {
+      expect(container.querySelector(".kb-error")?.textContent).toBe(
+        "page two failed",
+      );
+    });
+    expect(cardCount(container)).toBe(0);
+    expect(notice(container)).toBeUndefined();
+  });
+});

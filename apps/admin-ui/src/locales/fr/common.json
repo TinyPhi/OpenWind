@@ -1178,6 +1178,10 @@
     "customScopes_other": "Custom ({{count}} scopes)",
     "expiresInDays_one": "Expires in {{count}} day",
     "expiresInDays_other": "Expires in {{count}} days",
+    "expiryBanner_one": "{{count}} API key expires within {{days}} days: {{names}}",
+    "expiryBanner_other": "{{count}} API keys expire within {{days}} days: {{names}}",
+    "expiryBannerMore": "and {{count}} more",
+    "expiryBannerAction": "Review API keys",
     "loadingApplication": "Loading application…",
     "applicationNotFound": "Application not found",
     "applicationNotFoundDesc": "It may have been fully removed, or its name changed since you navigated here.",
@@ -1654,7 +1658,8 @@
     "defaultRecordName": "Record",
     "emptyTitle": "No {{name}} yet",
     "createFirst": "Create the first one",
-    "updating": "Updating…"
+    "updating": "Updating…",
+    "truncatedNotice": "Showing the newest {{count}} records. Use the filters to narrow the list and see the rest."
   },
   "recordDetail": {
     "yes": "Yes",
@@ -2058,7 +2063,8 @@
     "noMatches": "No matches",
     "selectUserPlaceholder": "Select a user…",
     "couldNotLoadUsers": "Couldn't load users.",
-    "retry": "Retry"
+    "retry": "Retry",
+    "formulaNotCalculated": "Not calculated"
   },
   "fileAttachment": {
     "malwareBlocked": "File blocked — malware detected",

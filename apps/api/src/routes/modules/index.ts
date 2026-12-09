@@ -95,7 +95,18 @@ router.post(
 
     try {
       await ModuleService.uninstallModule(auth.tenantId, slug);
-      return c.json({ data: { slug, status: "uninstalled" } });
+      // Uninstall only takes the slug off the installed list (#1252). Nothing else reads that
+      // list, so the module's automations keep running; say so, so nobody reads "uninstalled" as
+      // "switched off" or "deleted".
+      return c.json({
+        data: {
+          slug,
+          status: "uninstalled",
+          dataRetained: true,
+          message:
+            "The module is removed from your installed list. Its records, workflows and automation rules are not deleted and keep working; uninstalling does not switch off its automations.",
+        },
+      });
     } catch (err: unknown) {
       logger.error(
         { err, tenantId: auth.tenantId, slug },

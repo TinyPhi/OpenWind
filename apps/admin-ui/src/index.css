@@ -4337,6 +4337,14 @@ select.form-input {
 .rcd-access-req-sent { font-size: 12px; color: hsl(215,70%,50%); background: hsla(215,70%,50%,.08); border: 1px solid hsla(215,70%,50%,.25); border-radius: 6px; padding: 8px 12px; text-align: center; }
 .rcd-access-req-rejected { font-size: 12px; color: hsl(350,70%,50%); background: hsla(350,70%,50%,.08); border: 1px solid hsla(350,70%,50%,.25); border-radius: 6px; padding: 8px 12px; text-align: center; }
 
+/* ── Records board: more records exist than are shown (#1255) ─────────── */
+.kb-truncated-notice {
+  margin: 0 0 10px; padding: 8px 12px;
+  background: hsla(38,90%,50%,.08);
+  border: 1px solid hsla(38,90%,50%,.25); border-radius: 8px;
+  font-size: 12.5px; line-height: 1.5; color: hsl(38,70%,40%);
+}
+
 /* ── Record detail: read-only comment notice ──────────────────────────── */
 .rcd-readonly-notice {
   display: flex; align-items: center; gap: 10px;
