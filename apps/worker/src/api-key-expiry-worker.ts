@@ -3,14 +3,18 @@
  *
  * A partner integration breaks the moment its key expires, and nothing told anyone. This sweep sends
  * the key's creator one in-app notification and the usual e-mail at 14 days and again at 3 days
- * before expiry.
+ * before expiry. If the creator is no longer an admin of the tenant (they left, or were demoted), the
+ * tenant's current admins are told instead, because only an admin can rotate the key; when the admin
+ * list cannot be read, the creator is told, as before (#1311).
  *
  * Reads happen tenant by tenant inside an ordinary RLS-scoped transaction: the active tenants are
  * listed once, then each tenant's keys are read as that tenant, so no cross-tenant database role is
  * needed. The marker api_keys.expiry_notice_days holds the tightest threshold already sent and is
  * claimed with a conditional UPDATE in the same transaction that writes the notification, so two
  * worker instances cannot both send it, and a failed write rolls the claim back so the next run
- * tries again. A key's expires_at never changes (a replacement is a new row), so one column is enough.
+ * tries again. A key's expires_at can only be shortened after creation (rotation sets the old key's
+ * expiry to the end of the overlap window), never extended, so one marker column is enough: it only
+ * ever has to move towards a tighter threshold.
  *
  * Skipped on purpose: revoked and already expired keys, a key whose replacement is live (the rotate
  * route already told its owner), and a key with no recorded creator (minted before migration 0053).
@@ -26,7 +30,7 @@ import {
   notificationRecipients,
   isOutboundNotificationsEnabled,
 } from "@platform/db";
-import { isTenantTrialActive } from "@platform/auth";
+import { isTenantTrialActive, listUserIdsWithRole } from "@platform/auth";
 import { logger } from "@platform/logger";
 import { getRedis, NOTIFICATION_PUSH_CHANNEL } from "@platform/redis";
 import { notifyOutboundQueue } from "./queues.js";
@@ -37,6 +41,8 @@ const NOTICE_TYPE = "api_key.expiring";
 const NOTICE_LINK = "/api-keys";
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TICK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+/** When the creator is gone, the notice goes to the current admins; a very large admin team is capped. */
+const MAX_FALLBACK_RECIPIENTS = 10;
 
 /** Largest first. The notice for a key is the tightest threshold it has crossed. */
 export const NOTICE_THRESHOLD_DAYS = [14, 3] as const;
@@ -83,10 +89,41 @@ export type Candidate = {
   expiryNoticeDays: number | null;
 };
 
+/**
+ * Who should hear about this key. The creator, if they are still an admin of the tenant; otherwise
+ * the tenant's current admins, because only an admin can rotate a key. When the admin list is
+ * unavailable or empty (no org to ask, the identity provider is unreachable) nothing can be checked,
+ * so the creator is told, which is what the sweep did before this check existed.
+ */
+export function chooseRecipients(
+  creator: string,
+  admins: ReadonlySet<string>,
+): string[] {
+  if (admins.size === 0 || admins.has(creator)) return [creator];
+  return [...admins].sort().slice(0, MAX_FALLBACK_RECIPIENTS);
+}
+
 async function sendNoticesForTenant(
   tenantId: string,
+  orgId: string | null,
   now: Date,
 ): Promise<{ sent: number; failed: number }> {
+  // Asked once per tenant per run, and only when a notice is actually due.
+  let adminsPending: Promise<Set<string>> | null = null;
+  const admins = (): Promise<Set<string>> => {
+    if (orgId === null) return Promise.resolve(new Set<string>());
+    adminsPending ??= listUserIdsWithRole(orgId, "admin").catch(
+      (err: unknown) => {
+        logger.warn(
+          { err, tenantId },
+          "api-key-expiry: could not list the tenant's admins; notifying the key's creator",
+        );
+        return new Set<string>();
+      },
+    );
+    return adminsPending;
+  };
+
   const horizon = new Date(now.getTime() + LEAD_MS);
   const rows = await withTenantContext(tenantId, (tx) =>
     tx
@@ -143,7 +180,9 @@ async function sendNoticesForTenant(
     );
     if (days === null) continue;
     try {
-      if (await sendOneNotice(tenantId, candidate, days, now)) sent++;
+      const recipients = chooseRecipients(candidate.createdBy, await admins());
+      if (await sendOneNotice(tenantId, candidate, days, now, recipients))
+        sent++;
     } catch (err) {
       failed++;
       logger.error(
@@ -161,6 +200,7 @@ export async function sendOneNotice(
   key: Candidate,
   days: number,
   now: Date,
+  recipients: readonly string[] = [key.createdBy],
 ): Promise<boolean> {
   const title = "API key expiring";
   const body = noticeBody(key.name, key.expiresAt, now);
@@ -187,38 +227,42 @@ export async function sendOneNotice(
       .values({ tenantId, type: NOTICE_TYPE, title, body, link: NOTICE_LINK })
       .returning({ id: notifications.id, createdAt: notifications.createdAt });
     if (!notification) throw new Error("notifications insert returned no row");
-    await tx.insert(notificationRecipients).values({
-      notificationId: notification.id,
-      tenantId,
-      userId: key.createdBy,
-    });
+    await tx.insert(notificationRecipients).values(
+      recipients.map((userId) => ({
+        notificationId: notification.id,
+        tenantId,
+        userId,
+      })),
+    );
     return notification;
   });
   if (!created) return false;
 
   // After commit and best-effort, like every other notification producer.
-  await getRedis()
-    .publish(
-      NOTIFICATION_PUSH_CHANNEL,
-      JSON.stringify({
-        tenantId,
-        userId: key.createdBy,
-        notification: {
-          id: created.id,
-          type: NOTICE_TYPE,
-          title,
-          body,
-          link: NOTICE_LINK,
-          createdAt: created.createdAt.toISOString(),
-        },
-      }),
-    )
-    .catch((err: unknown) => {
-      logger.warn(
-        { err, tenantId, notificationId: created.id },
-        "api-key-expiry: failed to publish live push",
-      );
-    });
+  for (const userId of recipients) {
+    await getRedis()
+      .publish(
+        NOTIFICATION_PUSH_CHANNEL,
+        JSON.stringify({
+          tenantId,
+          userId,
+          notification: {
+            id: created.id,
+            type: NOTICE_TYPE,
+            title,
+            body,
+            link: NOTICE_LINK,
+            createdAt: created.createdAt.toISOString(),
+          },
+        }),
+      )
+      .catch((err: unknown) => {
+        logger.warn(
+          { err, tenantId, notificationId: created.id },
+          "api-key-expiry: failed to publish live push",
+        );
+      });
+  }
   if (await isOutboundNotificationsEnabled()) {
     await notifyOutboundQueue
       .add(
@@ -234,7 +278,12 @@ export async function sendOneNotice(
       });
   }
   logger.info(
-    { tenantId, keyRowId: key.id, thresholdDays: days },
+    {
+      tenantId,
+      keyRowId: key.id,
+      thresholdDays: days,
+      recipients: recipients.length,
+    },
     "api-key-expiry: notice sent",
   );
   return true;
@@ -243,7 +292,11 @@ export async function sendOneNotice(
 export async function expiryTick(now: Date = new Date()): Promise<void> {
   try {
     const activeTenants = await db
-      .select({ id: tenants.id, trialEndsAt: tenants.trialEndsAt })
+      .select({
+        id: tenants.id,
+        orgId: tenants.zitadelOrgId,
+        trialEndsAt: tenants.trialEndsAt,
+      })
       .from(tenants)
       .where(eq(tenants.status, "active"));
     // An expired sandbox trial stops background jobs, checked fresh every tick.
@@ -255,7 +308,7 @@ export async function expiryTick(now: Date = new Date()): Promise<void> {
     let failed = 0;
     for (const tenant of eligible) {
       try {
-        const result = await sendNoticesForTenant(tenant.id, now);
+        const result = await sendNoticesForTenant(tenant.id, tenant.orgId, now);
         noticesSent += result.sent;
         failed += result.failed;
       } catch (err) {

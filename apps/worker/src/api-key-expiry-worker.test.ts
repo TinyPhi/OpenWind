@@ -9,7 +9,10 @@ vi.mock("@platform/db", () => ({
   notificationRecipients: {},
   isOutboundNotificationsEnabled: () => Promise.resolve(false),
 }));
-vi.mock("@platform/auth", () => ({ isTenantTrialActive: () => true }));
+vi.mock("@platform/auth", () => ({
+  isTenantTrialActive: () => true,
+  listUserIdsWithRole: vi.fn(),
+}));
 vi.mock("@platform/logger", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
@@ -19,7 +22,7 @@ vi.mock("@platform/redis", () => ({
 }));
 vi.mock("./queues.js", () => ({ notifyOutboundQueue: { add: vi.fn() } }));
 
-const { pickNoticeDays, NOTICE_THRESHOLD_DAYS } =
+const { pickNoticeDays, chooseRecipients, NOTICE_THRESHOLD_DAYS } =
   await import("./api-key-expiry-worker.js");
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -63,5 +66,28 @@ describe("pickNoticeDays (#1254)", () => {
   it("sends nothing for a key that has already expired", () => {
     expect(pickNoticeDays(expiresIn(0), NOW, null)).toBeNull();
     expect(pickNoticeDays(expiresIn(-1), NOW, 14)).toBeNull();
+  });
+});
+
+describe("chooseRecipients (#1311)", () => {
+  it("is the creator while they are still an admin", () => {
+    expect(chooseRecipients("u1", new Set(["u1", "u2"]))).toEqual(["u1"]);
+  });
+
+  it("is the current admins, in a fixed order, when the creator is not one", () => {
+    expect(chooseRecipients("u1", new Set(["u3", "u2"]))).toEqual(["u2", "u3"]);
+  });
+
+  it("is the creator when the admin list is empty, because nothing can be checked", () => {
+    expect(chooseRecipients("u1", new Set())).toEqual(["u1"]);
+  });
+
+  it("caps a very large admin team at ten", () => {
+    const admins = new Set(
+      Array.from({ length: 25 }, (_, i) => `a${String(i).padStart(2, "0")}`),
+    );
+    const chosen = chooseRecipients("gone", admins);
+    expect(chosen).toHaveLength(10);
+    expect(chosen[0]).toBe("a00");
   });
 });
