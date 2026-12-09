@@ -20,6 +20,10 @@ import {
   updateWhatsAppSettingsHandler,
 } from "./whatsapp-settings.js";
 import {
+  getWhatsAppTicketNameHandler,
+  updateWhatsAppTicketNameHandler,
+} from "./whatsapp-ticket-name.js";
+import {
   listTenantsHandlers,
   createTenantHandlers,
   getTenantHandlers,
@@ -43,6 +47,11 @@ router.get("/tenant-settings", ...getTenantSettingsHandler);
 router.patch("/tenant-settings", ...updateTenantSettingsHandler);
 router.get("/whatsapp-settings", ...getWhatsAppSettingsHandler);
 router.put("/whatsapp-settings", ...updateWhatsAppSettingsHandler);
+router.get("/whatsapp-settings/ticket-name", ...getWhatsAppTicketNameHandler);
+router.put(
+  "/whatsapp-settings/ticket-name",
+  ...updateWhatsAppTicketNameHandler,
+);
 
 // Tenant lifecycle
 router.get("/tenants", ...listTenantsHandlers);

@@ -291,3 +291,40 @@ describe("/admin/whatsapp-settings — tenant isolation and role gate", () => {
     expect((await readConfig(TENANT_B))["whatsapp_enabled"]).toBeUndefined();
   });
 });
+
+describe("/admin/whatsapp-settings/ticket-name — tenant isolation (ADR-025 OQ-5)", () => {
+  it("is off by default, and tenant A turning it on leaves tenant B off", async () => {
+    const getB = await makeApp(TENANT_B, ["admin"]).request(
+      "/admin/whatsapp-settings/ticket-name",
+    );
+    expect(getB.status).toBe(200);
+    expect(
+      ((await getB.json()) as { data: { enabled: boolean } }).data.enabled,
+    ).toBe(false);
+
+    const res = await send(
+      makeApp(TENANT_A, ["admin"]),
+      "PUT",
+      "/admin/whatsapp-settings/ticket-name",
+      { enabled: true },
+    );
+    expect(res.status).toBe(200);
+    expect((await readConfig(TENANT_A))["whatsapp_ticket_name"]).toBe(true);
+    expect(
+      (await readConfig(TENANT_B))["whatsapp_ticket_name"],
+    ).toBeUndefined();
+  });
+
+  it("a non-admin cannot change it", async () => {
+    const res = await send(
+      makeApp(TENANT_B, ["agent"]),
+      "PUT",
+      "/admin/whatsapp-settings/ticket-name",
+      { enabled: true },
+    );
+    expect(res.status).toBe(403);
+    expect(
+      (await readConfig(TENANT_B))["whatsapp_ticket_name"],
+    ).toBeUndefined();
+  });
+});
