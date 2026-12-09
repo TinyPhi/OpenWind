@@ -7,6 +7,7 @@ import { useEntityTypes } from "../../entity-type-context.js";
 import { resolveCardIcon } from "../../lib/icon.js";
 import { userManager } from "../../authProvider.js";
 import { toWorkflowSlug } from "../../lib/format.js";
+import { rolesFromProfile } from "../../lib/identity-claims.js";
 
 type WorkflowState = {
   name: string;
@@ -100,9 +101,7 @@ export function Workflows(): React.ReactElement {
     userManager
       .getUser()
       .then((u) => {
-        const rolesMap = (u?.profile["urn:zitadel:iam:org:project:roles"] ??
-          {}) as Record<string, unknown>;
-        setIsAdmin(Object.keys(rolesMap).includes("admin"));
+        setIsAdmin(rolesFromProfile(u?.profile).includes("admin"));
       })
       .catch(() => setIsAdmin(false));
   }, []);

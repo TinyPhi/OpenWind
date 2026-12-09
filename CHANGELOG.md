@@ -3,6 +3,12 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — one place reads the identity provider's roles and organisation claims]
+
+### Changed
+
+- **Claim reads centralised.** The API's token code (`packages/auth`) and the admin UI each had the Zitadel role claim parsed by hand, 3 times in the API and 14 in the UI, and the organisation claim read in three. They now go through `roleKeysFromClaims` and `orgIdFromClaims` (`packages/auth/src/claims.ts`) and `rolesFromProfile` (`apps/admin-ui/src/lib/identity-claims.ts`), which hold the claim names. No behaviour change for a well-formed token; a roles claim that is not an object now reads as no roles, where a string or array used to yield its keys. This is the first step toward running against another OIDC provider (`docs/specs/identity-provider-requirements.md`).
+
 ## [Unreleased — engine-reserved field names are refused by the database too, and line-items rules are tightened before they are wired in (#1259)]
 
 ### Changed

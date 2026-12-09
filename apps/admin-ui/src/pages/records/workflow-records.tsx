@@ -38,6 +38,7 @@ import {
   SEVERITY_COLOR,
   type Severity,
 } from "../../components/severity-tag.js";
+import { rolesFromProfile } from "../../lib/identity-claims.js";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -804,10 +805,7 @@ export function WorkflowRecords(): React.ReactElement {
     void userManager.getUser().then((u) => {
       if (!u) return;
       setCurrentUserId(u.profile.sub);
-      const roleClaim = u.profile["urn:zitadel:iam:org:project:roles"] as
-        | Record<string, unknown>
-        | undefined;
-      const roles = roleClaim ? Object.keys(roleClaim) : [];
+      const roles = rolesFromProfile(u.profile);
       setCurrentUserRoles(roles);
       setIsUserRole(!roles.includes("admin") && !roles.includes("agent"));
     });
@@ -870,10 +868,7 @@ export function WorkflowRecords(): React.ReactElement {
             const u = await userManager.getUser();
             if (u) {
               userSub = u.profile.sub;
-              const roleClaim = u.profile[
-                "urn:zitadel:iam:org:project:roles"
-              ] as Record<string, unknown> | undefined;
-              const roles = roleClaim ? Object.keys(roleClaim) : [];
+              const roles = rolesFromProfile(u.profile);
               isUser = !roles.includes("admin") && !roles.includes("agent");
             }
           } catch {
