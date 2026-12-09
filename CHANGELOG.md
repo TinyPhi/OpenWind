@@ -3,11 +3,17 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — an API key's creator is told before it expires (#1254)]
+
+### Added
+
+- The person who created an API key now gets an in-app notification and an e-mail at 14 days and again at 3 days before the key expires, so a partner integration does not stop without warning. A key that is revoked, already expired, or already replaced by a live successor is skipped, and a threshold is never sent twice. A key with no recorded creator (minted before creators were stored) cannot be notified. Tenant admins also see a dashboard banner for keys expiring within 14 days (#1284). Migration 0175 adds `api_keys.expiry_notice_days` and the `api_key.expiring` notification type.
+
 ## [Unreleased — edits to a workflow or entity type definition are audited (#1248)]
 
 ### Added
 
-- Adding, changing, renaming and removing a workflow state, changing a state's SLA hours, adding and removing a transition, and adding, changing and removing an entity field now each write an entry to the admin audit log (`workflow.state_added`, `workflow.state_updated`, `workflow.state_removed`, `workflow.sla_hours_updated`, `workflow.transition_added`, `workflow.transition_removed`, `entity_field.added`, `entity_field.updated`, `entity_field.removed`). Each entry has who did it, the object, and the old and new definition values, never record data; one canvas save writes one entry per kind of change, and an edit that changes nothing writes none. With definitions edited in place and not versioned, this is how to answer "which rules were in force on a given date" (ADR-028 Decision 3). Migration 0174 extends the audit action check.
+- Adding, changing, renaming and removing a workflow state, changing a state's SLA hours, adding and removing a transition, and adding, changing and removing an entity field now each write an entry to the admin audit log (`workflow.state_added`, `workflow.state_updated`, `workflow.state_removed`, `workflow.sla_hours_updated`, `workflow.transition_added`, `workflow.transition_removed`, `entity_field.added`, `entity_field.updated`, `entity_field.removed`). Each entry has who did it, the object, and the old and new definition values, never record data; one canvas save writes one entry per kind of change, and an edit that changes nothing writes none. With definitions edited in place and not versioned, this is how to answer "which rules were in force on a given date" (ADR-028 Decision 3). Migration 0175 extends the audit action check.
 
 ## [Unreleased — the bootstrap image's tooling is pinned (#1279, ADR-023 OQ-8)]
 
