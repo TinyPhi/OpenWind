@@ -234,6 +234,80 @@ describe("lintPackFiles", () => {
     }
   });
 
+  it("matches the whole file, so a statement split across lines, a procedural block or a custom setting is still refused (review of #1298)", () => {
+    const bad = [
+      "SELECT set_config\n('app.tenant_id', 'x', true);",
+      "SELECT pg_catalog.set_config(\n  'app.tenant_id',\n  'x', true);",
+      "DO LANGUAGE plpgsql $$ BEGIN NULL; END $$;",
+      "DO\n$$ BEGIN NULL; END $$;",
+      "DO 'begin null; end';",
+      "SET LOCAL app.tenant_id = 'x';",
+      "set app.tenant_id to 'x';",
+      "SET\nLOCAL\napp.tenant_id = 'x';",
+      "RESET app.tenant_id;",
+      "SET LOCAL\nROLE platform;",
+    ];
+    for (const sql of bad) {
+      expect(
+        lint("config/001.sql", sql).some((m) =>
+          m.includes("not allowed in pack config SQL"),
+        ),
+        sql,
+      ).toBe(true);
+    }
+  });
+
+  it("refuses statements that end the transaction, which the post-run guard cannot undo", () => {
+    const bad = [
+      "INSERT INTO a VALUES (1); COMMIT; INSERT INTO a VALUES (2);",
+      "INSERT INTO a VALUES (1);\nROLLBACK;",
+      "BEGIN; INSERT INTO a VALUES (1);",
+      "INSERT INTO a VALUES (1); END;",
+      "START TRANSACTION;",
+      "SAVEPOINT s1;",
+      "PREPARE TRANSACTION 'x';",
+      "INSERT INTO a VALUES (1);\nabort;",
+    ];
+    for (const sql of bad) {
+      expect(
+        lint("config/001.sql", sql).some((m) =>
+          m.includes("not allowed in pack config SQL"),
+        ),
+        sql,
+      ).toBe(true);
+    }
+  });
+
+  it("still accepts a CASE expression's END", () => {
+    expect(
+      lint(
+        "config/001.sql",
+        "UPDATE a SET x = CASE WHEN y THEN 1 ELSE 2 END;\nSELECT CASE WHEN true THEN 1 END;",
+      ),
+    ).toEqual([]);
+  });
+
+  it("reports the line a refused statement starts on", () => {
+    const issues = lintPackFiles(
+      [
+        {
+          path: "config/001.sql",
+          text: "INSERT INTO a VALUES (1);\n\nSELECT set_config\n('app.tenant_id', 'x', true);",
+        },
+      ],
+      [],
+    );
+    expect(issues.map((i) => i.path)).toEqual(["line 3"]);
+  });
+
+  it("still accepts ON CONFLICT ... DO NOTHING and DO UPDATE SET, which are not procedural blocks", () => {
+    const ok = [
+      "INSERT INTO a (x) VALUES (1) ON CONFLICT (x) DO NOTHING;",
+      "INSERT INTO a (x, name) VALUES (1, 'n')\n  ON CONFLICT (x) DO UPDATE SET name = 'n', updated_at = now();",
+    ];
+    for (const sql of ok) expect(lint("config/001.sql", sql)).toEqual([]);
+  });
+
   it("accepts the insert, update and delete statements module seed SQL is made of", () => {
     const ok = [
       "INSERT INTO entity_types (id, tenant_id, name) SELECT gen_random_uuid(), '{TENANT_ID}', 'Area' WHERE NOT EXISTS (SELECT 1 FROM entity_types WHERE name = 'Area');",

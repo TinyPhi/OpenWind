@@ -12,6 +12,7 @@ import {
   db,
   entityInstances,
   entityTypes,
+  executeRawInTenantContext,
   onCallSchedules,
   outboxEvents,
   scheduleRules,
@@ -22,7 +23,7 @@ import {
   tenantUsers,
   withTenantContext,
 } from "@platform/db";
-import { applyPack } from "../../src/demo-pack/apply.js";
+import { applyPack, sandboxGuardSql } from "../../src/demo-pack/apply.js";
 import { PackApplyError } from "../../src/demo-pack/apply-config.js";
 import { loadPack, type LoadedPack } from "../../src/demo-pack/loader.js";
 import { verifyPack } from "../../src/demo-pack/verify.js";
@@ -604,6 +605,91 @@ describe("applyPack refusals", () => {
     await expect(
       applyPack(good(), { tenantId: "x'; DROP TABLE tenants;--" }),
     ).rejects.toThrow(/not a tenant id/);
+  });
+
+  // Pack config SQL is trusted code and the lint refuses the usual tricks, but the lint is not the
+  // control. These packs are handed to applyPack with SQL the lint never saw, to prove the check that
+  // runs in the same transaction after the SQL does not depend on it (review of #1298).
+  const withSql = (sqlText: string): LoadedPack => ({
+    ...good(),
+    configSql: [{ path: "config/001_evil.sql", sql: sqlText }],
+  });
+  const teamNamed = async (name: string) =>
+    db
+      .select({ id: teams.id })
+      .from(teams)
+      .where(and(eq(teams.tenantId, T.other), eq(teams.name, name)));
+
+  it.each([
+    [
+      "the tenant setting",
+      `INSERT INTO teams (tenant_id, name, created_by) VALUES ('{TENANT_ID}', 'guard-tenant', 'x');
+       SELECT set_config('app.tenant_id', '${T.d}', true);`,
+      "guard-tenant",
+    ],
+    [
+      "the role",
+      `INSERT INTO teams (tenant_id, name, created_by) VALUES ('{TENANT_ID}', 'guard-role', 'x');
+       SELECT set_config('role', 'none', true);`,
+      "guard-role",
+    ],
+  ])(
+    "rolls back config SQL that changed %s, even when the lint did not see it",
+    async (_what, sqlText, teamName) => {
+      await expect(
+        applyPack(withSql(sqlText), { tenantId: T.other }),
+      ).rejects.toThrow(/changed the tenant setting or the role/);
+      expect(await teamNamed(teamName)).toEqual([]);
+    },
+  );
+
+  it("does not let an unterminated comment hide the check", async () => {
+    await expect(
+      applyPack(
+        withSql(
+          `INSERT INTO teams (tenant_id, name, created_by) VALUES ('{TENANT_ID}', 'guard-comment', 'x'); /* never closed`,
+        ),
+        { tenantId: T.other },
+      ),
+    ).rejects.toThrow();
+    expect(await teamNamed("guard-comment")).toEqual([]);
+  });
+
+  it("stops writing records when the tenant stops being a sandbox after the first check", async () => {
+    // Pack SQL runs as app_user, which cannot update tenants, so the flip comes from another
+    // session while the config SQL is still running; the in-transaction re-check must notice it.
+    try {
+      const applying = applyPack(withSql("SELECT pg_sleep(1.5);"), {
+        tenantId: T.other,
+      });
+      const outcome = expect(applying).rejects.toThrow(
+        /tenant is not a sandbox/,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await db
+        .update(tenants)
+        .set({ isSandbox: false, loginKey: null })
+        .where(eq(tenants.id, T.other));
+      await outcome;
+      expect(
+        await db
+          .select({ id: entityInstances.id })
+          .from(entityInstances)
+          .where(eq(entityInstances.tenantId, T.other)),
+      ).toEqual([]);
+    } finally {
+      await db
+        .update(tenants)
+        .set({ isSandbox: true, loginKey: "b0000000000000b2" })
+        .where(eq(tenants.id, T.other));
+    }
+  });
+
+  it("refuses to run config SQL against a tenant that is not a sandbox", async () => {
+    await expect(
+      executeRawInTenantContext(T.real, sandboxGuardSql(T.real)),
+    ).rejects.toThrow(/tenant is not a sandbox/);
+    await executeRawInTenantContext(T.other, sandboxGuardSql(T.other));
   });
 
   it("refuses a tenant missing a module the pack requires", async () => {

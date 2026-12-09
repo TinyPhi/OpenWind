@@ -116,6 +116,27 @@ export async function assertApplicableTenant(
   }
 }
 
+/**
+ * Appended to each config SQL file and run in the same transaction: if the file changed the tenant
+ * setting or the role, the cast fails with this message and the whole transaction rolls back. The
+ * pack SQL is trusted code and the lint refuses the usual ways to do this; this is the check that
+ * does not depend on the lint having understood the SQL. (The message is built from a stable function
+ * on purpose: PostgreSQL folds a cast of a constant at plan time, even in a CASE branch that is never
+ * reached, which would make the check fail every pack.) A pack cannot swallow it: an unterminated
+ * comment or quote is a syntax error in PostgreSQL, which aborts the transaction as well.
+ */
+function tenantGuardSql(tenantId: string): string {
+  return `\n;\nSELECT CASE WHEN current_setting('app.tenant_id', true) IS DISTINCT FROM '${tenantId}' OR current_user <> 'app_user' THEN CAST('pack config SQL changed the tenant setting or the role' || substr(current_user, 1, 0) AS integer) ELSE 1 END;`;
+}
+
+/**
+ * Prepended to each config SQL file, so the file never runs against a tenant that is not a sandbox,
+ * even if it stopped being one after assertApplicableTenant. Same plan-time folding note as above.
+ */
+export function sandboxGuardSql(tenantId: string): string {
+  return `SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM tenants WHERE id = '${tenantId}'::uuid AND is_sandbox) THEN CAST('tenant is not a sandbox' || substr(current_user, 1, 0) AS integer) ELSE 1 END;\n`;
+}
+
 async function runConfigSql(pack: LoadedPack, tenantId: string): Promise<void> {
   for (const file of pack.configSql) {
     // tenantId is a validated UUID (assertApplicableTenant), so the substitution cannot inject SQL.
@@ -124,7 +145,10 @@ async function runConfigSql(pack: LoadedPack, tenantId: string): Promise<void> {
       `'${tenantId}'::uuid`,
     );
     if (processed.trim().length > 0) {
-      await executeRawInTenantContext(tenantId, processed);
+      await executeRawInTenantContext(
+        tenantId,
+        sandboxGuardSql(tenantId) + processed + tenantGuardSql(tenantId),
+      );
     }
   }
 }
@@ -385,6 +409,18 @@ export async function applyPack(
   ];
 
   const result = await withTenantContext(tenantId, async (tx) => {
+    // assertApplicableTenant ran before the config SQL and the sandbox reset. Look again inside this
+    // transaction, so a tenant that stopped being a sandbox in between is not written to.
+    const [stillSandbox] = await tx
+      .select({ isSandbox: tenants.isSandbox })
+      .from(tenants)
+      .where(eq(tenants.id, tenantId))
+      .limit(1);
+    if (!stillSandbox?.isSandbox) {
+      throw new PackApplyError([
+        "tenant is not a sandbox — demo packs only apply to sandboxes",
+      ]);
+    }
     const types = await loadTypeInfo(tx, tenantId, typeNames);
     const problems = preflightEntities(expanded, types, userOf);
     for (const r of pack.plan.scheduleRules) {
@@ -487,6 +523,9 @@ export async function applyPack(
           and(
             eq(entityInstances.tenantId, tenantId),
             eq(entityInstances.id, instanceId),
+            // ADR-022 Amendment 1: the history shift is guarded in the statement itself, so it can
+            // never rewrite the dates of a tenant that is not a sandbox.
+            sql`EXISTS (SELECT 1 FROM tenants WHERE tenants.id = ${tenantId} AND tenants.is_sandbox)`,
           ),
         );
 

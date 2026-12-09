@@ -4,7 +4,7 @@
  * anything that could read outside the pack directory: symlinks, oversized files, unexpected
  * names and path traversal in the pack id.
  */
-import { existsSync } from "node:fs";
+import { constants as fsConstants, existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import { isAbsolute, join, resolve, sep } from "node:path";
 import { lintPackFiles, parseDenylist, type PackTextFile } from "./lint.js";
@@ -83,7 +83,14 @@ function isInside(root: string, path: string): boolean {
   return path === root || path.startsWith(root + sep);
 }
 
-/** `root` must already be a real (symlink-free) path, so realpath comparisons below are exact. */
+/**
+ * `root` must already be a real (symlink-free) path, so realpath comparisons below are exact.
+ *
+ * The file is opened once, refusing a symbolic link at the last component (O_NOFOLLOW), and every
+ * later check and the read use that open handle, so the file cannot be swapped for a link or a
+ * bigger file between the check and the read. A symlinked parent directory is caught by comparing
+ * the handle's identity (device and inode) with the real path inside the pack.
+ */
 async function readSafeFile(root: string, rel: string): Promise<string> {
   const full = resolve(root, rel);
   if (!isInside(root, full)) {
@@ -95,42 +102,72 @@ async function readSafeFile(root: string, rel: string): Promise<string> {
       },
     ]);
   }
-  const st = await fs.lstat(full);
-  if (st.isSymbolicLink()) {
-    throw new PackLoadError([
-      {
-        file: rel,
-        path: "(path)",
-        message: "symbolic links are not allowed in a pack",
-      },
-    ]);
+  let handle: fs.FileHandle;
+  try {
+    handle = await fs.open(full, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+  } catch (err) {
+    // O_NOFOLLOW reports a symbolic link as ELOOP (EMLINK on some BSDs).
+    const code = (err as { code?: string }).code; // a Node fs error carries a string code
+    if (code === "ELOOP" || code === "EMLINK") {
+      throw new PackLoadError([
+        {
+          file: rel,
+          path: "(path)",
+          message: "symbolic links are not allowed in a pack",
+        },
+      ]);
+    }
+    throw err;
   }
-  if (!st.isFile()) {
-    throw new PackLoadError([
-      { file: rel, path: "(path)", message: "not a regular file" },
-    ]);
+  try {
+    const st = await handle.stat();
+    if (!st.isFile()) {
+      throw new PackLoadError([
+        { file: rel, path: "(path)", message: "not a regular file" },
+      ]);
+    }
+    if (st.size > MAX_FILE_BYTES) {
+      throw new PackLoadError([
+        {
+          file: rel,
+          path: "(size)",
+          message: `larger than ${MAX_FILE_BYTES} bytes`,
+        },
+      ]);
+    }
+    // A symlinked parent directory: the real path must be inside the pack AND be this very file.
+    const real = await fs.realpath(full);
+    const realStat = await fs.stat(real);
+    if (
+      !isInside(root, real) ||
+      realStat.ino !== st.ino ||
+      realStat.dev !== st.dev
+    ) {
+      throw new PackLoadError([
+        {
+          file: rel,
+          path: "(path)",
+          message:
+            "resolves outside the pack directory (a parent directory is a symbolic link)",
+        },
+      ]);
+    }
+    // Read at most one byte past the limit, so a file that grew after the size check is refused.
+    const buffer = Buffer.alloc(MAX_FILE_BYTES + 1);
+    const { bytesRead } = await handle.read(buffer, 0, MAX_FILE_BYTES + 1, 0);
+    if (bytesRead > MAX_FILE_BYTES) {
+      throw new PackLoadError([
+        {
+          file: rel,
+          path: "(size)",
+          message: `larger than ${MAX_FILE_BYTES} bytes`,
+        },
+      ]);
+    }
+    return buffer.subarray(0, bytesRead).toString("utf8");
+  } finally {
+    await handle.close();
   }
-  // lstat only looks at the last path component; a symlinked parent directory is caught here.
-  if (!isInside(root, await fs.realpath(full))) {
-    throw new PackLoadError([
-      {
-        file: rel,
-        path: "(path)",
-        message:
-          "resolves outside the pack directory (a parent directory is a symbolic link)",
-      },
-    ]);
-  }
-  if (st.size > MAX_FILE_BYTES) {
-    throw new PackLoadError([
-      {
-        file: rel,
-        path: "(size)",
-        message: `larger than ${MAX_FILE_BYTES} bytes`,
-      },
-    ]);
-  }
-  return fs.readFile(full, "utf8");
 }
 
 async function listDir(

@@ -84,6 +84,9 @@ function parseArgs(argv: string[]): Args {
 }
 
 async function wipeTenant(tenantId: string): Promise<void> {
+  // A platform operator command: it reads tenants.config with the platform connection and no tenant
+  // context, like the sandbox reset job it then runs. The tenant is addressed by id on purpose, and
+  // assertApplicableTenant has already refused anything that is not a sandbox.
   const [tenant] = await db
     .select({ config: tenants.config })
     .from(tenants)

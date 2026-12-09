@@ -18,22 +18,35 @@ const UUID =
   /\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b/;
 const UNSUPPORTED_PLACEHOLDER = /\{(MODULE_ID|WORKFLOW_NAME)\}/;
 
-// Config SQL only needs to insert, update and delete the tenant's own configuration rows (the
-// module seed files do exactly that). Anything that changes the session role, the schema, grants
-// or reaches outside the database has no place in a pack and would let a pack escape the tenant's
-// row-level security. Comments are checked too: stripping them would let a quoted "--" hide the
-// rest of a line, and a false positive on a word in a comment is the safe way to fail.
+// Pack config SQL is TRUSTED code: it comes from a directory the operator controls and is reviewed
+// like a module seed file, and it runs as app_user under the tenant's row-level security. This
+// lint is a guard against mistakes and against copying in something that does not belong, NOT a
+// sandbox: it cannot make untrusted SQL safe, and a pack must never be accepted from an untrusted
+// source on the strength of it. What it refuses is anything a config file has no reason to do:
+// change the role, session or any custom setting (the tenant id lives in one), grant or alter the
+// schema, run a procedural block, end the transaction, or reach outside the database. The whole file is matched, not
+// one line at a time, so a statement split across lines does not slip through; comments are
+// checked too, because stripping them would let a quoted "--" hide the rest of a line and a false
+// positive on a word in a comment is the safe way to fail. After the SQL runs, the apply step also
+// asserts in the same transaction that the tenant setting and the role are unchanged (apply.ts).
 const FORBIDDEN_SQL = new RegExp(
   [
     String.raw`\bset\s+(?:local\s+|session\s+)?(?:role|session\s+authorization)\b`,
-    String.raw`\breset\s+(?:role|session\s+authorization|all)\b`,
-    String.raw`\bset_config\s*\(`,
+    String.raw`\breset\s+(?:role|session\s+authorization|all|[a-z_]+\.[a-z_]+)\b`,
+    // any custom setting (app.tenant_id and friends), however it is set
+    String.raw`\bset\s+(?:local\s+|session\s+)?[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_.]*\s*(?:=|to\b)`,
+    String.raw`\bset_config\b`,
     String.raw`\b(?:drop|truncate|alter|grant|revoke|copy|vacuum)\b`,
     String.raw`\bcreate\s+(?:or\s+replace\s+)?(?:role|user|function|procedure|trigger|extension|table|index|policy|schema|view)\b`,
-    String.raw`\bdo\s+\$`,
+    // a procedural block, in any of its forms: DO $$ ..., DO 'text', DO LANGUAGE plpgsql ...
+    String.raw`\bdo\s+(?:language\b|\$|')`,
     String.raw`\b(?:pg_read_file|pg_ls_dir|lo_import|lo_export|dblink\w*)\b`,
+    // transaction control: the post-run guard cannot undo a COMMIT, so it is refused here
+    String.raw`\b(?:commit|rollback|abort|savepoint)\b`,
+    String.raw`\b(?:start\s+transaction|prepare\s+transaction|begin\s+(?:work|transaction|isolation|read))\b`,
+    String.raw`(?:^|;)\s*(?:begin|end)\s*(?:;|$)`,
   ].join("|"),
-  "i",
+  "gi",
 );
 
 export function parseDenylist(text: string): string[] {
@@ -62,6 +75,16 @@ export function lintPackFiles(
   }));
 
   for (const file of files) {
+    if (file.path.endsWith(".sql")) {
+      for (const match of file.text.matchAll(FORBIDDEN_SQL)) {
+        const line = file.text.slice(0, match.index).split("\n").length;
+        issues.push({
+          file: file.path,
+          path: `line ${line}`,
+          message: `"${match[0].replace(/\s+/g, " ").trim()}" is not allowed in pack config SQL — only insert, update and delete of the tenant's own rows`,
+        });
+      }
+    }
     const lines = file.text.split(/\r?\n/);
     lines.forEach((line, idx) => {
       const where = `line ${idx + 1}`;
@@ -89,14 +112,6 @@ export function lintPackFiles(
         }
       }
       if (file.path.endsWith(".sql")) {
-        const forbidden = FORBIDDEN_SQL.exec(line);
-        if (forbidden) {
-          issues.push({
-            file: file.path,
-            path: where,
-            message: `"${forbidden[0].trim()}" is not allowed in pack config SQL — only insert, update and delete of the tenant's own rows`,
-          });
-        }
         if (UUID.test(line)) {
           issues.push({
             file: file.path,
