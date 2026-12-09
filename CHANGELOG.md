@@ -9,6 +9,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - The person who created an API key now gets an in-app notification and an e-mail at 14 days and again at 3 days before the key expires, so a partner integration does not stop without warning. A key that is revoked, already expired, or already replaced by a live successor is skipped, and a threshold is never sent twice. A key with no recorded creator (minted before creators were stored) cannot be notified. Tenant admins also see a dashboard banner for keys expiring within 14 days (#1284). Migration 0174 adds `api_keys.expiry_notice_days` and the `api_key.expiring` notification type.
 
+## [Unreleased — the bootstrap image's tooling is pinned (#1279, ADR-023 OQ-8)]
+
+### Changed
+
+- `Dockerfile.bootstrap`, the image that creates secrets and seeds the database, no longer installs `pnpm`, `tsx` and `turbo` with an unpinned `npm install -g`, and no longer runs `pnpm install --no-frozen-lockfile`. pnpm now comes from the `packageManager` field in `package.json` through corepack (with its hash), every other tool is the version in `pnpm-lock.yaml` (`tsx` resolves from the workspace's `node_modules/.bin`, so the production override's bare `tsx` still works), and the install is `--frozen-lockfile`. A rebuild can no longer pick up different tool versions. A test in `packages/openbao-deploy` fails if the file goes back to an unpinned global install or a non-frozen install.
+
 ## [Unreleased — an entity field that a rule, workflow step or formula uses can no longer be deleted (#1247)]
 
 ### Changed
