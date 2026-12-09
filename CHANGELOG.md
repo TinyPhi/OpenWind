@@ -3,6 +3,16 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — the record page forgets referenced titles at sign-out, and the analytics role guard sees every route a privilege can take (#1311)]
+
+### Fixed
+
+- **Referenced record titles after sign-out (admin UI).** The record page keeps the titles of the records it points at (the hospital, the surgeon) in memory so it does not fetch them again. That memory now clears when the session ends, so the next person on a shared device is not shown a title, or a "no access" answer, that belonged to the last one.
+
+### Changed
+
+- **Analytics role guard (tests).** The grant-set test now also asks Postgres what `analytics_user` can actually do, which covers a grant to `PUBLIC`, a grant to a role it is a member of, `EXECUTE` on a `SECURITY DEFINER` function, other schemas, default privileges and the role's attributes. No behaviour change.
+
 ## [Unreleased — superset keeps one account per person and applies only a verified email (#1222, #1224)]
 
 ### Fixed
