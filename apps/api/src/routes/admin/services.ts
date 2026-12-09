@@ -17,6 +17,7 @@ import type { DbOrTx } from "@platform/db";
 import {
   validateCrossTenantRefs,
   lookupValidIdsInTable,
+  ServiceFieldsSchema,
   type FieldError,
 } from "@platform/teams";
 import { writeAuditEntry } from "@platform/audit";
@@ -35,11 +36,7 @@ const ListServicesQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(50),
 });
 
-const CreateServiceSchema = z.object({
-  name: z.string().trim().min(1).max(200),
-  description: z.string().trim().max(2000).optional(),
-  teamId: z.guid().optional(),
-});
+const CreateServiceSchema = ServiceFieldsSchema;
 
 const UpdateServiceSchema = CreateServiceSchema.partial();
 
