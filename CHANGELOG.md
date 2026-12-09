@@ -3,6 +3,18 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — a tenant purge says its Zitadel organisation is still there, and an operator command deletes it (#1265)]
+
+### Added
+
+- **Migration 0178: `tenants.identity_cleanup_at`.** The purged tombstone keeps `zitadel_org_id`, so the id alone could not say whether the organisation was still there. The column records when it was deleted; only `tenant_lifecycle_role` can write it.
+- **Purge result.** The `purge.completed` audit row now carries `identityCleanup`: `{ outstanding: true, zitadelOrgId, actionBy: "operator" }`, or `{ outstanding: false }`. The worker logs a warning with the organisation id. The purge itself still does not call Zitadel (owner decision on #1265: an operator deletes it, no automatic deletion).
+- **`pnpm identity:outstanding`** lists purged tenants whose organisation is still there. **`pnpm identity:delete-org --tenant <uuid> --org <org id>`** deletes it: refused unless the tenant is purged, has an organisation not yet deleted, and the typed organisation id equals the stored one; Zitadel must accept the delete before anything is recorded; an audit row names the operator.
+
+### Changed
+
+- The sandbox delete worker records `identity_cleanup_at` when it deletes the sandbox's organisation, so a deleted sandbox with its organisation gone is not listed as outstanding.
+
 ## [Unreleased — engine-reserved field names are refused by the database too, and line-items rules are tightened before they are wired in (#1259)]
 
 ### Changed

@@ -97,6 +97,40 @@ describe("tenant_lifecycle_role (migration 0143)", () => {
     expect(remaining).toHaveLength(0);
   });
 
+  it("can record that the identity organisation was deleted (#1265), and app_user cannot", async () => {
+    await db
+      .insert(tenants)
+      .values({
+        id: TENANT_ID,
+        name: "lifecycle-role probe",
+        slug: `lifecycle-role-probe-${Date.now()}`,
+      })
+      .onConflictDoNothing();
+    const at = new Date();
+    await withTenantLifecycleContext((tx) =>
+      tx
+        .update(tenants)
+        .set({ identityCleanupAt: at })
+        .where(eq(tenants.id, TENANT_ID)),
+    );
+    const [row] = await db
+      .select({ at: tenants.identityCleanupAt })
+      .from(tenants)
+      .where(eq(tenants.id, TENANT_ID));
+    expect(row?.at?.getTime()).toBe(at.getTime());
+
+    const msg = await rejection(() =>
+      db.transaction(async (tx) => {
+        await tx.execute(sql`SET LOCAL ROLE app_user`);
+        await tx
+          .update(tenants)
+          .set({ identityCleanupAt: null })
+          .where(eq(tenants.id, TENANT_ID));
+      }),
+    );
+    expect(msg).toMatch(/permission denied/);
+  });
+
   it.each([
     ["name", { name: "renamed" }],
     ["plan", { plan: "enterprise" }],

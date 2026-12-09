@@ -318,7 +318,11 @@ export const tenantPurgeWorker = new Worker<PurgeJobData>(
 
     // Verify tenant is still in 'deleted' state (idempotency guard)
     const [tenant] = await db
-      .select({ status: tenants.status })
+      .select({
+        status: tenants.status,
+        zitadelOrgId: tenants.zitadelOrgId,
+        identityCleanupAt: tenants.identityCleanupAt,
+      })
       .from(tenants)
       .where(eq(tenants.id, tenantId))
       .limit(1);
@@ -585,6 +589,10 @@ export const tenantPurgeWorker = new Worker<PurgeJobData>(
     //
     // #1212: when Superset owes this tenant's erasure, the request commits in the same transaction,
     // so a purge that finished cannot be missing from what the sweep reads.
+    // #1265: the purge does not touch the customer's Zitadel organisation, so say, in the record, that
+    // an operator still has to (`pnpm identity:outstanding`, `pnpm identity:delete-org`).
+    const identityOutstanding =
+      tenant.zitadelOrgId !== null && tenant.identityCleanupAt === null;
     const superset = await resolveSupersetState();
     const supersetOwed = supersetErasureOwed(superset);
     await withTenantContext(tenantId, async (tx) => {
@@ -596,7 +604,17 @@ export const tenantPurgeWorker = new Worker<PurgeJobData>(
         resourceId: tenantId,
         action: "purge.completed",
         afterSnapshot: { status: "purged" },
-        metadata: { jobId: job.id, attemptsMade: job.attemptsMade },
+        metadata: {
+          jobId: job.id,
+          attemptsMade: job.attemptsMade,
+          identityCleanup: identityOutstanding
+            ? {
+                outstanding: true,
+                zitadelOrgId: tenant.zitadelOrgId,
+                actionBy: "operator",
+              }
+            : { outstanding: false },
+        },
       });
       if (supersetOwed) {
         await openSupersetErasureRequest(tx, {
@@ -608,6 +626,12 @@ export const tenantPurgeWorker = new Worker<PurgeJobData>(
       }
     });
 
+    if (identityOutstanding) {
+      logger.warn(
+        { tenantId, zitadelOrgId: tenant.zitadelOrgId },
+        "tenant-purge: the Zitadel organisation and its users are still there; an operator must delete the organisation (pnpm identity:delete-org)",
+      );
+    }
     logger.info(
       { tenantId },
       "tenant-purge: DB purge complete — tenant marked purged",

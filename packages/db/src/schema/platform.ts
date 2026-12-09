@@ -25,6 +25,11 @@ export const tenants = pgTable("tenants", {
   // Maps this tenant to a Zitadel org (see docs/specs/tenant-org-id-mapping.md).
   // Nullable — demo/dev tenants may have no real org yet.
   zitadelOrgId: text("zitadel_org_id").unique(),
+  /**
+   * When the Zitadel organisation was deleted (sandbox delete, or an operator for a real tenant,
+   * #1265). NULL with a purged tenant and a zitadel_org_id means the cleanup is outstanding.
+   */
+  identityCleanupAt: timestamp("identity_cleanup_at", { withTimezone: true }),
   // Lifecycle: provisioning → active → suspended → deleted → purged
   // text + CHECK (see migration 0001) so new states don't require ALTER TYPE
   status: text("status").default("active").notNull(),

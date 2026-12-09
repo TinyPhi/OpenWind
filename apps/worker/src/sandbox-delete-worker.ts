@@ -144,7 +144,13 @@ export async function processSandboxDeleteJob(job: JobLike): Promise<void> {
       const [updated] = await withTenantLifecycleContext((tx) =>
         tx
           .update(tenants)
-          .set({ status: "deleted", deletionScheduledAt: now, updatedAt: now })
+          .set({
+            status: "deleted",
+            deletionScheduledAt: now,
+            updatedAt: now,
+            // The purge tombstone keeps zitadel_org_id; this says the organisation is gone (#1265).
+            ...(zitadelOrgDeleted ? { identityCleanupAt: now } : {}),
+          })
           .where(
             and(
               eq(tenants.id, tenantId),

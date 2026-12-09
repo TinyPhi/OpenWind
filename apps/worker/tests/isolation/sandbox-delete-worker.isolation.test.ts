@@ -40,6 +40,7 @@ vi.mock("../../src/queues.js", async (importOriginal) => {
 });
 
 const TENANT_ID = "eeeeeeee-0170-4000-e000-000000000170";
+const FAILED_ORG_TENANT_ID = "eeeeeeee-0170-4000-e000-000000000171";
 
 beforeAll(async () => {
   await db
@@ -53,10 +54,22 @@ beforeAll(async () => {
       zitadelOrgId: "org-t15-regression",
     })
     .onConflictDoNothing();
+  await db
+    .insert(tenants)
+    .values({
+      id: FAILED_ORG_TENANT_ID,
+      name: "T15 sandbox-delete failed-org tenant",
+      slug: `t15-delete-failed-${Date.now()}`,
+      isSandbox: true,
+      status: "active",
+      zitadelOrgId: "org-t15-failed",
+    })
+    .onConflictDoNothing();
 });
 
 afterAll(async () => {
   await db.delete(tenants).where(eq(tenants.id, TENANT_ID));
+  await db.delete(tenants).where(eq(tenants.id, FAILED_ORG_TENANT_ID));
 });
 
 describe("sandbox delete: status flip + immediate purge enqueue (T15)", () => {
@@ -76,11 +89,14 @@ describe("sandbox delete: status flip + immediate purge enqueue (T15)", () => {
       .select({
         status: tenants.status,
         deletionScheduledAt: tenants.deletionScheduledAt,
+        identityCleanupAt: tenants.identityCleanupAt,
       })
       .from(tenants)
       .where(eq(tenants.id, TENANT_ID))
       .limit(1);
     expect(tenantRow?.status).toBe("deleted");
+    // #1265: the purge tombstone keeps zitadel_org_id, so the deletion is recorded separately.
+    expect(tenantRow?.identityCleanupAt).toBeInstanceOf(Date);
     expect(tenantRow?.deletionScheduledAt).not.toBeNull();
     expect(tenantRow!.deletionScheduledAt!.getTime() - before).toBeLessThan(
       5_000,
@@ -91,5 +107,27 @@ describe("sandbox delete: status flip + immediate purge enqueue (T15)", () => {
       { tenantId: TENANT_ID },
       expect.objectContaining({ delay: 0, jobId: `tenant-purge-${TENANT_ID}` }),
     );
+  }, 30_000);
+
+  it("leaves the cleanup unrecorded when Zitadel does not delete the organisation, so it shows as outstanding after the purge (#1265)", async () => {
+    const { processSandboxDeleteJob } =
+      await import("../../src/sandbox-delete-worker.js");
+    mockDeleteOrg.mockResolvedValueOnce(false);
+
+    await processSandboxDeleteJob({
+      id: "t15-delete-job-failed-org",
+      data: { tenantId: FAILED_ORG_TENANT_ID, requestedBy: "admin-1" },
+    });
+
+    const [row] = await db
+      .select({
+        status: tenants.status,
+        identityCleanupAt: tenants.identityCleanupAt,
+      })
+      .from(tenants)
+      .where(eq(tenants.id, FAILED_ORG_TENANT_ID))
+      .limit(1);
+    expect(row?.status).toBe("deleted");
+    expect(row?.identityCleanupAt).toBeNull();
   }, 30_000);
 });
