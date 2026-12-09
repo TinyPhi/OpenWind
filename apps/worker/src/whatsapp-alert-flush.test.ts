@@ -14,13 +14,14 @@ type Template = {
   button?: string;
 };
 
-const { env, nms, lists, strings, flushQueue, state } = vi.hoisted(() => ({
-  state: { available: true, orgEnabled: true },
+const { env, org, nms, lists, strings, flushQueue, state } = vi.hoisted(() => ({
+  state: { available: true, credentials: true, orgEnabled: true },
+  // The organisation's template mapping (tenant_messaging_credentials.templates).
+  org: { templates: {} as Record<string, Template> },
   env: {
     NOTIFY_WHATSAPP_BUNDLE_WINDOW_SECONDS: 120,
     NOTIFY_WHATSAPP_BUNDLE_THRESHOLD: 3,
     NOTIFY_WHATSAPP_SEND_GAP_SECONDS: 6,
-    NOTIFY_WHATSAPP_TEMPLATES: {} as Record<string, Template>,
   },
   nms: { send: vi.fn() },
   lists: new Map<string, string[]>(),
@@ -105,7 +106,16 @@ vi.mock("@platform/notifications", async (importOriginal) => {
   const actual = await importOriginal<typeof NotificationsModule>();
   return {
     ...actual,
-    getNmsWhatsAppClient: () => (state.available ? nms : null),
+    isWhatsAppServerEnabled: () => state.available,
+    // The organisation's own key and mapping; null = no credentials saved.
+    loadWhatsAppSender: () =>
+      Promise.resolve(
+        state.available && state.credentials
+          ? { client: nms, templates: org.templates }
+          : null,
+      ),
+    getWhatsAppCredentialsMetadata: () =>
+      Promise.resolve(state.credentials ? { templates: org.templates } : null),
     isWhatsAppEnabledForTenant: () => Promise.resolve(state.orgEnabled),
     resolveWhatsAppTemplate: (
       alertKey: string,
@@ -114,9 +124,7 @@ vi.mock("@platform/notifications", async (importOriginal) => {
       actual.resolveWhatsAppTemplate(
         alertKey,
         values,
-        env.NOTIFY_WHATSAPP_TEMPLATES as Parameters<
-          typeof actual.resolveWhatsAppTemplate
-        >[2],
+        org.templates as Parameters<typeof actual.resolveWhatsAppTemplate>[2],
       ),
   };
 });
@@ -166,11 +174,12 @@ const wait = vi.fn((_ms: number) => Promise.resolve());
 
 beforeEach(() => {
   state.available = true;
+  state.credentials = true;
   state.orgEnabled = true;
   env.NOTIFY_WHATSAPP_BUNDLE_WINDOW_SECONDS = 120;
   env.NOTIFY_WHATSAPP_BUNDLE_THRESHOLD = 3;
   env.NOTIFY_WHATSAPP_SEND_GAP_SECONDS = 6;
-  env.NOTIFY_WHATSAPP_TEMPLATES = {
+  org.templates = {
     "ticket.assigned": {
       templateId: "ticket_assigned_high",
       language: "en",
@@ -268,7 +277,7 @@ describe("flushWhatsAppAlerts", () => {
   });
 
   it("sends one by one when no bundle template is configured", async () => {
-    delete env.NOTIFY_WHATSAPP_TEMPLATES["ticket.bundle"];
+    delete org.templates["ticket.bundle"];
     await queue(alert(1), alert(2), alert(3));
     await flushWhatsAppAlerts({ tenantId: TENANT, userId: "u-bob" }, JOB, wait);
     expect(nms.send).toHaveBeenCalledTimes(3);
@@ -304,6 +313,13 @@ describe("flushWhatsAppAlerts", () => {
   it("drops what was collected when an admin turned WhatsApp off for the organisation", async () => {
     await queue(alert(1));
     state.orgEnabled = false;
+    await flushWhatsAppAlerts({ tenantId: TENANT, userId: "u-bob" }, JOB, wait);
+    expect(nms.send).not.toHaveBeenCalled();
+  });
+
+  it("drops what was collected when the organisation removed its WhatsApp credentials", async () => {
+    await queue(alert(1));
+    state.credentials = false;
     await flushWhatsAppAlerts({ tenantId: TENANT, userId: "u-bob" }, JOB, wait);
     expect(nms.send).not.toHaveBeenCalled();
   });

@@ -35,10 +35,36 @@ export {
 } from "./whatsapp-nms.js";
 export {
   WhatsAppTemplateError,
-  getNmsWhatsAppClient,
   resolveWhatsAppTemplate,
 } from "./whatsapp-alerts.js";
 export type { ResolvedWhatsAppTemplate } from "./whatsapp-alerts.js";
+export {
+  WHATSAPP_ALERT_KEYS,
+  WHATSAPP_MAX_TEMPLATE_VARIABLES,
+  WHATSAPP_PROVIDER,
+  WHATSAPP_TEMPLATE_VARIABLES,
+  WhatsAppCredentialsError,
+  WhatsAppCredentialsInputSchema,
+  WhatsAppTemplatesSchema,
+  encryptWhatsAppApiKey,
+  getWhatsAppCredentialsMetadata,
+  hasWhatsAppCredentials,
+  isWhatsAppServerEnabled,
+  loadWhatsAppSender,
+  removeWhatsAppCredentials,
+  saveWhatsAppCredentials,
+} from "./whatsapp-credentials.js";
+export type {
+  EncryptedWhatsAppApiKey,
+  LoadWhatsAppSenderDeps,
+  SaveWhatsAppCredentials,
+  WhatsAppAlertKey,
+  WhatsAppCredentialsInput,
+  WhatsAppCredentialsMetadata,
+  WhatsAppSender,
+  WhatsAppTemplate,
+  WhatsAppTemplates,
+} from "./whatsapp-credentials.js";
 export {
   E164_PHONE,
   WHATSAPP_ALERTS_AUDIT_RESOURCE,

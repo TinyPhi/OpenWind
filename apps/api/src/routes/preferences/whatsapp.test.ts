@@ -16,6 +16,8 @@ const { mockAuth, state, nms, audit } = vi.hoisted(() => ({
   },
   state: {
     available: true,
+    // The organisation saved its NMS credentials (ADR-025 Decision 6).
+    credentials: true,
     profilePhone: "+919876543210" as string | null,
     consent: {
       enabled: false,
@@ -75,7 +77,26 @@ vi.mock("@platform/notifications", async (importOriginal) => {
   const actual = await importOriginal<typeof NotificationsModule>();
   return {
     ...actual,
-    getNmsWhatsAppClient: () => (state.available ? nms : null),
+    isWhatsAppServerEnabled: () => state.available,
+    loadWhatsAppSender: () =>
+      Promise.resolve(
+        state.available && state.credentials
+          ? { client: nms, templates: {} }
+          : null,
+      ),
+    getWhatsAppCredentialsMetadata: () =>
+      Promise.resolve(
+        state.credentials
+          ? {
+              provider: "nms",
+              keySet: true,
+              senderNumber: "+10000000001",
+              templates: {},
+              createdAt: "2026-12-01T00:00:00.000Z",
+              updatedAt: "2026-12-01T00:00:00.000Z",
+            }
+          : null,
+      ),
     getWhatsAppConsent: () => Promise.resolve({ ...state.consent }),
     setWhatsAppConsent: (
       _tx: unknown,
@@ -145,6 +166,7 @@ beforeEach(() => {
   mockAuth.roles = ["agent"];
   mockAuth.displayName = "Bob Tester";
   state.available = true;
+  state.credentials = true;
   state.profilePhone = PHONE;
   state.consent = {
     enabled: false,
@@ -177,13 +199,13 @@ describe("GET /preferences/whatsapp", () => {
         profilePhone: PHONE,
         phone: null,
         updatedAt: null,
-        senderNumber: null,
+        senderNumber: "+10000000001",
         policy: { version: "2", text: "Policy text" },
         agreedPolicyVersion: null,
         consentRequired: true,
         summary: null,
         defaultSummaryCron: "0 10 * * 1",
-        summaryTimezone: "Asia/Kolkata",
+        summaryTimezone: "UTC",
       },
     });
   });
@@ -236,6 +258,30 @@ describe("GET /preferences/whatsapp", () => {
       enabled: false,
       consentRequired: false,
     });
+  });
+});
+
+describe("when the organisation has no WhatsApp credentials saved", () => {
+  beforeEach(() => {
+    state.credentials = false;
+  });
+
+  it("is not available, shows no sender and asks for no consent", async () => {
+    const body = (await (
+      await makeApp().request("/preferences/whatsapp")
+    ).json()) as { data: Record<string, unknown> };
+    expect(body.data).toMatchObject({
+      available: false,
+      enabled: false,
+      senderNumber: null,
+      consentRequired: false,
+    });
+  });
+
+  it("refuses to agree without calling NMS", async () => {
+    const res = await agree();
+    expect(res.status).toBe(409);
+    expect(nms.optIn).not.toHaveBeenCalled();
   });
 });
 

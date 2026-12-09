@@ -11,8 +11,9 @@ import { env } from "@platform/config";
 import { logger } from "@platform/logger";
 import {
   WhatsAppTemplateError,
-  getNmsWhatsAppClient,
+  getWhatsAppCredentialsMetadata,
   getWhatsAppRecipients,
+  isWhatsAppServerEnabled,
   resolveWhatsAppTemplate,
 } from "@platform/notifications";
 import { buildRecordLink } from "./notification-templates.js";
@@ -34,7 +35,8 @@ import { WHATSAPP_ALERT_BY_EVENT_TYPE } from "./whatsapp-alert-events.js";
  *   entity.due_date_approaching → ticket.sla        (any severity)
  *   comment.mentioned           → ticket.mentioned  (High or Critical only)
  *
- * The template for each alert comes from NOTIFY_WHATSAPP_TEMPLATES; the
+ * The template for each alert comes from the organisation's own mapping
+ * (tenant_messaging_credentials.templates, ADR-025 Decision 7); the
  * values it can use are ticket.name, ticket.short_id ("#" + first 8
  * characters of the id, as the ticket page shows it), ticket.severity,
  * sla.status and ticket.link (the ticket page path without the leading "/",
@@ -204,7 +206,7 @@ export async function processWhatsAppAlert(
       : WHATSAPP_ALERT_BY_EVENT_TYPE.get(eventType);
   if (alertKey === undefined) return;
 
-  if (getNmsWhatsAppClient() === null) return;
+  if (!isWhatsAppServerEnabled()) return;
 
   const active = await validateActiveTenant(tenantId, "WhatsApp alert", {
     notificationId,
@@ -255,9 +257,15 @@ export async function processWhatsAppAlert(
     );
   }
 
-  // Checked here too, so an alert with no template is never queued.
+  // Checked here too, so an alert with no template is never queued. Only the
+  // mapping is read here (no key): the flush job decrypts when it sends. No
+  // saved credentials = WhatsApp unavailable for this organisation.
+  const credentials = await withTenantContext(tenantId, (tx) =>
+    getWhatsAppCredentialsMetadata(tx, tenantId),
+  );
+  if (credentials === null) return;
   try {
-    resolveWhatsAppTemplate(alertKey, values);
+    resolveWhatsAppTemplate(alertKey, values, credentials.templates);
   } catch (err) {
     if (err instanceof WhatsAppTemplateError) {
       // A config gap, not a delivery failure — retrying can't fix it.

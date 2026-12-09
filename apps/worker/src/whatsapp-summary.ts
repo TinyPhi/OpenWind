@@ -14,7 +14,8 @@ import {
   WhatsAppTemplateError,
   buildNmsIdempotencyKey,
   getAllWhatsAppSummaryTargets,
-  getNmsWhatsAppClient,
+  isWhatsAppServerEnabled,
+  loadWhatsAppSender,
   maskPhone,
   resolveWhatsAppTemplate,
   summaryScheduleToCron,
@@ -26,7 +27,8 @@ import { connection, notifyWhatsAppSummaryQueue } from "./queues.js";
 import { validateActiveTenant } from "./tenant-guard.js";
 
 /**
- * WhatsApp ticket summary ("ticket.summary" in NOTIFY_WHATSAPP_TEMPLATES).
+ * WhatsApp ticket summary ("ticket.summary" in each organisation's template
+ * mapping, tenant_messaging_credentials.templates).
  * Each user picks when it comes (Settings → Notifications: daily, weekly or
  * monthly at a time, or off); a user who never chose gets the server default,
  * NOTIFY_WHATSAPP_SUMMARY_CRON (every Monday 10:00), all in
@@ -180,8 +182,7 @@ function isEmpty(c: SummaryCounts): boolean {
 export async function runWhatsAppSummary(
   now: Date = new Date(),
 ): Promise<void> {
-  const client = getNmsWhatsAppClient();
-  if (client === null) return;
+  if (!isWhatsAppServerEnabled()) return;
   if (!(await isOutboundNotificationsEnabled())) {
     logger.info(
       {},
@@ -219,6 +220,23 @@ export async function runWhatsAppSummary(
     });
     if (due.length === 0) continue;
     if (!(await validateActiveTenant(tenantId, "WhatsApp summary"))) continue;
+    // The organisation's own NMS key and templates (ADR-025 Decision 6); none
+    // saved = WhatsApp unavailable for it.
+    let sender;
+    try {
+      sender = await loadWhatsAppSender(tenantId);
+    } catch (err) {
+      // One organisation's key that cannot be read (e.g. OpenBao down) must
+      // not stop the others; the run is retried after the loop.
+      logger.warn(
+        { tenantId },
+        "WhatsApp summary: could not read the organisation's credentials",
+      );
+      retryable = err;
+      continue;
+    }
+    if (sender === null) continue;
+    const { client, templates } = sender;
 
     for (const { userId, phone, cron, firedAt } of due) {
       // The fire before this one starts the "since" period; the next fire
@@ -240,25 +258,30 @@ export async function runWhatsAppSummary(
 
       let template: ResolvedWhatsAppTemplate;
       try {
-        template = resolveWhatsAppTemplate(SUMMARY_ALERT, {
-          "summary.date": today,
-          "summary.open": String(counts.open),
-          "summary.high": String(counts.high),
-          "summary.overdue": String(counts.overdue),
-          "summary.due_period": `by ${shortDate(nextSummary, timeZone)}`,
-          "summary.due_upcoming": String(counts.dueUpcoming),
-          "summary.due_count": String(counts.overdue + counts.dueUpcoming),
-          "summary.period": `since ${shortDate(since, timeZone)}`,
-          "summary.new_assigned": String(counts.newAssigned),
-          "summary.severity_up": String(counts.severityUp),
-        });
+        template = resolveWhatsAppTemplate(
+          SUMMARY_ALERT,
+          {
+            "summary.date": today,
+            "summary.open": String(counts.open),
+            "summary.high": String(counts.high),
+            "summary.overdue": String(counts.overdue),
+            "summary.due_period": `by ${shortDate(nextSummary, timeZone)}`,
+            "summary.due_upcoming": String(counts.dueUpcoming),
+            "summary.due_count": String(counts.overdue + counts.dueUpcoming),
+            "summary.period": `since ${shortDate(since, timeZone)}`,
+            "summary.new_assigned": String(counts.newAssigned),
+            "summary.severity_up": String(counts.severityUp),
+          },
+          templates,
+        );
       } catch (err) {
         if (err instanceof WhatsAppTemplateError) {
+          // Templates are per organisation now: skip this one, not the run.
           logger.warn(
-            { reason: err.message },
+            { tenantId, reason: err.message },
             "WhatsApp summary: not sent — template not configured",
           );
-          return;
+          break;
         }
         throw err;
       }

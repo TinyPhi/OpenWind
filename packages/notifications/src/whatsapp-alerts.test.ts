@@ -1,8 +1,7 @@
 import { describe, it, expect } from "vitest";
-import type { WhatsAppTemplates } from "@platform/config";
+import type { WhatsAppTemplates } from "./whatsapp-credentials.js";
 import {
   WhatsAppTemplateError,
-  getNmsWhatsAppClient,
   resolveWhatsAppTemplate,
 } from "./whatsapp-alerts.js";
 
@@ -20,12 +19,6 @@ const TEMPLATES: WhatsAppTemplates = {
     button: "ticket.link",
   },
 };
-
-describe("getNmsWhatsAppClient", () => {
-  it("returns null while WhatsApp alerts are off (the default)", () => {
-    expect(getNmsWhatsAppClient()).toBeNull();
-  });
-});
 
 describe("resolveWhatsAppTemplate", () => {
   it("uses the configured template with no variables", () => {

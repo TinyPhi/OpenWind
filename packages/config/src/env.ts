@@ -48,49 +48,6 @@ if (_raw["APP_URL"]) {
   _raw["CORS_ORIGIN"] ??= _raw["APP_URL"];
 }
 
-// One entry per OpenWind alert (e.g. "ticket.activity"). templateId is the
-// approved template's name in the WABA account, as NMS expects it; variables
-// lists, in {{1}}, {{2}}… order, which alert field fills each placeholder;
-// button (optional) names the field that fills the {{1}} at the end of the
-// template's URL button — leave it out for a button with a fixed URL.
-const WhatsAppTemplateEntrySchema = z
-  .object({
-    alert: z
-      .string()
-      .regex(/^[a-z][a-z0-9_.]{0,63}$/, "alert key must be lower-case"),
-    templateId: z
-      .string()
-      .regex(/^[a-z0-9_]{1,512}$/, "must be a WhatsApp template name"),
-    language: z
-      .string()
-      .regex(/^[a-z]{2,3}(_[A-Z]{2})?$/, "must be a language code"),
-    variables: z.array(z.string().min(1)).max(10).default([]),
-    button: z.string().min(1).optional(),
-  })
-  .strict();
-
-// Configured as a list; used as a lookup by alert key.
-const WhatsAppTemplatesSchema = z
-  .array(WhatsAppTemplateEntrySchema)
-  .superRefine((list, ctx) => {
-    const seen = new Set<string>();
-    list.forEach((entry, index) => {
-      if (seen.has(entry.alert)) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: [index, "alert"],
-          message: `"${entry.alert}" is listed more than once`,
-        });
-      }
-      seen.add(entry.alert);
-    });
-  })
-  .transform((list) =>
-    Object.fromEntries(list.map(({ alert, ...template }) => [alert, template])),
-  );
-
-export type WhatsAppTemplates = z.output<typeof WhatsAppTemplatesSchema>;
-
 const EnvSchema = z
   .object({
     NODE_ENV: z
@@ -456,21 +413,17 @@ const EnvSchema = z
     // outbound worker logs and marks the notification 'sent' as a no-op
     // rather than retrying forever against a service that doesn't exist yet.
     NOTIFICATION_SERVICE_URL: z.string().url().optional(),
-    // WhatsApp alerts through NMS, our own notification platform: it holds the
-    // Meta/WABA setup and the sender number, so OpenWind only needs its base
-    // URL and the NMS project's WhatsApp API key (sent as X-API-Key). Off
-    // unless switched on; the refine below requires both when it is.
+    // WhatsApp ticket alerts through NMS (ADR-025). NMS holds the Meta/WABA
+    // setup and the sender; each organisation saves its own NMS project key,
+    // sender number and template mapping in Settings (stored Transit-encrypted
+    // in tenant_messaging_credentials), so the server only needs the switch
+    // and NMS's base URL. Off unless switched on; the refines below require
+    // the base URL (https) when it is, and OpenBao in production.
     NOTIFY_WHATSAPP_ENABLED: z
       .enum(["true", "false"])
       .default("false")
       .transform((v) => v === "true"),
     NOTIFY_BASE_URL: z.string().url().optional(),
-    // NMS's sender number, shown in the consent pop-up so the tenant knows
-    // which number alerts come from. Display only; NMS decides the sender.
-    NOTIFY_WHATSAPP_SENDER_NUMBER: z
-      .string()
-      .regex(/^\+[1-9]\d{6,14}$/, "must be an international number like +91…")
-      .optional(),
     // At most one WhatsApp alert per ticket in this window, so a busy ticket
     // doesn't flood the phone (each message also costs money). 0 = no limit.
     NOTIFY_WHATSAPP_COOLDOWN_MINUTES: z.coerce
@@ -504,7 +457,8 @@ const EnvSchema = z
       .max(60)
       .default(6),
     // When the WhatsApp ticket summary goes out: a 5-field cron in the given
-    // IANA timezone. Default every Monday 10:00 India time.
+    // IANA timezone. Default every Monday 10:00 UTC. One time zone for every
+    // schedule in v1; a per-user zone is later work (ADR-025 Decision 6).
     NOTIFY_WHATSAPP_SUMMARY_CRON: z
       .string()
       .trim()
@@ -516,7 +470,7 @@ const EnvSchema = z
     NOTIFY_WHATSAPP_SUMMARY_TIMEZONE: z
       .string()
       .trim()
-      .default("Asia/Kolkata")
+      .default("UTC")
       .refine((tz) => {
         try {
           new Intl.DateTimeFormat("en", { timeZone: tz });
@@ -525,46 +479,6 @@ const EnvSchema = z
           return false;
         }
       }, "must be an IANA timezone, e.g. Asia/Kolkata"),
-    NOTIFY_WABA_ACCESS_TOKEN: z
-      .string()
-      .optional()
-      .transform((v) => (v && v.trim() !== "" ? v : undefined)),
-    // Which approved WhatsApp template each OpenWind alert uses, as a JSON list:
-    //   [{"alert":"ticket.assigned","templateId":"ticket_assigned_high",
-    //     "language":"en","variables":["ticket.name","ticket.severity"]}, …]
-    // Add "button":"ticket.link" when the template's URL button ends in {{1}}
-    // (then it opens the ticket itself).
-    // Alerts: ticket.assigned, ticket.reopened, ticket.sla, ticket.mentioned,
-    // ticket.bundle (many alerts at once, values bundle.total, bundle.assigned,
-    // bundle.reopened, bundle.due, bundle.mentioned), ticket.summary. An alert
-    // with no entry here is simply not sent.
-    // Templates are approved per WABA account, so this differs per deployment.
-    NOTIFY_WHATSAPP_TEMPLATES: z
-      .string()
-      .default("[]")
-      .transform((raw, ctx) => {
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(raw);
-        } catch {
-          ctx.addIssue({
-            code: z.ZodIssueCode.custom,
-            message: "NOTIFY_WHATSAPP_TEMPLATES must be valid JSON",
-          });
-          return z.NEVER;
-        }
-        const result = WhatsAppTemplatesSchema.safeParse(parsed);
-        if (!result.success) {
-          ctx.addIssue({
-            code: z.ZodIssueCode.custom,
-            message: `NOTIFY_WHATSAPP_TEMPLATES is invalid: ${result.error.issues
-              .map((i) => `${i.path.join(".")} ${i.message}`)
-              .join("; ")}`,
-          });
-          return z.NEVER;
-        }
-        return result.data;
-      }),
     // Where operational alerts go (today: the daily Zitadel machine-key expiry digest,
     // docs/deployment-hardening.md). A comma-separated list of addresses; unset or empty
     // means alerts are only logged and exposed as metrics, never emailed.
@@ -728,13 +642,25 @@ const EnvSchema = z
     },
   )
   .refine(
-    (v) =>
-      !v.NOTIFY_WHATSAPP_ENABLED ||
-      (v.NOTIFY_BASE_URL !== undefined &&
-        v.NOTIFY_WABA_ACCESS_TOKEN !== undefined),
+    (v) => !v.NOTIFY_WHATSAPP_ENABLED || v.NOTIFY_BASE_URL !== undefined,
     {
       message:
-        "NOTIFY_BASE_URL and NOTIFY_WABA_ACCESS_TOKEN are required when NOTIFY_WHATSAPP_ENABLED is true",
+        "NOTIFY_BASE_URL is required when NOTIFY_WHATSAPP_ENABLED is true",
+    },
+  )
+  // Each organisation's NMS key is Transit-encrypted; production must not
+  // rely on anything but OpenBao for it (ADR-025 Decision 6, plan item 11).
+  // The persistent OpenBao of ADR-023 (#911) is still a gate for turning it on.
+  .refine(
+    (v) =>
+      !(
+        v.NODE_ENV === "production" &&
+        v.NOTIFY_WHATSAPP_ENABLED &&
+        v.SECRETS_PROVIDER !== "openbao"
+      ),
+    {
+      message:
+        "NOTIFY_WHATSAPP_ENABLED=true needs SECRETS_PROVIDER=openbao in production",
     },
   )
   // The NMS key travels in a header, so never over plain http.

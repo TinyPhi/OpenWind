@@ -21,9 +21,12 @@ type Target = {
   schedule: Record<string, unknown> | null;
 };
 
-const { state, env, nms, queue } = vi.hoisted(() => ({
+const { state, org, env, nms, queue } = vi.hoisted(() => ({
   state: {
     available: true,
+    credentials: true,
+    // Tenants whose credentials cannot be decrypted.
+    unreadable: [] as string[],
     outbound: true,
     tenants: [{ id: "t-1", trialEndsAt: null }] as Array<{
       id: string;
@@ -34,11 +37,9 @@ const { state, env, nms, queue } = vi.hoisted(() => ({
     ] as Target[],
     counts: {} as Record<string, Counts>,
   },
-  env: {
-    NOTIFY_WHATSAPP_ENABLED: true,
-    NOTIFY_WHATSAPP_SUMMARY_CRON: "0 10 * * 1",
-    NOTIFY_WHATSAPP_SUMMARY_TIMEZONE: "Asia/Kolkata",
-    NOTIFY_WHATSAPP_TEMPLATES: {
+  // The organisation's template mapping (tenant_messaging_credentials.templates).
+  org: {
+    templates: {
       "ticket.summary": {
         templateId: "ticket_summary",
         language: "en",
@@ -58,6 +59,11 @@ const { state, env, nms, queue } = vi.hoisted(() => ({
       string,
       { templateId: string; language: string; variables: string[] }
     >,
+  },
+  env: {
+    NOTIFY_WHATSAPP_ENABLED: true,
+    NOTIFY_WHATSAPP_SUMMARY_CRON: "0 10 * * 1",
+    NOTIFY_WHATSAPP_SUMMARY_TIMEZONE: "Asia/Kolkata",
   },
   nms: { send: vi.fn() },
   queue: { upsertJobScheduler: vi.fn(), removeJobScheduler: vi.fn() },
@@ -101,7 +107,18 @@ vi.mock("@platform/notifications", async (importOriginal) => {
   const actual = await importOriginal<typeof NotificationsModule>();
   return {
     ...actual,
-    getNmsWhatsAppClient: () => (state.available ? nms : null),
+    isWhatsAppServerEnabled: () => state.available,
+    // The organisation's own key and mapping; null = no credentials saved.
+    loadWhatsAppSender: (tenantId: string) =>
+      state.unreadable.includes(tenantId)
+        ? Promise.reject(new Error("transit unavailable"))
+        : Promise.resolve(
+            state.available && state.credentials
+              ? { client: nms, templates: org.templates }
+              : null,
+          ),
+    getWhatsAppCredentialsMetadata: () =>
+      Promise.resolve(state.credentials ? { templates: org.templates } : null),
     getAllWhatsAppSummaryTargets: () => Promise.resolve(state.recipients),
     resolveWhatsAppTemplate: (
       alertKey: string,
@@ -110,9 +127,7 @@ vi.mock("@platform/notifications", async (importOriginal) => {
       actual.resolveWhatsAppTemplate(
         alertKey,
         values,
-        env.NOTIFY_WHATSAPP_TEMPLATES as Parameters<
-          typeof actual.resolveWhatsAppTemplate
-        >[2],
+        org.templates as Parameters<typeof actual.resolveWhatsAppTemplate>[2],
       ),
   };
 });
@@ -125,6 +140,9 @@ const RUN = new Date("2026-11-02T04:30:00Z");
 
 beforeEach(() => {
   state.available = true;
+  state.credentials = true;
+  state.unreadable = [];
+  state.tenants = [{ id: "t-1", trialEndsAt: null }];
   state.outbound = true;
   state.recipients = [
     { userId: "u-bob", phone: "+918744810119", schedule: null },
@@ -185,12 +203,28 @@ describe("runWhatsAppSummary", () => {
 
   it.each([
     ["WhatsApp is off for the server", () => (state.available = false)],
+    [
+      "the organisation has no WhatsApp credentials",
+      () => (state.credentials = false),
+    ],
     ["the outbound kill switch is off", () => (state.outbound = false)],
     ["nobody turned alerts on", () => (state.recipients = [])],
   ])("sends nothing when %s", async (_label, arrange) => {
     arrange();
     await runWhatsAppSummary(RUN);
     expect(nms.send).not.toHaveBeenCalled();
+  });
+
+  it("still sends to other organisations when one's credentials cannot be read, then fails for a retry", async () => {
+    state.tenants = [
+      { id: "t-broken", trialEndsAt: null },
+      { id: "t-1", trialEndsAt: null },
+    ];
+    state.unreadable = ["t-broken"];
+    await expect(runWhatsAppSummary(RUN)).rejects.toThrow(
+      "transit unavailable",
+    );
+    expect(nms.send).toHaveBeenCalledTimes(1);
   });
 
   it("uses one key per scheduled send, so a retry is deduped", async () => {
