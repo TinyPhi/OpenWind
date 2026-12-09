@@ -1,8 +1,8 @@
 # ADR-028: Workflow and Entity-Type Definitions — Edited in Place With a Change Record, Not Versioned
 
-**Status:** Proposed
+**Status:** Accepted (owner, 2026-12-08, as written: [owner decision on #1264](https://github.com/TinyPhi/OpenWind/issues/1264#issuecomment-7518945712))
 **Date:** 2026-12-08
-**Deciders:** Engineering Lead and project owner (acceptance pending)
+**Deciders:** Engineering Lead and project owner
 **Tracking issue:** #778
 **Related to:** ADR-001 (MT-04), ADR-002 (WE-01, Amendment 1), ADR-003 (EV-01, EV-02), ADR-004 (CF-03, CF-04), ADR-006, ADR-026 (column changes after data exists)
 **Supersedes:** —
@@ -106,6 +106,8 @@ Pinning instances to a definition; side-by-side workflows; rollback of a definit
 ---
 
 ## Open questions for the human reviewer
+
+Accepted as written on 2026-12-08: the recommendations below stand as decided. The guard rails are tracked in #1247 (refuse deleting a referenced field) and #1248 (audit definition edits); the module-version table in #1253, which stays deferred until a seed change must reach installed tenants.
 
 | #   | Question                                                                                                                                                      | Recommendation                                          |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
