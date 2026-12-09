@@ -15,6 +15,22 @@ function isWorkflowError(err: unknown): err is WorkflowError {
   return err instanceof Error && err.name === "WorkflowError";
 }
 
+function fieldReferencesOf(
+  err: EntityError,
+): Array<{ name: string; detail: string }> {
+  const raw = err.meta?.["references"];
+  if (!Array.isArray(raw)) return [];
+  // meta is untyped data; each element is checked for the two string keys before it is cast.
+  return raw.flatMap((r: unknown) =>
+    typeof r === "object" &&
+    r !== null &&
+    typeof (r as { name?: unknown }).name === "string" &&
+    typeof (r as { detail?: unknown }).detail === "string"
+      ? [r as { name: string; detail: string }]
+      : [],
+  );
+}
+
 export function handleEntityError(c: Context, err: unknown): Response {
   if (isValidationError(err)) {
     return c.json(
@@ -46,6 +62,25 @@ export function handleEntityError(c: Context, err: unknown): Response {
           },
           409,
         ) as Response;
+      case "FIELD_IN_USE": {
+        const references = fieldReferencesOf(err);
+        // The admin UI shows only the message, so name what to fix in it.
+        const shown = references
+          .slice(0, 5)
+          .map((r) => `${r.name} (${r.detail})`);
+        const more =
+          references.length > shown.length
+            ? `, and ${references.length - shown.length} more`
+            : "";
+        return c.json(
+          {
+            error: err.code,
+            message: `Cannot delete: still used by ${shown.join(", ")}${more}. Remove it there first.`,
+            references,
+          },
+          409,
+        ) as Response;
+      }
       case "ENTITY_HAS_ACTIVE_CHILDREN":
         return c.json(
           {

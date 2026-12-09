@@ -74,7 +74,7 @@ exposed to platform-admin needs its own explicit GRANT rather than falling out o
 tenant-scoped query path for free.
 
 **Implemented** (PR1, `feat/sandbox-01-platform-admin-foundation`): migration
-`0134_platform_admin_sandbox_columns.sql` creates `platform_admin_role` with
+`0135_platform_admin_sandbox_columns.sql` creates `platform_admin_role` with
 `NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`, column-scoped `GRANT SELECT` on
 exactly `id, name, created_at, is_sandbox, trial_ends_at, created_by_platform_admin`, and
 `GRANT platform_admin_role TO app_user WITH INHERIT FALSE` — the `WITH INHERIT FALSE` is
