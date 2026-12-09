@@ -11,6 +11,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **History tab:** a record whose first recorded step is dated more than an hour after the record itself (which only happens for sample data that was dated into the past) now shows a plain notice that the steps' times may not match the dates above. Real records never show it.
 - **Phone:** on touch screens up to phone width, the controls on the request path (header, request list and board toolbar, create form, request detail) get at least a 44px hit area; the small avatar and refresh icons keep their drawn size and only their tappable area grows. Mouse and desktop layouts are unchanged.
 
+## [Unreleased — an entity field that a rule, workflow step or formula uses can no longer be deleted (#1247)]
+
+### Changed
+
+- `DELETE /entity-types/:id/fields/:fieldId` now answers `409 FIELD_IN_USE` while an automation rule (condition or action), a workflow transition (condition or required field) or a formula field names the field. The message and a `references` list name what to fix. Before, the field was deleted and the rule, step or formula silently stopped working. A rule or workflow that belongs to a different entity type does not block the delete. Fields nothing uses delete as before (ADR-028 Decision 2, ADR-003 EV-02).
+
 ## [Unreleased — Superset account name and email follow Zitadel at login (#1075, #728 T15)]
 
 ### Fixed

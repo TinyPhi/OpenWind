@@ -53,6 +53,8 @@ export {
   deleteEntityField,
 } from "./entity-fields.js";
 export type { UpdateEntityFieldInput } from "./entity-fields.js";
+export { findFieldReferences } from "./field-references.js";
+export type { FieldReference, FieldReferenceKind } from "./field-references.js";
 export {
   createRelation,
   listRelations,
