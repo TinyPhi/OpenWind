@@ -20,7 +20,11 @@ export interface WhatsAppPreference {
   updatedAt: string | null;
   senderNumber: string | null;
   policy: { version: string; text: string };
+  /** The policy version the user agreed to; null = never agreed. */
   agreedPolicyVersion: string | null;
+  /** The policy version the user said "No thanks" to; null = none. */
+  declinedPolicyVersion: string | null;
+  /** True while the sign-in pop-up should ask the user. */
   consentRequired: boolean;
   summary: SummarySchedule | null;
   defaultSummaryCron: string;

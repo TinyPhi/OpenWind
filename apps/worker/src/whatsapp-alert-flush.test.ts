@@ -15,7 +15,16 @@ type Template = {
 };
 
 const { env, org, nms, lists, strings, flushQueue, state } = vi.hoisted(() => ({
-  state: { available: true, credentials: true, orgEnabled: true },
+  state: {
+    available: true,
+    credentials: true,
+    orgEnabled: true,
+    active: true,
+    // The user's consent at send time: their number, or null once they
+    // withdrew, declined a new policy version or were erased.
+    phone: "+918744810119" as string | null,
+    ticketName: false,
+  },
   // The organisation's template mapping (tenant_messaging_credentials.templates).
   org: { templates: {} as Record<string, Template> },
   env: {
@@ -97,6 +106,10 @@ vi.mock("@platform/redis", () => {
   return { getRedis: () => redis };
 });
 
+vi.mock("./tenant-guard.js", () => ({
+  validateActiveTenant: () => Promise.resolve(state.active),
+}));
+
 vi.mock("@platform/db", () => ({
   withTenantContext: (_tenantId: string, fn: (tx: unknown) => unknown) =>
     fn({}),
@@ -114,9 +127,11 @@ vi.mock("@platform/notifications", async (importOriginal) => {
           ? { client: nms, templates: org.templates }
           : null,
       ),
-    getWhatsAppCredentialsMetadata: () =>
-      Promise.resolve(state.credentials ? { templates: org.templates } : null),
-    isWhatsAppEnabledForTenant: () => Promise.resolve(state.orgEnabled),
+    getWhatsAppSendTarget: () =>
+      Promise.resolve({
+        phone: state.orgEnabled ? state.phone : null,
+        ticketName: state.ticketName,
+      }),
     resolveWhatsAppTemplate: (
       alertKey: string,
       values: Record<string, string>,
@@ -145,9 +160,12 @@ function alert(
   return {
     notificationId: `n-${n}`,
     alertKey,
-    values: { "ticket.name": `Ticket ${n}`, "ticket.severity": "High" },
+    values: {
+      "ticket.short_id": `#i-${n}`,
+      "ticket.name": `Ticket ${n}`,
+      "ticket.severity": "High",
+    },
     userId: "u-bob",
-    phone: BOB,
     instanceId: `i-${n}`,
   };
 }
@@ -176,6 +194,9 @@ beforeEach(() => {
   state.available = true;
   state.credentials = true;
   state.orgEnabled = true;
+  state.active = true;
+  state.phone = BOB;
+  state.ticketName = false;
   env.NOTIFY_WHATSAPP_BUNDLE_WINDOW_SECONDS = 120;
   env.NOTIFY_WHATSAPP_BUNDLE_THRESHOLD = 3;
   env.NOTIFY_WHATSAPP_SEND_GAP_SECONDS = 6;
@@ -183,10 +204,15 @@ beforeEach(() => {
     "ticket.assigned": {
       templateId: "ticket_assigned_high",
       language: "en",
-      variables: ["ticket.name", "ticket.severity"],
+      variables: ["ticket.short_id", "ticket.severity"],
     },
     "ticket.mentioned": {
       templateId: "ticket_mention_high",
+      language: "en",
+      variables: ["ticket.short_id", "ticket.severity"],
+    },
+    "ticket.reopened": {
+      templateId: "ticket_reopened_named",
       language: "en",
       variables: ["ticket.name", "ticket.severity"],
     },
@@ -334,7 +360,7 @@ describe("flushWhatsAppAlerts", () => {
   });
 
   it("skips an alert whose template is gone, without retrying", async () => {
-    await queue(alert(1, "ticket.reopened"), alert(2));
+    await queue(alert(1, "ticket.sla"), alert(2));
     await flushWhatsAppAlerts({ tenantId: TENANT, userId: "u-bob" }, JOB, wait);
     expect(nms.send.mock.calls.map((c) => c[0].templateId)).toEqual([
       "ticket_assigned_high",
@@ -361,5 +387,81 @@ describe("flushWhatsAppAlerts", () => {
     // Done: the taken list is gone, a third run sends nothing.
     await flushWhatsAppAlerts({ tenantId: TENANT, userId: "u-bob" }, JOB, wait);
     expect(nms.send).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe("flushWhatsAppAlerts — consent read at send time (ADR-025 Decisions 4, 5)", () => {
+  it("queues no phone number: the pending list holds the user id only", async () => {
+    await queue(alert(1));
+    const stored = [...lists.values()].flat().join(" ");
+    expect(stored).toContain("u-bob");
+    expect(stored).not.toContain(BOB);
+    expect(stored).not.toContain("phone");
+    expect(flushQueue.add.mock.calls[0]?.[1]).toEqual({
+      tenantId: TENANT,
+      userId: "u-bob",
+    });
+  });
+
+  it("sends nothing to a user who withdrew while the alerts were collected", async () => {
+    await queue(alert(1), alert(2));
+    state.phone = null;
+    await flushWhatsAppAlerts({ tenantId: TENANT, userId: "u-bob" }, JOB, wait);
+    expect(nms.send).not.toHaveBeenCalled();
+    // The taken list is gone too.
+    expect(lists.size).toBe(0);
+  });
+
+  it("sends nothing to a user erased while the alerts were collected, even at the bundle threshold", async () => {
+    await queue(alert(1), alert(2), alert(3));
+    state.phone = null;
+    await flushWhatsAppAlerts({ tenantId: TENANT, userId: "u-bob" }, JOB, wait);
+    expect(nms.send).not.toHaveBeenCalled();
+    expect(lists.size).toBe(0);
+  });
+
+  it("drops what was collected when the tenant is no longer active", async () => {
+    await queue(alert(1));
+    state.active = false;
+    await flushWhatsAppAlerts({ tenantId: TENANT, userId: "u-bob" }, JOB, wait);
+    expect(nms.send).not.toHaveBeenCalled();
+    expect(lists.size).toBe(0);
+  });
+
+  it("sends to the number the user has agreed to now, not when queued", async () => {
+    await queue(alert(1));
+    state.phone = "+919000000001";
+    await flushWhatsAppAlerts({ tenantId: TENANT, userId: "u-bob" }, JOB, wait);
+    expect(nms.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        recipient: "+919000000001",
+        idempotencyKey: buildNmsIdempotencyKey("n-1", "+919000000001"),
+      }),
+    );
+  });
+});
+
+describe("flushWhatsAppAlerts — ticket name (ADR-025 OQ-5 (c))", () => {
+  it("does not send the ticket name while the organisation's option is off", async () => {
+    await queue(alert(1, "ticket.reopened"));
+    await flushWhatsAppAlerts({ tenantId: TENANT, userId: "u-bob" }, JOB, wait);
+    // The template needs the name, so the alert is skipped, not sent without it.
+    expect(nms.send).not.toHaveBeenCalled();
+  });
+
+  it("sends the ticket name when the option is on", async () => {
+    state.ticketName = true;
+    await queue(alert(1, "ticket.reopened"));
+    await flushWhatsAppAlerts({ tenantId: TENANT, userId: "u-bob" }, JOB, wait);
+    expect(JSON.stringify(nms.send.mock.calls[0]?.[0])).toContain("Ticket 1");
+  });
+
+  it("never sends the name in a template without it", async () => {
+    state.ticketName = true;
+    await queue(alert(1));
+    await flushWhatsAppAlerts({ tenantId: TENANT, userId: "u-bob" }, JOB, wait);
+    expect(JSON.stringify(nms.send.mock.calls[0]?.[0])).not.toContain(
+      "Ticket 1",
+    );
   });
 });

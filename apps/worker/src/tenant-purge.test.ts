@@ -200,10 +200,18 @@ vi.mock("@platform/db", () => {
   };
 });
 
+// sql keeps what it was given, so a test can read which config keys the tombstone strips.
 vi.mock("drizzle-orm", () => ({
   and: vi.fn(),
   eq: vi.fn(),
   inArray: vi.fn(),
+  sql: Object.assign(
+    (strings: TemplateStringsArray, ...values: unknown[]) => ({
+      sql: strings.join("?"),
+      values,
+    }),
+    { join: (items: unknown[]) => ({ joined: items }) },
+  ),
 }));
 
 const mockWriteAuditEntry = vi.fn().mockResolvedValue(undefined);
@@ -549,6 +557,20 @@ describe("tenant-purge tombstone (R12)", () => {
     expect(lifecycleSets).toEqual([
       expect.objectContaining({ status: "purged", logo: null }),
     ]);
+  });
+
+  it("strips the WhatsApp consent and summary keys from config (ADR-025 Decision 5)", async () => {
+    await captured.processor?.({
+      id: "job-1",
+      attemptsMade: 0,
+      data: { tenantId: TENANT_ID },
+    });
+
+    const set = lifecycleSets[0] as { config?: { sql: string } };
+    expect(set.config?.sql).toMatch(/- ARRAY\[\?\]::text\[\]/);
+    const keys = JSON.stringify(set.config);
+    expect(keys).toContain("whatsapp_consent");
+    expect(keys).toContain("whatsapp_summary");
   });
 });
 

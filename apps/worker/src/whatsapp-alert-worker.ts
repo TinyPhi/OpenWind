@@ -12,8 +12,9 @@ import { logger } from "@platform/logger";
 import {
   WhatsAppTemplateError,
   getWhatsAppCredentialsMetadata,
-  getWhatsAppRecipients,
+  getWhatsAppRecipientIds,
   isWhatsAppServerEnabled,
+  isWhatsAppTicketNameEnabled,
   resolveWhatsAppTemplate,
 } from "@platform/notifications";
 import { buildRecordLink } from "./notification-templates.js";
@@ -36,11 +37,16 @@ import { WHATSAPP_ALERT_BY_EVENT_TYPE } from "./whatsapp-alert-events.js";
  *   comment.mentioned           → ticket.mentioned  (High or Critical only)
  *
  * The template for each alert comes from the organisation's own mapping
- * (tenant_messaging_credentials.templates, ADR-025 Decision 7); the
- * values it can use are ticket.name, ticket.short_id ("#" + first 8
- * characters of the id, as the ticket page shows it), ticket.severity,
- * sla.status and ticket.link (the ticket page path without the leading "/",
- * for a URL button that ends in {{1}}).
+ * (tenant_messaging_credentials.templates, ADR-025 Decision 7); the values it
+ * can use are ticket.short_id ("#" + first 8 characters of the id, as the
+ * ticket page shows it), ticket.severity, sla.status, ticket.link (the ticket
+ * page path without the leading "/", for a URL button that ends in {{1}})
+ * and, only when the organisation turned that option on (ADR-025 OQ-5 (c),
+ * off by default), ticket.name. A template that needs ticket.name while the
+ * option is off is skipped and logged, like a missing template.
+ *
+ * Only user ids are queued, never phone numbers: the flush reads each
+ * person's consent and number when it sends.
  */
 
 const ALERT_SEVERITIES: ReadonlySet<string> = new Set(["high", "critical"]);
@@ -172,11 +178,14 @@ export function dueDateText(dueDate: Date, timeZone: string): string {
   return `Due on ${day.replace(",", "")}`;
 }
 
-/** Who this notification went to, among them who has WhatsApp alerts on. */
+/**
+ * Who this notification went to, among them who has WhatsApp alerts on, and
+ * whether the organisation lets alerts carry the ticket name.
+ */
 async function readRecipients(
   tenantId: string,
   notificationId: string,
-): Promise<Array<{ userId: string; phone: string }>> {
+): Promise<{ userIds: string[]; ticketName: boolean }> {
   return withTenantContext(tenantId, async (tx) => {
     const rows = await tx
       .select({ userId: notificationRecipients.userId })
@@ -187,11 +196,14 @@ async function readRecipients(
           eq(notificationRecipients.tenantId, tenantId),
         ),
       );
-    return getWhatsAppRecipients(
-      tx,
-      tenantId,
-      rows.map((r) => r.userId),
-    );
+    return {
+      userIds: await getWhatsAppRecipientIds(
+        tx,
+        tenantId,
+        rows.map((r) => r.userId),
+      ),
+      ticketName: await isWhatsAppTicketNameEnabled(tx, tenantId),
+    };
   });
 }
 
@@ -238,13 +250,16 @@ export async function processWhatsAppAlert(
     return;
   }
 
-  const recipients = await readRecipients(tenantId, notificationId);
-  if (recipients.length === 0) return;
+  const { userIds, ticketName } = await readRecipients(
+    tenantId,
+    notificationId,
+  );
+  if (userIds.length === 0) return;
 
   const values: Record<string, string> = {
-    "ticket.name": ticket.name,
     "ticket.short_id": `#${instanceId.slice(0, 8)}`,
   };
+  if (ticketName) values["ticket.name"] = ticket.name;
   const link = await buildRecordLink(tenantId, instanceId);
   if (link !== null) values["ticket.link"] = link.replace(/^\/+/, "");
   if (ticket.severity !== null) {
@@ -278,13 +293,13 @@ export async function processWhatsAppAlert(
     throw err;
   }
 
-  for (const recipient of recipients) {
+  for (const userId of userIds) {
     if (
       !(await claimCooldown(
         tenantId,
         instanceId,
         alertKey,
-        recipient.userId,
+        userId,
         notificationId,
       ))
     ) {
@@ -294,7 +309,7 @@ export async function processWhatsAppAlert(
           notificationId,
           instanceId,
           alertKey,
-          userId: recipient.userId,
+          userId,
         },
         "WhatsApp alert: skipped — this person already got this alert for this ticket within the cooldown",
       );
@@ -305,8 +320,7 @@ export async function processWhatsAppAlert(
       notificationId,
       alertKey,
       values,
-      userId: recipient.userId,
-      phone: recipient.phone,
+      userId,
       instanceId,
     });
   }

@@ -59,12 +59,14 @@ vi.mock("@platform/notifications", async (importOriginal) => {
   };
 });
 
+import { DEFAULT_COMMUNICATION_POLICY } from "@platform/notifications";
 import { preferencesRouter } from "../../src/routes/preferences/index.js";
 import { adminRouter } from "../../src/routes/admin/index.js";
 
 const TENANT_A = "aaaaaaaa-3680-4000-a000-000000000001";
 const TENANT_B = "bbbbbbbb-3680-4000-b000-000000000002";
 const USER_ID = "whatsapp-isolation-user";
+const POLICY_VERSION = DEFAULT_COMMUNICATION_POLICY.version;
 
 function makeApp(tenantId: string, roles: string[]) {
   const app = new Hono<{ Variables: { auth: AuthContext } }>();
@@ -173,7 +175,7 @@ describe("/preferences/whatsapp — tenant isolation", () => {
       "/preferences/whatsapp/consent",
       {
         agreed: true,
-        policyVersion: "1",
+        policyVersion: POLICY_VERSION,
       },
     );
     expect(consentRes.status).toBe(200);
@@ -190,7 +192,7 @@ describe("/preferences/whatsapp — tenant isolation", () => {
 
     const a = await readPreference(TENANT_A);
     expect(a.enabled).toBe(true);
-    expect(a.agreedPolicyVersion).toBe("1");
+    expect(a.agreedPolicyVersion).toBe(POLICY_VERSION);
     expect(a.summary).toEqual({ frequency: "daily", time: "09:00" });
 
     const b = await readPreference(TENANT_B);
@@ -223,17 +225,61 @@ describe("/preferences/whatsapp — tenant isolation", () => {
       frequency: "off",
     });
     expect(res.status).toBe(200);
+    // Tenant A's agreement does not count in tenant B: turning on there
+    // still needs the user's own agreement.
     const reenable = await send(appB, "PUT", "/preferences/whatsapp", {
       enabled: true,
     });
-    expect(reenable.status).toBe(200);
+    expect(reenable.status).toBe(409);
 
     const a = await readPreference(TENANT_A);
     expect(a.summary).toEqual({ frequency: "daily", time: "09:00" });
-    expect(a.agreedPolicyVersion).toBe("1");
+    expect(a.agreedPolicyVersion).toBe(POLICY_VERSION);
     const b = await readPreference(TENANT_B);
     expect(b.summary).toEqual({ frequency: "off" });
     expect(b.agreedPolicyVersion).toBeNull();
+  });
+});
+
+describe("/preferences/whatsapp — withdrawal and No thanks stay in their tenant", () => {
+  it("No thanks in tenant B leaves tenant A's agreement on", async () => {
+    const res = await send(
+      makeApp(TENANT_B, ["agent"]),
+      "POST",
+      "/preferences/whatsapp/consent",
+      { agreed: false, policyVersion: POLICY_VERSION },
+    );
+    expect(res.status).toBe(200);
+    expect((await readPreference(TENANT_A)).enabled).toBe(true);
+  });
+
+  it("withdrawing in tenant A stores no full number in tenants.config or the audit log", async () => {
+    const res = await send(
+      makeApp(TENANT_A, ["agent"]),
+      "PUT",
+      "/preferences/whatsapp",
+      { enabled: false },
+    );
+    expect(res.status).toBe(200);
+    expect((await readPreference(TENANT_A)).enabled).toBe(false);
+
+    const consentA = (
+      (await readConfig(TENANT_A))["whatsapp_consent"] as Record<
+        string,
+        { phone: string | null }
+      >
+    )[USER_ID];
+    expect(consentA?.phone).toBeNull();
+
+    const entries = await db
+      .select({
+        before: adminAuditLog.beforeSnapshot,
+        after: adminAuditLog.afterSnapshot,
+      })
+      .from(adminAuditLog)
+      .where(inArray(adminAuditLog.tenantId, [TENANT_A, TENANT_B]));
+    expect(entries.length).toBeGreaterThan(0);
+    expect(JSON.stringify(entries)).not.toContain("+15550100001");
   });
 });
 
@@ -343,5 +389,42 @@ describe("/admin/whatsapp-settings/credentials — tenant isolation and role gat
     expect((await settings(TENANT_B)).credentials?.senderNumber).toBe(
       "+10000000002",
     );
+  });
+});
+
+describe("/admin/whatsapp-settings/ticket-name — tenant isolation (ADR-025 OQ-5)", () => {
+  it("is off by default, and tenant A turning it on leaves tenant B off", async () => {
+    const getB = await makeApp(TENANT_B, ["admin"]).request(
+      "/admin/whatsapp-settings/ticket-name",
+    );
+    expect(getB.status).toBe(200);
+    expect(
+      ((await getB.json()) as { data: { enabled: boolean } }).data.enabled,
+    ).toBe(false);
+
+    const res = await send(
+      makeApp(TENANT_A, ["admin"]),
+      "PUT",
+      "/admin/whatsapp-settings/ticket-name",
+      { enabled: true },
+    );
+    expect(res.status).toBe(200);
+    expect((await readConfig(TENANT_A))["whatsapp_ticket_name"]).toBe(true);
+    expect(
+      (await readConfig(TENANT_B))["whatsapp_ticket_name"],
+    ).toBeUndefined();
+  });
+
+  it("a non-admin cannot change it", async () => {
+    const res = await send(
+      makeApp(TENANT_B, ["agent"]),
+      "PUT",
+      "/admin/whatsapp-settings/ticket-name",
+      { enabled: true },
+    );
+    expect(res.status).toBe(403);
+    expect(
+      (await readConfig(TENANT_B))["whatsapp_ticket_name"],
+    ).toBeUndefined();
   });
 });

@@ -22,6 +22,10 @@ import {
   removeWhatsAppCredentialsHandler,
 } from "./whatsapp-settings.js";
 import {
+  getWhatsAppTicketNameHandler,
+  updateWhatsAppTicketNameHandler,
+} from "./whatsapp-ticket-name.js";
+import {
   listTenantsHandlers,
   createTenantHandlers,
   getTenantHandlers,
@@ -49,6 +53,11 @@ router.put("/whatsapp-settings/credentials", ...saveWhatsAppCredentialsHandler);
 router.delete(
   "/whatsapp-settings/credentials",
   ...removeWhatsAppCredentialsHandler,
+);
+router.get("/whatsapp-settings/ticket-name", ...getWhatsAppTicketNameHandler);
+router.put(
+  "/whatsapp-settings/ticket-name",
+  ...updateWhatsAppTicketNameHandler,
 );
 
 // Tenant lifecycle

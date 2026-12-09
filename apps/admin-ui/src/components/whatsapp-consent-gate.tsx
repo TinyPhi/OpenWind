@@ -11,11 +11,15 @@ import { fetchWithAuth, API_URL } from "../lib/api.js";
 import type { WhatsAppPreference } from "../lib/whatsapp-preference.js";
 
 /**
- * Communication consent at sign-in (the organisation's policy): until the
- * signed-in user has agreed to the current policy version, a pop-up covers
- * OpenWind. "Continue" stays disabled until they tick the box; it cannot be
- * dismissed. The policy text opens inside the same pop-up. Agreeing turns WhatsApp alerts on for their profile number. A
- * new policy version asks again.
+ * Communication consent at sign-in (ADR-025 Decision 4, OQ-1 (a)): until the
+ * signed-in user has answered the current policy version, a pop-up asks them.
+ * "Continue" stays disabled until they tick the box; "No thanks" declines,
+ * and the pop-up does not ask again until the policy version changes. The
+ * policy text opens inside the same pop-up. Agreeing turns WhatsApp alerts on
+ * for their profile number once the WhatsApp service accepts it; if it does
+ * not, nothing is saved and the pop-up says so, so they can try again or say
+ * "No thanks". Either way, in-app and email alerts do not change, and the
+ * choice can be changed later in Settings → Notifications.
  *
  * If the check itself fails (API down), OpenWind is not blocked; the pop-up
  * comes back at the next sign-in.
@@ -55,13 +59,6 @@ const checkboxRowStyle: React.CSSProperties = {
   cursor: "pointer",
 };
 
-const WARNINGS: Record<string, string> = {
-  WHATSAPP_PHONE_MISSING:
-    "Your profile has no WhatsApp number yet. Ask your admin to add it; alerts start once it is set.",
-  WHATSAPP_OPTIN_FAILED:
-    "Your agreement is saved, but the WhatsApp service did not accept your number yet. You can turn alerts on again in Settings → Notifications.",
-};
-
 export function WhatsAppConsentGate({
   children,
 }: {
@@ -72,7 +69,6 @@ export function WhatsAppConsentGate({
   const [policyOpen, setPolicyOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
 
   async function load(): Promise<void> {
     const res = (await fetchWithAuth(`${API_URL}/preferences/whatsapp`)) as {
@@ -85,7 +81,8 @@ export function WhatsAppConsentGate({
     load().catch(() => setPref(null));
   }, []);
 
-  async function onContinue(): Promise<void> {
+  /** "I agree" (agreed = true) or "No thanks" (agreed = false). */
+  async function answer(agreedToPolicy: boolean): Promise<void> {
     if (!pref) return;
     setSaving(true);
     setError(null);
@@ -95,15 +92,16 @@ export function WhatsAppConsentGate({
         {
           method: "POST",
           body: JSON.stringify({
-            agreed: true,
+            agreed: agreedToPolicy,
             policyVersion: pref.policy.version,
           }),
         },
-      )) as { data?: WhatsAppPreference; warning?: string };
-      if (res.warning) setNotice(WARNINGS[res.warning] ?? null);
+      )) as { data?: WhatsAppPreference };
       if (res.data) setPref(res.data);
     } catch (err) {
-      // A newer policy than the one shown: load it so the user reads it.
+      // Nothing was saved (the WhatsApp service refused the number, or a
+      // newer policy than the one shown): say why and load the current
+      // policy, so the user reads it and answers again.
       setError(
         err instanceof Error
           ? err.message
@@ -154,7 +152,9 @@ export function WhatsAppConsentGate({
                 {pref?.senderNumber
                   ? `, from ${pref.senderNumber} (OpenWind)`
                   : ""}
-                . Your organisation decides these communication rules.
+                . It is your choice: you can say no, and you can turn WhatsApp
+                alerts off at any time in Settings → Notifications. Your alerts
+                in OpenWind and by email do not change.
               </AlertDialogDescription>
 
               <button
@@ -194,12 +194,20 @@ export function WhatsAppConsentGate({
               )}
 
               <AlertDialogFooter>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={saving}
+                  onClick={() => void answer(false)}
+                >
+                  No thanks
+                </button>
                 <AlertDialogAction
                   disabled={!agreed || saving}
                   onClick={(e) => {
                     // Keep the dialog until the save answers.
                     e.preventDefault();
-                    void onContinue();
+                    void answer(true);
                   }}
                 >
                   {saving ? "Saving…" : "Continue"}
@@ -207,23 +215,6 @@ export function WhatsAppConsentGate({
               </AlertDialogFooter>
             </>
           )}
-        </AlertDialogContent>
-      </AlertDialog>
-
-      <AlertDialog
-        open={notice !== null}
-        onOpenChange={(open) => {
-          if (!open) setNotice(null);
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogTitle>Agreement saved</AlertDialogTitle>
-          <AlertDialogDescription>{notice}</AlertDialogDescription>
-          <AlertDialogFooter>
-            <AlertDialogAction onClick={() => setNotice(null)}>
-              OK
-            </AlertDialogAction>
-          </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
     </>

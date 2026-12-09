@@ -20,7 +20,7 @@ const { WhatsAppConsentGate } = await import("./whatsapp-consent-gate.js");
 
 let pref: WhatsAppPreference;
 let consentBodies: unknown[];
-let consentAnswer: { data?: WhatsAppPreference; warning?: string } | Error;
+let consentAnswer: { data?: WhatsAppPreference } | Error;
 
 function agreed(): WhatsAppPreference {
   return {
@@ -43,6 +43,7 @@ beforeEach(() => {
     senderNumber: "+919217842375",
     policy: { version: "1", text: "Company policy body text." },
     agreedPolicyVersion: null,
+    declinedPolicyVersion: null,
     consentRequired: true,
     summary: null,
     defaultSummaryCron: "0 10 * * 1",
@@ -123,16 +124,54 @@ describe("WhatsAppConsentGate", () => {
     expect(screen.queryByText("Communication consent")).toBeNull();
   });
 
-  it("explains when the agreement is saved but the number is not accepted yet", async () => {
+  it("No thanks declines without the box ticked, and the pop-up closes", async () => {
     consentAnswer = {
-      data: { ...agreed(), enabled: false, phone: null },
-      warning: "WHATSAPP_OPTIN_FAILED",
+      data: {
+        ...pref,
+        declinedPolicyVersion: pref.policy.version,
+        consentRequired: false,
+      },
     };
+    renderGate();
+    fireEvent.click(await screen.findByRole("button", { name: "No thanks" }));
+    await waitFor(() =>
+      expect(consentBodies).toEqual([{ agreed: false, policyVersion: "1" }]),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText("Communication consent")).toBeNull(),
+    );
+  });
+
+  it("does not show the pop-up after No thanks to the current version", async () => {
+    pref = {
+      ...pref,
+      declinedPolicyVersion: "1",
+      consentRequired: false,
+    };
+    renderGate();
+    expect(await screen.findByText("OpenWind app")).toBeTruthy();
+    await waitFor(() => expect(mockFetchWithAuth).toHaveBeenCalled());
+    expect(screen.queryByText("Communication consent")).toBeNull();
+  });
+
+  it("says that the user can say no and withdraw, not that the organisation decides", async () => {
+    renderGate();
+    expect(
+      await screen.findByText(/you can say no, and you can turn WhatsApp/),
+    ).toBeTruthy();
+    expect(screen.queryByText(/organisation decides/)).toBeNull();
+  });
+
+  it("keeps asking, with the reason, when the WhatsApp service refuses the number", async () => {
+    consentAnswer = new Error(
+      "The WhatsApp service did not accept your number, so WhatsApp alerts stay off. Please try again.",
+    );
     renderGate();
     fireEvent.click(await screen.findByRole("checkbox"));
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-    expect(await screen.findByText("Agreement saved")).toBeTruthy();
-    expect(screen.getByText(/did not accept your number yet/)).toBeTruthy();
+    expect(await screen.findByText(/did not accept your number/)).toBeTruthy();
+    expect(screen.getByText("Communication consent")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "No thanks" })).toBeTruthy();
   });
 
   it("shows the error and asks again when saving fails", async () => {

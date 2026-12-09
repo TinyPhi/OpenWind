@@ -143,12 +143,16 @@ export const notifyOutboundQueue = new Queue("notify-outbound", {
 
 // WhatsApp ticket alerts through NMS. More attempts and a longer backoff than
 // notify-outbound: NMS rate limits (429) and brief outages are expected, and
-// the per-send idempotency key makes every retry safe.
+// the per-send idempotency key makes every retry safe. Finished jobs are
+// removed (as av-scan's) so no alert data lingers in Redis (ADR-025
+// Decision 4); the WhatsApp jobs carry user ids, never phone numbers.
 export const notifyWhatsAppQueue = new Queue("notify-whatsapp", {
   connection,
   defaultJobOptions: {
     attempts: 5,
     backoff: { type: "exponential", delay: 5_000 },
+    removeOnComplete: { age: 3_600 }, // 1h
+    removeOnFail: { age: 604_800 }, // 7d
   },
 });
 
@@ -160,6 +164,8 @@ export const notifyWhatsAppFlushQueue = new Queue("notify-whatsapp-flush", {
   defaultJobOptions: {
     attempts: 5,
     backoff: { type: "exponential", delay: 5_000 },
+    removeOnComplete: { age: 3_600 }, // 1h
+    removeOnFail: { age: 604_800 }, // 7d
   },
 });
 
@@ -171,6 +177,8 @@ export const notifyWhatsAppSummaryQueue = new Queue("notify-whatsapp-summary", {
   defaultJobOptions: {
     attempts: 3,
     backoff: { type: "exponential", delay: 60_000 },
+    removeOnComplete: { age: 3_600 }, // 1h
+    removeOnFail: { age: 604_800 }, // 7d
   },
 });
 

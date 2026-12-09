@@ -34,6 +34,7 @@ import {
 } from "@platform/db";
 import type { EntityField } from "@platform/entity-engine";
 import { compactTeamPositions } from "@platform/teams";
+import { removeWhatsAppUserEntries } from "@platform/notifications";
 
 const REDACTED = "[REDACTED]";
 
@@ -161,6 +162,12 @@ export type UserErasureResult = {
    * #1139). Recorded on the erase audit row as evidence for criterion 21.
    */
   reportingAuditRowsPseudonymised: number;
+  /**
+   * The WhatsApp number the user had agreed to (ADR-025 Decision 5), now
+   * removed from tenants.config with their consent and summary entries. The
+   * caller opts it out at NMS once the erasure has committed; null if none.
+   */
+  whatsappPhone: string | null;
 };
 
 export async function eraseUserFromTenant(
@@ -726,6 +733,15 @@ export async function eraseUserFromTenant(
       ),
     );
 
+  // ADR-025 Decision 5: the user's WhatsApp consent (with the number they
+  // agreed to) and summary schedule live in tenants.config, per user. Only
+  // those two entries are removed; the rest of config is left alone.
+  const whatsappPhone = await removeWhatsAppUserEntries(
+    tx,
+    tenantId,
+    targetUserId,
+  );
+
   // Last: tenant membership (and the acting-person replay cache tied to it)
   // goes only after every footprint of the user in the tenant is scrubbed.
   await tx
@@ -749,6 +765,7 @@ export async function eraseUserFromTenant(
     rotatedApiKeys,
     wasMember: member !== undefined,
     reportingAuditRowsPseudonymised,
+    whatsappPhone,
   };
 }
 

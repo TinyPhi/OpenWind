@@ -19,6 +19,7 @@ import {
 import { fetchWithAuth, API_URL } from "../lib/api.js";
 import { userManager } from "../authProvider.js";
 import { WhatsAppAlertsSection } from "../components/whatsapp-alerts-section.js";
+import { WhatsAppTicketNameSetting } from "../components/whatsapp-ticket-name-setting.js";
 import { SettingsIconRow } from "../components/settings-icon-row.js";
 import {
   WhatsAppCredentialsForm,
@@ -629,6 +630,11 @@ export function Settings(): React.ReactElement {
               <WhatsAppCredentialsForm
                 credentials={orgWhatsApp.credentials}
                 onSaved={setOrgWhatsApp}
+              />
+            )}
+            {isAdmin && orgWhatsApp && (
+              <WhatsAppTicketNameSetting
+                disabled={!orgWhatsApp.serverAvailable || !orgWhatsApp.enabled}
               />
             )}
             {/* Each user's own WhatsApp alerts and ticket summary; reloads
