@@ -89,6 +89,7 @@ import {
   pluginErrors,
   pluginDefinitions,
   tenantSettings,
+  tenantMessagingCredentials,
 } from "@platform/db";
 import { env, supersetErasureMode } from "@platform/config";
 import { logger } from "@platform/logger";
@@ -182,6 +183,7 @@ export const PURGED_TENANT_TABLES: readonly string[] = [
   "installed_plugins",
   "idempotency_keys",
   "tenant_settings",
+  "tenant_messaging_credentials",
 ];
 
 /**
@@ -567,6 +569,13 @@ export const tenantPurgeWorker = new Worker<PurgeJobData>(
       await tx
         .delete(tenantSettings)
         .where(eq(tenantSettings.tenantId, tenantId));
+
+      // The organisation's WhatsApp provider key, sender and templates (ADR-025
+      // Decision 5/6). The ciphertext only decrypts for this tenant, but the
+      // row has no purpose once the tenant is gone.
+      await tx
+        .delete(tenantMessagingCredentials)
+        .where(eq(tenantMessagingCredentials.tenantId, tenantId));
     });
 
     // Mark the tenant row as 'purged' (keeps a tombstone for audit trail, minus the sandbox

@@ -1219,6 +1219,13 @@
       "when": 1794441600000,
       "tag": "0173_drop_superset_breached_audit_index",
       "breakpoints": false
+    },
+    {
+      "idx": 174,
+      "version": "7",
+      "when": 1794528000000,
+      "tag": "0174_tenant_messaging_credentials",
+      "breakpoints": false
     }
   ]
 }

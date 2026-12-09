@@ -489,6 +489,43 @@ export const tenantSettings = pgTable("tenant_settings", {
 });
 
 /**
+ * tenantMessagingCredentials — each organisation's messaging-provider credentials for
+ * WhatsApp ticket alerts (ADR-025 Decision 6, migration 0174). One row per tenant and
+ * provider; no row means WhatsApp is unavailable for that organisation.
+ *
+ * RLS is enabled and forced. app_user has no SELECT on api_key_ciphertext, so never
+ * `select()` this table without a column list: only packages/notifications'
+ * whatsapp-credentials.ts reads the ciphertext, through withMessagingCredentialReadContext.
+ */
+export const tenantMessagingCredentials = pgTable(
+  "tenant_messaging_credentials",
+  {
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    /** "nms" is the only provider for v1 (CHECK). */
+    provider: text("provider").notNull(),
+    /** Transit ciphertext of the provider key, tenant_id as derived context. Never plaintext. */
+    apiKeyCiphertext: text("api_key_ciphertext").notNull(),
+    /** E.164 sender the organisation chose (display only; the provider decides). */
+    senderNumber: text("sender_number").notNull(),
+    /** alert key -> template mapping, validated before it is written. */
+    templates: jsonb("templates").default({}).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    /** Zitadel user id of the admin who last saved it; nulled on user erasure. */
+    updatedBy: text("updated_by"),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.tenantId, t.provider] }),
+  }),
+);
+
+/**
  * connectorDefinitions — platform-wide connector catalog (ADR-009 Decision #8,
  * ADR-001's "Non-tenant-scoped tables" section names this table explicitly).
  * No tenant_id/RLS — readable by app_user, writable only by migration_user/

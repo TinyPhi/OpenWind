@@ -37,6 +37,7 @@ const {
   withPlatformAdminContext,
   withTenantContext,
   withTenantAndUserContext,
+  withMessagingCredentialReadContext,
 } = await import("./middleware.js");
 
 describe("db middleware context functions", () => {
@@ -101,6 +102,27 @@ describe("db middleware context functions", () => {
       expect(executedStatements[0].sql).toContain(
         "SET LOCAL ROLE reporting_audit_retention_role",
       );
+    });
+  });
+
+  describe("withMessagingCredentialReadContext (migration 0174 / ADR-025)", () => {
+    it("switches role to messaging_credential_reader and sets app.tenant_id", async () => {
+      const result = await withMessagingCredentialReadContext(
+        "tenant-123",
+        async (tx) => {
+          expect(tx).toBe(mockTx);
+          return "read";
+        },
+      );
+
+      expect(result).toBe("read");
+      expect(mockTransaction).toHaveBeenCalledTimes(1);
+      expect(mockTx.execute).toHaveBeenCalledTimes(2);
+      expect(executedStatements[0].sql).toContain(
+        "SET LOCAL ROLE messaging_credential_reader",
+      );
+      expect(executedStatements[1].sql).toContain("set_config");
+      expect(executedStatements[1].params).toEqual(["tenant-123"]);
     });
   });
 
