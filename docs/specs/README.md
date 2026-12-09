@@ -24,6 +24,7 @@ Last reconciled: 2026-10-26 (#200).
 | [tenant-access-gate](tenant-access-gate.md)                         | in-progress | Check a login before the dashboard: tenant on this server, usable, OpenWind role; access-denied screen with countdown and full sign-out                                                                                    |
 | [demo-packs](demo-packs.md)                                         | in-progress | Vertical demo packs for sandboxes; plan in demo-packs-tasks.md.                                                                                                                                                            |
 | [line-items-field](line-items-field.md)                             | draft       | Table-of-rows field; ADR-026 accepted 2026-12-08, shared package in #1294, engine wiring next (#1259).                                                                                                                     |
+| [identity-provider-requirements](identity-provider-requirements.md) | draft       | What OpenWind needs from an identity provider, read from the code; a path to a provider-neutral layer; authNexus evaluated. Not a decision.                                                                                |
 
 ## Implemented
 

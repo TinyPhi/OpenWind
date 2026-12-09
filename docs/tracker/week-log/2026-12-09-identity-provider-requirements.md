@@ -1,0 +1,7 @@
+# 2026-12-09 — what OpenWind needs from an identity provider
+
+The owner wants OpenWind able to use OIDC providers other than Zitadel through a provider-neutral layer, starting from the requirements of the current implementation, and asked for the owner's sibling project authNexus to be evaluated against them.
+
+- New spec `docs/specs/identity-provider-requirements.md` (draft, not a decision): every need grouped as sign-in, token trust, claims, tenancy, management operations, machine identities, things OpenWind does itself, and deletion; each with the file it was read from and whether it is standard OIDC or Zitadel-specific; findings; the three small interfaces a neutral layer would need; a six-step order (T1 and T2 are safe now); an evaluation of authNexus; three questions for the owner.
+- Findings in short: the sign-in and token half is nearly standard (two claim names, three scope strings and the introspection path are Zitadel's); the management half (create organisations and users, roles, org-chart metadata) is one provider's API and cannot be promised by a neutral layer; tenancy rests on the IdP's organisation concept; the role claim is hand-parsed in about 18 places.
+- authNexus (read, not run): a Zitadel front end, not an identity provider; its "virtual issuer" does not survive an `iss` check because tokens stay Zitadel-signed; it adds a service rather than simplifying hosting. Not a path to provider neutrality.
