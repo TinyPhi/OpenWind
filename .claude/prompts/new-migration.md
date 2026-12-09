@@ -8,6 +8,7 @@
 - [ ] Index on tenant_id
 - [ ] Composite index for primary query pattern
 - [ ] Down migration as comment block at top of file
+- [ ] If it locks a large table (constraint, column type, index): `SET LOCAL lock_timeout = '5s';` and a `-- Locking:` comment (see db-conventions)
 
 ## Template prompt
 
