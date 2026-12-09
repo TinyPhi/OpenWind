@@ -9,6 +9,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Adding a field to an entity type that already has 200 fields is refused with `409 FIELD_LIMIT_EXCEEDED` and a message naming the limit. Every field adds validation work to every write and read of the type's records; a measurement found the cost linear at about 0.01 ms per field, and the most any shipped module type has is about 7. A type that already has more keeps working and can still delete fields, and two adds at the same moment cannot both pass the count (ADR-003 EV-04).
 
+## [Unreleased — the bootstrap image's tooling is pinned (#1279, ADR-023 OQ-8)]
+
+### Changed
+
+- `Dockerfile.bootstrap`, the image that creates secrets and seeds the database, no longer installs `pnpm`, `tsx` and `turbo` with an unpinned `npm install -g`, and no longer runs `pnpm install --no-frozen-lockfile`. pnpm now comes from the `packageManager` field in `package.json` through corepack (with its hash), every other tool is the version in `pnpm-lock.yaml` (`tsx` resolves from the workspace's `node_modules/.bin`, so the production override's bare `tsx` still works), and the install is `--frozen-lockfile`. A rebuild can no longer pick up different tool versions. A test in `packages/openbao-deploy` fails if the file goes back to an unpinned global install or a non-frozen install.
+
 ## [Unreleased — an entity field that a rule, workflow step or formula uses can no longer be deleted (#1247)]
 
 ### Changed
