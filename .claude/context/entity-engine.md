@@ -47,6 +47,11 @@ with code `CROSS_TENANT_REFERENCE`.
 
 **System fields are immutable.** Fields with `isSystem: true` cannot be deleted or modified.
 
+**A referenced field cannot be deleted** (ADR-028 Decision 2, #1247). `deleteEntityField` scans automation rules
+(conditions and actions), transitions (conditions and required fields) and sibling formulas for the field's name and
+throws `FIELD_IN_USE`, with the references in `meta.references`, if any name it (`field-references.ts`). A rule or
+workflow scoped to a different entity type does not block. Add a new place that stores a field name to that scan.
+
 **Audit hooks fire inside the transaction.** If the audit hook throws, the entire write rolls back.
 
 **Schema is cached per `entityTypeId + tenantId`.** Cache is invalidated when fields change.
@@ -66,7 +71,7 @@ Don't bypass the cache — always use the engine functions, not raw DB queries.
 ## Errors
 
 `EntityError` codes: `ENTITY_TYPE_NOT_FOUND`, `ENTITY_NOT_FOUND`, `FIELD_NOT_FOUND`,
-`CUSTOM_FIELDS_NOT_ALLOWED`, `FORMULA_EVALUATION_FAILED`, `CROSS_TENANT_REFERENCE`.
+`CUSTOM_FIELDS_NOT_ALLOWED`, `FIELD_IN_USE`, `FORMULA_EVALUATION_FAILED`, `CROSS_TENANT_REFERENCE`.
 
 `ValidationError` — array of `FieldError` objects (field, code, message, meta). Thrown on
 Zod failure, cross-field validator failure, or cross-tenant reference violation.

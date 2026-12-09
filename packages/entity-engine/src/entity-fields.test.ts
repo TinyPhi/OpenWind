@@ -53,6 +53,11 @@ vi.mock("@platform/logger", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
+const mockFindFieldReferences = vi.fn();
+vi.mock("./field-references.js", () => ({
+  findFieldReferences: (...args: unknown[]) => mockFindFieldReferences(...args),
+}));
+
 vi.mock("./validation/index.js", () => ({
   invalidateSchemaCache: vi.fn().mockResolvedValue(undefined),
 }));
@@ -177,7 +182,38 @@ describe("updateEntityField", () => {
 });
 
 describe("deleteEntityField", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockFindFieldReferences.mockResolvedValue([]);
+  });
+
+  it("refuses with FIELD_IN_USE, listing the references, and deletes nothing (#1247)", async () => {
+    const references = [
+      {
+        kind: "formula",
+        id: "f-2",
+        name: "Total",
+        detail: "formula expression",
+      },
+    ];
+    mockFindFieldReferences.mockResolvedValue(references);
+    dbMock.select.mockReturnValue(makeQueryBuilder(() => [fakeField]));
+
+    await expect(
+      deleteEntityField(dbMock as never, TENANT_ID, TYPE_ID, FIELD_ID),
+    ).rejects.toMatchObject({
+      code: "FIELD_IN_USE",
+      meta: { fieldId: FIELD_ID, fieldName: "subject", references },
+    });
+    expect(dbMock.delete).not.toHaveBeenCalled();
+    expect(invalidateSchemaCache).not.toHaveBeenCalled();
+    expect(mockFindFieldReferences).toHaveBeenCalledWith(
+      dbMock,
+      TENANT_ID,
+      TYPE_ID,
+      { id: FIELD_ID, name: "subject" },
+    );
+  });
 
   it("deletes a custom field and invalidates the schema cache", async () => {
     dbMock.select.mockReturnValue(makeQueryBuilder(() => [fakeField]));
