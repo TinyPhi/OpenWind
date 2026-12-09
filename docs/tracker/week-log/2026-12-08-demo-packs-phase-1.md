@@ -12,10 +12,12 @@ Owner request: a way to put believable, vertical-shaped demo tenants in front of
 
 ## Security review follow-ups (same day)
 
-`/security-review` found nothing at high confidence and listed three low-confidence notes; all three are now closed in the loader and validator:
+`/security-review` found nothing at high confidence and listed three low-confidence notes. Review of the engine pull request then showed the first version over-claimed: a lint cannot make pack SQL safe. The settled position (2026-12-09): **pack SQL is trusted code**, written and reviewed by the pack author like a module seed. The lint is a mistake-catcher; two checks that do not depend on it back it up.
 
-- a symbolic-linked `config/` or `data/` directory (or a file reached through one) is refused;
-- config SQL may not change the role or session, alter the schema, grant, copy or read server files (checked against every existing module seed: 23 of 24 files pass; the one hit is the word "drop" in a comment, which a pack author rewords);
+- the config SQL is followed, in the same transaction, by a statement that fails and rolls it back if the tenant setting or the database role changed;
+- the record-writing transaction re-reads `is_sandbox` and refuses to write if the tenant stopped being a sandbox since the first check;
+- the lint runs over the whole file and refuses role or session changes, `set_config`, `DO` blocks, schema changes, grants, copy and server-file reads (checked against every existing module seed);
+- the loader opens each file with `O_NOFOLLOW` and checks the open handle, so a symbolic link, even one swapped in after the check, is refused; a symbolic-linked `config/` or `data/` directory is refused too;
 - a `webhook` action in a pack automation rule is refused.
 
 ## Phase 2 (same day): residential pack and `demo:verify`

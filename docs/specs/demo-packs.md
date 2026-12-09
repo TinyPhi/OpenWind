@@ -100,7 +100,8 @@ R1: A pack is a self-describing, validated directory.
 ✓ `pnpm demo:validate <pack>` fails with file + path of every schema error (bad ref key, unknown type/field/state, unknown persona, duplicate key).
 ✓ schema checks need no running stack; DB-dependent checks (type/field/state exist) run against the pack's own config SQL applied to a scratch tenant.
 ✓ a pack containing a customer name or an email-looking string is rejected by the validator's content lint.
-✓ config SQL containing a role/session change, schema change, grant, copy or file-reading statement (`SET ROLE`, `RESET ROLE`, `set_config(`, `DROP`, `ALTER`, `GRANT`, `COPY`, `pg_read_file` …) is rejected, so a pack cannot step outside the tenant's row-level security.
+✓ pack config SQL is trusted code, written and reviewed like a module seed; the validator's lint refuses a role or session change, `set_config(`, a `DO` block, a schema change, a grant, `COPY` or a server-file read as a mistake-catcher, not as a sandbox.
+✓ whatever the lint misses, apply fails and rolls the config SQL back if it left the tenant setting or the database role changed, and writes no record if the tenant stopped being a sandbox since the first check.
 ✓ a pack whose `config/` or `data/` directory (or any file) resolves outside the pack through a symbolic link is rejected.
 ✓ a pack automation rule with a `webhook` action is rejected (a demo must not call out on its own).
 
