@@ -149,12 +149,10 @@ export function WhatsAppConsentGate({
               <AlertDialogDescription id="whatsapp-consent-description">
                 OpenWind sends ticket alerts and your ticket summary on WhatsApp
                 {pref?.profilePhone ? ` to ${pref.profilePhone}` : ""}
-                {pref?.senderNumber
-                  ? `, from ${pref.senderNumber} (OpenWind)`
-                  : ""}
-                . It is your choice: you can say no, and you can turn WhatsApp
-                alerts off at any time in Settings → Notifications. Your alerts
-                in OpenWind and by email do not change.
+                {pref?.senderNumber ? `, from ${pref.senderNumber}` : ""}. It is
+                your choice: you can say no, and you can turn WhatsApp alerts
+                off at any time in Settings → Notifications. Your alerts in
+                OpenWind and by email do not change.
               </AlertDialogDescription>
 
               <button

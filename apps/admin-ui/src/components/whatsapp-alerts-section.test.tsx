@@ -193,7 +193,7 @@ describe("WhatsAppAlertsSection (each user's own setting)", () => {
     render(<WhatsAppAlertsSection />);
     fireEvent.click(await screen.findByRole("button", { name: "Turn on" }));
     expect(await screen.findByText("Turn on WhatsApp alerts?")).toBeTruthy();
-    expect(screen.getByText("+919217842375 (OpenWind)")).toBeTruthy();
+    expect(screen.getByText("+919217842375")).toBeTruthy();
     // Already agreed to this version: no agreement note.
     expect(screen.queryByText(/By turning on, you agree/)).toBeNull();
     const confirm = screen

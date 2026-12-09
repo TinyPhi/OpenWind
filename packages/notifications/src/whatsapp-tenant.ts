@@ -91,16 +91,17 @@ export async function getWhatsAppConsent(
 
 // ── Organisation switch ─────────────────────────────────────────────────────
 // An admin turns WhatsApp notifications on or off for the whole organisation
-// (Settings → Notifications), stored as tenants.config.whatsapp_enabled. On by
-// default. Off = no alerts, no summaries, no consent pop-up; every user's
+// (Settings → Notifications), stored as tenants.config.whatsapp_enabled. Off
+// unless an admin turned it on (ADR-025 Decision 3): an unset or unexpected
+// value is off. Off = no alerts, no summaries, no consent pop-up; every user's
 // consent is kept, so turning it back on resumes for them.
 
 export const WHATSAPP_ENABLED_CONFIG_KEY = "whatsapp_enabled";
 
 export function parseWhatsAppOrgEnabled(config: unknown): boolean {
-  if (config === null || typeof config !== "object") return true;
+  if (config === null || typeof config !== "object") return false;
   return (
-    (config as Record<string, unknown>)[WHATSAPP_ENABLED_CONFIG_KEY] !== false
+    (config as Record<string, unknown>)[WHATSAPP_ENABLED_CONFIG_KEY] === true
   );
 }
 

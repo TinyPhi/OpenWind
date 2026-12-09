@@ -96,10 +96,10 @@ describe("maskPhone", () => {
 
 describe("parseWhatsAppOrgEnabled", () => {
   it.each([
-    [null, true],
-    [{}, true],
+    [null, false],
+    [{}, false],
     [{ whatsapp_enabled: true }, true],
-    [{ whatsapp_enabled: "no" }, true],
+    [{ whatsapp_enabled: "yes" }, false],
     [{ whatsapp_enabled: false }, false],
   ])("%o → %s (on unless an admin turned it off)", (config, enabled) => {
     expect(parseWhatsAppOrgEnabled(config)).toBe(enabled);

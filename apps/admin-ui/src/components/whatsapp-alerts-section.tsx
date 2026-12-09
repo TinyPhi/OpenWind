@@ -598,10 +598,7 @@ export function WhatsAppAlertsSection(): React.ReactElement {
               strong
             />
             {state.senderNumber && (
-              <DetailRow
-                label="Sent from"
-                value={`${state.senderNumber} (OpenWind)`}
-              />
+              <DetailRow label="Sent from" value={state.senderNumber} />
             )}
             <DetailRow
               label="Example"

@@ -145,11 +145,15 @@ beforeAll(async () => {
       id: TENANT_A,
       name: "WhatsApp Iso A",
       slug: `whatsapp-iso-a-${TENANT_A}`,
+      // Off by default (ADR-025 Decision 3): both admins turned it on.
+      config: { whatsapp_enabled: true },
     },
     {
       id: TENANT_B,
       name: "WhatsApp Iso B",
       slug: `whatsapp-iso-b-${TENANT_B}`,
+      // Off by default (ADR-025 Decision 3): both admins turned it on.
+      config: { whatsapp_enabled: true },
     },
   ]);
   // Both organisations have saved credentials, so WhatsApp is available.
@@ -296,7 +300,7 @@ describe("/admin/whatsapp-settings — tenant isolation and role gate", () => {
     expect(res.status).toBe(200);
 
     expect((await readConfig(TENANT_A))["whatsapp_enabled"]).toBe(false);
-    expect((await readConfig(TENANT_B))["whatsapp_enabled"]).toBeUndefined();
+    expect((await readConfig(TENANT_B))["whatsapp_enabled"]).toBe(true);
 
     const getB = await makeApp(TENANT_B, ["admin"]).request(
       "/admin/whatsapp-settings",
@@ -319,7 +323,7 @@ describe("/admin/whatsapp-settings — tenant isolation and role gate", () => {
       enabled: false,
     });
     expect(res.status).toBe(403);
-    expect((await readConfig(TENANT_B))["whatsapp_enabled"]).toBeUndefined();
+    expect((await readConfig(TENANT_B))["whatsapp_enabled"]).toBe(true);
   });
 });
 
