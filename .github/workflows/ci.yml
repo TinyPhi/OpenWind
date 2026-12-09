@@ -6,9 +6,10 @@ on:
   pull_request:
     branches: [main, develop, feat/issue-505-usage-metering]
   schedule:
-    # CodeQL backstop — non-code PRs (docs/config-only) skip the `security` job below,
-    # so this keeps weekly coverage from lapsing on quiet weeks.
-    - cron: "0 3 * * 1"
+    # Nightly CodeQL and runtime-image build. Neither runs on a push to main any more (the PR run
+    # already covered the same code); this keeps the default-branch alert baseline within a day and
+    # catches a floating base image (node:22-alpine) changing under us.
+    - cron: "0 3 * * *"
     # Daily dependency audit of main — surfaces advisories published after merge on main,
     # instead of on whichever PR happens to run next.
     - cron: "0 4 * * *"
@@ -29,6 +30,7 @@ jobs:
   changes:
     name: Detect changed paths
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     if: github.event_name != 'schedule'
     outputs:
       code: ${{ steps.filter.outputs.code }}
@@ -36,6 +38,7 @@ jobs:
       deps: ${{ steps.filter.outputs.deps }}
       superset: ${{ steps.filter.outputs.superset }}
       images: ${{ steps.filter.outputs.images }}
+      observability: ${{ steps.filter.outputs.observability }}
     steps:
       - uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
@@ -66,6 +69,9 @@ jobs:
             superset:
               - 'docker/superset/**'
               - '.github/workflows/ci.yml'
+            observability:
+              - 'docker/observability/**'
+              - '.github/workflows/ci.yml'
             images:
               - 'apps/api/Dockerfile'
               - 'apps/worker/Dockerfile'
@@ -76,14 +82,17 @@ jobs:
               - '.github/workflows/ci.yml'
 
   # ── 1. Lint and type-check ─────────────────────────────────────────────────
-  quality:
-    name: Quality gates
+  # Four independent jobs, run in parallel (the old single job ran them one after another: 7.6 min).
+  # Each is cheap to add to ci-complete below; only ci-complete is a required status check.
+  commits:
+    name: Commit messages
     runs-on: ubuntu-latest
-    if: github.event_name != 'schedule'
+    timeout-minutes: 10
+    if: github.event_name == 'pull_request'
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0 # needed for commitlint
+          fetch-depth: 0 # commitlint reads the PR's commits
 
       - uses: pnpm/action-setup@v4
 
@@ -96,12 +105,31 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Validate commit messages
-        if: github.event_name == 'pull_request'
         run: |
           pnpm commitlint \
             --from ${{ github.event.pull_request.base.sha }} \
             --to ${{ github.event.pull_request.head.sha }} \
             --verbose
+
+  lint:
+    name: Lint and format
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: github.event_name != 'schedule'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the turbo affected-filter resolves origin/<base> and HEAD^1
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
 
       - name: Determine turbo affected-filter base
         run: |
@@ -120,8 +148,56 @@ jobs:
       - name: Cross-package architecture guards
         run: pnpm --filter @platform/api exec vitest run .architecture.test.ts
 
+  quality:
+    name: Quality gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: github.event_name != 'schedule'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the turbo affected-filter resolves origin/<base> and HEAD^1
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Determine turbo affected-filter base
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            echo "TURBO_FILTER=...[origin/${{ github.event.pull_request.base.ref }}]" >> "$GITHUB_ENV"
+          else
+            echo "TURBO_FILTER=...[HEAD^1]" >> "$GITHUB_ENV"
+          fi
+
       - name: Type check
         run: pnpm typecheck --filter="$TURBO_FILTER"
+
+      - name: Superset NullPool guard (unit tests)
+        run: python3 -m unittest docker/superset/test_nullpool_guard.py
+
+      - name: Build all packages
+        run: pnpm build --filter="$TURBO_FILTER"
+
+  # The three promtool and amtool checks pull two images and took 3 of the 7.6 minutes of the old
+  # quality job; they only matter when the observability config changes.
+  observability:
+    name: Observability config
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [changes]
+    if: >-
+      always() &&
+      github.event_name != 'schedule' &&
+      (needs.changes.result == 'failure' || needs.changes.outputs.observability == 'true')
+    steps:
+      - uses: actions/checkout@v4
 
       - name: Validate Prometheus Alert Rules
         run: docker run --rm -v "${{ github.workspace }}/docker/observability:/obs" --entrypoint promtool prom/prometheus:v2.53.0 check rules /obs/alert.rules.yml
@@ -129,21 +205,22 @@ jobs:
       - name: Test Prometheus Alert Rules
         run: docker run --rm -v "${{ github.workspace }}/docker/observability:/obs" --entrypoint promtool prom/prometheus:v2.53.0 test rules /obs/alert.rules.test.yml
 
-      - name: Superset NullPool guard (unit tests)
-        run: python3 -m unittest docker/superset/test_nullpool_guard.py
-
       - name: Validate Alertmanager Config
         run: docker run --rm -v "${{ github.workspace }}/docker/observability:/obs" --entrypoint amtool prom/alertmanager:v0.27.0 check-config /obs/alertmanager.yml
-
-      - name: Build all packages
-        run: pnpm build --filter="$TURBO_FILTER"
 
   # ── 2. Unit and integration tests ─────────────────────────────────────────
   test:
     name: Tests
     runs-on: ubuntu-latest
-    needs: quality
-    if: github.event.pull_request.draft != true
+    timeout-minutes: 25
+    if: github.event_name != 'schedule' && github.event.pull_request.draft != true
+    # apps/api alone is 308 test files and about 7 of the old 9.4 minutes; each shard takes a third
+    # of every package's files. `--passWithNoTests` is required: a package with fewer files than
+    # shards gets an empty shard, which vitest otherwise reports as a failure.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
 
     services:
       postgres:
@@ -231,8 +308,8 @@ jobs:
         env:
           DATABASE_URL: ${{ env.DATABASE_MIGRATION_URL }}
 
-      - name: Run unit + integration tests
-        run: pnpm test --filter="$TURBO_FILTER"
+      - name: Run unit + integration tests (shard ${{ matrix.shard }} of 3)
+        run: pnpm exec turbo run test --filter="$TURBO_FILTER" -- --shard=${{ matrix.shard }}/3 --passWithNoTests
 
       - name: Upload coverage
         uses: codecov/codecov-action@v4
@@ -244,7 +321,8 @@ jobs:
   isolation-tests:
     name: Tenant isolation
     runs-on: ubuntu-latest
-    needs: [quality, changes]
+    timeout-minutes: 20
+    needs: [changes]
     # Always run on push (post-merge safety net); on PRs, only when db-relevant
     # paths changed — this suite is the heaviest job after CodeQL and most PRs
     # (UI-only, docs-only, config-only) never touch these paths. `always()` plus
@@ -254,7 +332,7 @@ jobs:
     # an acceptable failure mode for this particular suite.
     if: >-
       always() &&
-      needs.quality.result == 'success' &&
+      github.event_name != 'schedule' &&
       github.event.pull_request.draft != true &&
       (github.event_name == 'push' || needs.changes.result == 'failure' || needs.changes.outputs.db == 'true')
 
@@ -339,18 +417,18 @@ jobs:
   security:
     name: Security scan
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     needs: changes
     permissions:
       security-events: write
     # CodeQL is the slowest job in this workflow. Skip it for PRs that touch no
-    # code (docs/.claude/-only); still run on every push and on the weekly
-    # schedule so coverage doesn't lapse for quiet weeks. `always()` is required
-    # here: `changes` intentionally skips itself on the schedule trigger, and
-    # without always() the default needs-gating would make this job inherit
-    # that skip — silently defeating the weekly backstop this job exists for.
+    # code (docs/.claude/-only) and on a push to main (the PR run already scanned the same code);
+    # run it on every code PR and every night. `always()` is required here: `changes`
+    # intentionally skips itself on the schedule trigger, and without always() the default
+    # needs-gating would make this job inherit that skip — silently defeating the nightly backstop.
     if: >-
       always() &&
-      (github.event.schedule == '0 3 * * 1' || github.event_name == 'push' ||
+      (github.event.schedule == '0 3 * * *' ||
        needs.changes.result == 'failure' || needs.changes.outputs.code == 'true')
 
     steps:
@@ -381,6 +459,7 @@ jobs:
   dependency-audit:
     name: Dependency audit
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     needs: changes
     # Blocking on push, schedule, and PRs that change dependencies. On any other PR a high
     # finding is an advisory published against main after the branch was cut — the PR didn't
@@ -415,6 +494,7 @@ jobs:
   docker:
     name: Docker build
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     needs: [test, isolation-tests]
     if: >-
       always() &&
@@ -447,6 +527,7 @@ jobs:
   superset-guard:
     name: Superset NullPool guard (built image)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: [changes]
     if: >-
       always() &&
@@ -465,6 +546,7 @@ jobs:
   superset-erasure-realdb:
     name: Superset erasure (real database, advisory)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: [changes]
     # Advisory first (#1143): not in ci-complete. Add it there after a week green.
     continue-on-error: true
@@ -520,11 +602,12 @@ jobs:
   runtime-images:
     name: Runtime images (build and structure check)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: [changes]
     if: >-
       always() &&
       github.event.pull_request.draft != true &&
-      (github.event_name == 'push' || needs.changes.result == 'failure' || needs.changes.outputs.images == 'true')
+      (github.event.schedule == '0 3 * * *' || needs.changes.result == 'failure' || needs.changes.outputs.images == 'true')
     steps:
       - uses: actions/checkout@v4
       # Builds the default `runtime` target, the image servers run (#1016, #1033). A broken COPY,
@@ -553,9 +636,13 @@ jobs:
   ci-complete:
     name: CI complete
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     needs:
       [
+        commits,
+        lint,
         quality,
+        observability,
         test,
         isolation-tests,
         security,
@@ -568,7 +655,10 @@ jobs:
       - name: Check all required jobs passed or were legitimately skipped
         run: |
           ok() { [[ "$1" == "success" || "$1" == "skipped" ]]; }
-          if ! ok "${{ needs.quality.result }}" || \
+          if ! ok "${{ needs.commits.result }}" || \
+             ! ok "${{ needs.lint.result }}" || \
+             ! ok "${{ needs.quality.result }}" || \
+             ! ok "${{ needs.observability.result }}" || \
              ! ok "${{ needs.test.result }}" || \
              ! ok "${{ needs.isolation-tests.result }}" || \
              ! ok "${{ needs.security.result }}" || \

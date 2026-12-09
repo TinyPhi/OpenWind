@@ -13,6 +13,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - **Analytics role guard (tests).** The grant-set test now also asks Postgres what `analytics_user` can actually do, which covers a grant to `PUBLIC`, a grant to a role it is a member of, `EXECUTE` on a `SECURITY DEFINER` function, other schemas, default privileges and the role's attributes. No behaviour change.
 
+## [Unreleased — API key expiry notices reach someone who can act, and the banner sees every expiring key (#1311)]
+
+### Fixed
+
+- **Key expiry notice recipient.** The in-app and e-mail notice 14 and 3 days before a key expires went to the key's creator even if they had left the tenant or lost the admin role, so nobody who could rotate the key was told. It now goes to the creator while they are still an admin, and otherwise to the tenant's current admins (at most ten). When the admin list cannot be read, it goes to the creator, as before.
+- **Expiry banner.** The admin banner read the first page of keys (100, newest first) and filtered in the browser, so a tenant with many keys could miss the ones that expire first. `GET /api-keys` takes `expiringWithinDays` (1 to 365): the keys that expire within that window, soonest first, leaving out revoked and expired keys and keys whose replacement is live. The banner uses it, and its colours now come from the shared warning style.
+
 ## [Unreleased — superset keeps one account per person and applies only a verified email (#1222, #1224)]
 
 ### Fixed
