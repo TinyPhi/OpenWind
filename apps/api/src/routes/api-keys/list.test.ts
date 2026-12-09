@@ -52,6 +52,11 @@ vi.mock("drizzle-orm", () => ({
   and: vi.fn((...args: unknown[]) => ({ op: "and", args })),
   isNull: vi.fn((...args: unknown[]) => ({ op: "isNull", args })),
   desc: vi.fn((...args: unknown[]) => ({ op: "desc", args })),
+  asc: vi.fn((...args: unknown[]) => ({ op: "asc", args })),
+  gt: vi.fn((...args: unknown[]) => ({ op: "gt", args })),
+  lte: vi.fn((...args: unknown[]) => ({ op: "lte", args })),
+  isNotNull: vi.fn((...args: unknown[]) => ({ op: "isNotNull", args })),
+  sql: vi.fn((...args: unknown[]) => ({ op: "sql", args })),
 }));
 
 const { listApiKeysHandler } = await import("./list.js");

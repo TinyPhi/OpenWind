@@ -12,6 +12,7 @@ import {
   vi,
 } from "vitest";
 import { and, eq, inArray } from "drizzle-orm";
+import type * as AuthModule from "@platform/auth";
 import {
   db,
   tenants,
@@ -20,8 +21,18 @@ import {
   notificationRecipients,
 } from "@platform/db";
 
-const { mockAdd } = vi.hoisted(() => ({
+const { mockAdd, mockAdmins } = vi.hoisted(() => ({
   mockAdd: vi.fn((..._args: unknown[]) => Promise.resolve()),
+  // The tenant's current admins, as the identity provider would list them. Empty means "cannot tell".
+  mockAdmins: vi.fn(
+    (_orgId: string, _role: string): Promise<Set<string>> =>
+      Promise.resolve(new Set<string>()),
+  ),
+}));
+
+vi.mock("@platform/auth", async (importOriginal) => ({
+  ...(await importOriginal<typeof AuthModule>()),
+  listUserIdsWithRole: mockAdmins,
 }));
 
 vi.mock("../../src/queues.js", () => ({
@@ -38,6 +49,7 @@ const { expiryTick, sendOneNotice } =
 const TENANT = "aaaaaaaa-1254-4000-a000-0000000000c1";
 const OTHER_TENANT = "bbbbbbbb-1254-4000-b000-0000000000c2";
 const SUSPENDED = "cccccccc-1254-4000-c000-0000000000c3";
+const ORG = "org-1311-expiry";
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = new Date("2031-03-10T12:00:00Z");
 const at = (days: number, from: Date = NOW): Date =>
@@ -127,6 +139,12 @@ beforeAll(async () => {
 beforeEach(async () => {
   await clean();
   mockAdd.mockClear();
+  mockAdmins.mockReset();
+  mockAdmins.mockResolvedValue(new Set<string>());
+  await db
+    .update(tenants)
+    .set({ zitadelOrgId: null })
+    .where(eq(tenants.id, TENANT));
 });
 
 afterAll(async () => {
@@ -306,5 +324,106 @@ describe("api key expiry notices (#1254)", () => {
     await seedKey({ name: "<b>sneaky</b>", expiresInDays: 5 });
     await expiryTick(NOW);
     expect((await noticesFor(TENANT))[0]?.body).toContain('"bsneaky/b"');
+  });
+
+  describe("who is told (#1311, #1286 G1)", () => {
+    const withOrg = async (): Promise<void> => {
+      await db
+        .update(tenants)
+        .set({ zitadelOrgId: ORG })
+        .where(eq(tenants.id, TENANT));
+    };
+
+    it("tells the creator while they are still an admin, and asks the identity provider about the right org", async () => {
+      await withOrg();
+      mockAdmins.mockResolvedValue(new Set(["u-owner", "u-other-admin"]));
+      await seedKey({ name: "k", expiresInDays: 10 });
+
+      await expiryTick(NOW);
+
+      const notices = await noticesFor(TENANT);
+      expect(notices.map((n) => n.userId)).toEqual(["u-owner"]);
+      expect(mockAdmins).toHaveBeenCalledWith(ORG, "admin");
+    });
+
+    it("tells the current admins instead when the creator is no longer one", async () => {
+      await withOrg();
+      mockAdmins.mockResolvedValue(new Set(["u-admin-b", "u-admin-a"]));
+      await seedKey({ name: "k", expiresInDays: 10, createdBy: "u-left" });
+
+      await expiryTick(NOW);
+
+      const notices = await noticesFor(TENANT);
+      // One notification with both admins as recipients; the creator who left gets nothing.
+      expect(notices.map((n) => n.userId).sort()).toEqual([
+        "u-admin-a",
+        "u-admin-b",
+      ]);
+      expect(notices.map((n) => n.userId)).not.toContain("u-left");
+    });
+
+    it("still marks the key as notified, so the admins are not told again", async () => {
+      await withOrg();
+      mockAdmins.mockResolvedValue(new Set(["u-admin-a"]));
+      const id = await seedKey({
+        name: "k",
+        expiresInDays: 10,
+        createdBy: "u-left",
+      });
+
+      await expiryTick(NOW);
+      await expiryTick(NOW);
+
+      expect(await marker(id)).toBe(14);
+      expect(await noticesFor(TENANT)).toHaveLength(1);
+    });
+
+    it("tells the creator when the admin list cannot be read", async () => {
+      await withOrg();
+      mockAdmins.mockRejectedValue(new Error("identity provider down"));
+      await seedKey({ name: "k", expiresInDays: 10 });
+
+      await expiryTick(NOW);
+
+      expect((await noticesFor(TENANT)).map((n) => n.userId)).toEqual([
+        "u-owner",
+      ]);
+    });
+
+    it("tells the creator when the identity provider lists no admins", async () => {
+      await withOrg();
+      await seedKey({ name: "k", expiresInDays: 10 });
+
+      await expiryTick(NOW);
+
+      expect((await noticesFor(TENANT)).map((n) => n.userId)).toEqual([
+        "u-owner",
+      ]);
+    });
+
+    it("does not ask at all for a tenant with no organisation, or when no notice is due", async () => {
+      await seedKey({ name: "k", expiresInDays: 10 });
+      await expiryTick(NOW);
+      expect(mockAdmins).not.toHaveBeenCalled();
+
+      await withOrg();
+      await clean();
+      await seedKey({ name: "far", expiresInDays: 200 });
+      await expiryTick(NOW);
+      expect(mockAdmins).not.toHaveBeenCalled();
+    });
+
+    it("asks once per tenant per run, however many keys are due", async () => {
+      await withOrg();
+      mockAdmins.mockResolvedValue(new Set(["u-owner"]));
+      await seedKey({ name: "a", expiresInDays: 10 });
+      await seedKey({ name: "b", expiresInDays: 11 });
+      await seedKey({ name: "c", expiresInDays: 12 });
+
+      await expiryTick(NOW);
+
+      expect(mockAdmins).toHaveBeenCalledTimes(1);
+      expect(await noticesFor(TENANT)).toHaveLength(3);
+    });
   });
 });
