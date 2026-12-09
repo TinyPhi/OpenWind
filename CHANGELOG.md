@@ -3,6 +3,14 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — record detail shows names, line breaks and money properly, and phone touch targets are 44px]
+
+### Fixed
+
+- **Record detail (admin UI):** a reference field (for example a hospital or a surgeon) now shows the record's name instead of its raw id, looked up once per id per page session, with the id kept as a tooltip. Long text keeps the line breaks the user typed. A currency amount reads in the viewer's locale with grouped digits and the symbol (₹46,600, not "INR 46600"); an unknown currency code falls back to the plain form.
+- **History tab:** a record whose first recorded step is dated more than an hour after the record itself (which only happens for sample data that was dated into the past) now shows a plain notice that the steps' times may not match the dates above. Real records never show it.
+- **Phone:** on touch screens up to phone width, the controls on the request path (header, request list and board toolbar, create form, request detail) get at least a 44px hit area; the small avatar and refresh icons keep their drawn size and only their tappable area grows. Mouse and desktop layouts are unchanged.
+
 ## [Unreleased — an entity type holds at most 200 fields (#1250)]
 
 ### Changed

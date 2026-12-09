@@ -1823,6 +1823,7 @@
     "requestCommentAccess": "Request Comment Access",
     "loadingHistory": "Loading history…",
     "noHistory": "No history yet.",
+    "sampleHistoryNotice": "Sample record: the steps below were recorded when this sample data was loaded, so their times may not match the dates above. Records you create yourself show exact times.",
     "addSubtask": "Add sub-task",
     "noSubtasks": "No sub-tasks yet.",
     "subtasksClosed": "{{closed}} of {{total}} closed",
