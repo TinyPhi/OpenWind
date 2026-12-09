@@ -1,0 +1,116 @@
+# Tenant purge and the identity provider
+
+> What a tenant purge should do about the customer's Zitadel organisation and users, what Zitadel
+> keeps after a deletion, and three decisions for the owner. Issue [#1265](../../issues/1265).
+
+status: draft (design for decision; nothing built)
+created: 2026-12-09
+
+Related: [client onboarding](../client-onboarding.md) section 10.6 and open question 5, ADR-015
+(erasure), ADR-025 (WhatsApp alerts use the phone number held in the Zitadel profile),
+`apps/worker/src/tenant-purge.ts`, `apps/worker/src/sandbox-delete-worker.ts`.
+
+---
+
+## §G The gap
+
+A purge removes the tenant's data from OpenWind and leaves its Zitadel organisation and users, with
+their name, e-mail and phone number. Per-user erasure already deletes the user in Zitadel
+(`DELETE /users/:userId`). The sandbox delete worker already deletes its organisation (`deleteOrg()`).
+A real tenant's purge calls nothing.
+
+## §F Findings
+
+**F1. Deleting a user or an organisation in Zitadel does not erase what it held.** Zitadel stores
+everything as events. A deletion clears the tables Zitadel reads, so the user no longer appears in
+its API or console or can sign in, but the event store keeps the earlier events as written: the
+profile values (name, e-mail, phone), and for a user also the password hash and the IP address and
+user agent of each sign-in. Zitadel has no API, command or documented procedure to erase or
+de-identify them. A request for retention periods that would de-identify deleted objects is open in
+Zitadel's tracker ([zitadel/zitadel#7811](https://github.com/zitadel/zitadel/issues/7811)); its newer
+storage direction may make this easier but is not something to plan on.
+_Source:_ Zitadel's own issue tracker and the reports that quote it; **not yet confirmed on our
+version (v4.15.1) against a live instance.** The check is cheap and listed below.
+
+**F2. So deleting the organisation is necessary but not sufficient for erasure.** It stops the data
+being served and used (the phone number would no longer receive WhatsApp alerts, the e-mail could not
+sign in). It does not remove the history. Anyone promising "erased from the identity provider" must
+say what the event store keeps, or have a step that removes it.
+
+**F3. Deleting an organisation is irreversible,** and what else lives in it depends on who runs
+Zitadel:
+
+- _Hosted by OpenWind:_ the organisation exists only for this tenant; it is OpenWind's to delete.
+- _Self-hosted with the operator's Zitadel:_ the organisation may hold the customer's other
+  applications and users. OpenWind did not create it and must never delete it on its own.
+
+**F4. External identity providers.** A customer whose staff sign in through their own provider
+(Entra, Google, and so on) has users in the organisation that are linked to that provider. Deleting
+the organisation removes the Zitadel side (the user records and links); it cannot reach the
+customer's provider, which is theirs. An instance-wide provider definition is unaffected.
+
+## §D Decisions needed (owner)
+
+### D1. Automatic deletion or an operator checklist?
+
+|                                                                                                                                                          | Pros                                                                                                               | Cons                                                                                                                                       |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| **A. Purge deletes the org itself** (through `deleteOrg()`, as sandbox delete does; failure is logged and alerted and does not block the OpenWind purge) | One step, nothing to forget, same code path already proven by sandbox delete.                                      | Irreversible, and a mistaken purge takes the identity with it. Wrong for a customer-owned Zitadel (F3).                                    |
+| **B. Purge only records what is left and the operator deletes it** (a checklist step with a confirm button)                                              | Safe against the irreversible case; fits a self-hosted customer's Zitadel; the operator decides with the customer. | A human step that can be skipped. Needs the purge result to say plainly "identity cleanup outstanding" so it is not forgotten.             |
+| **C. Automatic for organisations OpenWind created, checklist for the rest**                                                                              | Gets A's reliability where it is safe and B's care where it is not.                                                | Needs a record of who created each organisation (a column, set at provisioning; existing tenants default to "not ours"). One more concept. |
+
+**Recommendation: C, built in two steps.** First B (record the outstanding cleanup in the purge result
+and the audit row, a platform-admin confirm that calls `deleteOrg()` with the same safeguards as sandbox
+delete, and the procedure in client onboarding 10.6). Then the automatic path for organisations
+OpenWind created, switched on per deployment. Do not ship A for everyone: F3 makes it dangerous for a
+self-hosted customer.
+
+### D2. A customer whose users come from an external identity provider
+
+|                                                                                                          | Pros                                      | Cons                                                                         |
+| -------------------------------------------------------------------------------------------------------- | ----------------------------------------- | ---------------------------------------------------------------------------- |
+| **A. Treat it like any other organisation** (delete the Zitadel side; the customer's provider is theirs) | Simple; matches F4.                       | The customer may expect their provider's copy to go too, which we cannot do. |
+| **B. Same, and say so in the certificate of deletion** (10.10)                                           | Honest about the boundary. No extra code. | Needs wording that counsel confirms.                                         |
+
+**Recommendation: B.** The purge deletes what OpenWind controls; the certificate says the customer's own
+provider is outside it.
+
+### D3. What to promise about Zitadel's event history (new, from F1)
+
+|                                                                                                                                                                                             | Pros                                            | Cons                                                                                                                                                                      |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **A. Disclose** in the DPA and the certificate: "removed from the identity provider's tables; its event history keeps earlier profile values until the provider supports de-identification" | Honest, nothing to build, matches what is true. | A hosted customer's counsel may not accept a stated residual.                                                                                                             |
+| **B. Remove the events** for the deleted organisation and its users directly in Zitadel's database (a documented operator procedure, not code in the product)                               | Actually erases.                                | Edits an event-sourced store behind its back: could break Zitadel's own consistency or upgrades; unsupported by Zitadel; needs a backup, a test on a copy and a write-up. |
+| **C. Avoid storing the sensitive values in Zitadel at all** (keep the phone number in OpenWind, not in the Zitadel profile)                                                                 | Removes the residual at its source.             | A design change to ADR-025 (the number is read from the Zitadel profile today) and a change to what is entered at onboarding.                                             |
+
+**Recommendation: A now, with C considered when ADR-025 is built.** B only if a customer's counsel
+requires it, and then as a one-off procedure with its own review. Counsel should see D3 either way.
+
+## §R Requirements (if D1 = C and D2 = B)
+
+R1: A purge never leaves the identity cleanup unnoticed.
+✓ the purge result and its audit row say whether a Zitadel organisation is outstanding, its id, and who must act.
+✓ a purged tenant with an outstanding organisation shows in a list the platform admin can see.
+
+R2: Deleting the organisation is a separate, guarded step for a customer-owned Zitadel.
+✓ a platform-admin action calls `deleteOrg()` after a confirm that names the organisation and the tenant, and writes an audit row.
+✓ refused unless the tenant is `purged` and the id matches the tenant row; never for an organisation not marked as created by OpenWind unless the operator confirms by typing its id.
+
+R3: For an organisation OpenWind created, the purge deletes it itself (step two).
+✓ a failure is logged and alerted and does not stop or undo the OpenWind-side purge; the result then reads "outstanding".
+✓ can be switched off per deployment.
+
+R4: The documents say what is true.
+✓ client onboarding 10.6 has the real procedure, no longer `UNVERIFIED`; 10.10 names what is kept (F1, F4).
+
+## §T Tasks
+
+| id  | task                                                                                                                                         | status                            |
+| --- | -------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
+| T0  | **owner:** D1, D2, D3                                                                                                                        | todo                              |
+| T1  | check F1 on a live Zitadel v4.15.1: delete a throwaway user and organisation, then read what the event store still holds, and record it here | todo (needs the Zitadel stack up) |
+| T2  | record the outstanding organisation in the purge result and audit row; list it                                                               | blocked (T0)                      |
+| T3  | platform-admin delete action with confirm and audit, tests incl. refusal cases                                                               | blocked (T0)                      |
+| T4  | provisioning marks organisations OpenWind created; automatic delete for those, switchable                                                    | blocked (T0, T3)                  |
+| T5  | update client onboarding 10.6 and 10.10                                                                                                      | blocked (T0, T1)                  |
+| T6  | `/security-review` (an irreversible, privileged call)                                                                                        | with T3                           |
