@@ -2128,5 +2128,26 @@
     "searchAriaLabel": "{{label}} search",
     "optionsAriaLabel": "{{label}} options",
     "noMatches": "No matches"
+  },
+  "lineItems": {
+    "empty": "இன்னும் வரிசைகள் இல்லை",
+    "rowHeading": "வரிசை {{n}}",
+    "calculated": "கணக்கிடப்பட்டது",
+    "choose": "தேர்ந்தெடுக்கவும்…",
+    "moveUp": "வரிசை {{n}} ஐ மேலே நகர்த்து",
+    "moveDown": "வரிசை {{n}} ஐ கீழே நகர்த்து",
+    "remove": "நீக்கு",
+    "removeRow": "வரிசை {{n}} ஐ நீக்கு",
+    "addRow": "வரிசையைச் சேர்",
+    "tableLimit": "ஒரு அட்டவணையில் அதிகபட்சம் {{max}} வரிசைகள் இருக்கலாம்",
+    "totals": "மொத்தம்",
+    "rowCount": "வரிசைகள்",
+    "aggregate": {
+      "sum": "{{column}} மொத்தம்",
+      "count": "{{column}} எண்ணிக்கை",
+      "min": "{{column}} குறைந்தபட்சம்",
+      "max": "{{column}} அதிகபட்சம்"
+    },
+    "differsFromTotal": "சேமித்த தொகை {{stored}} பொருட்களின் மொத்தம் {{total}} இலிருந்து வேறுபடுகிறது"
   }
 }

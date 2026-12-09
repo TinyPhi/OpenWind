@@ -2128,5 +2128,26 @@
     "searchAriaLabel": "{{label}} search",
     "optionsAriaLabel": "{{label}} options",
     "noMatches": "No matches"
+  },
+  "lineItems": {
+    "empty": "ಇನ್ನೂ ಯಾವುದೇ ಸಾಲುಗಳಿಲ್ಲ",
+    "rowHeading": "ಸಾಲು {{n}}",
+    "calculated": "ಲೆಕ್ಕಹಾಕಿದ್ದು",
+    "choose": "ಆಯ್ಕೆಮಾಡಿ…",
+    "moveUp": "ಸಾಲು {{n}} ಅನ್ನು ಮೇಲೆ ಸರಿಸಿ",
+    "moveDown": "ಸಾಲು {{n}} ಅನ್ನು ಕೆಳಗೆ ಸರಿಸಿ",
+    "remove": "ತೆಗೆದುಹಾಕಿ",
+    "removeRow": "ಸಾಲು {{n}} ಅನ್ನು ತೆಗೆದುಹಾಕಿ",
+    "addRow": "ಸಾಲು ಸೇರಿಸಿ",
+    "tableLimit": "ಒಂದು ಕೋಷ್ಟಕದಲ್ಲಿ ಗರಿಷ್ಠ {{max}} ಸಾಲುಗಳಿರಬಹುದು",
+    "totals": "ಒಟ್ಟು",
+    "rowCount": "ಸಾಲುಗಳು",
+    "aggregate": {
+      "sum": "{{column}} ಒಟ್ಟು",
+      "count": "{{column}} ಎಣಿಕೆ",
+      "min": "{{column}} ಕನಿಷ್ಠ",
+      "max": "{{column}} ಗರಿಷ್ಠ"
+    },
+    "differsFromTotal": "ಉಳಿಸಿದ ಮೊತ್ತ {{stored}} ಐಟಂಗಳ ಒಟ್ಟು {{total}} ಕ್ಕಿಂತ ಭಿನ್ನವಾಗಿದೆ"
   }
 }

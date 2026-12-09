@@ -19,6 +19,7 @@
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
     "@module-federation/runtime": "^2.8.2",
+    "@platform/line-items": "workspace:*",
     "@platform/ui": "workspace:*",
     "@refinedev/core": "^5.0.12",
     "@refinedev/react-router": "^2.0.4",

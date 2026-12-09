@@ -2128,5 +2128,26 @@
     "searchAriaLabel": "{{label}} search",
     "optionsAriaLabel": "{{label}} options",
     "noMatches": "No matches"
+  },
+  "lineItems": {
+    "empty": "ఇంకా వరుసలు లేవు",
+    "rowHeading": "వరుస {{n}}",
+    "calculated": "లెక్కించినది",
+    "choose": "ఎంచుకోండి…",
+    "moveUp": "వరుస {{n}} ను పైకి జరపండి",
+    "moveDown": "వరుస {{n}} ను క్రిందికి జరపండి",
+    "remove": "తొలగించు",
+    "removeRow": "వరుస {{n}} ను తొలగించు",
+    "addRow": "వరుసను జోడించు",
+    "tableLimit": "ఒక పట్టికలో గరిష్టంగా {{max}} వరుసలు ఉండవచ్చు",
+    "totals": "మొత్తాలు",
+    "rowCount": "వరుసలు",
+    "aggregate": {
+      "sum": "{{column}} మొత్తం",
+      "count": "{{column}} సంఖ్య",
+      "min": "{{column}} కనిష్టం",
+      "max": "{{column}} గరిష్టం"
+    },
+    "differsFromTotal": "సేవ్ చేసిన మొత్తం {{stored}} వస్తువుల మొత్తం {{total}} కంటే భిన్నంగా ఉంది"
   }
 }

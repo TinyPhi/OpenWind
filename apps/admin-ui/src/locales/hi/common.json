@@ -2128,5 +2128,26 @@
     "searchAriaLabel": "{{label}} search",
     "optionsAriaLabel": "{{label}} options",
     "noMatches": "No matches"
+  },
+  "lineItems": {
+    "empty": "अभी कोई पंक्ति नहीं",
+    "rowHeading": "पंक्ति {{n}}",
+    "calculated": "गणना की गई",
+    "choose": "चुनें…",
+    "moveUp": "पंक्ति {{n}} ऊपर ले जाएँ",
+    "moveDown": "पंक्ति {{n}} नीचे ले जाएँ",
+    "remove": "हटाएँ",
+    "removeRow": "पंक्ति {{n}} हटाएँ",
+    "addRow": "पंक्ति जोड़ें",
+    "tableLimit": "एक तालिका में अधिकतम {{max}} पंक्तियाँ हो सकती हैं",
+    "totals": "कुल",
+    "rowCount": "पंक्तियाँ",
+    "aggregate": {
+      "sum": "{{column}} का कुल",
+      "count": "{{column}} की गिनती",
+      "min": "{{column}} का न्यूनतम",
+      "max": "{{column}} का अधिकतम"
+    },
+    "differsFromTotal": "सहेजी गई राशि {{stored}} मदों के कुल {{total}} से अलग है"
   }
 }

@@ -118,6 +118,9 @@ importers:
       '@module-federation/runtime':
         specifier: ^2.8.2
         version: 2.8.2
+      '@platform/line-items':
+        specifier: workspace:*
+        version: link:../../packages/line-items
       '@platform/ui':
         specifier: workspace:*
         version: link:../../packages/ui
