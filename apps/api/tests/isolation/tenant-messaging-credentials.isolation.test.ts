@@ -25,6 +25,9 @@ const CIPHERTEXT_A = ["fixture", "ciphertext", "a"].join("-");
 const CIPHERTEXT_B = ["fixture", "ciphertext", "b"].join("-");
 
 const t = tenantMessagingCredentials;
+// Postgres "permission denied" (42501). Drizzle wraps the error, so the code
+// is on `.cause`, as in the other isolation tests.
+const PERMISSION_DENIED = "42501";
 
 function senderOf(tenantId: string) {
   return db
@@ -107,7 +110,7 @@ describe("tenant_messaging_credentials — cross-tenant READ isolation", () => {
           .from(t)
           .where(eq(t.tenantId, TENANT_A)),
       ),
-    ).rejects.toThrow(/permission denied/);
+    ).rejects.toMatchObject({ cause: { code: PERMISSION_DENIED } });
   });
 
   it("messaging_credential_reader reads its own tenant's ciphertext only", async () => {
@@ -136,7 +139,7 @@ describe("tenant_messaging_credentials — cross-tenant READ isolation", () => {
           .from(t)
           .where(eq(t.tenantId, TENANT_A)),
       ),
-    ).rejects.toThrow(/permission denied/);
+    ).rejects.toMatchObject({ cause: { code: PERMISSION_DENIED } });
   });
 
   it("messaging_credential_reader cannot write", async () => {
@@ -147,7 +150,7 @@ describe("tenant_messaging_credentials — cross-tenant READ isolation", () => {
           .set({ senderNumber: "+10000000009" })
           .where(eq(t.tenantId, TENANT_A)),
       ),
-    ).rejects.toThrow(/permission denied/);
+    ).rejects.toMatchObject({ cause: { code: PERMISSION_DENIED } });
   });
 });
 
@@ -204,6 +207,6 @@ describe("tenant_messaging_credentials — cross-tenant WRITE isolation", () => 
           .set({ tenantId: TENANT_B })
           .where(eq(t.tenantId, TENANT_A)),
       ),
-    ).rejects.toThrow(/permission denied/);
+    ).rejects.toMatchObject({ cause: { code: PERMISSION_DENIED } });
   });
 });
