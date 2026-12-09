@@ -1405,13 +1405,27 @@ if _OAUTH_CLIENT_ID:
             roles = list(
                 (data.get("urn:zitadel:iam:org:project:roles") or {}).keys()
             )
+            # An address Zitadel has not verified is not applied, at account
+            # creation or at the refresh below: a person must not be able to put
+            # an address they do not hold on a Superset account. Strictly `true`:
+            # a missing claim or a non-boolean value counts as unverified. Empty
+            # here means Flask-AppBuilder stores its own placeholder for a new
+            # account and the refresh leaves an existing account's email alone.
+            email = data.get("email", "")
+            if email and data.get("email_verified") is not True:
+                logger.info(
+                    "userinfo for subject '%s' carried a contact address that is not verified; "
+                    "it is not applied",
+                    data.get("sub"),
+                )
+                email = ""
             return {
                 # The subject id, not the login name: entity_instances stores
                 # `created_by`/`assigned_to` as the Zitadel subject, so that is
                 # what any per-user comparison has to be made against.
                 "subject_id": data.get("sub") or "",
                 "username": data.get("preferred_username") or data.get("sub"),
-                "email": data.get("email", ""),
+                "email": email,
                 "first_name": data.get("given_name", ""),
                 "last_name": data.get("family_name", ""),
                 "role_keys": roles,
@@ -1498,11 +1512,158 @@ if _OAUTH_CLIENT_ID:
                         user.id,
                     )
 
+        def _accounts_for_subject(self, subject):
+            """Every account carrying this subject's `owsub:` marker (normally one).
+
+            By the role, not a join: `ab_role.name` is unique and indexed, so
+            this is one indexed lookup plus the role's own `user` relationship,
+            through the same `find_role` the login already uses to set the marker.
+            """
+            role = self.find_role(f"{SUBJECT_ROLE_PREFIX}{subject}")
+            return list(role.user) if role is not None else []
+
+        @staticmethod
+        def _subject_markers(user):
+            return {
+                r.name[len(SUBJECT_ROLE_PREFIX):]
+                for r in user.roles
+                if r.name.startswith(SUBJECT_ROLE_PREFIX)
+            }
+
+        @staticmethod
+        def _is_managed_account(user):
+            """True when every role on the account is one this sign-in itself hands out.
+
+            An account with no `owsub:` marker is adopted by a login with the same
+            name, as Flask-AppBuilder always did. That must not reach an account
+            made some other way (the bootstrap admin, a hand-made local account):
+            its roles are replaced from the claims at login and it would lose
+            them. Such an account holds a role this code never assigns.
+            """
+            handed_out = {name for names in AUTH_ROLES_MAPPING.values() for name in names}
+            handed_out.add(AUTH_USER_REGISTRATION_ROLE)
+            prefixes = (TENANT_ROLE_PREFIX, OWN_ROWS_ROLE_PREFIX, SUBJECT_ROLE_PREFIX)
+            return all(
+                r.name in handed_out or r.name.startswith(prefixes) for r in user.roles
+            )
+
+        def _lookup_for_subject(self, subject, username):
+            """Which existing account this login belongs to: `(lookup, rename_to)`.
+
+            Flask-AppBuilder finds the account by username alone. Two things
+            follow from that, and this answers both by the stable Zitadel
+            subject (the `owsub:` marker every login has carried since #799):
+
+            - a person whose login name changed in Zitadel would get a second
+              account, leaving the first one with their old name, email and saved
+              work and no longer refreshed (#1222). The account carrying their
+              subject is used instead, and renamed to the new login name when
+              that name is free;
+            - a login name is unique per Zitadel organisation, not across them,
+              and a name can be reused after someone is renamed. A name held by an
+              account carrying a *different* subject belongs to someone else:
+              the login is refused (`lookup` is None) rather than handed that
+              person's account and saved work. An account with no marker predates
+              #799 and is adopted, as before.
+
+            `lookup` is the username Flask-AppBuilder should look up; `rename_to`
+            is the new login name to apply afterwards, or None. Ids only in the
+            log, never a name.
+            """
+            holders = self._accounts_for_subject(subject)
+            named = self.find_user(username=username)
+
+            if named is not None:
+                markers = self._subject_markers(named)
+                if markers and subject not in markers:
+                    logger.warning(
+                        "login refused: the login name is held by account %s, which "
+                        "belongs to a different subject; subject '%s'",
+                        named.id, subject,
+                    )
+                    return None, None
+                if not markers and not holders and not self._is_managed_account(named):
+                    logger.warning(
+                        "login refused: the login name is held by account %s, which "
+                        "has roles this sign-in does not manage; subject '%s'",
+                        named.id, subject,
+                    )
+                    return None, None
+
+            if len(holders) > 1:
+                logger.warning(
+                    "subject '%s' has %d accounts (ids %s): an earlier login-name "
+                    "change created a duplicate; the one named like the login, "
+                    "else the most recent login, is used",
+                    subject, len(holders), sorted(h.id for h in holders),
+                )
+
+            if named is not None and any(h.id == named.id for h in holders):
+                return username, None
+            if not holders:
+                return username, None
+
+            target = max(
+                holders,
+                key=lambda h: (getattr(h, "last_login", None) is not None,
+                               getattr(h, "last_login", None) or 0, h.id),
+            )
+            if named is not None:
+                # The new name is already held by an account with no marker, so
+                # the rename cannot happen; the person keeps their own account.
+                logger.warning(
+                    "login: the new login name is held by account %s; account %s "
+                    "keeps its old one",
+                    named.id, target.id,
+                )
+                return target.username, None
+            return target.username, username
+
+        def _follow_login_name(self, user, username):
+            """Rename the account to the login name Zitadel now has.
+
+            Written in a savepoint, like the email: two logins can both see the
+            name free, and a refusal by the unique constraint must not fail the
+            login.
+            """
+            from sqlalchemy.exc import IntegrityError
+            from superset import db as _db
+
+            if not username or getattr(user, "username", None) == username:
+                return
+            old_placeholder = f"{user.username}@email.notfound".lower()
+            try:
+                with _db.session.begin_nested():
+                    # Flask-AppBuilder's placeholder for an account with no email
+                    # carries the username, and email is unique: left behind, it
+                    # would block the next person given the old login name.
+                    if (getattr(user, "email", "") or "").lower() == old_placeholder:
+                        user.email = f"{username}@email.notfound"
+                    user.username = username
+            except IntegrityError:
+                logger.warning(
+                    "login: the new login name was taken by another account during "
+                    "this login; account %s keeps its old one",
+                    user.id,
+                )
+
         def auth_user_oauth(self, userinfo):
+            subject = userinfo.get("subject_id") or ""
+            username = userinfo.get("username") or ""
+            rename_to = None
+            if subject and username and _PRINCIPAL_ID_RE.match(subject):
+                lookup, rename_to = self._lookup_for_subject(subject, username)
+                if lookup is None:
+                    return None
+                if lookup != username:
+                    userinfo = {**userinfo, "username": lookup}
+
             user = super().auth_user_oauth(userinfo)
             if user is None:
                 return None
 
+            if rename_to:
+                self._follow_login_name(user, rename_to)
             self._refresh_profile(user, userinfo)
 
             tenant_id = self._tenant_for_org(userinfo.get("org_id"))

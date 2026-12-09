@@ -278,6 +278,8 @@ R8: The erase endpoints cannot be used by anyone but the platform.
 
 R9: A name or email changed at the source reaches Superset (correction).
 ✓ with the real security manager: change the claim, log in again, `ab_user` shows the new values.
+✓ (#1224) an email Zitadel has not verified (`email_verified` not `true`) is never applied: a new account gets the Flask-AppBuilder placeholder, an existing account keeps its email.
+✓ (#1222) a login-name change reaches the same account, found by its `owsub:` subject marker, and renames its username; a name held by an account of a different subject refuses the sign-in (#1303 makes usernames unique across organisations).
 
 R10: The docs say what is and is not covered.
 ✓ `docs/local-setup.md`: backup row for Superset (not backed up, why, and what is lost on a restore), the runbook (find and
