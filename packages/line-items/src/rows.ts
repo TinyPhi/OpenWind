@@ -247,7 +247,7 @@ export function validateRows(
     }
     for (const column of config.columns) {
       if (column.compute !== undefined || column.retired === true) continue;
-      const value = row[column.key];
+      const value = cell(row, column.key);
       if (isAbsent(value)) {
         if (column.required === true) {
           errors.push({
@@ -267,6 +267,11 @@ export function validateRows(
 
 export type StoredRow = Record<string, unknown>;
 
+/** A row's own value for a key: never an inherited one, whatever the key is called. */
+function cell(row: Record<string, unknown>, key: string): unknown {
+  return Object.hasOwn(row, key) ? row[key] : undefined;
+}
+
 export interface ComputedTable {
   /** The stored cells plus the computed ones (a number, or null when the cell is empty). */
   rows: Array<Record<string, unknown>>;
@@ -276,7 +281,7 @@ export interface ComputedTable {
 }
 
 function cellDecimal(row: StoredRow, key: string): Decimal | null {
-  return parseDecimal(row[key]);
+  return parseDecimal(cell(row, key));
 }
 
 /**
@@ -344,7 +349,7 @@ export function computeTable(
           values.push(d);
           filled += 1;
         }
-      } else if (!isAbsent(stored[column.key])) {
+      } else if (!isAbsent(cell(stored, column.key))) {
         filled += 1;
       }
     });

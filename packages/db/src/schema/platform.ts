@@ -493,7 +493,7 @@ export const tenantSettings = pgTable("tenant_settings", {
 
 /**
  * tenantMessagingCredentials — each organisation's messaging-provider credentials for
- * WhatsApp ticket alerts (ADR-025 Decision 6, migration 0177). One row per tenant and
+ * WhatsApp ticket alerts (ADR-025 Decision 6, migration 0178). One row per tenant and
  * provider; no row means WhatsApp is unavailable for that organisation.
  *
  * RLS is enabled and forced. app_user has no SELECT on api_key_ciphertext, so never

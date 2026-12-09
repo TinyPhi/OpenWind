@@ -272,3 +272,40 @@ describe("validateRows does not echo a huge key back", () => {
     expect((errors[0]?.column ?? "").length).toBeLessThan(100);
   });
 });
+
+describe("a cell is the row's own value, never an inherited one (#1311)", () => {
+  // A config saved before `constructor` was reserved may still hold such a column; reading an empty
+  // cell of it must not return Object.prototype.constructor.
+  const legacy: LineItemsConfig = {
+    columns: [
+      { key: "constructor", label: "Legacy", type: "text", required: true },
+      { key: "qty", label: "Qty", type: "number" },
+    ],
+    totals: [{ column: "qty", aggregate: "sum" }],
+  };
+
+  it("treats an empty cell as empty, so a required column is still required", () => {
+    const errors = validateRows(legacy, [{ qty: 1 }]);
+    expect(errors.map((e) => e.code)).toEqual(["REQUIRED"]);
+  });
+
+  it("counts an empty cell as not filled in a count total", () => {
+    const counted: LineItemsConfig = {
+      columns: [{ key: "constructor", label: "Legacy", type: "text" }],
+      totals: [{ column: "constructor", aggregate: "count" }],
+    };
+    expect(computeTable(counted, [{}, { constructor: "x" }]).totals).toEqual({
+      constructor: 1,
+    });
+  });
+
+  it("reads a numeric cell only from the row itself", () => {
+    const numeric: LineItemsConfig = {
+      columns: [{ key: "constructor", label: "Legacy", type: "number" }],
+      totals: [{ column: "constructor", aggregate: "sum" }],
+    };
+    expect(computeTable(numeric, [{}, { constructor: 4 }]).totals).toEqual({
+      constructor: 4,
+    });
+  });
+});

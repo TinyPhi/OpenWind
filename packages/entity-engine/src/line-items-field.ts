@@ -26,8 +26,14 @@ export type { LineItemsConfig, StoredRow };
 /** The reserved key in a record's `fields` that holds each table's revision. Clients cannot write it. */
 export const REVISION_KEY = "__rev";
 
-/** An audit or event entry for one table change stays under this, whatever the table size (R10). */
+/** An audit or event entry for one table change stays under this many UTF-8 bytes, whatever the table size (R10). */
 export const MAX_AUDIT_BYTES = 3500;
+
+const encoder = new TextEncoder();
+/** Bytes on the wire, not UTF-16 code units: Hindi or Tamil text takes two or three bytes a character. */
+function utf8Bytes(value: unknown): number {
+  return encoder.encode(JSON.stringify(value)).length;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -145,6 +151,39 @@ function rowErrorToField(fieldName: string, error: RowError): FieldError {
   return { field: at, code: error.code, message: error.message, meta };
 }
 
+/** The cells that carry a value, in a fixed order, so two rows compare by what they hold. */
+function cellsOf(
+  row: Record<string, unknown>,
+  skip: ReadonlySet<string>,
+): string {
+  return JSON.stringify(
+    Object.keys(row)
+      .filter((k) => k !== "id" && !skip.has(k) && !isAbsentCell(row[k]))
+      .sort()
+      .map((k) => [k, row[k]]),
+  );
+}
+
+/**
+ * True when the submitted row has the id of a stored row and holds exactly what it holds (the values
+ * of retired columns are left out of the comparison: a client cannot send them).
+ */
+function isUnchangedRow(
+  config: LineItemsConfig,
+  submittedRow: unknown,
+  stored: ReadonlyMap<string, StoredRow>,
+): boolean {
+  if (!isRecord(submittedRow)) return false;
+  const id = submittedRow["id"];
+  if (typeof id !== "string") return false;
+  const previous = stored.get(id);
+  if (previous === undefined) return false;
+  const retired = new Set(
+    config.columns.filter((c) => c.retired === true).map((c) => c.key),
+  );
+  return cellsOf(submittedRow, retired) === cellsOf(previous, retired);
+}
+
 function isAbsentCell(value: unknown): boolean {
   return value === null || value === undefined || value === "";
 }
@@ -172,15 +211,6 @@ export function prepareLineItemsWrite(
 ): StoredRow[] | null {
   if (submitted === null) return null;
 
-  const rowErrors = validateRows(config, submitted);
-  if (rowErrors.length > 0) {
-    throw new ValidationError(
-      rowErrors.map((e) => rowErrorToField(fieldName, e)),
-    );
-  }
-  // validateRows has established that this is a list of objects.
-  const rows = submitted as Array<Record<string, unknown>>;
-
   const stored = new Map<string, StoredRow>();
   if (Array.isArray(existing)) {
     for (const row of existing) {
@@ -189,6 +219,24 @@ export function prepareLineItemsWrite(
       }
     }
   }
+
+  // A client sends the whole table on every write, so a change to the columns that makes an old row
+  // invalid (a removed option, a lower decimals limit, a narrower range) must not lock the record:
+  // a row that comes back exactly as it is stored was valid when it was written and is not checked
+  // again. Every new row and every changed row is checked against the current rules (#1311).
+  const rowErrors = validateRows(config, submitted).filter(
+    (e) =>
+      e.row < 0 ||
+      !isUnchangedRow(config, (submitted as unknown[])[e.row], stored),
+  );
+  if (rowErrors.length > 0) {
+    throw new ValidationError(
+      rowErrors.map((e) => rowErrorToField(fieldName, e)),
+    );
+  }
+  // validateRows has established that this is a list of objects.
+  const rows = submitted as Array<Record<string, unknown>>;
+
   const retired = config.columns.filter((c) => c.retired === true);
 
   const idErrors: FieldError[] = [];
@@ -420,7 +468,7 @@ export function lineItemsChange(
     totals: { old: wasTable.totals, new: nowTable.totals },
     diff: { added, removed, changed },
   };
-  if (JSON.stringify(change).length > MAX_AUDIT_BYTES) {
+  if (utf8Bytes(change) > MAX_AUDIT_BYTES) {
     change.diff = {
       added: added.length,
       removed: removed.length,
