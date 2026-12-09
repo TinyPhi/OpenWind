@@ -25,6 +25,15 @@ import {
   type TransitionRoleChange,
   type TransitionConditionChange,
 } from "../../lib/audit-workflow-access.js";
+import {
+  auditStatesAdded,
+  auditStatesRemoved,
+  auditStateChanges,
+  auditTransitionsAdded,
+  auditTransitionsRemoved,
+  type StateChange,
+  type StateDefinition,
+} from "../../lib/audit-definition-edits.js";
 
 const NEW_PREFIX = "__new_";
 
@@ -242,19 +251,31 @@ export const canvasSaveHandler = factory.createHandlers(
             );
         }
 
+        let insertedStates: StateDefinition[] = [];
         if (newStates.length > 0) {
-          await tx.insert(workflowStates).values(
-            newStates.map((s) => ({
-              tenantId,
-              workflowId,
-              name: s.name,
-              label: s.label,
-              color: s.color ?? null,
-              isTerminal: s.isTerminal,
-              slaHours: s.slaHours ?? null,
-              sortOrder: s.sortOrder,
-            })),
-          );
+          insertedStates = await tx
+            .insert(workflowStates)
+            .values(
+              newStates.map((s) => ({
+                tenantId,
+                workflowId,
+                name: s.name,
+                label: s.label,
+                color: s.color ?? null,
+                isTerminal: s.isTerminal,
+                slaHours: s.slaHours ?? null,
+                sortOrder: s.sortOrder,
+              })),
+            )
+            .returning({
+              id: workflowStates.id,
+              name: workflowStates.name,
+              label: workflowStates.label,
+              color: workflowStates.color,
+              isTerminal: workflowStates.isTerminal,
+              slaHours: workflowStates.slaHours,
+              sortOrder: workflowStates.sortOrder,
+            });
         }
 
         // State name is immutable (referenced by transitions and automation rules);
@@ -281,6 +302,14 @@ export const canvasSaveHandler = factory.createHandlers(
         );
 
         const roleChanges: TransitionRoleChange[] = [];
+        let insertedTransitions: Array<{
+          id: string;
+          fromState: string;
+          toState: string;
+          label: string | null;
+          requiresComment: boolean;
+          requiresFields: string[];
+        }> = [];
         // A transition removed with its conditions removes any segregation-of-duties rule on it,
         // so deletions are audited. Known limit: the canvas never writes `conditions` (it inserts
         // null and its updates leave the column alone), so no condition change can be missed here
@@ -309,7 +338,11 @@ export const canvasSaveHandler = factory.createHandlers(
               fromState: workflowTransitions.fromState,
               toState: workflowTransitions.toState,
               allowedRoles: workflowTransitions.allowedRoles,
+              label: workflowTransitions.label,
+              requiresComment: workflowTransitions.requiresComment,
+              requiresFields: workflowTransitions.requiresFields,
             });
+          insertedTransitions = inserted;
           for (const t of inserted) {
             roleChanges.push({
               transitionId: t.id,
@@ -378,6 +411,53 @@ export const canvasSaveHandler = factory.createHandlers(
             after: t.allowedRoles,
           });
         }
+        // #1248: the definition edits themselves, one entry per kind per save. The role and
+        // condition entries below keep their own actions.
+        const priorStates = new Map(current.states.map((s) => [s.id, s]));
+        const stateChanges: StateChange[] = [];
+        for (const s of existingStates) {
+          const before = priorStates.get(s.id);
+          if (!before) continue;
+          stateChanges.push({
+            before,
+            after: {
+              ...before,
+              label: s.label,
+              color: s.color ?? null,
+              isTerminal: s.isTerminal,
+              slaHours: s.slaHours ?? null,
+              sortOrder: s.sortOrder,
+            },
+          });
+        }
+        const definitionActor = {
+          tenantId,
+          actorId: caller.userId,
+          workflowId,
+        };
+        await auditStatesAdded(tx, {
+          ...definitionActor,
+          states: insertedStates,
+        });
+        await auditStatesRemoved(tx, {
+          ...definitionActor,
+          states: deletedStates,
+        });
+        await auditStateChanges(tx, {
+          ...definitionActor,
+          changes: stateChanges,
+        });
+        await auditTransitionsAdded(tx, {
+          ...definitionActor,
+          transitions: insertedTransitions,
+        });
+        await auditTransitionsRemoved(tx, {
+          ...definitionActor,
+          transitions: deletedTransitionIds.flatMap((id) => {
+            const prior = priorTransitions.get(id);
+            return prior ? [prior] : [];
+          }),
+        });
         await auditTransitionRoleChanges(tx, {
           tenantId,
           actorId: caller.userId,
