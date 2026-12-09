@@ -122,14 +122,14 @@ tests/            integration/ · isolation/ (tenant RLS, every db/ PR) · e2e/
 ```
 apps/*             → packages/*
 modules/*          → packages/*   (no cross-module imports ever)
-entity-engine      → db only
+entity-engine      → db, line-items
 workflow-engine    → db, entity-engine
 automation-engine  → db, workflow-engine, entity-engine, teams, audit
 teams              → db only
 scheduler          → db, teams, config, logger   (no package-specific boundary rule yet)
 org-directory      → db, auth, config, logger    (ESLint and `pnpm dep:check` both enforce it, ADR-029)
-line-items         → nothing                      (ESLint and `pnpm dep:check` both enforce it, ADR-026; entity-engine and
-                                                   admin-ui will import it when the field type is wired in)
+line-items         → nothing                      (ESLint and `pnpm dep:check` both enforce it, ADR-026; entity-engine imports it,
+                                                   admin-ui will when the editor lands)
 ```
 
 Cross-module communication goes through the event bus, the entity-engine relations API, or tRPC
