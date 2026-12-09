@@ -8,6 +8,7 @@ vi.mock("../lib/api.js", () => ({
 }));
 
 const { EntityRefValue } = await import("./entity-ref-value.js");
+const { emitSessionEnd } = await import("../lib/session-events.js");
 
 // Each case uses its own id: the component caches one lookup per id for the page session.
 describe("EntityRefValue", () => {
@@ -51,5 +52,23 @@ describe("EntityRefValue", () => {
       expect(screen.getAllByText("Dr. R. Tandon")).toHaveLength(2),
     );
     expect(mockFetchWithAuth).toHaveBeenCalledTimes(1);
+  });
+
+  it("forgets every title when the session ends, so the next person signed in is not served the last one's (#1311)", async () => {
+    mockFetchWithAuth.mockResolvedValue({
+      data: { fields: { title: "Confidential Case 17" } },
+    });
+    render(<EntityRefValue id="ref-session-5" />);
+    await screen.findByText("Confidential Case 17");
+    expect(mockFetchWithAuth).toHaveBeenCalledTimes(1);
+    cleanup();
+
+    // Same id after sign-out: the next identity may not be allowed to see it at all.
+    emitSessionEnd();
+    mockFetchWithAuth.mockRejectedValue(new Error("403"));
+    render(<EntityRefValue id="ref-session-5" />);
+    expect(await screen.findByText("ref-session-5")).toBeTruthy();
+    expect(screen.queryByText("Confidential Case 17")).toBeNull();
+    expect(mockFetchWithAuth).toHaveBeenCalledTimes(2);
   });
 });

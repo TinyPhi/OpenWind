@@ -146,3 +146,163 @@ describe("analytics_user holds exactly the documented grants (#1257)", () => {
     expect(named.filter((c) => forbidden.has(c))).toEqual([]);
   });
 });
+
+/**
+ * #1311 (#1291 G1): the checks above read the role's own ACL entries. Four ways a privilege can still
+ * reach it unseen, closed here by asking Postgres what the role can actually do, which resolves
+ * PUBLIC and inherited grants: a grant to PUBLIC, a grant to a role the analytics role is a member of,
+ * EXECUTE on a SECURITY DEFINER function, and anything outside the public schema.
+ */
+
+/** SECURITY DEFINER functions the reporting role may call: Superset's login and its audit write. */
+const ALLOWED_DEFINER_FUNCTIONS = [
+  "public.record_reporting_audit(p_tenant_id uuid, p_actor_id text, p_action text, p_metadata jsonb)",
+  "public.reporting_bound_tenant()",
+  "public.tenant_for_org(p_org_id text)",
+];
+
+const RELATION_KINDS = sql`ARRAY['r','p','v','m','f']`;
+const NOT_SYSTEM_SCHEMA = sql`n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'`;
+
+async function rows<T extends Record<string, unknown>>(
+  query: ReturnType<typeof sql>,
+): Promise<T[]> {
+  return [...(await db.execute<T>(query))];
+}
+
+describe("analytics_user can do nothing more than documented, whatever route the privilege takes (#1311)", () => {
+  it("can read exactly the documented columns, counting PUBLIC and inherited grants", async () => {
+    const effective = await rows<{ k: string }>(sql`
+      SELECT c.relname || '.' || a.attname AS k
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      JOIN pg_attribute a ON a.attrelid = c.oid
+      WHERE ${NOT_SYSTEM_SCHEMA}
+        AND c.relkind = ANY(${RELATION_KINDS})
+        AND a.attnum > 0 AND NOT a.attisdropped
+        AND has_column_privilege('analytics_user', c.oid, a.attnum, 'SELECT')
+      ORDER BY 1
+    `);
+    const everyColumn = await rows<{ rel: string; col: string }>(sql`
+      SELECT c.relname AS rel, a.attname AS col
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      JOIN pg_attribute a ON a.attrelid = c.oid
+      WHERE n.nspname = 'public' AND c.relkind = ANY(${RELATION_KINDS})
+        AND a.attnum > 0 AND NOT a.attisdropped
+    `);
+    const documented = new Set<string>();
+    for (const [relation, columns] of Object.entries(DOCUMENTED)) {
+      if (columns === "*") {
+        for (const r of everyColumn.filter((x) => x.rel === relation)) {
+          documented.add(`${relation}.${r.col}`);
+        }
+      } else {
+        for (const col of columns) documented.add(`${relation}.${col}`);
+      }
+    }
+    const got = effective.map((r) => r.k);
+    expect(got.filter((k) => !documented.has(k))).toEqual([]);
+    expect([...documented].filter((k) => !got.includes(k))).toEqual([]);
+  });
+
+  it("can write, truncate, reference or trigger nothing, on any relation or column or sequence", async () => {
+    const tablePrivs = await rows<{ rel: string; priv: string }>(sql`
+      SELECT n.nspname || '.' || c.relname AS rel, p.priv
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      CROSS JOIN unnest(ARRAY['INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) AS p(priv)
+      WHERE ${NOT_SYSTEM_SCHEMA} AND c.relkind = ANY(${RELATION_KINDS})
+        AND has_table_privilege('analytics_user', c.oid, p.priv)
+    `);
+    const columnPrivs = await rows<{ rel: string; priv: string }>(sql`
+      SELECT n.nspname || '.' || c.relname || '.' || a.attname AS rel, p.priv
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      JOIN pg_attribute a ON a.attrelid = c.oid
+      CROSS JOIN unnest(ARRAY['INSERT','UPDATE','REFERENCES']) AS p(priv)
+      WHERE ${NOT_SYSTEM_SCHEMA} AND c.relkind = ANY(${RELATION_KINDS})
+        AND a.attnum > 0 AND NOT a.attisdropped
+        AND has_column_privilege('analytics_user', c.oid, a.attnum, p.priv)
+    `);
+    const sequencePrivs = await rows<{ rel: string; priv: string }>(sql`
+      SELECT n.nspname || '.' || c.relname AS rel, p.priv
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      CROSS JOIN unnest(ARRAY['USAGE','SELECT','UPDATE']) AS p(priv)
+      WHERE ${NOT_SYSTEM_SCHEMA} AND c.relkind = 'S'
+        AND has_sequence_privilege('analytics_user', c.oid, p.priv)
+    `);
+    expect([...tablePrivs, ...columnPrivs, ...sequencePrivs]).toEqual([]);
+  });
+
+  it("is a member of no role, and has no superuser, row-security bypass or creation attribute", async () => {
+    const [flags] = await rows<{
+      rolsuper: boolean;
+      rolbypassrls: boolean;
+      rolcreaterole: boolean;
+      rolcreatedb: boolean;
+      rolreplication: boolean;
+    }>(sql`
+      SELECT rolsuper, rolbypassrls, rolcreaterole, rolcreatedb, rolreplication
+      FROM pg_roles WHERE rolname = 'analytics_user'
+    `);
+    expect(flags).toEqual({
+      rolsuper: false,
+      rolbypassrls: false,
+      rolcreaterole: false,
+      rolcreatedb: false,
+      rolreplication: false,
+    });
+    const memberships = await rows<{ rolname: string }>(sql`
+      SELECT r.rolname
+      FROM pg_auth_members m
+      JOIN pg_roles r ON r.oid = m.roleid
+      JOIN pg_roles u ON u.oid = m.member
+      WHERE u.rolname = 'analytics_user'
+    `);
+    expect(memberships).toEqual([]);
+  });
+
+  it("can use only the public schema, and create objects in none", async () => {
+    const schemas = await rows<{
+      nspname: string;
+      usage: boolean;
+      create: boolean;
+    }>(sql`
+      SELECT n.nspname,
+             has_schema_privilege('analytics_user', n.oid, 'USAGE') AS usage,
+             has_schema_privilege('analytics_user', n.oid, 'CREATE') AS "create"
+      FROM pg_namespace n WHERE ${NOT_SYSTEM_SCHEMA}
+    `);
+    expect(schemas.filter((s) => s.create).map((s) => s.nspname)).toEqual([]);
+    expect(schemas.filter((s) => s.usage).map((s) => s.nspname)).toEqual([
+      "public",
+    ]);
+  });
+
+  it("can run only the documented SECURITY DEFINER functions, which can return any row", async () => {
+    const callable = await rows<{ f: string }>(sql`
+      SELECT n.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS f
+      FROM pg_proc p
+      JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE p.prosecdef AND ${NOT_SYSTEM_SCHEMA}
+        AND has_function_privilege('analytics_user', p.oid, 'EXECUTE')
+      ORDER BY 1
+    `);
+    expect(callable.map((r) => r.f)).toEqual(ALLOWED_DEFINER_FUNCTIONS);
+  });
+
+  it("is named by no default privilege, and no default privilege reaches PUBLIC on tables or sequences", async () => {
+    const defaults = await rows<{ objtype: string; grantee: string }>(sql`
+      SELECT d.defaclobjtype AS objtype,
+             CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE r.rolname END AS grantee
+      FROM pg_default_acl d
+      CROSS JOIN LATERAL aclexplode(d.defaclacl) a
+      LEFT JOIN pg_roles r ON r.oid = a.grantee
+      WHERE (a.grantee = 0 AND d.defaclobjtype IN ('r', 'S'))
+         OR r.rolname = 'analytics_user'
+    `);
+    expect(defaults).toEqual([]);
+  });
+});
