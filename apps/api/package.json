@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --max-warnings=0",
     "lint:fix": "eslint . --fix",
-    "test": "vitest run --passWithNoTests",
+    "test": "vitest run",
     "test:watch": "vitest",
     "test:isolation": "vitest run tests/isolation --passWithNoTests",
     "test:e2e": "vitest run tests/e2e --passWithNoTests",
