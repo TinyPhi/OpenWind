@@ -3,6 +3,16 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — two migration runs at once no longer collide, and new migrations must declare their locks (#1311)]
+
+### Fixed
+
+- **Starting two migration runs together (operators).** The compose `migrate` service and `bootstrap` can both start on a fresh setup. Without coordination one of them failed half way ("schema drizzle already exists", exit 1). `run-migrations.ts` now takes a session advisory lock first; the second run logs that it is waiting, then finds nothing pending and exits 0. It gives up after ten minutes (`MIGRATION_LOCK_TIMEOUT_SECONDS` changes that, for a long backfill) with a message saying how to find the holder. The runner refuses a PgBouncer URL (port 6432), because a session lock cannot be held through a transaction pooler: set `MIGRATION_DATABASE_URL` to Postgres directly; and if the lock cannot be released the run exits 1 and says so, instead of leaving a lock that would make every later run wait.
+
+### Changed
+
+- **Migration rule (developers).** A migration that takes a strong lock on a large table (a constraint or column-type change, an index, a `DROP INDEX`) must set `lock_timeout` and say in a `-- Locking:` comment what is locked and for how long. A test enforces it for every migration after 0176 and is shown to flag the two that caused trouble (0172, 0173).
+
 ## [Unreleased — API key expiry notices reach someone who can act, and the banner sees every expiring key (#1311)]
 
 ### Fixed
