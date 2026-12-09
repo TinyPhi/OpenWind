@@ -8,6 +8,33 @@ const mockAddState = vi.fn();
 const mockUpdateState = vi.fn();
 const mockDeleteState = vi.fn();
 
+// The state as it stands before the edit; the routes read it to audit the change (#1248).
+const { TX, BEFORE, mockAuditAdded, mockAuditChanges, mockAuditRemoved } =
+  vi.hoisted(() => {
+    const before = {
+      id: "00000000-0000-0000-0000-000000000020",
+      name: "open",
+      label: "Open",
+      color: "#22c55e",
+      isTerminal: false,
+      slaHours: null,
+      sortOrder: 0,
+    };
+    return {
+      BEFORE: before,
+      TX: {
+        select: () => ({
+          from: () => ({
+            where: () => ({ limit: () => Promise.resolve([before]) }),
+          }),
+        }),
+      },
+      mockAuditAdded: vi.fn(),
+      mockAuditChanges: vi.fn(),
+      mockAuditRemoved: vi.fn(),
+    };
+  });
+
 vi.mock("@platform/auth", () => ({
   requireAuth:
     () =>
@@ -27,7 +54,17 @@ vi.mock("@platform/auth", () => ({
 
 vi.mock("@platform/db", () => ({
   db: {},
-  withTenantContext: (tenantId, fn) => fn({}),
+  workflowStates: {},
+  withTenantContext: (_tenantId: string, fn: (tx: unknown) => unknown) =>
+    fn(TX),
+}));
+
+vi.mock("drizzle-orm", () => ({ and: vi.fn(), eq: vi.fn() }));
+
+vi.mock("../../../lib/audit-definition-edits.js", () => ({
+  auditStatesAdded: (...args: unknown[]) => mockAuditAdded(...args),
+  auditStateChanges: (...args: unknown[]) => mockAuditChanges(...args),
+  auditStatesRemoved: (...args: unknown[]) => mockAuditRemoved(...args),
 }));
 
 vi.mock("@platform/workflow-engine", async (importOriginal) => {
@@ -85,8 +122,14 @@ describe("POST /workflows/:id/states", () => {
     expect(res.status).toBe(201);
     const json = await res.json();
     expect(json.data.name).toBe("open");
+    expect(mockAuditAdded).toHaveBeenCalledWith(TX, {
+      tenantId: "t-aaa",
+      actorId: "u-bbb",
+      workflowId: WF_ID,
+      states: [fakeState],
+    });
     expect(mockAddState).toHaveBeenCalledWith(
-      {},
+      TX,
       "t-aaa",
       WF_ID,
       { userId: "u-bbb", isGlobalAdmin: true },
@@ -114,6 +157,7 @@ describe("POST /workflows/:id/states", () => {
       body: JSON.stringify({ name: "open", label: "Open" }),
     });
     expect(res.status).toBe(404);
+    expect(mockAuditAdded).not.toHaveBeenCalled();
   });
 });
 
@@ -132,6 +176,14 @@ describe("PATCH /workflows/:id/states/:stateId", () => {
     expect(res.status).toBe(200);
     const json = await res.json();
     expect(json.data.label).toBe("In Progress");
+    expect(mockAuditChanges).toHaveBeenCalledWith(TX, {
+      tenantId: "t-aaa",
+      actorId: "u-bbb",
+      workflowId: WF_ID,
+      changes: [
+        { before: BEFORE, after: { ...fakeState, label: "In Progress" } },
+      ],
+    });
   });
 
   it("returns 404 when state not found", async () => {
@@ -159,7 +211,7 @@ describe("PATCH /workflows/:id/states/:stateId", () => {
 
     expect(res.status).toBe(200);
     expect(mockUpdateState).toHaveBeenCalledWith(
-      {},
+      TX,
       "t-aaa",
       WF_ID,
       STATE_ID,
@@ -192,6 +244,7 @@ describe("PATCH /workflows/:id/states/:stateId", () => {
     expect(res.status).toBe(409);
     const json = await res.json();
     expect(json.error).toBe("WORKFLOW_STATE_NAME_TAKEN");
+    expect(mockAuditChanges).not.toHaveBeenCalled();
   });
 });
 
@@ -205,6 +258,12 @@ describe("DELETE /workflows/:id/states/:stateId", () => {
       method: "DELETE",
     });
     expect(res.status).toBe(204);
+    expect(mockAuditRemoved).toHaveBeenCalledWith(TX, {
+      tenantId: "t-aaa",
+      actorId: "u-bbb",
+      workflowId: WF_ID,
+      states: [BEFORE],
+    });
   });
 
   it("returns 409 when state is in use by a transition", async () => {
@@ -219,5 +278,6 @@ describe("DELETE /workflows/:id/states/:stateId", () => {
     expect(res.status).toBe(409);
     const json = await res.json();
     expect(json.error).toBe("WORKFLOW_STATE_IN_USE");
+    expect(mockAuditRemoved).not.toHaveBeenCalled();
   });
 });

@@ -13,6 +13,7 @@ import {
   auditTransitionRoleChanges,
   auditTransitionConditionChanges,
 } from "../../../lib/audit-workflow-access.js";
+import { auditTransitionsRemoved } from "../../../lib/audit-definition-edits.js";
 
 export const deleteTransitionHandler = factory.createHandlers(
   requireAuth(),
@@ -26,6 +27,9 @@ export const deleteTransitionHandler = factory.createHandlers(
       await withTenantContext(tenantId, async (tx) => {
         const [before] = await tx
           .select({
+            label: workflowTransitions.label,
+            requiresComment: workflowTransitions.requiresComment,
+            requiresFields: workflowTransitions.requiresFields,
             fromState: workflowTransitions.fromState,
             toState: workflowTransitions.toState,
             allowedRoles: workflowTransitions.allowedRoles,
@@ -49,6 +53,12 @@ export const deleteTransitionHandler = factory.createHandlers(
           toWorkflowCaller(auth),
         );
         if (before) {
+          await auditTransitionsRemoved(tx, {
+            tenantId,
+            actorId: auth.userId,
+            workflowId,
+            transitions: [{ id: transitionId, ...before }],
+          });
           await auditTransitionRoleChanges(tx, {
             tenantId,
             actorId: auth.userId,

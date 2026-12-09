@@ -1,11 +1,13 @@
 import { zValidator } from "../../../lib/validator.js";
 import { z } from "zod";
 import { requireAuth, requireRole } from "@platform/auth";
-import { withTenantContext } from "@platform/db";
+import { and, eq } from "drizzle-orm";
+import { withTenantContext, workflowStates } from "@platform/db";
 import { updateWorkflowState } from "@platform/workflow-engine";
 import { factory } from "../factory.js";
 import { handleWorkflowError } from "../../../lib/handle-workflow-error.js";
 import { toWorkflowCaller } from "../../../lib/workflow-caller.js";
+import { auditStateChanges } from "../../../lib/audit-definition-edits.js";
 
 const UpdateStateSchema = z.object({
   name: z
@@ -32,16 +34,44 @@ export const updateStateHandler = factory.createHandlers(
     const auth = c.get("auth");
     const { tenantId } = auth;
     try {
-      const state = await withTenantContext(tenantId, (tx) =>
-        updateWorkflowState(
+      const state = await withTenantContext(tenantId, async (tx) => {
+        const [before] = await tx
+          .select({
+            id: workflowStates.id,
+            name: workflowStates.name,
+            label: workflowStates.label,
+            color: workflowStates.color,
+            isTerminal: workflowStates.isTerminal,
+            slaHours: workflowStates.slaHours,
+            sortOrder: workflowStates.sortOrder,
+          })
+          .from(workflowStates)
+          .where(
+            and(
+              eq(workflowStates.id, stateId),
+              eq(workflowStates.workflowId, workflowId),
+              eq(workflowStates.tenantId, tenantId),
+            ),
+          )
+          .limit(1);
+        const updated = await updateWorkflowState(
           tx,
           tenantId,
           workflowId,
           stateId,
           toWorkflowCaller(auth),
           input,
-        ),
-      );
+        );
+        if (before) {
+          await auditStateChanges(tx, {
+            tenantId,
+            actorId: auth.userId,
+            workflowId,
+            changes: [{ before, after: updated }],
+          });
+        }
+        return updated;
+      });
       return c.json({ data: state });
     } catch (err) {
       return handleWorkflowError(c, err);
