@@ -12,3 +12,5 @@ Ran Zitadel's authorization calls live against a throwaway v4.20.6 (a project wi
 Fix: `ensureUserRoles` in `packages/auth` creates the authorization; on a conflict it lists the user's authorizations, picks the one for this project and organisation, and updates it with the roles it holds plus the missing ones (no update when nothing is missing). The role allowlist is the same as `authorizeUser`'s. The CLI uses it. Provisioning keeps `authorizeUser`.
 
 Can it fail: removing the "nothing missing" shortcut fails the test that expects no update. What was not done: the function itself was not run against the live Zitadel (it needs the provisioning service-account key); the four request shapes above were, with curl, and the unit tests drive the function with those shapes.
+
+**CI follow-up.** CodeQL flagged the "no matching authorization" log line as logging data from the process environment: its context carried the project id, which comes from `ZITADEL_PROJECT_ID` or `ZITADEL_AUDIENCE`. The id is not a secret, but the logs identify the case by user and organisation anyway, so `ensureUserRoles` no longer logs the project id.

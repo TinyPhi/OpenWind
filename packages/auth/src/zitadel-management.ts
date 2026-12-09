@@ -839,7 +839,8 @@ export async function ensureUserRoles(
       { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       JSON.stringify(payload),
     );
-  const logContext = { userId, orgId, projectId };
+  // The project id comes from the environment and is left out of the log (CodeQL: clear-text logging of env data).
+  const logContext = { userId, orgId };
   try {
     const created = await post("CreateAuthorization", {
       userId,
