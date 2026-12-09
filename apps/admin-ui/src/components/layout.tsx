@@ -177,6 +177,27 @@ const ANALYTICS_NAV = {
   ),
 };
 
+// Staff overview (docs/specs/overview-dashboard.md): tenant-wide tiles and charts, admin and agent.
+const OVERVIEW_NAV = {
+  route: "/overview",
+  label: "nav.overview",
+  icon: (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      fill="none"
+      viewBox="0 0 24 24"
+      strokeWidth="2"
+      stroke="currentColor"
+    >
+      <path
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        d="M10.5 6a7.5 7.5 0 107.5 7.5h-7.5V6zM13.5 3.75A7.5 7.5 0 0120.25 10.5H13.5V3.75z"
+      />
+    </svg>
+  ),
+};
+
 // Embedded Superset dashboards (track 3G). Staff (admin/agent) get both tabs;
 // customers get their own link in the customer nav with only "My Tickets"
 // (reporting.tsx narrows by role either way).
@@ -293,6 +314,7 @@ const RECORDS_NAV = {
 // because agents use it too.
 const ADMIN_NAV = [
   DASHBOARD_NAV,
+  OVERVIEW_NAV,
   REPORTING_NAV,
   WORKFLOWS_NAV,
   RECORDS_NAV,

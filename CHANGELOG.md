@@ -3,6 +3,15 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — a staff Overview page with tiles and charts, counted on the server]
+
+### Added
+
+- **Overview (admin UI, `/overview`).** For admins and agents: open and overdue counts, created and resolved this period against the previous one, average time to resolve, and charts of created and resolved per day, records by state, open by severity, open by age and open work by person. Period (7, 14, 30 or 90 days) and workflow filters; reflows to one column on a phone; every string in the 11 locales. It works for every module because it reads workflow states. The charts use Recharts, loaded only with this page.
+- **`GET /dashboard/overview`.** The numbers behind it, computed in SQL for the caller's tenant; a customer gets 403. The older Analytics page, which counts in the browser, is unchanged.
+
+[spec](docs/specs/overview-dashboard.md)
+
 ## [Unreleased — engine-reserved field names are refused by the database too, and line-items rules are tightened before they are wired in (#1259)]
 
 ### Changed
