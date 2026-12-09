@@ -3,7 +3,7 @@
 > What a tenant purge should do about the customer's Zitadel organisation and users, what Zitadel
 > keeps after a deletion, and three decisions for the owner. Issue [#1265](../../issues/1265).
 
-status: draft (D1 decided: operator checklist; D2 and D3 open; nothing built)
+status: draft (D1, D2, D3 decided; Zitadel live check and provider options open; nothing built)
 created: 2026-12-09
 
 Related: [client onboarding](../client-onboarding.md) section 10.6 and open question 5, ADR-015
@@ -79,6 +79,9 @@ self-hosted customer.
 **Recommendation: B.** The purge deletes what OpenWind controls; the certificate says the customer's own
 provider is outside it.
 
+**Decided (owner, 2026-12-09, in conversation): B.** Delete the Zitadel side; the certificate of deletion
+says the customer's own identity provider is untouched.
+
 ### D3. What to promise about Zitadel's event history (new, from F1)
 
 |                                                                                                                                                                                             | Pros                                            | Cons                                                                                                                                                                      |
@@ -89,6 +92,33 @@ provider is outside it.
 
 **Recommendation: A now, with C considered when ADR-025 is built.** B only if a customer's counsel
 requires it, and then as a one-off procedure with its own review. Counsel should see D3 either way.
+
+**Decided (owner, 2026-12-09, in conversation): C.** Keep sensitive values, such as the WhatsApp phone
+number, out of the Zitadel profile; the ADR-025 implementation stores them in OpenWind. ADR-025 currently
+reads the number from the Zitadel profile, so that implementation needs the change. ADRs are human-written:
+the owner records it there, or tells me to. Until then it is carried by this spec and by issue #1228.
+Whatever Zitadel already holds (name, email) stays disclosed as in A.
+
+### D3 follow-up: Zitadel version and provider (researched 2026-12-09)
+
+- **Newer version does not fix F1.** Event-payload retention or de-identification is issue
+  zitadel/zitadel#7811, open since 2024-04-20, no milestone or owner, board status "gathering community
+  feedback". A January 2026 blog post mentions retention per event type only as a future idea tied to a
+  relational model. The v4.18.0 and v4.20.6 release notes have nothing on it. Two users asked in
+  September and November 2026 whether any supported erasure exists; nobody answered.
+- **Upgrading is still worth doing for other reasons**, but not for this. Latest seen: v4.20.6
+  (2026-11-25), bug fixes only. v4.18.0 is flagged "skip, setup fails; use v4.19.0 or later". I read the
+  notes for those two only, so breaking changes in v4.15.2 to v4.20.5 are unchecked. Check them before an
+  upgrade, on a copy.
+- **Zitadel Cloud** (pricing page, read 2026-12-09): Free is 0 USD, 100 daily active users, regions EU, US,
+  Switzerland, Australia. Pro is 100 USD a month, 25,000 daily active users, custom domain, 99.5% uptime.
+  Custom domain appears only under Pro. Cloud does not change F1: the same event store, and the erasure
+  question would sit with Zitadel's operator. It does remove running it ourselves.
+- **Alternatives** (Keycloak, Authentik, Ory, others) are not a drop-in: ADR-001 and the org directory,
+  Superset SSO and provisioning code all assume Zitadel organisations and metadata. A switch is its own
+  project; I did not compare prices. Not recommended for this issue.
+- **So C is the right call**: no provider offers erasure of past events today, so not putting sensitive
+  values there is the only control we hold.
 
 ## §R Requirements (D1 = B, D2 = B)
 
@@ -107,12 +137,12 @@ R4: The documents say what is true.
 
 ## §T Tasks
 
-| id  | task                                                                                                                                         | status                            |
-| --- | -------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
-| T0  | **owner:** D1, D2, D3                                                                                                                        | todo                              |
-| T1  | check F1 on a live Zitadel v4.15.1: delete a throwaway user and organisation, then read what the event store still holds, and record it here | todo (needs the Zitadel stack up) |
-| T2  | record the outstanding organisation in the purge result and audit row; list it                                                               | blocked (T0)                      |
-| T3  | platform-admin delete action with confirm and audit, tests incl. refusal cases                                                               | blocked (T0)                      |
-| T4  | provisioning marks organisations OpenWind created; automatic delete for those, switchable                                                    | blocked (T0, T3)                  |
-| T5  | update client onboarding 10.6 and 10.10                                                                                                      | blocked (T0, T1)                  |
-| T6  | `/security-review` (an irreversible, privileged call)                                                                                        | with T3                           |
+| id  | task                                                                                                                                         | status                                                                     |
+| --- | -------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| T0  | **owner:** D1, D2, D3                                                                                                                        | done 2026-12-09 (B, B, C)                                                  |
+| T1  | check F1 on a live Zitadel v4.15.1: delete a throwaway user and organisation, then read what the event store still holds, and record it here | todo (needs the Zitadel stack up; no `../zitadel` project on this machine) |
+| T2  | record the outstanding organisation in the purge result and audit row; list it                                                               | ready                                                                      |
+| T3  | platform-admin delete action with confirm and audit, tests incl. refusal cases                                                               | ready (after T2)                                                           |
+| T4  | provisioning marks organisations OpenWind created; automatic delete for those, switchable                                                    | dropped (D1 = B)                                                           |
+| T5  | update client onboarding 10.6 and 10.10                                                                                                      | blocked (T1)                                                               |
+| T6  | `/security-review` (an irreversible, privileged call)                                                                                        | with T3                                                                    |
