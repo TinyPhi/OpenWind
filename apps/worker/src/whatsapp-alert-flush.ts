@@ -9,12 +9,13 @@ import {
   WhatsAppTemplateError,
   buildNmsIdempotencyKey,
   getNmsWhatsAppClient,
-  isWhatsAppEnabledForTenant,
+  getWhatsAppSendTarget,
   maskPhone,
   resolveWhatsAppTemplate,
   type NmsWhatsAppClient,
 } from "@platform/notifications";
 import { connection, notifyWhatsAppFlushQueue } from "./queues.js";
+import { validateActiveTenant } from "./tenant-guard.js";
 
 /**
  * Sends the WhatsApp ticket alerts collected for one person
@@ -30,6 +31,13 @@ import { connection, notifyWhatsAppFlushQueue } from "./queues.js";
  * Alerts after the window open a new one, so alerts spread over the day go
  * out one by one, as they happen. With a window of 0 each alert is sent right
  * away and the gap is not guaranteed between separate alerts.
+ *
+ * Queued alerts and pending lists hold only the user id, never the phone
+ * number (ADR-025 Decisions 4 and 5). The flush reads the user's consent and
+ * number at send time, so nothing is sent to someone who withdrew, declined
+ * a new policy version or was erased while the alerts were collected, nor
+ * for an organisation that turned WhatsApp off or is no longer active. The
+ * ticket name is sent only while the organisation's option allows it.
  */
 
 const BUNDLE_ALERT = "ticket.bundle";
@@ -56,12 +64,15 @@ export function bundleTicketIds(instanceIds: readonly string[]): string {
 // Orphan guard: a pending list nobody flushes is dropped after a day.
 const ORPHAN_TTL_SECONDS = 86_400;
 
+// Template value that carries the ticket name (free text; ADR-025 OQ-5).
+const TICKET_NAME_VALUE = "ticket.name";
+
+/** No phone number here: the flush reads it at send time. */
 export interface PendingWhatsAppAlert {
   notificationId: string;
   alertKey: string;
   values: Record<string, string>;
   userId: string;
-  phone: string;
   instanceId: string;
 }
 
@@ -148,11 +159,18 @@ async function takePending(
   const items: PendingWhatsAppAlert[] = [];
   for (const entry of raw) {
     try {
-      const item = JSON.parse(entry) as PendingWhatsAppAlert;
-      const key = `${item.notificationId}:${item.userId}`;
+      const parsed = JSON.parse(entry) as PendingWhatsAppAlert;
+      const key = `${parsed.notificationId}:${parsed.userId}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      items.push(item);
+      // Only the known fields, so nothing else an older entry carried is used.
+      items.push({
+        notificationId: parsed.notificationId,
+        alertKey: parsed.alertKey,
+        values: parsed.values,
+        userId: parsed.userId,
+        instanceId: parsed.instanceId,
+      });
     } catch {
       logger.warn(
         { tenantId, userId },
@@ -219,6 +237,14 @@ async function send(
   }
 }
 
+function withoutTicketName(
+  values: Record<string, string>,
+): Record<string, string> {
+  const copy = { ...values };
+  delete copy[TICKET_NAME_VALUE];
+  return copy;
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -233,17 +259,32 @@ export async function flushWhatsAppAlerts(
   if (client === null) return;
 
   const items = await takePending(tenantId, userId, jobId);
-  // Nothing to send — or an admin turned WhatsApp off for the organisation
-  // while these were collected: drop them.
-  if (
-    items.length === 0 ||
-    !(await withTenantContext(tenantId, (tx) =>
-      isWhatsAppEnabledForTenant(tx, tenantId),
-    ))
-  ) {
+  if (items.length === 0) {
     await getRedis().del(flushingKey(jobId));
     return;
   }
+
+  // Read at send time, not when queued: the organisation may have been
+  // deactivated or turned WhatsApp off, and the user may have withdrawn,
+  // declined a new policy version or been erased since. Then drop them.
+  const target = (await validateActiveTenant(tenantId, "WhatsApp alert flush", {
+    jobId,
+  }))
+    ? await withTenantContext(tenantId, (tx) =>
+        getWhatsAppSendTarget(tx, tenantId, userId),
+      )
+    : null;
+  const phone = target?.phone ?? null;
+  if (target === null || phone === null) {
+    logger.info(
+      { tenantId, userId, jobId, alerts: items.length },
+      "WhatsApp alert: dropped — no consent, WhatsApp off or tenant inactive at send time",
+    );
+    await getRedis().del(flushingKey(jobId));
+    return;
+  }
+  const valuesFor = (values: Record<string, string>): Record<string, string> =>
+    target.ticketName ? values : withoutTicketName(values);
 
   const templates = env.NOTIFY_WHATSAPP_TEMPLATES;
   if (
@@ -262,8 +303,6 @@ export async function flushWhatsAppAlerts(
       if (field !== undefined)
         values[field] = String(Number(values[field]) + 1);
     }
-    // The number the person agreed to most recently.
-    const phone = items.at(-1)?.phone ?? items[0]?.phone ?? "";
     await send(
       client,
       { tenantId, userId, jobId, alerts: items.length },
@@ -292,9 +331,9 @@ export async function flushWhatsAppAlerts(
           instanceId: item.instanceId,
         },
         item.alertKey,
-        item.values,
-        item.phone,
-        buildNmsIdempotencyKey(item.notificationId, item.phone),
+        valuesFor(item.values),
+        phone,
+        buildNmsIdempotencyKey(item.notificationId, phone),
       );
       if (sent) sentAny = true;
     } catch (err) {

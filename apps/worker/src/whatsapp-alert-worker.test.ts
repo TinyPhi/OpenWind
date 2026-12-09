@@ -21,13 +21,14 @@ const { state, env, nms, redisStore, tables, queued } = vi.hoisted(() => ({
     alertKey: string;
     values: Record<string, string>;
     userId: string;
-    phone: string;
     instanceId: string;
   }>,
   state: {
     queueFails: 0,
     tenantActive: true,
     available: true,
+    // The organisation's ticket-name option (ADR-025 OQ-5).
+    ticketName: true,
     // notification_recipients for the notification
     recipientIds: ["u-bob", "u-carol"] as string[],
     // per-user consent: who has WhatsApp alerts on, with their number
@@ -166,17 +167,12 @@ vi.mock("@platform/notifications", async (importOriginal) => {
   return {
     ...actual,
     getNmsWhatsAppClient: () => (state.available ? nms : null),
-    getWhatsAppRecipients: (
+    getWhatsAppRecipientIds: (
       _tx: unknown,
       _tenantId: string,
       userIds: readonly string[],
-    ) =>
-      Promise.resolve(
-        userIds.flatMap((userId) => {
-          const phone = state.consents[userId];
-          return phone ? [{ userId, phone }] : [];
-        }),
-      ),
+    ) => Promise.resolve(userIds.filter((userId) => state.consents[userId])),
+    isWhatsAppTicketNameEnabled: () => Promise.resolve(state.ticketName),
     resolveWhatsAppTemplate: (
       alertKey: string,
       values: Record<string, string>,
@@ -216,7 +212,7 @@ function body(...texts: string[]): unknown {
 
 /** What each queued alert will send, filled from its stored values. */
 function sent(): Array<{
-  recipient: string;
+  userId: string;
   templateId: string;
   components: unknown;
   notificationId: string;
@@ -224,7 +220,7 @@ function sent(): Array<{
   return queued.map((item) => {
     const template = resolveWhatsAppTemplate(item.alertKey, item.values);
     return {
-      recipient: item.phone,
+      userId: item.userId,
       templateId: template.templateId,
       components: template.components,
       notificationId: item.notificationId,
@@ -236,6 +232,9 @@ beforeEach(() => {
   state.queueFails = 0;
   state.tenantActive = true;
   state.available = true;
+  // Most tests use templates with the ticket name; the default (off) has its
+  // own tests below.
+  state.ticketName = true;
   state.recipientIds = ["u-bob", "u-carol"];
   state.consents = { "u-bob": BOB };
   state.ticket = {
@@ -281,10 +280,12 @@ describe("processWhatsAppAlert", () => {
         notificationId: "n-1",
         alertKey: "ticket.assigned",
         userId: "u-bob",
-        phone: BOB,
         instanceId: ASSIGNED.instanceId,
       }),
     ]);
+    // Only the user id is queued; the flush reads the number when it sends.
+    expect(JSON.stringify(queued)).not.toContain(BOB);
+    expect(queued[0]).not.toHaveProperty("phone");
     expect(sent()[0]).toEqual(
       expect.objectContaining({
         templateId: "ticket_assigned_high",
@@ -412,10 +413,10 @@ describe("processWhatsAppAlert", () => {
     expect(queued).toEqual([]);
   });
 
-  it("queues for everyone involved who agreed, each on their own number", async () => {
+  it("queues for everyone involved who agreed, by user id", async () => {
     state.consents = { "u-bob": BOB, "u-carol": CAROL };
     await processWhatsAppAlert(ASSIGNED);
-    expect(sent().map((s) => s.recipient)).toEqual([BOB, CAROL]);
+    expect(sent().map((s) => s.userId)).toEqual(["u-bob", "u-carol"]);
   });
 
   it("falls back to 'your ticket' when the ticket has no title", async () => {
@@ -458,7 +459,7 @@ describe("processWhatsAppAlert", () => {
     await processWhatsAppAlert(ASSIGNED);
     state.consents = { "u-bob": BOB, "u-carol": CAROL };
     await processWhatsAppAlert({ ...ASSIGNED, notificationId: "n-2" });
-    expect(sent().map((s) => s.recipient)).toEqual([BOB, CAROL]);
+    expect(sent().map((s) => s.userId)).toEqual(["u-bob", "u-carol"]);
   });
 
   it("lets a retry of the same notification through the cooldown", async () => {
@@ -477,6 +478,29 @@ describe("processWhatsAppAlert", () => {
 
   it("queues nothing and does not retry when no template is configured", async () => {
     env.NOTIFY_WHATSAPP_TEMPLATES = {};
+    await expect(processWhatsAppAlert(ASSIGNED)).resolves.toBeUndefined();
+    expect(queued).toEqual([]);
+  });
+});
+
+describe("processWhatsAppAlert — ticket name off (the default, ADR-025 OQ-5 (c))", () => {
+  beforeEach(() => {
+    state.ticketName = false;
+  });
+
+  it("queues no ticket name, only the short id and severity", async () => {
+    env.NOTIFY_WHATSAPP_TEMPLATES["ticket.assigned"] = {
+      templateId: "ticket_assigned_short",
+      language: "en",
+      variables: ["ticket.short_id", "ticket.severity"],
+    };
+    await processWhatsAppAlert(ASSIGNED);
+    expect(queued[0]?.values).not.toHaveProperty("ticket.name");
+    expect(JSON.stringify(queued)).not.toContain("Printer not working");
+    expect(sent()[0]?.components).toEqual(body("#22222222", "High"));
+  });
+
+  it("skips (and does not retry) an alert whose template needs the ticket name", async () => {
     await expect(processWhatsAppAlert(ASSIGNED)).resolves.toBeUndefined();
     expect(queued).toEqual([]);
   });
