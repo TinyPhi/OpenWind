@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import React from "react";
 import type { ApiKeyRow } from "./status.js";
+import { FAR_FUTURE } from "./test-fixtures.js";
 
 const mockFetchWithAuth = vi.fn(
   (..._args: unknown[]): Promise<unknown> => Promise.resolve(null),
@@ -22,12 +23,6 @@ const { EditApiKeyModal } = await import("./edit.js");
 
 const mockOnClose = vi.fn();
 const mockOnSaved = vi.fn();
-
-// A key that stays active whatever day the suite runs: a fixed date here stopped the suite passing
-// when it went by.
-const FAR_FUTURE = new Date(
-  Date.now() + 2 * 365 * 24 * 60 * 60 * 1000,
-).toISOString();
 
 const KEY: ApiKeyRow = {
   id: "key-1",
