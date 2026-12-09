@@ -510,8 +510,9 @@ pnpm demo:verify <pack-id> --tenant <sandbox-tenant-id>   # replays the pack's d
 - Teams, services, on-call windows, schedule rules and automation rules are matched by name and
   updated, so applying twice never duplicates them (reset does not remove them).
 - Personas are bound to the tenant's accounts in e-mail order unless `--persona` says otherwise;
-  the command prints each persona's login. `--grant-roles` is best effort: if an account already has
-  an authorization Zitadel may refuse, in which case set the role in the Zitadel console.
+  the command prints each persona's login. `--grant-roles` adds the agent or admin role to the account's
+  existing authorization (sandbox accounts already hold `user`) and keeps the roles it has; running it
+  twice is harmless. If Zitadel refuses, set the role in the Zitadel console.
 - **Records are dated into the past** (created, due and updated dates) so dashboards read as overdue
   and the analytics trend has history. A seeded record's history tab still shows seed time.
 

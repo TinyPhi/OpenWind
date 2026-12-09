@@ -784,6 +784,124 @@ export async function authorizeUser(
   );
 }
 
+const ExistingAuthorizationsSchema = z.object({
+  authorizations: z
+    .array(
+      z.object({
+        id: z.string(),
+        project: z.object({ id: z.string() }).optional(),
+        organization: z.object({ id: z.string() }).optional(),
+        roles: z.array(z.object({ key: z.string() })).default([]),
+      }),
+    )
+    .default([]),
+});
+
+/**
+ * Makes sure a user holds the given roles on the OpenWind project in their org, whether or not they
+ * already have an authorization. `authorizeUser` treats "already exists" as done, which is right for
+ * a freshly created account but not for one that already holds another role: Zitadel answers 409
+ * `already_exists` for any second authorization on the same user, project and org, and does not add
+ * the role (checked live on v4.20.6, #1301). A sandbox persona already holds `user`, so granting it
+ * `agent` or `admin` has to add to that authorization, keeping the roles it holds.
+ */
+export async function ensureUserRoles(
+  userId: string,
+  orgId: string,
+  roleKeys: (typeof SANDBOX_GRANTED_ROLE_KEYS)[number][],
+): Promise<boolean> {
+  const allowed: readonly string[] = SANDBOX_GRANTED_ROLE_KEYS;
+  if (roleKeys.length === 0 || roleKeys.some((r) => !allowed.includes(r))) {
+    logger.error(
+      { userId, orgId, roleKeys },
+      "ensureUserRoles: refused a role outside the sandbox allowlist",
+    );
+    return false;
+  }
+  const projectId = sandboxProjectId();
+  if (!projectId) {
+    logger.error(
+      { userId, orgId },
+      "ensureUserRoles: ZITADEL_PROJECT_ID / ZITADEL_AUDIENCE is not set",
+    );
+    return false;
+  }
+  const token = await getProvisioningAccessToken();
+  if (!token) return false;
+  const service = "/zitadel.authorization.v2.AuthorizationService";
+  const post = (
+    method: string,
+    payload: unknown,
+  ): Promise<{ status: number; text: string }> =>
+    httpPost(
+      `${internalBase()}${service}/${method}`,
+      issuerHost(),
+      { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      JSON.stringify(payload),
+    );
+  const logContext = { userId, orgId, projectId };
+  try {
+    const created = await post("CreateAuthorization", {
+      userId,
+      projectId,
+      organizationId: orgId,
+      roleKeys,
+    });
+    if (created.status >= 200 && created.status < 300) return true;
+    if (!isConflictResponse(created.status, created.text)) {
+      logger.error(
+        { status: created.status, ...logContext },
+        "ensureUserRoles: Zitadel authorization failed",
+      );
+      return false;
+    }
+
+    const listed = await post("ListAuthorizations", {
+      filters: [{ inUserIds: { ids: [userId] } }],
+    });
+    if (listed.status < 200 || listed.status >= 300) {
+      logger.error(
+        { status: listed.status, ...logContext },
+        "ensureUserRoles: could not read the existing authorization",
+      );
+      return false;
+    }
+    const parsed = ExistingAuthorizationsSchema.safeParse(
+      JSON.parse(listed.text),
+    );
+    const existing = parsed.success
+      ? parsed.data.authorizations.find(
+          (a) => a.project?.id === projectId && a.organization?.id === orgId,
+        )
+      : undefined;
+    if (!existing) {
+      logger.error(
+        logContext,
+        "ensureUserRoles: Zitadel reports an authorization but none matches this project and org",
+      );
+      return false;
+    }
+    const held = existing.roles.map((r) => r.key);
+    const missing = roleKeys.filter((r) => !held.includes(r));
+    if (missing.length === 0) return true;
+    const updated = await post("UpdateAuthorization", {
+      id: existing.id,
+      roleKeys: [...held, ...missing],
+    });
+    if (updated.status < 200 || updated.status >= 300) {
+      logger.error(
+        { status: updated.status, ...logContext },
+        "ensureUserRoles: could not add the role to the existing authorization",
+      );
+      return false;
+    }
+    return true;
+  } catch (err) {
+    logger.error({ err, ...logContext }, "ensureUserRoles: request failed");
+    return false;
+  }
+}
+
 // ── Org-chart metadata ───────────────────────────────────────────────────────
 
 /**
