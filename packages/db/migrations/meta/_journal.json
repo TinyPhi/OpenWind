@@ -1233,6 +1233,13 @@
       "when": 1794614400000,
       "tag": "0175_api_key_expiry_notice",
       "breakpoints": false
+    },
+    {
+      "idx": 176,
+      "version": "7",
+      "when": 1794700800000,
+      "tag": "0176_api_key_lookup_returns_expiry",
+      "breakpoints": false
     }
   ]
 }
