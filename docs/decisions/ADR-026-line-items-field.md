@@ -1,9 +1,9 @@
 # ADR-026: Line-items field type — a table of rows inside a record
 
-**Status:** Proposed
+**Status:** Accepted (owner, 2026-12-08, as written: [owner decision on #1264](https://github.com/TinyPhi/OpenWind/issues/1264#issuecomment-7518945712))
 **Date:** 2026-12-08
-**Owner calls already made (2026-12-08, recorded on PR #1245):** Decision 1 (JSON in the record), Decision 5 (new zero-dependency package) and Decision 7 (per-table revision, mandatory). The Engineering Lead still has to accept the ADR as a whole.
-**Deciders:** Engineering Lead and project owner (acceptance pending)
+**Owner calls already made (2026-12-08, recorded on PR #1245):** Decision 1 (JSON in the record), Decision 5 (new zero-dependency package) and Decision 7 (per-table revision, mandatory). The owner then accepted the ADR as a whole, as written, on 2026-12-08, so the recommendations in the table of open questions below stand as decided. Implementation is tracked in #1259.
+**Deciders:** Engineering Lead and project owner
 **Related to:** ADR-001 (analytics role has no grant on `fields`), ADR-003 (field validation; Amendment 1 moves
 formulas onto this ADR's grammar), ADR-004 (config-first), ADR-006 and ADR-021 (`__`-prefixed keys in `fields` are
 reserved and client-unwritable), ADR-012 (third-party API), ADR-015 (erasure, retention), ADR-027 (reporting over
