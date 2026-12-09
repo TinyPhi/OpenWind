@@ -33,7 +33,7 @@ const RAW_KEY_D = "sk_isolation_test_revoked_key";
 const RAW_KEY_E = "sk_isolation_test_expired_key";
 // Key F: explicit action-format scopes (ADR-008 Decision #6, migration 0054).
 const RAW_KEY_F = "sk_isolation_test_action_scopes_key";
-// Key G: has a future expiry, to check X-API-Key-Expires-At (spec R12, migration 0174).
+// Key G: has a future expiry, to check X-API-Key-Expires-At (spec R12, migration 0176).
 const RAW_KEY_G = "sk_isolation_test_expiry_header_key";
 const KEY_G_EXPIRES = new Date("2041-05-06T07:08:09.000Z");
 
@@ -233,7 +233,7 @@ describe("resolve_api_key_by_hash (migration 0031)", () => {
     expect(Object.keys(rows[0] ?? {})).not.toContain("key_hash");
   });
 
-  it("returns the key's expiry, and null for a key that never expires (migration 0174)", async () => {
+  it("returns the key's expiry, and null for a key that never expires (migration 0176)", async () => {
     const withExpiry = await db.execute<{ expires_at: Date | string | null }>(
       sql`select expires_at from resolve_api_key_by_hash(${hashApiKey(RAW_KEY_G)}::text)`,
     );
@@ -246,7 +246,7 @@ describe("resolve_api_key_by_hash (migration 0031)", () => {
     expect(withoutExpiry[0]?.expires_at).toBeNull();
   });
 
-  it("returns exactly the documented columns, never key_hash (migration 0174)", async () => {
+  it("returns exactly the documented columns, never key_hash (migration 0176)", async () => {
     const rows = await db.execute<Record<string, unknown>>(
       sql`select * from resolve_api_key_by_hash(${hashApiKey(RAW_KEY_A)}::text)`,
     );
@@ -259,7 +259,7 @@ describe("resolve_api_key_by_hash (migration 0031)", () => {
     ]);
   });
 
-  it("is not executable by PUBLIC, and app_user can execute it (migration 0174)", async () => {
+  it("is not executable by PUBLIC, and app_user can execute it (migration 0176)", async () => {
     const rows = await db.execute<{
       public_can: boolean;
       app_can: boolean;
@@ -491,7 +491,7 @@ describe("requireAuth end-to-end with an API key (real Postgres, no mocks)", () 
   });
 });
 
-describe("requireAuth against the lookup function as it was before migration 0174 (real Postgres)", () => {
+describe("requireAuth against the lookup function as it was before migration 0176 (real Postgres)", () => {
   // The code can reach production before `pnpm db:migrate` has run. Naming expires_at in the query
   // would then fail every API-key request, so the query must tolerate a function without it. The
   // old function is recreated inside a transaction that is rolled back, so the migrated function

@@ -11,6 +11,7 @@ import { factory } from "../factory.js";
 import { handleEntityError } from "../../../lib/handle-entity-error.js";
 import { assertFieldWorkflowAccess } from "../../../lib/assert-field-workflow-access.js";
 import { toWorkflowCaller } from "../../../lib/workflow-caller.js";
+import { auditFieldAdded } from "../../../lib/audit-definition-edits.js";
 
 const CreateFieldSchema = z.object({
   name: z
@@ -72,7 +73,7 @@ export const createEntityFieldHandler = factory.createHandlers(
     try {
       const field = await withTenantContext(tenantId, async (tx) => {
         await assertFieldWorkflowAccess(tx, tenantId, typeId, caller);
-        return addEntityField(tx, tenantId, typeId, {
+        const created = await addEntityField(tx, tenantId, typeId, {
           entityTypeId: typeId,
           name: input.name,
           label: input.label,
@@ -85,6 +86,13 @@ export const createEntityFieldHandler = factory.createHandlers(
           sensitivity: input.sensitivity,
           createdAt: new Date(),
         });
+        await auditFieldAdded(tx, {
+          tenantId,
+          actorId: auth.userId,
+          entityTypeId: typeId,
+          field: created,
+        });
+        return created;
       });
       return c.json({ data: field }, 201);
     } catch (err) {

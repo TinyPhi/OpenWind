@@ -30,6 +30,9 @@ let mockBeforeRow: {
   toState?: string;
   allowedRoles: string[] | null;
   conditions?: unknown;
+  label?: string | null;
+  requiresComment?: boolean;
+  requiresFields?: string[];
 } | null = {
   allowedRoles: [],
 };
@@ -37,7 +40,15 @@ const mockPreRead = vi.fn();
 const mockAssertOwned = vi.fn();
 const beforeRows = () =>
   mockBeforeRow
-    ? [{ id: "00000000-0000-0000-0000-000000000030", ...mockBeforeRow }]
+    ? [
+        {
+          id: "00000000-0000-0000-0000-000000000030",
+          label: null,
+          requiresComment: false,
+          requiresFields: [],
+          ...mockBeforeRow,
+        },
+      ]
     : [];
 const mockTx = {
   select: () => ({
@@ -118,6 +129,14 @@ const fakeTransition = {
   requiresFields: [],
 };
 
+/** The audit entries written so far, optionally only those with this action. */
+function auditEntries(action?: string): Array<{ action: string }> {
+  const entries = mockWriteAuditEntry.mock.calls.map(
+    (c) => c[1] as { action: string },
+  );
+  return action ? entries.filter((e) => e.action === action) : entries;
+}
+
 function makeApp() {
   const app = new Hono<{ Variables: { auth: AuthContext } }>();
   app.post("/:id/transitions", ...createTransitionHandler);
@@ -176,7 +195,7 @@ describe("POST /workflows/:id/transitions", () => {
     });
 
     expect(res.status).toBe(201);
-    expect(mockWriteAuditEntry).toHaveBeenCalledTimes(1);
+    expect(auditEntries("workflow.transition_roles_updated")).toHaveLength(1);
     expect(mockWriteAuditEntry).toHaveBeenCalledWith(
       mockTx,
       expect.objectContaining({
@@ -200,6 +219,40 @@ describe("POST /workflows/:id/transitions", () => {
         },
       }),
     );
+  });
+
+  it("writes a transition_added entry with the new definition and no record data (#1248)", async () => {
+    mockAddTransition.mockResolvedValue({
+      ...fakeTransition,
+      requiresComment: true,
+      requiresFields: ["amount"],
+    });
+
+    const res = await makeApp().request(`/${WF_ID}/transitions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fromState: "open", toState: "in_progress" }),
+    });
+
+    expect(res.status).toBe(201);
+    expect(auditEntries("workflow.transition_added")).toEqual([
+      expect.objectContaining({
+        tenantId: "t-aaa",
+        actorId: "u-bbb",
+        resourceType: "workflow",
+        resourceId: WF_ID,
+        beforeSnapshot: null,
+        afterSnapshot: {
+          [TRANS_ID]: {
+            fromState: "open",
+            toState: "in_progress",
+            label: "Start",
+            requiresComment: true,
+            requiresFields: ["amount"],
+          },
+        },
+      }),
+    ]);
   });
 
   it("fails the request when the audit write rejects", async () => {
@@ -399,7 +452,7 @@ describe("DELETE /workflows/:id/transitions/:transitionId", () => {
     });
 
     expect(res.status).toBe(204);
-    expect(mockWriteAuditEntry).toHaveBeenCalledTimes(1);
+    expect(auditEntries("workflow.transition_roles_updated")).toHaveLength(1);
     expect(mockWriteAuditEntry).toHaveBeenCalledWith(
       mockTx,
       expect.objectContaining({
@@ -412,6 +465,39 @@ describe("DELETE /workflows/:id/transitions/:transitionId", () => {
         afterSnapshot: { [TRANS_ID]: null },
       }),
     );
+  });
+
+  it("writes a transition_removed entry with the prior definition (#1248)", async () => {
+    mockBeforeRow = {
+      fromState: "open",
+      toState: "in_progress",
+      allowedRoles: [],
+      label: "Start",
+      requiresComment: true,
+      requiresFields: ["amount"],
+    };
+    mockDeleteTransition.mockResolvedValue(undefined);
+
+    const res = await makeApp().request(`/${WF_ID}/transitions/${TRANS_ID}`, {
+      method: "DELETE",
+    });
+
+    expect(res.status).toBe(204);
+    expect(auditEntries("workflow.transition_removed")).toEqual([
+      expect.objectContaining({
+        resourceId: WF_ID,
+        beforeSnapshot: {
+          [TRANS_ID]: {
+            fromState: "open",
+            toState: "in_progress",
+            label: "Start",
+            requiresComment: true,
+            requiresFields: ["amount"],
+          },
+        },
+        afterSnapshot: null,
+      }),
+    ]);
   });
 
   it("writes no audit entry when the delete is refused", async () => {

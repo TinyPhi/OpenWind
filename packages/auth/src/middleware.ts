@@ -1247,7 +1247,7 @@ async function resolveApiKey(
   // resolve_api_key_by_hash (migration 0031/0047) is a narrowly-scoped
   // SECURITY DEFINER function that bypasses RLS for this one lookup-by-secret
   // and returns only id/tenant_id/scopes/key_hash_argon2/expires_at (expires_at since
-  // migration 0174, for X-API-Key-Expires-At), never key_hash itself.
+  // migration 0176, for X-API-Key-Expires-At), never key_hash itself.
   //
   // TODO(ADR-008 Decision #6 ceiling-reopen): this function's RETURNS TABLE
   // does not include scopes_format, and AuthContext has no format field —
@@ -1262,10 +1262,10 @@ async function resolveApiKey(
     tenant_id: string;
     scopes: string[];
     key_hash_argon2: string | null;
-    /** Present only once migration 0174 has run. */
+    /** Present only once migration 0176 has run. */
     expires_at?: Date | string | null;
   }>(
-    // `select *`, not a column list: before migration 0174 the function has no expires_at, and naming
+    // `select *`, not a column list: before migration 0176 the function has no expires_at, and naming
     // a column it lacks would fail every API-key request until the migration ran. The header is read
     // from the row when the column is there and simply absent when it is not.
     sql`select * from resolve_api_key_by_hash(${keyHash}::text)`,

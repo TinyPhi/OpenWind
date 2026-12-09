@@ -4,7 +4,7 @@ The owner chose to build the `X-API-Key-Expires-At` header that ADR-012 and the 
 
 ## Done
 
-- **Migration 0174** recreates `resolve_api_key_by_hash` to return `expires_at` as a fifth column. A function's return type cannot change in place, so it is dropped and created again with the same `SECURITY DEFINER`, `search_path`, revoked and expired filtering, and grants (not executable by PUBLIC, `app_user` can execute). `key_hash` is still never returned. The middleware selects the function's whole row and reads `expires_at` only when the column is there, so the code can ship before the migration (no header until it runs) and the migration before the code.
+- **Migration 0176** recreates `resolve_api_key_by_hash` to return `expires_at` as a fifth column. A function's return type cannot change in place, so it is dropped and created again with the same `SECURITY DEFINER`, `search_path`, revoked and expired filtering, and grants (not executable by PUBLIC, `app_user` can execute). `key_hash` is still never returned. The middleware selects the function's whole row and reads `expires_at` only when the column is there, so the code can ship before the migration (no header until it runs) and the migration before the code.
 - **Middleware (`packages/auth`):** `resolveApiKey` returns the expiry with the auth context, and the header is set right before the request runs, after the key, the tenant status, the IP allowlist, the tenant rate limit and the key rate limit have all passed. A key with no expiry, or a lookup that returned none, sets nothing.
 - Format: ISO 8601 UTC (`toISOString()`), whether the driver hands back a `Date` or text.
 - Spec R12 now says it is built.
@@ -26,9 +26,9 @@ The owner chose to build the `X-API-Key-Expires-At` header that ADR-012 and the 
 - **M1 (blocker), accepted:** the first version named `expires_at` in the query, so code deployed before `pnpm db:migrate` would have failed every API-key request ("column does not exist"), and "either order" was false. The query is now `select *` and the code reads `expires_at` only if present (Vijit's option b). The missing test is added: it recreates the old function inside a transaction, runs the real middleware against it, expects 200 and no header, and rolls back; a second test checks the migrated function is back. With the column list put back, that test fails.
 - **S2, confirmed:** Drizzle's migrator runs every pending migration in one transaction (`session.transaction` in `pg-core/dialect.js`), so the drop and the create are atomic.
 - **S1, noted:** a browser client calling with an API key would need `Access-Control-Expose-Headers: X-API-Key-Expires-At` to read the header. Partners are server-to-server today; spec R12 now says so.
-- **G1:** migration 0174 is shared with #1286 and #1289; the merge order is #1286, then this, then #1289, renumbering each in turn.
+- **G1:** the migration number was shared with #1286 and #1289; they merged first (as 0174 and 0175), so this is 0176.
 
 ## For the owner
 
 - ADR-012 OQ-1 can be marked resolved once #1286 and this merge: the email and banner (#1286, #1284) and the header.
-- Migration number: this is 0174 like #1286 and #1289. Whichever merges second renumbers; the journal test catches a mistake.
+- Migration number: it was written as 0174, like #1286 and #1289; those merged first as 0174 and 0175, so this one is 0176.
