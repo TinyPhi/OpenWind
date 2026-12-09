@@ -1,0 +1,135 @@
+/**
+ * Content lint for pack files (docs/specs/demo-packs.md R1, §V): packs hold synthetic data only, so
+ * an email address, a phone-looking number or a name from the local denylist is a hard error. The
+ * denylist (`<packs dir>/.denylist`, one word or phrase per line, `#` comments) lives in the
+ * gitignored packs directory, so customer names never need to be written into a tracked file.
+ */
+import type { PackIssue } from "./schema.js";
+
+export interface PackTextFile {
+  /** Path relative to the pack directory. */
+  path: string;
+  text: string;
+}
+
+const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/;
+const PHONE = /(?:\+\d{1,3}[\s-]?)?\b\d{5}[\s-]?\d{5}\b/;
+const UUID =
+  /\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b/;
+const UNSUPPORTED_PLACEHOLDER = /\{(MODULE_ID|WORKFLOW_NAME)\}/;
+
+// Pack config SQL is TRUSTED code: it comes from a directory the operator controls and is reviewed
+// like a module seed file, and it runs as app_user under the tenant's row-level security. This
+// lint is a guard against mistakes and against copying in something that does not belong, NOT a
+// sandbox: it cannot make untrusted SQL safe, and a pack must never be accepted from an untrusted
+// source on the strength of it. What it refuses is anything a config file has no reason to do:
+// change the role, session or any custom setting (the tenant id lives in one), grant or alter the
+// schema, run a procedural block, end the transaction, or reach outside the database. The whole file is matched, not
+// one line at a time, so a statement split across lines does not slip through; comments are
+// checked too, because stripping them would let a quoted "--" hide the rest of a line and a false
+// positive on a word in a comment is the safe way to fail. After the SQL runs, the apply step also
+// asserts in the same transaction that the tenant setting and the role are unchanged (apply.ts).
+const FORBIDDEN_SQL = new RegExp(
+  [
+    String.raw`\bset\s+(?:local\s+|session\s+)?(?:role|session\s+authorization)\b`,
+    String.raw`\breset\s+(?:role|session\s+authorization|all|[a-z_]+\.[a-z_]+)\b`,
+    // any custom setting (app.tenant_id and friends), however it is set
+    String.raw`\bset\s+(?:local\s+|session\s+)?[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_.]*\s*(?:=|to\b)`,
+    String.raw`\bset_config\b`,
+    String.raw`\b(?:drop|truncate|alter|grant|revoke|copy|vacuum)\b`,
+    String.raw`\bcreate\s+(?:or\s+replace\s+)?(?:role|user|function|procedure|trigger|extension|table|index|policy|schema|view)\b`,
+    // a procedural block, in any of its forms: DO $$ ..., DO 'text', DO LANGUAGE plpgsql ...
+    String.raw`\bdo\s+(?:language\b|\$|')`,
+    String.raw`\b(?:pg_read_file|pg_ls_dir|lo_import|lo_export|dblink\w*)\b`,
+    // transaction control: the post-run guard cannot undo a COMMIT, so it is refused here
+    String.raw`\b(?:commit|rollback|abort|savepoint)\b`,
+    String.raw`\b(?:start\s+transaction|prepare\s+transaction|begin\s+(?:work|transaction|isolation|read))\b`,
+    String.raw`(?:^|;)\s*(?:begin|end)\s*(?:;|$)`,
+  ].join("|"),
+  "gi",
+);
+
+export function parseDenylist(text: string): string[] {
+  return text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && !l.startsWith("#"))
+    .map((l) => l.toLowerCase());
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export function lintPackFiles(
+  files: readonly PackTextFile[],
+  denylist: readonly string[],
+): PackIssue[] {
+  const issues: PackIssue[] = [];
+  const denyPatterns = denylist.map((word) => ({
+    word,
+    re: new RegExp(
+      `(^|[^\\p{L}\\p{N}])${escapeRegExp(word)}($|[^\\p{L}\\p{N}])`,
+      "iu",
+    ),
+  }));
+
+  for (const file of files) {
+    if (file.path.endsWith(".sql")) {
+      for (const match of file.text.matchAll(FORBIDDEN_SQL)) {
+        const line = file.text.slice(0, match.index).split("\n").length;
+        issues.push({
+          file: file.path,
+          path: `line ${line}`,
+          message: `"${match[0].replace(/\s+/g, " ").trim()}" is not allowed in pack config SQL — only insert, update and delete of the tenant's own rows`,
+        });
+      }
+    }
+    const lines = file.text.split(/\r?\n/);
+    lines.forEach((line, idx) => {
+      const where = `line ${idx + 1}`;
+      if (EMAIL.test(line)) {
+        issues.push({
+          file: file.path,
+          path: where,
+          message: "email-looking string — packs hold synthetic data only",
+        });
+      }
+      if (PHONE.test(line)) {
+        issues.push({
+          file: file.path,
+          path: where,
+          message: "phone-looking number — packs hold synthetic data only",
+        });
+      }
+      for (const { word, re } of denyPatterns) {
+        if (re.test(line)) {
+          issues.push({
+            file: file.path,
+            path: where,
+            message: `contains denylisted term "${word}"`,
+          });
+        }
+      }
+      if (file.path.endsWith(".sql")) {
+        if (UUID.test(line)) {
+          issues.push({
+            file: file.path,
+            path: where,
+            message:
+              "hard-coded UUID — config SQL must use gen_random_uuid() and {TENANT_ID}",
+          });
+        }
+        if (UNSUPPORTED_PLACEHOLDER.test(line)) {
+          issues.push({
+            file: file.path,
+            path: where,
+            message:
+              "{MODULE_ID} and {WORKFLOW_NAME} are not available to a pack — only {TENANT_ID}",
+          });
+        }
+      }
+    });
+  }
+  return issues;
+}

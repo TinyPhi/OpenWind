@@ -55,6 +55,8 @@ import {
   type Severity,
 } from "../../components/severity-tag.js";
 import { formatFieldValue, initials } from "../../lib/format.js";
+import { historyStartsAfterRecord } from "../../lib/history-consistency.js";
+import { EntityRefValue } from "../../components/entity-ref-value.js";
 
 type EntityField = {
   id: string;
@@ -245,14 +247,33 @@ function FieldValue({
   }
   if (fieldType === "currency" && typeof value === "object") {
     const cv = value as { amount?: unknown; currency?: unknown };
-    return (
-      <span>
-        {String(cv.currency ?? "")}{" "}
-        {cv.amount !== null && cv.amount !== undefined
-          ? String(cv.amount)
-          : "—"}
-      </span>
-    );
+    if (cv.amount === null || cv.amount === undefined) {
+      return <span>{String(cv.currency ?? "")} —</span>;
+    }
+    const amount = Number(cv.amount);
+    const code = String(cv.currency ?? "");
+    try {
+      // Grouped digits and the currency symbol in the viewer's locale (₹46,600 rather than "INR 46600").
+      return (
+        <span>
+          {new Intl.NumberFormat(undefined, {
+            style: "currency",
+            currency: code,
+          }).format(amount)}
+        </span>
+      );
+    } catch {
+      // An unknown currency code makes Intl throw; fall back to the plain form.
+      return (
+        <span>
+          {code} {String(cv.amount)}
+        </span>
+      );
+    }
+  }
+  if (fieldType === "longtext") {
+    // Keep the line breaks the user typed (one item per line stays one item per line).
+    return <span style={{ whiteSpace: "pre-wrap" }}>{String(value)}</span>;
   }
   if ((fieldType === "enum" || fieldType === "multi_enum") && field) {
     const strVal = String(value);
@@ -282,6 +303,9 @@ function FieldValue({
         {label}
       </span>
     );
+  }
+  if (fieldType === "entity_ref" && typeof value === "string") {
+    return <EntityRefValue id={value} />;
   }
   return <span>{String(value)}</span>;
 }
@@ -5262,6 +5286,16 @@ export function CustomerRecordDetail(): React.ReactElement {
                   </p>
                 ) : (
                   <div className="rcd-feed-list">
+                    {historyStartsAfterRecord(
+                      record.createdAt,
+                      historyEvents,
+                    ) && (
+                      <div className="rcd-readonly-notice" role="note">
+                        <span style={{ flex: 1 }}>
+                          {t("recordDetail.sampleHistoryNotice")}
+                        </span>
+                      </div>
+                    )}
                     {sortedAll
                       .filter((e) => e.metadata?.type !== "comment")
                       .map((event) => (

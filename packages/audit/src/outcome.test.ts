@@ -66,6 +66,32 @@ describe("role/permission-change actions (#640)", () => {
   });
 });
 
+describe("definition-edit actions (#1248)", () => {
+  const DEFINITION_EDITS: AuditAction[] = [
+    "workflow.state_added",
+    "workflow.state_updated",
+    "workflow.state_removed",
+    "workflow.sla_hours_updated",
+    "workflow.transition_added",
+    "workflow.transition_removed",
+    "entity_field.added",
+    "entity_field.updated",
+    "entity_field.removed",
+  ];
+
+  it.each(DEFINITION_EDITS)("classifies %s as allowed", (action) => {
+    expect(ALL_ACTIONS).toContain(action);
+    expect(classifyOutcome(action)).toBe("allowed");
+  });
+
+  it.each(DEFINITION_EDITS)(
+    "classifies %s as a write request kind",
+    (action) => {
+      expect(classifyRequestKind(action)).toBe("write");
+    },
+  );
+});
+
 describe("actionsForOutcome", () => {
   it("returns exactly the denied actions for 'denied'", () => {
     expect(new Set(actionsForOutcome("denied"))).toEqual(new Set(DENIED));

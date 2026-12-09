@@ -2,11 +2,12 @@ import { zValidator } from "../../../lib/validator.js";
 import { z } from "zod";
 import { requireAuth, requireRole } from "@platform/auth";
 import { withTenantContext } from "@platform/db";
-import { updateEntityField } from "@platform/entity-engine";
+import { listEntityFields, updateEntityField } from "@platform/entity-engine";
 import { factory } from "../factory.js";
 import { handleEntityError } from "../../../lib/handle-entity-error.js";
 import { assertFieldWorkflowAccess } from "../../../lib/assert-field-workflow-access.js";
 import { toWorkflowCaller } from "../../../lib/workflow-caller.js";
+import { auditFieldUpdated } from "../../../lib/audit-definition-edits.js";
 
 const UpdateFieldSchema = z
   .object({
@@ -38,7 +39,26 @@ export const updateEntityFieldHandler = factory.createHandlers(
     try {
       const field = await withTenantContext(tenantId, async (tx) => {
         await assertFieldWorkflowAccess(tx, tenantId, typeId, caller);
-        return updateEntityField(tx, tenantId, typeId, fieldId, input);
+        const before = (await listEntityFields(tx, tenantId, typeId)).find(
+          (f) => f.id === fieldId,
+        );
+        const updated = await updateEntityField(
+          tx,
+          tenantId,
+          typeId,
+          fieldId,
+          input,
+        );
+        if (before) {
+          await auditFieldUpdated(tx, {
+            tenantId,
+            actorId: auth.userId,
+            entityTypeId: typeId,
+            before,
+            after: updated,
+          });
+        }
+        return updated;
       });
       return c.json({ data: field });
     } catch (err) {
