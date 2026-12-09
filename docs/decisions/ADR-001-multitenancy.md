@@ -218,7 +218,7 @@ This suite runs on every PR that touches any file in `packages/db/`, `apps/api/`
 
 #### 6. Migrations
 
-All schema migrations are in `packages/db/migrations/`. Migration files are numbered sequentially (`0001_initial.sql`, `0002_add_workflow_events.sql`). Every migration is:
+All schema migrations are in `packages/db/migrations/`. Migration files are numbered sequentially (`0001_rls_and_tenancy.sql`, `0002_entity_instances_soft_delete.sql`). Every migration is:
 
 - Written in plain SQL (not Drizzle's push API) so it can be reviewed, tested, and rolled back explicitly
 - Run in a transaction so a partial migration failure leaves no half-applied state

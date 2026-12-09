@@ -9,6 +9,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Adding, changing, renaming and removing a workflow state, changing a state's SLA hours, adding and removing a transition, and adding, changing and removing an entity field now each write an entry to the admin audit log (`workflow.state_added`, `workflow.state_updated`, `workflow.state_removed`, `workflow.sla_hours_updated`, `workflow.transition_added`, `workflow.transition_removed`, `entity_field.added`, `entity_field.updated`, `entity_field.removed`). Each entry has who did it, the object, and the old and new definition values, never record data; one canvas save writes one entry per kind of change, and an edit that changes nothing writes none. With definitions edited in place and not versioned, this is how to answer "which rules were in force on a given date" (ADR-028 Decision 3). Migration 0174 extends the audit action check.
 
+## [Unreleased — an entity field that a rule, workflow step or formula uses can no longer be deleted (#1247)]
+
+### Changed
+
+- `DELETE /entity-types/:id/fields/:fieldId` now answers `409 FIELD_IN_USE` while an automation rule (condition or action), a workflow transition (condition or required field) or a formula field names the field. The message and a `references` list name what to fix. Before, the field was deleted and the rule, step or formula silently stopped working. A rule or workflow that belongs to a different entity type does not block the delete. Fields nothing uses delete as before (ADR-028 Decision 2, ADR-003 EV-02).
+
 ## [Unreleased — Superset account name and email follow Zitadel at login (#1075, #728 T15)]
 
 ### Fixed

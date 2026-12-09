@@ -1,0 +1,10 @@
+{
+  "_comment": "References in docs/decisions that are not in the repository, with why. An entry that starts to exist, or that no ADR cites, fails scripts/check-adr-references.ts: remove it in the PR that adds the file.",
+  "docs/roadmap.md": "Removed; ADR-009 says so and points at docs/tracker/roadmap-tracker.md.",
+  "docs/specs/api-request-observability.md": "ADR-009 notes it is not in this repository.",
+  "scripts/check-entry-size.mjs": "Planned; ADR-024 notes it is not in the repository.",
+  "docs/specs/demo-packs.md": "Lands with the demo-packs pull request (ADR-022 Amendment 1, ADR-026).",
+  "docs/specs/line-items-field.md": "Lands with the demo-packs pull request (ADR-026).",
+  "packages/line-items": "Created by the ADR-026 implementation (#1259).",
+  "packages/notifications/src/whatsapp-nms.ts": "Created by the ADR-025 implementation (#1220)."
+}

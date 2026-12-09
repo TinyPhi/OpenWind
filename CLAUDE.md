@@ -109,6 +109,7 @@ packages/
   ai/             Anthropic SDK wrapper + RAG helpers
   teams/          Teams/services/on-call primitives + shared cross-tenant FK helper (3E/3F)
   org-directory/  Org chart from Zitadel metadata: importer, tree build, sync, query API
+  line-items/     Exact-decimal expression evaluator and table rules, shared by API and admin-ui (ADR-026)
   scheduler/      Cron + next-fire, timezone/template validation, cross-tenant ref checks (3F)
   telemetry/      OTel, Prometheus metrics, PII-scrubbed Sentry (3D)
   tsconfig/       Shared TypeScript base configs
@@ -127,6 +128,8 @@ automation-engine  → db, workflow-engine, entity-engine, teams, audit
 teams              → db only
 scheduler          → db, teams, config, logger   (no package-specific boundary rule yet)
 org-directory      → db, auth, config, logger    (ESLint and `pnpm dep:check` both enforce it, ADR-029)
+line-items         → nothing                      (ESLint and `pnpm dep:check` both enforce it, ADR-026; entity-engine and
+                                                   admin-ui will import it when the field type is wired in)
 ```
 
 Cross-module communication goes through the event bus, the entity-engine relations API, or tRPC
