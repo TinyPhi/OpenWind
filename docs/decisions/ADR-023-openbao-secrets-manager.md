@@ -1,6 +1,6 @@
 # ADR-023: OpenBao as the Platform Secrets Manager — Separate Server, Startup Loader, One Path per Service
 
-**Status:** Accepted (owner, 2026-12-09, with the implementation status recorded at the end of this document; the questions that belong to the operations repository stay open there)
+**Status:** Accepted (owner, 2026-12-09, [owner record on #1264](https://github.com/TinyPhi/OpenWind/issues/1264#issuecomment-7541017560), with the implementation status recorded at the end of this document; the questions that belong to the operations repository stay open there)
 **Date:** 2026-10-14
 **Deciders:** Tushar Sharma (Engineering Lead). Author: Bikash (@bikash-barnwal). Review requested:
 @PrabhuVijit, @abmish.

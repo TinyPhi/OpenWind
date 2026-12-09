@@ -41,10 +41,12 @@ vi.mock("../../services/module-service.js", () => ({
     listModules: (...args: unknown[]) => mockListModules(...args),
     setVisibility: (...args: unknown[]) => mockSetVisibility(...args),
     installModule: (...args: unknown[]) => mockInstallModule(...args),
+    uninstallModule: (...args: unknown[]) => mockUninstallModule(...args),
   },
 }));
 
 const mockInstallModule = vi.fn();
+const mockUninstallModule = vi.fn();
 const { modulesRouter } = await import("./index.js");
 
 function makeApp() {
@@ -164,5 +166,56 @@ describe("POST /modules/:slug/install", () => {
         workflowName: "Support desk",
       },
     );
+  });
+});
+
+describe("POST /modules/:slug/uninstall", () => {
+  it("returns 403 for a non-admin caller", async () => {
+    currentRoles = ["agent"];
+    const res = await makeApp().request("/modules/helpdesk/uninstall", {
+      method: "POST",
+    });
+    expect(res.status).toBe(403);
+    expect(mockUninstallModule).not.toHaveBeenCalled();
+  });
+
+  it("uninstalls for an admin and says the data is kept (#1252)", async () => {
+    currentRoles = ["admin"];
+    mockUninstallModule.mockResolvedValue(undefined);
+
+    const res = await makeApp().request("/modules/helpdesk/uninstall", {
+      method: "POST",
+    });
+
+    expect(res.status).toBe(200);
+    expect(mockUninstallModule).toHaveBeenCalledWith("t-aaa", "helpdesk");
+    const body = (await res.json()) as {
+      data: {
+        slug: string;
+        status: string;
+        dataRetained: boolean;
+        message: string;
+      };
+    };
+    expect(body.data).toMatchObject({
+      slug: "helpdesk",
+      status: "uninstalled",
+      dataRetained: true,
+    });
+    expect(body.data.message).toContain("are not deleted and keep working");
+    expect(body.data.message).toContain("does not switch off its automations");
+  });
+
+  it("returns 500 with UNINSTALL_FAILED when the service throws", async () => {
+    currentRoles = ["admin"];
+    mockUninstallModule.mockRejectedValue(new Error("boom"));
+
+    const res = await makeApp().request("/modules/helpdesk/uninstall", {
+      method: "POST",
+    });
+
+    expect(res.status).toBe(500);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toBe("UNINSTALL_FAILED");
   });
 });

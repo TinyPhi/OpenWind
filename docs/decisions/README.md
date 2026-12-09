@@ -17,6 +17,10 @@ status and what amends it. Update it, including the routing table below, in the 
   names who decides and what would reopen it, or it is closed.
 - **Say what you verified.** Claims about code should name the file, migration or issue they were
   checked against, and the date.
+- **Cited paths and migrations must exist.** `pnpm check-adr-references` fails on a backticked repo path or
+  migration name that is not in the checkout. A planned file, or one an ADR already says is gone, goes on
+  `scripts/adr-reference-allowlist.json` with a reason; the entry must be removed in the PR that adds the file.
+  Running it in CI is a `.github/` change for a human (#1258).
 
 ## Index
 
@@ -103,7 +107,8 @@ Decisions taken by the owner outside the ADR text are recorded here, with where 
 | 2026-12-08 | ADR-026 Q1 to Q3 (JSON in the record, per-table revision, new shared package), the closed-grammar computation and the billing snapshot                                                                                                                                                                                               | [comment on #1245](https://github.com/TinyPhi/OpenWind/pull/1245#issuecomment-7515940420) |
 | 2026-12-08 | The four Proposed amendments accepted: ADR-002 (WE-04 process, as written), ADR-003 (decisions 2 and 5 now, 1, 3 and 4 with ADR-026), ADR-004 (with the ADR-009 clarification), ADR-022 Amendment 1 (all six decisions; `/security-review` at implementation)                                                                        | [comment on #1245](https://github.com/TinyPhi/OpenWind/pull/1245#issuecomment-7516558578) |
 | 2026-12-08 | ADR-026, ADR-028 and ADR-021 accepted as written; ADR-027 and ADR-020 stay Proposed; ADR-001 MT-01 resolved (30 days is the policy for completing a tenant or user erasure). The same comment settled ADR-002 WE-07 (check at activation), ADR-004 CF-02 (uninstall keeps data) and ADR-001 MT-05 for execution history (90 days)    | [#1264 comment](https://github.com/TinyPhi/OpenWind/issues/1264#issuecomment-7518945712)  |
-| 2026-12-09 | ADR-023 accepted with an implementation-status section (most of its plan was already built); the ADR-001 annotation convention redefined (the grant-set test is the source of truth, the old migrations are not edited); the `X-API-Key-Expires-At` header is to be built (ADR-012 OQ-1)                                             | Owner, in conversation; recorded here and in the PRs that carry them                      |
+| 2026-12-09 | ADR-023 accepted with an implementation-status section (most of its plan was already built); the ADR-001 annotation convention redefined (the grant-set test is the source of truth, the old migrations are not edited)                                                                                                              | [#1264 comment](https://github.com/TinyPhi/OpenWind/issues/1264#issuecomment-7541017560)  |
+| 2026-12-09 | The `X-API-Key-Expires-At` header is to be built (ADR-012 OQ-1); not an ADR acceptance                                                                                                                                                                                                                                               | Owner, in conversation; OQ-1 resolves when the header PR merges                           |
 
 ## Waiting on a human decision
 

@@ -218,7 +218,7 @@ This suite runs on every PR that touches any file in `packages/db/`, `apps/api/`
 
 #### 6. Migrations
 
-All schema migrations are in `packages/db/migrations/`. Migration files are numbered sequentially (`0001_initial.sql`, `0002_add_workflow_events.sql`). Every migration is:
+All schema migrations are in `packages/db/migrations/`. Migration files are numbered sequentially (`0001_rls_and_tenancy.sql`, `0002_entity_instances_soft_delete.sql`). Every migration is:
 
 - Written in plain SQL (not Drizzle's push API) so it can be reviewed, tested, and rolled back explicitly
 - Run in a transaction so a partial migration failure leaves no half-applied state
@@ -376,7 +376,7 @@ Notes:
 - A RESTRICTIVE policy, `reporting_own_rows` (0116), narrows `entity_instances` to rows the caller created or is assigned to, and `workflow_events` to the events of such records (through the parent record), when the session carries the "my work only" scope (`app.reporting_scope = 'own'`; ADR-019 Decision 6).
 - The `-- analytics: included(…)` annotations on migrations 0008 to 0102 (teams, services, labels, ticket labels, on-call schedules, notification policies, schedule rules and executions, usage, audit log, saved views, view configs) record the author's intent at creation time. Migration 0113 withdrew every grant outside the list above, so those annotations do **not** describe live access. The live grant set is the source of truth.
 
-**Decided (owner, 2026-12-09):** the convention is redefined and the old migrations are not edited. An `-- analytics:` annotation records intent when a table is created; it does not describe live access. The analytics grant-set isolation test (#1291) pins the live grant set, so a new grant fails CI and has to be added to the test's list in the same pull request as its migration.
+**Decided (owner, 2026-12-09, [owner record on #1264](https://github.com/TinyPhi/OpenWind/issues/1264#issuecomment-7541017560)):** the convention is redefined and the old migrations are not edited. An `-- analytics:` annotation records intent when a table is created; it does not describe live access. The analytics grant-set isolation test (#1291) pins the live grant set, so a new grant fails CI and has to be added to the test's list in the same pull request as its migration.
 
 ### Event-log protection (migrations 0147 and 0148)
 
