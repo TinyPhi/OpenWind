@@ -22,6 +22,33 @@ describe("Dockerfile.bootstrap tooling is pinned (ADR-023 OQ-8)", () => {
     expect(checkBootstrapDockerfile(REAL)).toEqual([]);
   });
 
+  it("refuses a tool fetched outside the lockfile: npx, pnpm dlx, yarn dlx (#1311)", () => {
+    for (const run of [
+      "RUN npx tsx scripts/bootstrap.ts",
+      "RUN pnpm dlx turbo build",
+      "RUN yarn dlx something",
+      "RUN pnpm install --frozen-lockfile && npx prisma generate",
+    ]) {
+      const problems = checkBootstrapDockerfile(`${GOOD}\n${run}\n`);
+      expect(problems.join("\n"), run).toContain(
+        "fetches a tool outside the lockfile",
+      );
+    }
+  });
+
+  it("refuses an @latest version, as in corepack prepare pnpm@latest (#1311)", () => {
+    const problems = checkBootstrapDockerfile(
+      `${GOOD}\nRUN corepack prepare pnpm@latest --activate\n`,
+    );
+    expect(problems.join("\n")).toContain("an unpinned @latest version");
+  });
+
+  it("does not mistake a path or word that merely contains npx for the command", () => {
+    expect(checkBootstrapDockerfile(`${GOOD}\nRUN ls /app/inpx_dir\n`)).toEqual(
+      [],
+    );
+  });
+
   it("accepts a minimal good file", () => {
     expect(checkBootstrapDockerfile(GOOD)).toEqual([]);
   });
