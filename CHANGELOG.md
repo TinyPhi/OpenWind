@@ -9,6 +9,28 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - A request authenticated with an API key now gets an `X-API-Key-Expires-At` response header (ISO 8601 UTC, for example `2027-03-01T10:20:30.000Z`) when the key has an expiry, so a partner integration can see how long it has left and warn its own operators. A key with no expiry gets no header. It is set only after every check has passed and the request is about to run, so an unknown, revoked or expired key, a suspended tenant, an IP block or a rate limit never returns it, and it cannot be used to probe a key. Migration 0176 makes the key lookup function return `expires_at`; the middleware reads the function's whole row and uses `expires_at` only when it is there, so the code and the migration can ship in either order (before the migration runs, there is simply no header).
 
+## [Unreleased — demo packs: load a believable, populated demo into a sandbox tenant]
+
+### Added
+
+- `pnpm demo:validate`, `demo:apply` and `demo:verify` (`apps/worker/src/demo-pack/`). A demo pack is a directory of config SQL, a JSON data plan and personas that turns a **sandbox** tenant into a populated demo for one vertical, dated into the past so dashboards read as lived-in. `validate` checks schema, references and content with no database; `apply` creates the pack's records through the engine in one tenant transaction (idempotent for teams, services, on-call windows, schedule rules and automation rules, which are matched by name; refuses a tenant that already holds the pack's records unless run with `--wipe`); `verify` replays the pack's demo path as each persona's role and rolls it back.
+- Guardrails: only a sandbox tenant is accepted; the loader refuses symbolic links, oversized files and path traversal; a content lint refuses e-mail addresses, phone-looking numbers and hard-coded UUIDs in config SQL; pack config SQL is trusted code, and the lint that refuses role or session changes, schema changes, grants and file copies is a mistake-catcher; apply also rolls the config SQL back if it left the tenant setting or the role changed, and re-checks inside the write transaction that the tenant is still a sandbox; a `webhook` action is refused.
+- `DEMO_PACKS_DIR` (default `demo-packs`, gitignored). Packs themselves are not in this repository.
+
+## [Unreleased — record detail shows names, line breaks and money properly, and phone touch targets are 44px]
+
+### Fixed
+
+- **Record detail (admin UI):** a reference field (for example a hospital or a surgeon) now shows the record's name instead of its raw id, looked up once per id per page session, with the id kept as a tooltip. Long text keeps the line breaks the user typed. A currency amount reads in the viewer's locale with grouped digits and the symbol (₹46,600, not "INR 46600"); an unknown currency code falls back to the plain form.
+- **History tab:** a record whose first recorded step is dated more than an hour after the record itself (which only happens for sample data that was dated into the past) now shows a plain notice that the steps' times may not match the dates above. Real records never show it.
+- **Phone:** on touch screens up to phone width, the controls on the request path (header, request list and board toolbar, create form, request detail) get at least a 44px hit area; the small avatar and refresh icons keep their drawn size and only their tappable area grows. Mouse and desktop layouts are unchanged.
+
+## [Unreleased — an entity type holds at most 200 fields (#1250)]
+
+### Changed
+
+- Adding a field to an entity type that already has 200 fields is refused with `409 FIELD_LIMIT_EXCEEDED` and a message naming the limit. Every field adds validation work to every write and read of the type's records; a measurement found the cost linear at about 0.01 ms per field, and the most any shipped module type has is about 7. A type that already has more keeps working and can still delete fields, and two adds at the same moment cannot both pass the count (ADR-003 EV-04).
+
 ## [Unreleased — an API key's creator is told before it expires (#1254)]
 
 ### Added
