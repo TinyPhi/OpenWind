@@ -144,7 +144,13 @@ export function handleEntityError(c: Context, err: unknown): Response {
         ) as Response;
       case "SYSTEM_FIELD_IMMUTABLE":
         return c.json(
-          { error: err.code, message: "System fields cannot be deleted" },
+          {
+            error: err.code,
+            message:
+              err.meta?.["platformField"] === true
+                ? "Platform fields belong to every organisation and cannot be changed or deleted here"
+                : "System fields cannot be deleted",
+          },
           422,
         ) as Response;
       case "CUSTOM_FIELDS_NOT_ALLOWED":

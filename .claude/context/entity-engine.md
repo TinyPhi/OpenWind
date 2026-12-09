@@ -45,11 +45,15 @@ by default — pass `includeDeleted: true` explicitly to include them.
 to confirm the referenced resource belongs to the same tenant. Failure throws `ValidationError`
 with code `CROSS_TENANT_REFERENCE`.
 
-**An entity type holds at most 200 fields** (`MAX_FIELDS_PER_ENTITY_TYPE`, ADR-003 EV-04, #1250). `addEntityField` locks
-the type row and counts first, then throws `FIELD_LIMIT_EXCEEDED` (HTTP 409). Only adding is refused; module seed SQL
-does not go through the engine.
+**An entity type holds at most 200 fields** (`MAX_FIELDS_PER_ENTITY_TYPE`, ADR-003 EV-04, #1250). `addEntityField` takes a
+transaction advisory lock on the tenant and the type, counts (the type's platform fields plus the tenant's own), then
+throws `FIELD_LIMIT_EXCEEDED` (HTTP 409). It is an advisory lock because a row lock on a platform type (tenant_id NULL)
+takes nothing for a tenant (#1311). Only adding is refused; module seed SQL does not go through the engine.
 
-**System fields are immutable.** Fields with `isSystem: true` cannot be deleted or modified.
+**System and platform fields are immutable.** Fields with `isSystem: true`, and platform fields (`tenant_id` NULL, made by
+module seed SQL), cannot be deleted or modified by a tenant: `SYSTEM_FIELD_IMMUTABLE` (HTTP 422, with `platformField: true`
+for the latter). A tenant can delete only its own fields, which is why the reference scan before a delete reads one
+tenant's rules (#1311).
 
 **A referenced field cannot be deleted** (ADR-028 Decision 2, #1247). `deleteEntityField` scans automation rules
 (conditions and actions), transitions (conditions and required fields) and sibling formulas for the field's name and

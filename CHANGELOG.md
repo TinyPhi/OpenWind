@@ -10,6 +10,33 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Reserved field names (database).** `entity_fields.name` cannot start with `__` or be `constructor` or `prototype` (migration 0177). The engine already refused them; module seed SQL and direct inserts did not go through the engine. `__rev`, the per-table revision of the coming line-items field, shares the namespace with `__accessUsers`.
 - **Line-items rules, not yet reachable.** Cells are read from the row itself, never inherited (a column called `constructor` satisfied "required" with `Object.prototype.constructor`; `constructor` and `prototype` are no longer valid column keys); the audit size cap counts bytes, so Hindi or Tamil text cannot pass a character count and exceed it; a column change that makes a stored row invalid no longer locks the record, only new and changed rows are checked.
 
+## [Unreleased — the record page forgets referenced titles at sign-out, and the analytics role guard sees every route a privilege can take (#1311)]
+
+### Fixed
+
+- **Referenced record titles after sign-out (admin UI).** The record page keeps the titles of the records it points at (the hospital, the surgeon) in memory so it does not fetch them again. That memory now clears when the session ends, so the next person on a shared device is not shown a title, or a "no access" answer, that belonged to the last one.
+
+### Changed
+
+- **Analytics role guard (tests).** The grant-set test now also asks Postgres what `analytics_user` can actually do, which covers a grant to `PUBLIC`, a grant to a role it is a member of, `EXECUTE` on a `SECURITY DEFINER` function, other schemas, default privileges and the role's attributes. No behaviour change.
+
+## [Unreleased — adding fields to a platform entity type cannot exceed the limit, and platform fields say they cannot be changed (#1311)]
+
+### Fixed
+
+- **200-field limit on a platform entity type.** Two requests adding a field at the same moment to a platform type (one defined by a module) could both pass the check and take the type over 200. The check now serialises per tenant and type with an advisory lock, because a row lock on a platform type took nothing for a tenant.
+- **Deleting or editing a platform field.** A tenant cannot change a field defined by a module (the row security policy has always blocked it), but the delete answered success while deleting nothing and the edit answered "not found". Both now answer `422 SYSTEM_FIELD_IMMUTABLE` with a message that says it is a platform field.
+
+## [Unreleased — two migration runs at once no longer collide, and new migrations must declare their locks (#1311)]
+
+### Fixed
+
+- **Starting two migration runs together (operators).** The compose `migrate` service and `bootstrap` can both start on a fresh setup. Without coordination one of them failed half way ("schema drizzle already exists", exit 1). `run-migrations.ts` now takes a session advisory lock first; the second run logs that it is waiting, then finds nothing pending and exits 0. It gives up after ten minutes (`MIGRATION_LOCK_TIMEOUT_SECONDS` changes that, for a long backfill) with a message saying how to find the holder. The runner refuses a PgBouncer URL (port 6432), because a session lock cannot be held through a transaction pooler: set `MIGRATION_DATABASE_URL` to Postgres directly; and if the lock cannot be released the run exits 1 and says so, instead of leaving a lock that would make every later run wait.
+
+### Changed
+
+- **Migration rule (developers).** A migration that takes a strong lock on a large table (a constraint or column-type change, an index, a `DROP INDEX`) must set `lock_timeout` and say in a `-- Locking:` comment what is locked and for how long. A test enforces it for every migration after 0176 and is shown to flag the two that caused trouble (0172, 0173).
+
 ## [Unreleased — API key expiry notices reach someone who can act, and the banner sees every expiring key (#1311)]
 
 ### Fixed

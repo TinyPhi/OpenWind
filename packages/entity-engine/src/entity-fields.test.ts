@@ -179,6 +179,20 @@ describe("updateEntityField", () => {
     ).rejects.toMatchObject({ code: "SYSTEM_FIELD_IMMUTABLE" });
     expect(dbMock.update).not.toHaveBeenCalled();
   });
+
+  it("refuses to update a platform field (tenant_id NULL) instead of reporting it missing (#1311)", async () => {
+    const platformField = { ...fakeField, tenantId: null, isSystem: false };
+    dbMock.select.mockReturnValue(makeQueryBuilder(() => [platformField]));
+    await expect(
+      updateEntityField(dbMock as never, TENANT_ID, TYPE_ID, platformField.id, {
+        label: "New Label",
+      }),
+    ).rejects.toMatchObject({
+      code: "SYSTEM_FIELD_IMMUTABLE",
+      meta: { platformField: true },
+    });
+    expect(dbMock.update).not.toHaveBeenCalled();
+  });
 });
 
 describe("deleteEntityField", () => {
@@ -234,6 +248,19 @@ describe("deleteEntityField", () => {
         fakeSystemField.id,
       ),
     ).rejects.toMatchObject({ code: "SYSTEM_FIELD_IMMUTABLE" });
+    expect(dbMock.delete).not.toHaveBeenCalled();
+    expect(invalidateSchemaCache).not.toHaveBeenCalled();
+  });
+
+  it("refuses to delete a platform field (tenant_id NULL) instead of answering success while deleting nothing (#1311)", async () => {
+    const platformField = { ...fakeField, tenantId: null, isSystem: false };
+    dbMock.select.mockReturnValue(makeQueryBuilder(() => [platformField]));
+    await expect(
+      deleteEntityField(dbMock as never, TENANT_ID, TYPE_ID, platformField.id),
+    ).rejects.toMatchObject({
+      code: "SYSTEM_FIELD_IMMUTABLE",
+      meta: { platformField: true },
+    });
     expect(dbMock.delete).not.toHaveBeenCalled();
     expect(invalidateSchemaCache).not.toHaveBeenCalled();
   });

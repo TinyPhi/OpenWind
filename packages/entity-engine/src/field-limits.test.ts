@@ -1,20 +1,20 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const mockForUpdate = vi.fn();
 let mockCount: number | undefined = 0;
-const selectCalls: string[] = [];
+const calls: string[] = [];
+const lockKeys: unknown[] = [];
 
 const dbMock = {
-  select: vi.fn((cols: Record<string, unknown>) => {
-    const isLock = "id" in cols;
-    selectCalls.push(isLock ? "lock" : "count");
+  execute: vi.fn((statement: { values: unknown[] }) => {
+    calls.push("lock");
+    lockKeys.push(statement.values[0]);
+    return Promise.resolve([]);
+  }),
+  select: vi.fn(() => {
+    calls.push("count");
     const builder: Record<string, unknown> = {};
     builder["from"] = () => builder;
-    builder["where"] = () => (isLock ? builder : Promise.resolve(rows()));
-    builder["for"] = (mode: string) => {
-      mockForUpdate(mode);
-      return Promise.resolve([{ id: "t" }]);
-    };
+    builder["where"] = () => Promise.resolve(rows());
     return builder;
   }),
 };
@@ -28,7 +28,6 @@ vi.mock("@platform/db", () => ({
     entityTypeId: "entity_type_id",
     tenantId: "tenant_id",
   },
-  entityTypes: { id: "id" },
 }));
 
 vi.mock("drizzle-orm", () => ({
@@ -36,7 +35,9 @@ vi.mock("drizzle-orm", () => ({
   eq: vi.fn(),
   or: vi.fn(),
   isNull: vi.fn(),
-  sql: vi.fn(() => "count"),
+  sql: vi.fn((_strings: TemplateStringsArray, ...values: unknown[]) => ({
+    values,
+  })),
 }));
 
 const { assertFieldCapacity, MAX_FIELDS_PER_ENTITY_TYPE } =
@@ -45,7 +46,8 @@ const { assertFieldCapacity, MAX_FIELDS_PER_ENTITY_TYPE } =
 describe("assertFieldCapacity (#1250)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    selectCalls.length = 0;
+    calls.length = 0;
+    lockKeys.length = 0;
     mockCount = 0;
   });
 
@@ -77,10 +79,18 @@ describe("assertFieldCapacity (#1250)", () => {
     ).rejects.toMatchObject({ code: "FIELD_LIMIT_EXCEEDED" });
   });
 
-  it("locks the entity type row before it counts, so concurrent adds queue", async () => {
+  it("takes the lock before it counts, so concurrent adds queue", async () => {
     await assertFieldCapacity(dbMock as never, "t-1", "type-1");
-    expect(selectCalls).toEqual(["lock", "count"]);
-    expect(mockForUpdate).toHaveBeenCalledWith("update");
+    expect(calls).toEqual(["lock", "count"]);
+  });
+
+  it("locks per tenant and type: another tenant or another type has a different lock", async () => {
+    await assertFieldCapacity(dbMock as never, "t-1", "type-1");
+    await assertFieldCapacity(dbMock as never, "t-1", "type-1");
+    await assertFieldCapacity(dbMock as never, "t-2", "type-1");
+    await assertFieldCapacity(dbMock as never, "t-1", "type-2");
+    expect(lockKeys[0]).toBe(lockKeys[1]);
+    expect(new Set(lockKeys).size).toBe(3);
   });
 
   it("treats a missing count row as zero fields", async () => {

@@ -57,8 +57,16 @@ export async function updateEntityField(
 
   if (!existing) throw new EntityError("FIELD_NOT_FOUND", { fieldId });
 
-  if (existing.isSystem) {
-    throw new EntityError("SYSTEM_FIELD_IMMUTABLE", { fieldId });
+  // A platform field (tenant_id NULL, from module seed SQL) belongs to every tenant, and the row
+  // security policy lets a tenant write only its own rows. Without this check the UPDATE or DELETE
+  // below matched nothing, so a delete answered 204 and removed nothing (#1311, #1288 G1). It is
+  // also why the reference scan in deleteEntityField can look at one tenant's rules only: a tenant
+  // can only ever delete a field of its own.
+  if (existing.isSystem || existing.tenantId === null) {
+    throw new EntityError("SYSTEM_FIELD_IMMUTABLE", {
+      fieldId,
+      ...(existing.tenantId === null ? { platformField: true } : {}),
+    });
   }
 
   // ReDoS guard: validate config.pattern only for text fields.
@@ -125,8 +133,16 @@ export async function deleteEntityField(
 
   if (!existing) throw new EntityError("FIELD_NOT_FOUND", { fieldId });
 
-  if (existing.isSystem) {
-    throw new EntityError("SYSTEM_FIELD_IMMUTABLE", { fieldId });
+  // A platform field (tenant_id NULL, from module seed SQL) belongs to every tenant, and the row
+  // security policy lets a tenant write only its own rows. Without this check the UPDATE or DELETE
+  // below matched nothing, so a delete answered 204 and removed nothing (#1311, #1288 G1). It is
+  // also why the reference scan in deleteEntityField can look at one tenant's rules only: a tenant
+  // can only ever delete a field of its own.
+  if (existing.isSystem || existing.tenantId === null) {
+    throw new EntityError("SYSTEM_FIELD_IMMUTABLE", {
+      fieldId,
+      ...(existing.tenantId === null ? { platformField: true } : {}),
+    });
   }
 
   // ADR-028 Decision 2 item 3: refuse while a rule, a transition or a formula names the field.
