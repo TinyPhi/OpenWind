@@ -24,7 +24,9 @@ export type EntityErrorCode =
   | "TAG_FORBIDDEN"
   | "TAG_ALREADY_EXISTS"
   | "STATE_CHANGE_NOT_ALLOWED"
-  | "FIELD_LIMIT_EXCEEDED";
+  | "FIELD_LIMIT_EXCEEDED"
+  | "EXPECTED_REV_REQUIRED"
+  | "STALE_WRITE";
 
 export class EntityError extends Error {
   constructor(

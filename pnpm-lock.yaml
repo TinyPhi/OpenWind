@@ -895,6 +895,9 @@ importers:
       '@platform/db':
         specifier: workspace:*
         version: link:../db
+      '@platform/line-items':
+        specifier: workspace:*
+        version: link:../line-items
       '@platform/logger':
         specifier: workspace:*
         version: link:../logger

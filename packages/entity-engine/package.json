@@ -17,6 +17,7 @@
   "dependencies": {
     "@platform/config": "workspace:*",
     "@platform/db": "workspace:*",
+    "@platform/line-items": "workspace:*",
     "@platform/logger": "workspace:*",
     "@platform/redis": "workspace:*",
     "drizzle-orm": "^0.45.2",
