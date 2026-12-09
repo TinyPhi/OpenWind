@@ -6,9 +6,10 @@ on:
   pull_request:
     branches: [main, develop, feat/issue-505-usage-metering]
   schedule:
-    # CodeQL backstop — non-code PRs (docs/config-only) skip the `security` job below,
-    # so this keeps weekly coverage from lapsing on quiet weeks.
-    - cron: "0 3 * * 1"
+    # Nightly CodeQL and runtime-image build. Neither runs on a push to main any more (the PR run
+    # already covered the same code); this keeps the default-branch alert baseline within a day and
+    # catches a floating base image (node:22-alpine) changing under us.
+    - cron: "0 3 * * *"
     # Daily dependency audit of main — surfaces advisories published after merge on main,
     # instead of on whichever PR happens to run next.
     - cron: "0 4 * * *"
@@ -421,14 +422,13 @@ jobs:
     permissions:
       security-events: write
     # CodeQL is the slowest job in this workflow. Skip it for PRs that touch no
-    # code (docs/.claude/-only); still run on every push and on the weekly
-    # schedule so coverage doesn't lapse for quiet weeks. `always()` is required
-    # here: `changes` intentionally skips itself on the schedule trigger, and
-    # without always() the default needs-gating would make this job inherit
-    # that skip — silently defeating the weekly backstop this job exists for.
+    # code (docs/.claude/-only) and on a push to main (the PR run already scanned the same code);
+    # run it on every code PR and every night. `always()` is required here: `changes`
+    # intentionally skips itself on the schedule trigger, and without always() the default
+    # needs-gating would make this job inherit that skip — silently defeating the nightly backstop.
     if: >-
       always() &&
-      (github.event.schedule == '0 3 * * 1' || github.event_name == 'push' ||
+      (github.event.schedule == '0 3 * * *' ||
        needs.changes.result == 'failure' || needs.changes.outputs.code == 'true')
 
     steps:
@@ -607,7 +607,7 @@ jobs:
     if: >-
       always() &&
       github.event.pull_request.draft != true &&
-      (github.event_name == 'push' || needs.changes.result == 'failure' || needs.changes.outputs.images == 'true')
+      (github.event.schedule == '0 3 * * *' || needs.changes.result == 'failure' || needs.changes.outputs.images == 'true')
     steps:
       - uses: actions/checkout@v4
       # Builds the default `runtime` target, the image servers run (#1016, #1033). A broken COPY,
