@@ -1,5 +1,5 @@
 /**
- * Tenant isolation for tenant_messaging_credentials (ADR-025 Decision 6, migration 0174).
+ * Tenant isolation for tenant_messaging_credentials (ADR-025 Decision 6, migration 0177).
  *
  * - RLS is enabled and forced; app_user under one tenant's context cannot read, insert,
  *   update or delete another tenant's row.

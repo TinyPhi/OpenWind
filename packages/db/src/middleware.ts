@@ -176,7 +176,7 @@ export async function withTenantPurgeRoleSavepoint<T>(
 /**
  * For the one helper that decrypts an organisation's messaging-provider key
  * (packages/notifications whatsapp-credentials.ts, ADR-025 Decision 6). Runs `fn` as
- * messaging_credential_reader (migration 0174): NOLOGIN, NOBYPASSRLS, SELECT on only
+ * messaging_credential_reader (migration 0177): NOLOGIN, NOBYPASSRLS, SELECT on only
  * tenant_id, provider, api_key_ciphertext and templates of tenant_messaging_credentials, and
  * nothing else. app_user cannot read api_key_ciphertext. app.tenant_id is set, so the table's
  * tenant RLS policies still confine the read to `tenantId`; callers keep their explicit

@@ -1,0 +1,526 @@
+import { describe, expect, it } from "vitest";
+import type { LineItemsConfig } from "@platform/line-items";
+import { EntityError, ValidationError } from "./errors.js";
+import {
+  MAX_AUDIT_BYTES,
+  assertColumnChange,
+  assertExpectedRevs,
+  columnChangeProblems,
+  currentRev,
+  lineItemsChange,
+  parseLineItemsConfig,
+  prepareLineItemsWrite,
+  readLineItems,
+  summarizeLineItems,
+  withBumpedRevs,
+} from "./line-items-field.js";
+
+const config: LineItemsConfig = {
+  columns: [
+    { key: "code", label: "Code", type: "text", required: true },
+    { key: "qty", label: "Qty", type: "number" },
+    { key: "unit_price", label: "Unit price", type: "currency" },
+    {
+      key: "amount",
+      label: "Amount",
+      type: "currency",
+      compute: "qty * unit_price",
+    },
+    { key: "lot", label: "Lot", type: "text" },
+  ],
+  totals: [
+    { column: "qty", aggregate: "sum" },
+    { column: "amount", aggregate: "sum" },
+  ],
+};
+
+function counter(): () => string {
+  let n = 0;
+  return () => `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`;
+}
+
+function validationFields(fn: () => unknown): Array<Record<string, unknown>> {
+  try {
+    fn();
+  } catch (err) {
+    if (err instanceof ValidationError) return err.fields;
+    throw err;
+  }
+  throw new Error("expected a ValidationError");
+}
+
+function entityError(fn: () => unknown): EntityError {
+  try {
+    fn();
+  } catch (err) {
+    if (err instanceof EntityError) return err;
+    throw err;
+  }
+  throw new Error("expected an EntityError");
+}
+
+describe("parseLineItemsConfig", () => {
+  it("returns a valid definition", () => {
+    expect(parseLineItemsConfig(config).columns).toHaveLength(5);
+  });
+
+  it("names the offending column", () => {
+    const fields = validationFields(() =>
+      parseLineItemsConfig({
+        columns: [
+          { key: "qty", label: "Qty", type: "number" },
+          {
+            key: "amount",
+            label: "Amount",
+            type: "number",
+            compute: "qty * nope",
+          },
+        ],
+        totals: [],
+      }),
+    );
+    expect(fields.map((f) => f["field"])).toContain("config.columns.amount");
+    expect(fields[0]).toMatchObject({ code: "UNKNOWN_REFERENCE" });
+  });
+
+  it("refuses something that is not a definition", () => {
+    expect(
+      validationFields(() => parseLineItemsConfig("nope"))[0],
+    ).toMatchObject({
+      field: "config",
+      code: "NOT_AN_OBJECT",
+    });
+  });
+});
+
+describe("column changes once the field exists (R16)", () => {
+  const next = (edit: (c: LineItemsConfig) => void): LineItemsConfig => {
+    const copy = structuredClone(config);
+    edit(copy);
+    return copy;
+  };
+  const codes = (after: LineItemsConfig, hasData: boolean): string[] =>
+    columnChangeProblems(config, after, hasData).map((p) => p.code);
+
+  it("allows a label, a retired flag, compute, decimals, options, totals and a new optional column", () => {
+    const after = next((c) => {
+      c.columns[0]!.label = "Item code";
+      c.columns[4]!.retired = true;
+      c.columns[3]!.compute = "qty * unit_price * 2";
+      c.columns[2]!.decimals = 3;
+      c.totals = [{ column: "qty", aggregate: "max" }];
+      c.columns.push({ key: "note", label: "Note", type: "text" });
+    });
+    expect(codes(after, true)).toEqual([]);
+    expect(codes(after, false)).toEqual([]);
+  });
+
+  it("never allows a column's type to change, with or without data", () => {
+    const after = next((c) => {
+      c.columns[1]!.type = "text";
+    });
+    expect(codes(after, true)).toEqual(["COLUMN_TYPE_CHANGED"]);
+    expect(codes(after, false)).toEqual(["COLUMN_TYPE_CHANGED"]);
+  });
+
+  it("refuses removing a column while rows may exist, and says to retire it", () => {
+    const after = next((c) => {
+      c.columns = c.columns.filter((col) => col.key !== "lot");
+    });
+    const problems = columnChangeProblems(config, after, true);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatchObject({
+      field: "config.columns.lot",
+      code: "COLUMN_HAS_DATA",
+    });
+    expect(problems[0]!.message).toContain("retire");
+    expect(codes(after, false)).toEqual([]);
+  });
+
+  it("refuses a required new column, and making a column required, while rows exist", () => {
+    const required = next((c) => {
+      c.columns.push({
+        key: "serial",
+        label: "Serial",
+        type: "text",
+        required: true,
+      });
+      c.columns[4]!.required = true;
+    });
+    expect(codes(required, true).sort()).toEqual([
+      "COLUMN_MADE_REQUIRED",
+      "NEW_COLUMN_REQUIRED",
+    ]);
+    expect(codes(required, false)).toEqual([]);
+  });
+
+  it("assertColumnChange throws one ValidationError carrying every problem", () => {
+    const after = next((c) => {
+      c.columns[1]!.type = "text";
+      c.columns = c.columns.filter((col) => col.key !== "lot");
+    });
+    expect(
+      validationFields(() => assertColumnChange(config, after, true)),
+    ).toHaveLength(2);
+  });
+});
+
+describe("prepareLineItemsWrite", () => {
+  it("gives every new row a server id and keeps the order", () => {
+    const rows = prepareLineItemsWrite(
+      "used",
+      config,
+      null,
+      [
+        { code: "PL-1", qty: 1, unit_price: 18500 },
+        { code: "SC-2", qty: 8, unit_price: 1200, lot: "L-77" },
+      ],
+      counter(),
+    );
+    expect(rows).toEqual([
+      {
+        id: "00000000-0000-4000-8000-000000000001",
+        code: "PL-1",
+        qty: 1,
+        unit_price: 18500,
+      },
+      {
+        id: "00000000-0000-4000-8000-000000000002",
+        code: "SC-2",
+        qty: 8,
+        unit_price: 1200,
+        lot: "L-77",
+      },
+    ]);
+  });
+
+  it("keeps the id of a row the table already has", () => {
+    const existing = [{ id: "row-a", code: "PL-1", qty: 1 }];
+    const rows = prepareLineItemsWrite(
+      "used",
+      config,
+      existing,
+      [
+        { id: "row-a", code: "PL-1", qty: 2 },
+        { code: "SC-2", qty: 1 },
+      ],
+      counter(),
+    );
+    expect(rows?.[0]).toEqual({ id: "row-a", code: "PL-1", qty: 2 });
+    expect(rows?.[1]?.["id"]).toBe("00000000-0000-4000-8000-000000000001");
+  });
+
+  it("refuses an id the table does not have, naming the row", () => {
+    const fields = validationFields(() =>
+      prepareLineItemsWrite(
+        "used",
+        config,
+        [{ id: "row-a", code: "x" }],
+        [{ id: "row-zzz", code: "PL-1" }],
+      ),
+    );
+    expect(fields).toEqual([
+      expect.objectContaining({ field: "used[0].id", code: "UNKNOWN_ROW_ID" }),
+    ]);
+  });
+
+  it("refuses an id on a table that has no rows at all, so a client cannot choose ids", () => {
+    const fields = validationFields(() =>
+      prepareLineItemsWrite("used", config, null, [
+        { id: "mine", code: "PL-1" },
+      ]),
+    );
+    expect(fields[0]).toMatchObject({ code: "UNKNOWN_ROW_ID" });
+  });
+
+  it("refuses the same id twice", () => {
+    const existing = [{ id: "row-a", code: "PL-1" }];
+    const fields = validationFields(() =>
+      prepareLineItemsWrite("used", config, existing, [
+        { id: "row-a", code: "PL-1" },
+        { id: "row-a", code: "PL-1" },
+      ]),
+    );
+    expect(fields).toEqual([
+      expect.objectContaining({
+        field: "used[1].id",
+        code: "DUPLICATE_ROW_ID",
+      }),
+    ]);
+  });
+
+  it("never hands out an id the table already used", () => {
+    const existing = [
+      { id: "00000000-0000-4000-8000-000000000001", code: "PL-1" },
+    ];
+    const rows = prepareLineItemsWrite(
+      "used",
+      config,
+      existing,
+      [{ code: "A" }],
+      counter(),
+    );
+    expect(rows?.[0]?.["id"]).toBe("00000000-0000-4000-8000-000000000002");
+  });
+
+  it("names the row and column of a cell error", () => {
+    const fields = validationFields(() =>
+      prepareLineItemsWrite("used", config, null, [
+        { code: "PL-1", qty: 1 },
+        { qty: "many" },
+      ]),
+    );
+    const names = fields.map((f) => f["field"]);
+    expect(names).toContain("used[1].code");
+    expect(names).toContain("used[1].qty");
+  });
+
+  it("refuses a value for a computed column", () => {
+    const fields = validationFields(() =>
+      prepareLineItemsWrite("used", config, null, [
+        { code: "PL-1", amount: 5 },
+      ]),
+    );
+    expect(fields[0]).toMatchObject({
+      field: "used[0].amount",
+      code: "COMPUTED_VALUE_SENT",
+    });
+  });
+
+  it("stores an empty table as absent, and null clears it", () => {
+    expect(
+      prepareLineItemsWrite("used", config, [{ id: "a", code: "x" }], []),
+    ).toBeNull();
+    expect(
+      prepareLineItemsWrite("used", config, [{ id: "a", code: "x" }], null),
+    ).toBeNull();
+  });
+
+  it("does not store empty cells", () => {
+    const rows = prepareLineItemsWrite(
+      "used",
+      config,
+      null,
+      [{ code: "PL-1", qty: null, lot: "" }],
+      counter(),
+    );
+    expect(rows).toEqual([
+      { id: "00000000-0000-4000-8000-000000000001", code: "PL-1" },
+    ]);
+  });
+
+  it("carries the value of a retired column over when a row is rewritten", () => {
+    const retired: LineItemsConfig = {
+      ...config,
+      columns: config.columns.map((c) =>
+        c.key === "lot" ? { ...c, retired: true } : c,
+      ),
+    };
+    const existing = [{ id: "row-a", code: "PL-1", lot: "L-9" }];
+    const rows = prepareLineItemsWrite("used", retired, existing, [
+      { id: "row-a", code: "PL-1", qty: 3 },
+    ]);
+    expect(rows).toEqual([{ id: "row-a", code: "PL-1", qty: 3, lot: "L-9" }]);
+  });
+
+  it("refuses more rows than the limit before storing anything", () => {
+    const many = Array.from({ length: 201 }, () => ({ code: "x" }));
+    expect(
+      validationFields(() =>
+        prepareLineItemsWrite("used", config, null, many),
+      )[0],
+    ).toMatchObject({
+      field: "used",
+      code: "TOO_MANY_ROWS",
+    });
+  });
+});
+
+describe("the per-table revision", () => {
+  it("is 0 until the first write", () => {
+    expect(currentRev({}, "used")).toBe(0);
+    expect(currentRev(null, "used")).toBe(0);
+    expect(currentRev({ __rev: "junk" }, "used")).toBe(0);
+    expect(currentRev({ __rev: { used: -3 } }, "used")).toBe(0);
+    expect(currentRev({ __rev: { used: 4 } }, "used")).toBe(4);
+  });
+
+  it("goes up by exactly one per written table and touches no other key", () => {
+    const fields = { title: "x", __rev: { used: 2, other: 5 } };
+    const bumped = withBumpedRevs(fields, ["used"]);
+    expect(bumped).toEqual({ title: "x", __rev: { used: 3, other: 5 } });
+    expect(fields.__rev.used).toBe(2);
+    expect(withBumpedRevs({ title: "x" }, ["used"])).toEqual({
+      title: "x",
+      __rev: { used: 1 },
+    });
+    expect(withBumpedRevs(fields, [])).toBe(fields);
+  });
+
+  it("refuses a write with no revision as EXPECTED_REV_REQUIRED", () => {
+    for (const expected of [
+      undefined,
+      null,
+      {},
+      { used: "2" },
+      { used: 1.5 },
+      { used: -1 },
+      [],
+    ]) {
+      const err = entityError(() =>
+        assertExpectedRevs(["used"], expected, { __rev: { used: 2 } }),
+      );
+      expect(err.code).toBe("EXPECTED_REV_REQUIRED");
+      expect(err.meta).toEqual({ fields: ["used"] });
+    }
+  });
+
+  it("refuses a different revision as STALE_WRITE with the current one", () => {
+    const err = entityError(() =>
+      assertExpectedRevs(["used"], { used: 1 }, { __rev: { used: 2 } }),
+    );
+    expect(err.code).toBe("STALE_WRITE");
+    expect(err.meta).toEqual({ field: "used", currentRev: 2 });
+  });
+
+  it("accepts the current revision, and revision 0 for a table never written", () => {
+    expect(() =>
+      assertExpectedRevs(["used"], { used: 2 }, { __rev: { used: 2 } }),
+    ).not.toThrow();
+    expect(() => assertExpectedRevs(["used"], { used: 0 }, {})).not.toThrow();
+  });
+
+  it("needs nothing when no table is written", () => {
+    expect(() => assertExpectedRevs([], undefined, {})).not.toThrow();
+  });
+
+  it("reports a missing revision before a stale one", () => {
+    const err = entityError(() =>
+      assertExpectedRevs(["a", "b"], { a: 9 }, { __rev: { a: 1, b: 1 } }),
+    );
+    expect(err.code).toBe("EXPECTED_REV_REQUIRED");
+    expect(err.meta).toEqual({ fields: ["b"] });
+  });
+});
+
+describe("reads", () => {
+  const stored = [
+    { id: "r1", code: "PL-1", qty: 1, unit_price: 18500 },
+    { id: "r2", code: "SC-2", qty: 8, unit_price: 1200, lot: "L-77" },
+    { id: "r3", code: "LS-3", qty: 2, unit_price: 1500 },
+  ];
+
+  it("returns rows with computed cells, the count and the totals (the owner's example: 11 pieces, 31,100)", () => {
+    const table = readLineItems(config, stored, 3);
+    expect(table.rev).toBe(3);
+    expect(table.rowCount).toBe(3);
+    expect(table.rows.map((r) => r["amount"])).toEqual([18500, 9600, 3000]);
+    expect(table.totals).toEqual({ qty: 11, amount: 31100 });
+    expect(table.rows[0]!["id"]).toBe("r1");
+  });
+
+  it("returns the summary for a list: no rows", () => {
+    const summary = summarizeLineItems(config, stored, 3);
+    expect(summary).toEqual({
+      rev: 3,
+      rowCount: 3,
+      totals: { qty: 11, amount: 31100 },
+    });
+    expect(Object.keys(summary)).not.toContain("rows");
+  });
+
+  it("reads an absent table as no rows at revision 0", () => {
+    expect(readLineItems(config, null, 0)).toMatchObject({
+      rev: 0,
+      rows: [],
+      rowCount: 0,
+    });
+    expect(summarizeLineItems(config, undefined, 0).rowCount).toBe(0);
+  });
+
+  it("does not show a retired column but keeps it stored", () => {
+    const retired: LineItemsConfig = {
+      ...config,
+      columns: config.columns.map((c) =>
+        c.key === "lot" ? { ...c, retired: true } : c,
+      ),
+    };
+    const table = readLineItems(retired, stored, 1);
+    expect(table.rows[1]).not.toHaveProperty("lot");
+    expect(stored[1]).toHaveProperty("lot");
+  });
+
+  it("does not throw on a corrupted stored value", () => {
+    expect(readLineItems(config, "junk", 1).rowCount).toBe(0);
+    expect(readLineItems(config, [1, null, "x"], 1).rowCount).toBe(3);
+  });
+});
+
+describe("lineItemsChange (audit, events, outbox)", () => {
+  const before = [
+    { id: "r1", code: "PL-1", qty: 1, unit_price: 18500 },
+    { id: "r2", code: "SC-2", qty: 8, unit_price: 1200 },
+  ];
+
+  it("lists added and removed ids and only the cells that changed", () => {
+    const after = [
+      { id: "r1", code: "PL-1", qty: 2, unit_price: 18500 },
+      { id: "r3", code: "LS-3", qty: 1, unit_price: 1500 },
+    ];
+    const change = lineItemsChange(config, before, after);
+    expect(change.rowCount).toEqual({ old: 2, new: 2 });
+    expect(change.totals.old).toEqual({ qty: 9, amount: 28100 });
+    expect(change.totals.new).toEqual({ qty: 3, amount: 38500 });
+    expect(change.diff).toEqual({
+      added: ["r3"],
+      removed: ["r2"],
+      changed: [{ id: "r1", qty: { old: 1, new: 2 } }],
+    });
+  });
+
+  it("answers who changed row r2 from 8 to 6", () => {
+    const after = [before[0], { ...before[1], qty: 6 }];
+    const change = lineItemsChange(config, before, after);
+    expect(change.diff).toEqual({
+      added: [],
+      removed: [],
+      changed: [{ id: "r2", qty: { old: 8, new: 6 } }],
+    });
+  });
+
+  it("records a new table and an emptied one", () => {
+    expect(lineItemsChange(config, null, before).rowCount).toEqual({
+      old: 0,
+      new: 2,
+    });
+    const emptied = lineItemsChange(config, before, null);
+    expect(emptied.rowCount).toEqual({ old: 2, new: 0 });
+    expect(emptied.diff).toMatchObject({ removed: ["r1", "r2"] });
+  });
+
+  it("stays under the size cap when 200 rows are replaced, falling back to counts", () => {
+    const big = (prefix: string): Array<Record<string, unknown>> =>
+      Array.from({ length: 200 }, (_, i) => ({
+        id: `${prefix}-${String(i).padStart(4, "0")}-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee`,
+        code: `ITEM-${i}`,
+        qty: i,
+        unit_price: 10,
+      }));
+    const change = lineItemsChange(config, big("old"), big("new"));
+    expect(JSON.stringify(change).length).toBeLessThanOrEqual(MAX_AUDIT_BYTES);
+    expect(change.diff).toEqual({
+      added: 200,
+      removed: 200,
+      changed: 0,
+      truncated: true,
+    });
+    expect(change.rowCount).toEqual({ old: 200, new: 200 });
+  });
+
+  it("carries no row array", () => {
+    const text = JSON.stringify(
+      lineItemsChange(config, before, [...before, { id: "r9", code: "N" }]),
+    );
+    expect(text).not.toContain("unit_price");
+  });
+});

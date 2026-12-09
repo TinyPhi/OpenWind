@@ -12,6 +12,7 @@ vi.mock("@refinedev/core", () => ({
   useGetIdentity: () => ({
     data: { id: "u1", name: "Jane Doe", email: "jane@example.com" },
   }),
+  usePermissions: () => ({ data: ["agent"], isLoading: false }),
 }));
 
 vi.mock("react-router-dom", async () => {

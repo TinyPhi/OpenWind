@@ -17,7 +17,7 @@ import { E164_PHONE } from "./whatsapp-tenant.js";
 /**
  * Each organisation's WhatsApp provider settings (ADR-025 Decisions 6, 7, 9):
  * its NMS project key, the sender number it chose, and its template mapping,
- * in tenant_messaging_credentials (migration 0174).
+ * in tenant_messaging_credentials (migration 0177).
  *
  * - The key is encrypted with OpenBao Transit (tenant id as derived context)
  *   before it is written: encryptWhatsAppApiKey is the only way to make the

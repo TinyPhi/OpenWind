@@ -39,7 +39,16 @@ const mockTx = {
     from: () => ({
       where: () =>
         Object.assign(Promise.resolve(workflowRows()), {
-          limit: () => Promise.resolve([mockBefore]),
+          // the delete route also reads the definition it is about to audit (#1248)
+          limit: () =>
+            Promise.resolve([
+              {
+                label: null,
+                requiresComment: false,
+                requiresFields: [],
+                ...mockBefore,
+              },
+            ]),
         }),
     }),
   }),
@@ -90,6 +99,9 @@ const row = {
   toState: "b",
   allowedRoles: [],
   conditions: null,
+  label: null,
+  requiresComment: false,
+  requiresFields: [] as string[],
 };
 
 function app() {

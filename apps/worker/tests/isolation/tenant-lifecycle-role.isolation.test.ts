@@ -3,7 +3,7 @@
  * their status (#404-#408), so the lifecycle writes (provisioning, suspend/restore/delete,
  * sandbox rollback, purge) switch to this role instead. These tests pin both halves: the
  * #404-#408 hardening on app_user still holds, and the new role can do exactly the lifecycle
- * writes -- no other column. config joined those columns in 0175 so the purge can strip the
+ * writes -- no other column. config joined those columns in 0178 so the purge can strip the
  * WhatsApp consent keys from the tombstone (ADR-025 Decision 5). Real Postgres; both helpers SET LOCAL ROLE, so grants are
  * genuinely enforced even though this suite connects as a superuser.
  */
@@ -123,7 +123,7 @@ describe("tenant_lifecycle_role (migration 0143)", () => {
     },
   );
 
-  it("can update config, so the purge can strip keys from the tombstone (0175)", async () => {
+  it("can update config, so the purge can strip keys from the tombstone (0178)", async () => {
     await db
       .insert(tenants)
       .values({

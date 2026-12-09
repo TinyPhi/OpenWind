@@ -32,6 +32,73 @@ describe("handleEntityError", () => {
     expect(json.message).not.toContain("i-1");
   });
 
+  it("returns 409 FIELD_IN_USE and lists what still uses the field (#1247)", async () => {
+    const references = [
+      {
+        kind: "automation_rule",
+        id: "r-1",
+        name: "Escalate big deals",
+        detail: "condition",
+      },
+    ];
+    const res = await makeApp(
+      new EntityError("FIELD_IN_USE", { fieldId: "f-1", references }),
+    ).request("/test");
+
+    expect(res.status).toBe(409);
+    const json = (await res.json()) as {
+      error: string;
+      message: string;
+      references: unknown;
+    };
+    expect(json.error).toBe("FIELD_IN_USE");
+    expect(json.references).toEqual(references);
+    expect(json.message).not.toContain("f-1");
+    expect(json.message).toBe(
+      "Cannot delete: still used by Escalate big deals (condition). Remove it there first.",
+    );
+  });
+
+  it("names at most five references in the FIELD_IN_USE message and counts the rest (#1247)", async () => {
+    const references = Array.from({ length: 7 }, (_, i) => ({
+      kind: "automation_rule",
+      id: `r-${i}`,
+      name: `Rule ${i}`,
+      detail: "condition",
+    }));
+    const res = await makeApp(
+      new EntityError("FIELD_IN_USE", { fieldId: "f-1", references }),
+    ).request("/test");
+    const json = (await res.json()) as {
+      message: string;
+      references: unknown[];
+    };
+    expect(json.message).toContain("Rule 4 (condition), and 2 more.");
+    expect(json.message).not.toContain("Rule 5");
+    expect(json.references).toHaveLength(7);
+  });
+
+  it("returns 409 FIELD_LIMIT_EXCEEDED naming the limit (#1250)", async () => {
+    const res = await makeApp(
+      new EntityError("FIELD_LIMIT_EXCEEDED", {
+        entityTypeId: "e-1",
+        limit: 200,
+        current: 200,
+      }),
+    ).request("/test");
+
+    expect(res.status).toBe(409);
+    const json = (await res.json()) as {
+      error: string;
+      message: string;
+      limit: number;
+    };
+    expect(json.error).toBe("FIELD_LIMIT_EXCEEDED");
+    expect(json.limit).toBe(200);
+    expect(json.message).toContain("maximum of 200 fields");
+    expect(json.message).not.toContain("e-1");
+  });
+
   it("returns 422 for a ValidationError", async () => {
     const res = await makeApp(
       new ValidationError([{ field: "x", code: "invalid", message: "bad" }]),

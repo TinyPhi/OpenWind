@@ -111,3 +111,7 @@ switch-env.bat
 # Python bytecode
 __pycache__/
 *.pyc
+
+# Demo packs — synthetic customer-shaped demo data and per-prospect notes, never committed
+# (docs/specs/demo-packs.md §C). Promotion into the repo is a separate, reviewed step.
+/demo-packs/

@@ -583,7 +583,7 @@ export const tenantPurgeWorker = new Worker<PurgeJobData>(
     // logo -- R12, an image the prospect supplied -- and minus the WhatsApp consent and summary
     // entries in config, which hold people's phone numbers: ADR-025 Decision 5). app_user can't
     // change tenants.status (#408); tenant_lifecycle_role can, and may clear logo (0155) and
-    // config (0175). Only those keys are removed; the rest of config stays on the tombstone.
+    // config (0178). Only those keys are removed; the rest of config stays on the tombstone.
     await withTenantLifecycleContext((tx) =>
       tx
         .update(tenants)

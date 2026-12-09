@@ -197,6 +197,24 @@ describe("retention bounds and the shorten confirmation (#637)", () => {
   });
 });
 
+describe("DEMO_PACKS_DIR (docs/specs/demo-packs.md)", () => {
+  it("defaults to demo-packs", () => {
+    expect(EnvSchema.parse(MINIMAL_VALID_ENV).DEMO_PACKS_DIR).toBe(
+      "demo-packs",
+    );
+  });
+
+  it("accepts an override and rejects an empty value", () => {
+    expect(
+      EnvSchema.parse({ ...MINIMAL_VALID_ENV, DEMO_PACKS_DIR: "/srv/packs" })
+        .DEMO_PACKS_DIR,
+    ).toBe("/srv/packs");
+    expect(() =>
+      EnvSchema.parse({ ...MINIMAL_VALID_ENV, DEMO_PACKS_DIR: "" }),
+    ).toThrow();
+  });
+});
+
 describe("SCHEDULE_MIN_INTERVAL_MINUTES (ADR-017 Decision A2)", () => {
   it("defaults to 60", () => {
     expect(

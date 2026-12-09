@@ -528,6 +528,39 @@ docker inspect ow-superset --format '{{json .Mounts}}'                        # 
 docker exec ow-superset find / -xdev -newer /app/pythonpath/superset_config.py \( -name '*.csv' -o -name '*.xlsx' \) 2>/dev/null
 ```
 
+## A login name or email changed in Zitadel (#1222, #1224)
+
+Every sign-in copies the current first name, last name and email from Zitadel onto the Superset account (spec R9).
+
+- **Email.** Applied only when Zitadel says `email_verified` is true. An unverified address is never applied: a new
+  account gets Flask-AppBuilder's own placeholder, `<login name>@email.notfound`, and an existing account keeps the
+  email it has. The real address arrives at the first sign-in where Zitadel reports it verified. The log line carries
+  the opaque subject only.
+- **Login name.** The account is found by the Zitadel subject (the `owsub:<subject>` role every sign-in sets), not by
+  the login name, so a renamed person keeps their account, charts and dashboards, and the username is renamed to the
+  new login name. If the new name is held by an account with no `owsub:` marker (one that has not signed in since
+  #799), the person keeps their old username and the log line names the two account ids.
+  The placeholder email follows the rename, so a stale `<old name>@email.notfound` cannot block whoever is given the old
+  login name next.
+- **An account with no `owsub:` marker** (one that has not signed in since #799) is adopted by a login with the same
+  name, as before, but only when every role on it is one this sign-in hands out. An account holding any other role (the
+  bootstrap `admin`, one made by hand) is not adopted: sign-in is refused and logged by account id, because its roles
+  would be replaced from the claims.
+- **A login name that belongs to someone else is refused.** If the name is held by an account that carries a
+  _different_ subject, sign-in is refused and logged by account id (`login refused: the login name is held by account
+N …`). The same login name in two Zitadel organisations is the usual cause. Fixing it for good is #1303; until then
+  that person cannot use Superset.
+  A name stays reserved by the old account until that person signs in again under their new name, so someone who never
+  returns (or who was deleted and recreated in Zitadel with the same login name) keeps the name blocked: an admin deletes
+  or renames the stale account in Settings → List Users. Two people swapping names also refuse each other; use a
+  temporary name in Zitadel in between.
+- **An account duplicated before this fix** (a person renamed in Zitadel, signed in, got a second account): both
+  accounts carry the same subject marker. Sign-in does not fail: it uses the account named like the login, else the
+  most recent sign-in, and logs `subject '…' has 2 accounts (ids …)`. Nothing is merged. To remove the old one, open
+  Settings → List Users in Superset and delete it after checking it owns nothing worth keeping. Do **not** use the
+  per-user erase command for this: it finds accounts by the subject marker and would remove both. Checked in unit
+  tests only; the deletion step has not been run against a live Superset.
+
 ## What it does not cover
 
 - **Backups.** Superset's database is deliberately not backed up (spec D5), so no backup holds an

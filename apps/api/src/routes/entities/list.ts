@@ -60,6 +60,8 @@ const ListEntitiesQuerySchema = z.object({
     }),
   limit: z.coerce.number().int().min(1).max(MAX_PAGE_SIZE).optional(),
   cursor: z.string().optional(),
+  // Sort by creation time; omitted means oldest first. A cursor is only valid with its own order.
+  order: z.enum(["asc", "desc"]).optional(),
   includeDeleted: z
     .enum(["true", "false"])
     .transform((v) => v === "true")

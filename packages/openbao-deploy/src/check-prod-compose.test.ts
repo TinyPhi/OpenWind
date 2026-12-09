@@ -231,6 +231,40 @@ describe.skipIf(!hasCompose)("docker-compose.prod.yml", () => {
     ).toEqual([]);
   });
 
+  // #1266: the one-shot migration runner of the dev stack carries the dev migration credential.
+  it("keeps the dev migration runner out of production, and the checker refuses it if it leaks", () => {
+    const prod = render();
+    const migrate = prod.services?.["migrate"];
+    expect(migrate?.profiles?.length).toBeGreaterThan(0);
+    expect(
+      checkComposeConfig(prod, ["reporting", "bootstrap"], withBase()),
+    ).toEqual([]);
+
+    const leaked = structuredClone(prod);
+    delete leaked.services?.["migrate"]?.profiles;
+    expect(
+      checkComposeConfig(leaked, ["reporting", "bootstrap"], withBase()).join(
+        "\n",
+      ),
+    ).toMatch(/migrate: environment keys service not reviewed for production/);
+  });
+
+  it("gives only the migration runner and bootstrap the migration credential in the base stack", () => {
+    const holders = Object.entries(
+      render(["docker-compose.yml"]).services ?? {},
+    )
+      .filter(([, service]) => {
+        const env = service.environment;
+        const keys = Array.isArray(env)
+          ? env.map((entry) => String(entry).split("=")[0])
+          : Object.keys(env ?? {});
+        return keys.includes("MIGRATION_DATABASE_URL");
+      })
+      .map(([name]) => name)
+      .sort();
+    expect(holders).toEqual(["bootstrap", "migrate"]);
+  });
+
   it("has an allowlist entry for every service it starts", () => {
     const all = render().services ?? {};
     const started = Object.entries(all)

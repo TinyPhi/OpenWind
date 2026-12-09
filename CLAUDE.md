@@ -15,36 +15,28 @@ TypeScript in `modules/` (ADR-004). Full architecture: `docs/architecture-brief.
 
 ## Read before touching
 
-| Area                                                                                                 | Read                                                                                 |
-| ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| Tenancy, RLS                                                                                         | ADR-001                                                                              |
-| Workflow state machine                                                                               | ADR-002, `.claude/context/workflow-engine.md`                                        |
-| Entity field validation                                                                              | ADR-003, `.claude/context/entity-engine.md`                                          |
-| Anything under `modules/`                                                                            | ADR-004 (config-first)                                                               |
-| Module category / auto-provisioning (`tender`, `optional`)                                           | ADR-005                                                                              |
-| Workflow ownership / access grants (v1 gap: guards ignore `__accessUsers`)                           | ADR-006                                                                              |
-| RLS on entity_types/workflows/workflow_states/workflow_transitions, `tenant-purge.ts` state deletion | ADR-007                                                                              |
-| `api_keys` (audit, expiry, rotation, scopes)                                                         | ADR-008                                                                              |
-| Connector runtime, webhook gateway, outbound delivery (3A)                                           | ADR-009, `.claude/context/phase-3-primer.md`                                         |
-| Public / partner-facing API (Tier 1 only)                                                            | ADR-010                                                                              |
-| `packages/plugin-sdk`, plugin install/uninstall                                                      | ADR-011 (known gaps: #644)                                                           |
-| Third-party ticket API (Phases A–G)                                                                  | ADR-012, `docs/third-party-api-design.md` (index), `docs/specs/third-party-api-*.md` |
-| Rate limiting (`packages/redis/src/rate-limit.ts`, api middleware, auth middleware)                  | ADR-013                                                                              |
-| `apps/worker/src/notification-*.ts`, `alert-worker.ts`                                               | ADR-014                                                                              |
-| `packages/telemetry`, retention/erasure sweeps                                                       | ADR-015                                                                              |
-| Production TLS/HSTS, storage and backup encryption, production OpenBao                               | `docs/deployment-hardening.md`, `docs/local-setup.md`                                |
-| Teams/services, on-call schedules, severity + labels, `resolve_oncall`, notification policies (3E)   | ADR-016, `docs/oncall-routing-design.md`                                             |
-| `schedule_rules` / `schedule_executions`, scheduler tick (3F)                                        | ADR-017, `docs/temporal-scheduler-design.md`                                         |
-| Reporting: `analytics_user` grants, Superset connection mutator, guest tokens, reporting audit (3G)  | ADR-019 (Accepted), ADR-001                                                          |
-| `packages/automation-engine`                                                                         | `.claude/context/automation-engine.md` (always `/security-review`)                   |
-| Helpdesk/reimbursements/CRM modules, platform services, admin-ui generic views, no-code builders     | `.claude/context/phase-2-primer.md`                                                  |
-| AI features, `packages/ai`, model calls (3C — not started)                                           | ADR-018 (Proposed; accepting it does not start 3C)                                   |
-| New modules, module ownership / placement (3H)                                                       | ADR-020 (Proposed), ADR-004, ADR-005                                                 |
-| Ticket relations, child tickets, `__accessUsers` grants, access requests                             | ADR-021 (Proposed), ADR-006                                                          |
-| Platform admin, multi-org sandboxes (provision, reset, delete, handover)                             | ADR-022 (Proposed), `docs/specs/multi-org-sandbox.md`                                |
-| `packages/secrets`, OpenBao (startup loader, Transit, AppRole), production secrets delivery          | ADR-023 (Proposed), ADR-009, `docs/deployment-hardening.md`                          |
-| Org directory (`packages/org-directory`, org chart, sync)                                            | `docs/specs/org-directory.md`                                                        |
-| Parallel approval                                                                                    | Off-limits — `.claude/context/parallel-approval-pattern.md`, #65                     |
+Open [docs/decisions/README.md](docs/decisions/README.md) first. Its "Read when touching" table maps each
+area to the ADRs, specs and context docs to read, and its index gives every ADR's status and
+amendments. Statuses there are authoritative. Three rules apply everywhere:
+
+- ADRs are written and accepted by humans. Claim a number on the tracking issue before drafting.
+- Parallel approval is off-limits (`.claude/context/parallel-approval-pattern.md`, #65).
+- Any change to `packages/automation-engine` gets `/security-review`
+  (`.claude/context/automation-engine.md`).
+
+The security-relevant areas, in case you skip the index:
+
+| Area                                                                                              | Read                                         |
+| ------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| Tenancy, RLS, `analytics_user` grants, reporting                                                  | ADR-001 (Amendment 1), ADR-019               |
+| `workflow_events`, retention and erasure sweeps                                                   | ADR-001 (Amendment 1), ADR-015               |
+| Workflow ownership, access grants (accepted limitation: transition guards ignore `__accessUsers`) | ADR-006                                      |
+| RLS on workflow config tables, `tenant-purge.ts` state deletion                                   | ADR-007                                      |
+| `api_keys` (audit, expiry, rotation, scopes)                                                      | ADR-008                                      |
+| Connector runtime, webhook gateway, outbound delivery, SSRF guards                                | ADR-009, `.claude/context/phase-3-primer.md` |
+| Third-party ticket API and partner keys                                                           | ADR-012, `docs/third-party-api-design.md`    |
+| Rate limiting                                                                                     | ADR-013                                      |
+| `packages/secrets`, OpenBao, production secrets                                                   | ADR-023, `docs/deployment-hardening.md`      |
 
 Status and history: `docs/tracker/roadmap-tracker.md` and `docs/tracker/week-log/`, one file per
 session. The frozen pre-2026-08-14 log is `week-log/archive/week-log.md`; never edit it. Specs are
@@ -66,7 +58,7 @@ only when a track's headline changes (started / done / blocked).
 | ----- | --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | 3A    | Integration layer — connector runtime, partner API, marketplace | 🟡 Runtime + partner API (ADR-012 A–G) shipped; connectors #368 + marketplace UI #369 not started        |
 | 3B    | Plugin system — Module Federation, slot registry                | ✅ Done (#397); 2 known gaps tracked in #644                                                             |
-| 3C    | AI layer — automation gen, workflow suggestion, RAG             | 🔴 Not started, no ADR — human scope call (#18, #614–618)                                                |
+| 3C    | AI layer — automation gen, workflow suggestion, RAG             | 🔴 Not started; ADR-018 Proposed — human scope call (#18, #614–618)                                      |
 | 3D    | Observability + compliance — OTel, Prometheus, GDPR             | ✅ Done (#503–507, ADR-015)                                                                              |
 | 3E    | On-call routing & severity-based notification                   | 🟡 Phases 1–4 merged (ADR-016); gap: SMS/WhatsApp/voice delivery (#570)                                  |
 | 3F    | Temporal scheduler — auto-create tickets on schedule            | 🟡 Phases 1–4 merged (ADR-017); schedule alert rules shipped (#867); no open gap issues                  |
@@ -75,7 +67,7 @@ only when a track's headline changes (started / done / blocked).
 | 3-OPS | Deferred ops/infra concerns                                     | 🔴 Not started (#6)                                                                                      |
 
 Also active outside this table, with no track ID (see "Spec-driven efforts outside the track table" in
-the tracker): the multi-org sandbox ([spec](docs/specs/multi-org-sandbox.md), ADR-022 Proposed) and
+the tracker): the multi-org sandbox ([spec](docs/specs/multi-org-sandbox.md), ADR-022 Accepted) and
 org-directory (shipped 2026-09-30 to 10-01, [spec](docs/specs/org-directory.md)).
 
 No phase or track starts without explicit human sign-off. New review findings go through
@@ -117,6 +109,7 @@ packages/
   ai/             Anthropic SDK wrapper + RAG helpers
   teams/          Teams/services/on-call primitives + shared cross-tenant FK helper (3E/3F)
   org-directory/  Org chart from Zitadel metadata: importer, tree build, sync, query API
+  line-items/     Exact-decimal expression evaluator and table rules, shared by API and admin-ui (ADR-026)
   scheduler/      Cron + next-fire, timezone/template validation, cross-tenant ref checks (3F)
   telemetry/      OTel, Prometheus metrics, PII-scrubbed Sentry (3D)
   tsconfig/       Shared TypeScript base configs
@@ -129,11 +122,14 @@ tests/            integration/ · isolation/ (tenant RLS, every db/ PR) · e2e/
 ```
 apps/*             → packages/*
 modules/*          → packages/*   (no cross-module imports ever)
-entity-engine      → db only
+entity-engine      → db, line-items
 workflow-engine    → db, entity-engine
 automation-engine  → db, workflow-engine, entity-engine, teams, audit
 teams              → db only
 scheduler          → db, teams, config, logger   (no package-specific boundary rule yet)
+org-directory      → db, auth, config, logger    (ESLint and `pnpm dep:check` both enforce it, ADR-029)
+line-items         → nothing                      (ESLint and `pnpm dep:check` both enforce it, ADR-026; entity-engine imports it,
+                                                   admin-ui will when the editor lands)
 ```
 
 Cross-module communication goes through the event bus, the entity-engine relations API, or tRPC

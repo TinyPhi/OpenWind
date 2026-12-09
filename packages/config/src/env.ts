@@ -522,6 +522,9 @@ const EnvSchema = z
     // host-side bind-mount source is FILES_STORAGE_PATH_HOST, a
     // docker-compose-only var never read by application code.
     FILES_STORAGE_PATH: z.string().default("/data/files"),
+    // docs/specs/demo-packs.md §C — where the demo-pack CLI looks for packs. A relative path is
+    // resolved against the workspace root. The directory is gitignored and holds no real data.
+    DEMO_PACKS_DIR: z.string().min(1).default("demo-packs"),
     // Optional until an AI feature ships (ADR-018): @platform/ai's createClient()
     // throws AiNotConfiguredError when it is unset. Empty counts as unset.
     ANTHROPIC_API_KEY: z

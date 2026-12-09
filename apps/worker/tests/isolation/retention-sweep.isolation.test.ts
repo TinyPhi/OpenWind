@@ -21,6 +21,8 @@ import {
   connectorDeliveryAttempts,
   deadLetterEvents,
   idempotencyKeys,
+  automationRules,
+  automationExecutions,
 } from "@platform/db";
 
 vi.mock("../../src/queues.js", () => ({ connection: {} }));
@@ -164,6 +166,8 @@ interface ExtraSeeded {
   newDeadLetter: string;
   oldKey: string;
   newKey: string;
+  oldExecution: string;
+  newExecution: string;
 }
 const extras: Record<string, ExtraSeeded> = {};
 
@@ -231,6 +235,29 @@ async function seedExtras(tenantId: string): Promise<ExtraSeeded> {
       .returning({ id: idempotencyKeys.id });
     return row!.id;
   };
+  const [rule] = await db
+    .insert(automationRules)
+    .values({
+      tenantId,
+      name: "retention fixture",
+      triggerType: "workflow.transitioned",
+      triggerConfig: {},
+      actions: [],
+    })
+    .returning({ id: automationRules.id });
+  const mkExecution = async (age: number): Promise<string> => {
+    const [row] = await db
+      .insert(automationExecutions)
+      .values({
+        tenantId,
+        ruleId: rule!.id,
+        triggerEvent: { type: "workflow.transitioned" },
+        status: "success",
+        createdAt: daysAgo(age),
+      })
+      .returning({ id: automationExecutions.id });
+    return row!.id;
+  };
   const oldNotification = await mkNotification(100);
   const newNotification = await mkNotification(10);
   return {
@@ -244,6 +271,8 @@ async function seedExtras(tenantId: string): Promise<ExtraSeeded> {
     newDeadLetter: await mkDeadLetter(10),
     oldKey: await mkKey(100),
     newKey: await mkKey(10),
+    oldExecution: await mkExecution(100),
+    newExecution: await mkExecution(10),
   };
 }
 
@@ -288,6 +317,14 @@ async function extraSurvivors(e: ExtraSeeded): Promise<Set<string>> {
         .from(idempotencyKeys)
         .where(inArray(idempotencyKeys.id, [e.oldKey, e.newKey])),
     ),
+    ...ids(
+      await db
+        .select({ id: automationExecutions.id })
+        .from(automationExecutions)
+        .where(
+          inArray(automationExecutions.id, [e.oldExecution, e.newExecution]),
+        ),
+    ),
   ];
   return new Set(found);
 }
@@ -310,6 +347,10 @@ afterAll(async () => {
       .where(eq(connectorDeliveryAttempts.tenantId, t));
     await db.delete(deadLetterEvents).where(eq(deadLetterEvents.tenantId, t));
     await db.delete(idempotencyKeys).where(eq(idempotencyKeys.tenantId, t));
+    await db
+      .delete(automationExecutions)
+      .where(eq(automationExecutions.tenantId, t));
+    await db.delete(automationRules).where(eq(automationRules.tenantId, t));
     await db.delete(workflowEvents).where(eq(workflowEvents.tenantId, t));
     await db.delete(tenantUsageDaily).where(eq(tenantUsageDaily.tenantId, t));
     await db.delete(entityInstances).where(eq(entityInstances.tenantId, t));
@@ -355,6 +396,7 @@ describe("retention sweep as app_user", () => {
         e.newAttempt,
         e.newDeadLetter,
         e.newKey,
+        e.newExecution,
       ]),
     );
   });
@@ -377,7 +419,8 @@ describe("retention sweep as app_user", () => {
       expect(result.connectorDeliveryAttempts).toBe(1);
       expect(result.deadLetterEvents).toBe(1);
       expect(result.idempotencyKeys).toBe(1);
-      expect((await extraSurvivors(e)).size).toBe(5);
+      expect(result.automationExecutions).toBe(1);
+      expect((await extraSurvivors(e)).size).toBe(6);
     } finally {
       await db
         .delete(notificationRecipients)
@@ -392,7 +435,57 @@ describe("retention sweep as app_user", () => {
       await db
         .delete(idempotencyKeys)
         .where(eq(idempotencyKeys.tenantId, fresh));
+      await db
+        .delete(automationExecutions)
+        .where(eq(automationExecutions.tenantId, fresh));
+      await db
+        .delete(automationRules)
+        .where(eq(automationRules.tenantId, fresh));
       await db.delete(tenants).where(eq(tenants.id, fresh));
+    }
+  });
+
+  it("applies the tenant's retention_days override to execution history", async () => {
+    const tenant = "dddddddd-1251-4000-d000-000000000005";
+    await db
+      .insert(tenants)
+      .values({
+        id: tenant,
+        name: "retention-override",
+        slug: `retention-override-${Date.now()}`,
+      })
+      .onConflictDoNothing();
+    try {
+      const e = await seedExtras(tenant); // executions 100 and 10 days old
+      const result = await sweepTenant(
+        tenant,
+        resolveRetentionPolicy({ retention_days: 7 }),
+      );
+      expect(result.automationExecutions).toBe(2);
+      const left = await extraSurvivors(e);
+      expect(left.has(e.oldExecution)).toBe(false);
+      expect(left.has(e.newExecution)).toBe(false);
+    } finally {
+      await db
+        .delete(notificationRecipients)
+        .where(eq(notificationRecipients.tenantId, tenant));
+      await db.delete(notifications).where(eq(notifications.tenantId, tenant));
+      await db
+        .delete(connectorDeliveryAttempts)
+        .where(eq(connectorDeliveryAttempts.tenantId, tenant));
+      await db
+        .delete(deadLetterEvents)
+        .where(eq(deadLetterEvents.tenantId, tenant));
+      await db
+        .delete(idempotencyKeys)
+        .where(eq(idempotencyKeys.tenantId, tenant));
+      await db
+        .delete(automationExecutions)
+        .where(eq(automationExecutions.tenantId, tenant));
+      await db
+        .delete(automationRules)
+        .where(eq(automationRules.tenantId, tenant));
+      await db.delete(tenants).where(eq(tenants.id, tenant));
     }
   });
 
@@ -405,11 +498,11 @@ describe("retention sweep as app_user", () => {
     expect(Object.values(result).every((n) => n === 0)).toBe(true);
     const kept = await surviving(Object.values(seeded[HELD]!));
     expect(kept.size).toBe(Object.values(seeded[HELD]!).length);
-    expect((await extraSurvivors(extras[HELD]!)).size).toBe(10);
+    expect((await extraSurvivors(extras[HELD]!)).size).toBe(12);
   });
 
   it("never touched another tenant's extended-table rows", async () => {
-    expect((await extraSurvivors(extras[OTHER]!)).size).toBe(10);
+    expect((await extraSurvivors(extras[OTHER]!)).size).toBe(12);
   });
 
   it("with default windows keeps 400-day-old evidence even on a closed case", async () => {

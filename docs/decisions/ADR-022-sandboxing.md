@@ -1,6 +1,6 @@
 ﻿# ADR-022: Platform Admin — Cross-Tenant Sandbox Lifecycle Role
 
-**Status:** Proposed
+**Status:** Accepted (2026-12-08, repo owner; the decision is recorded on PR #1245) for Decisions 1 to 10 and for Amendment 1 below (decisions recorded on PR #1245). The sandbox lifecycle this ADR covers has shipped.
 **Date:** 2026-10-06
 **Deciders:** Tushar Sharma (Engineering Lead). Reviewed by: @PrabhuVijit.
 **Related to:** ADR-001 (multitenancy/RLS — this role is the first intentional exception to
@@ -9,6 +9,7 @@ code involved), ADR-013 (unified rate-limiting strategy), `docs/specs/multi-org-
 spec this ADR unblocks).
 **Supersedes:** —
 **Superseded by:** —
+**Amended by:** Amendment 1 (2026-12-08), at the end of this document
 
 ---
 
@@ -73,7 +74,7 @@ exposed to platform-admin needs its own explicit GRANT rather than falling out o
 tenant-scoped query path for free.
 
 **Implemented** (PR1, `feat/sandbox-01-platform-admin-foundation`): migration
-`0134_platform_admin_sandbox_columns.sql` creates `platform_admin_role` with
+`0135_platform_admin_sandbox_columns.sql` creates `platform_admin_role` with
 `NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`, column-scoped `GRANT SELECT` on
 exactly `id, name, created_at, is_sandbox, trial_ends_at, created_by_platform_admin`, and
 `GRANT platform_admin_role TO app_user WITH INHERIT FALSE` — the `WITH INHERIT FALSE` is
@@ -155,7 +156,7 @@ caller's own GRANTs.
 
 ### Decision 7 — Audit trail for cross-tenant platform-admin actions
 
-**Not yet implemented — tracked as Phase 3, T16 in the spec.** The existing `admin_audit_log` is
+**Implemented (updated 2026-12-08): `platform_admin_audit_log`, migration 0141, `packages/db/src/schema/platform.ts`.** The text below is the design as it stood before the table was built. The existing `admin_audit_log` is
 tenant-scoped (every row requires a `tenant_id`); a platform-admin action doesn't resolve to one
 tenant the way every other audited action does (most clearly for a failed-or-in-progress create,
 which has no tenant yet). Leading option (per review feedback, not yet built): a dedicated
@@ -313,3 +314,45 @@ ADR is accepted, to freeze Phase 2's plan-lock.
 | Give `platform_admin` the normal `admin` role plus a special tenant_id sentinel value | Still fundamentally tenant-scoped machinery bent sideways; every RLS policy and route would need to special-case the sentinel                           |
 | A separate microservice/admin tool outside the main API                               | Doubles the auth surface, duplicates the Zitadel integration, complicates "works identically local + server"                                            |
 | Let `platform_admin` read business data too, just log it heavily                      | R2's limitation to lifecycle-only metadata was a deliberate scope cut to keep blast radius small; logging a bigger power is weaker than not granting it |
+
+---
+
+## Amendment 1 (2026-12-08): demo packs — pack selection, persona grants, sandbox-only history dating
+
+**Status:** Accepted (owner, 2026-12-08, all six decisions, [comment on #1245](https://github.com/TinyPhi/OpenWind/pull/1245#issuecomment-7516558578)). It changes this ADR's trust model (column grants, an `agent` grant for persona accounts, direct date updates on sandbox rows) and `/security-review` is required when it is implemented, and the history-shift UPDATE must be guarded in code to `is_sandbox` tenants. Tracked by #1261.
+
+**Amends:** the trust model of Decisions 1 and 3 (column grants, response shape) and Decision 9 (what reset re-seeds). Spec: `docs/specs/demo-packs.md` (lands with the demo-packs pull request; not yet on `main`).
+
+### Context
+
+A demo pack is a declarative bundle (seed SQL for configuration, a data plan, personas, a demo script) that makes a sandbox tenant look like a real business for a prospect. Packs are applied today by a worker CLI (`demo:apply`, `demo:verify`) that needs no schema or API change. Letting a platform admin choose a pack when creating or resetting a sandbox, and having reset re-apply it, does change this ADR's surface.
+
+### Decision 1 — pack selection is recorded on the tenant, behind column grants
+
+`tenants` gains `demo_pack` (text, nullable) and `demo_pack_version` (text, nullable). Writes to `tenants` go through `tenant_lifecycle_role` (migration 0143), which already holds table-level INSERT, so provisioning can set both at creation with no new grant; changing the pack of an existing sandbox would add column-level UPDATE on these two columns to that role. `platform_admin_role` is read-only on `tenants` (SELECT on named columns only) and receives SELECT on these two columns for the response, nothing more. Decision 1's column list above is out of date: as measured on 2026-12-08 the role can read `id`, `name`, `status`, `created_at`, `is_sandbox`, `trial_ends_at`, `login_key`, `logo` and `created_by_platform_admin`, plus `platform_admin_audit_log` and `sandbox_provisioning_jobs`, and no business-data table. The platform-admin sandbox DTO allow-list (Decision 3) gains `demoPack` and `demoPackVersion`. No business-data grant is added: R2 of `multi-org-sandbox.md` still holds, and a platform admin cannot read a pack's data through any new path.
+
+### Decision 2 — create and reset take an optional pack id
+
+`createSandbox` and reset accept an optional pack id from the packs installed on the host (`DEMO_PACKS_DIR`). Reset wipes business data as Decision 9 defines it, then re-applies the tenant's recorded pack. Reset keeps module configuration (entity types, workflows, states, transitions, automation rules) and every org and account table (teams, services, on-call schedules, notification policies, tenant users, schedule rules, org directory), so a pack's configuration SQL must be idempotent and its teams, services and schedule rules are matched by name.
+
+### Decision 3 — the pack runs as the tenant, never as `platform_admin_role`
+
+The apply step runs in the worker. Its configuration SQL runs first, idempotently, in its own tenant-scoped transaction. Everything else (personas, teams, services, on-call, schedule rules, automation rules and the records themselves) runs in one tenant transaction through the entity and workflow engines as the system actor, so a failure leaves no half-applied data. It refuses any tenant that is not `is_sandbox`. Pack configuration SQL may reference only the `'{TENANT_ID}'` placeholder, must be idempotent, and is rejected by a denylist lint (role changes, `set_config`, DDL, grants, `copy`, file functions, `do` blocks). Config SQL may also not hard-code a UUID. Pack files are linted for e-mail addresses, phone-looking numbers and a local name denylist, and packs hold synthetic data only.
+
+### Decision 4 — persona accounts may hold `agent`
+
+Provisioning today authorizes sandbox accounts as `admin` or `user` only, while pack workflows gate transitions to `admin` and `agent`. A pack names personas with role `admin`, `agent` or `user`, and provisioning authorizes a persona account as `agent` through the existing `authorizeUser` call. Default seeded accounts are unchanged. No new role is introduced.
+
+### Decision 5 — history is dated into the past on sandbox tenants only
+
+A pack must show cases that are weeks old. The workflow event log is append-only (0147), so after the engine creates and moves a record the apply step shifts `entity_instances.created_at`, `due_date` and `updated_at` into the past with a direct UPDATE. Events keep the time of loading. This is a deliberate, narrow exception to "the engine writes all state", allowed only because the tenant is a sandbox. The record detail page shows a neutral "Sample record" notice on a History tab whose first event is more than an hour after the record's own created date. It is derived from the record's dates and never shows on a record created live.
+
+### Decision 6 — where packs live
+
+Packs are local files, gitignored (`/demo-packs/`), until a pack is promoted into `modules/` under ADR-020 and ADR-005 as a module. Nothing in `modules/` changes by this amendment.
+
+### Consequences
+
+- One schema change (two nullable columns), one DTO change, one provisioning change (the `agent` grant).
+- Reset becomes a wipe followed by a re-apply, so a failed apply leaves a sandbox with config but no data; the provisioning progress UI must show it.
+- Until this amendment is implemented, the CLI remains the only apply path and nothing here is required for laptop demos.

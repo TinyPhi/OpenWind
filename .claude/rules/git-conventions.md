@@ -18,14 +18,31 @@ test/PLAT-345-isolation-tests-audit-log
 
 ```
 feat(db): add module_registry table and seed runner
-feat(modules): helpdesk seed — ticket workflow + SLA automation
-fix(workflow): cancel SLA timer on terminal transition
-test(isolation): add RLS tests for module-seeded entity types
+feat(helpdesk): seed ticket workflow and sla automation
+fix(workflow-engine): cancel sla timer on terminal transition
+test(db): add rls tests for module-seeded entity types
 chore(deps): upgrade hono to 4.x
-docs(adr): record decision on field validation strategy
+docs(docs): record decision on field validation strategy
 ```
 
 Scope = the package or area changed. Message describes the effect, not the mechanism.
+
+**commitlint enforces this on every commit in a PR** (`commitlint.config.ts`, the "Validate commit
+messages" check). A header that fails blocks `CI complete`:
+
+- **Scope must be in the list**: the packages (`entity-engine`, `workflow-engine`,
+  `automation-engine`, `connector-sdk`, `plugin-sdk`, `auth`, `notifications`, `files`, `audit`,
+  `ai`, `db`, `ui`, `config`, `logger`), the apps (`api`, `worker`, `admin-ui`, `portal`), the
+  modules (`crm`, `helpdesk`, `hrms`, `reimbursements`, `projects`, `invoicing`, `procurement`) and
+  `deps`, `ci`, `docs`, `dx`, `security`, `perf`. There is no `adr`, `workflow`, `modules` or
+  `isolation`: an ADR change is `docs(docs)`.
+- **Type** is one of `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `chore`, `ci`, `revert`,
+  `security`.
+- **Subject** is lower-case, and the whole header is at most 100 characters.
+- **Body lines** are at most 150 characters.
+
+A published commit cannot be reworded without a force-push, so check the header before the first
+push.
 
 ---
 

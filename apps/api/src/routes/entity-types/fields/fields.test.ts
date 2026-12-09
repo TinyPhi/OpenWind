@@ -7,6 +7,8 @@ import type * as EntityEngine from "@platform/entity-engine";
 // ── Mocks ─────────────────────────────────────────────────────────────────────
 
 const mockUpdateEntityField = vi.fn();
+const mockListEntityFields = vi.fn();
+const mockAuditUpdated = vi.fn();
 const requireRoleCalls: string[][] = [];
 
 vi.mock("@platform/auth", () => ({
@@ -39,8 +41,13 @@ vi.mock("@platform/entity-engine", async (importOriginal) => {
   return {
     ...real,
     updateEntityField: (...args: unknown[]) => mockUpdateEntityField(...args),
+    listEntityFields: (...args: unknown[]) => mockListEntityFields(...args),
   };
 });
+
+vi.mock("../../../lib/audit-definition-edits.js", () => ({
+  auditFieldUpdated: (...args: unknown[]) => mockAuditUpdated(...args),
+}));
 
 const { updateEntityFieldHandler } = await import("./update-field.js");
 
@@ -77,6 +84,7 @@ function makeField(
     isIndexed: false,
     isSystem: false,
     sortOrder: 0,
+    sensitivity: "internal",
     createdAt: new Date(),
     ...overrides,
   };
@@ -85,7 +93,11 @@ function makeField(
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 describe("PATCH /entity-types/:typeId/fields/:fieldId", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    // The route reads the field as it stands so it can audit the change (#1248).
+    mockListEntityFields.mockResolvedValue([makeField()]);
+  });
 
   it("is gated to admin/agent/user, with real access enforced per-workflow", () => {
     expect(requireRoleCalls).toContainEqual(["admin", "agent", "user"]);
@@ -103,6 +115,15 @@ describe("PATCH /entity-types/:typeId/fields/:fieldId", () => {
     expect(res.status).toBe(200);
     const json = await res.json();
     expect(json.data.label).toBe("Details");
+    expect(mockAuditUpdated).toHaveBeenCalledWith(
+      {},
+      expect.objectContaining({
+        tenantId: "t-aaa",
+        actorId: "u-bbb",
+        before: expect.objectContaining({ label: "Description" }),
+        after: expect.objectContaining({ label: "Details" }),
+      }),
+    );
   });
 
   it("returns 400 when body is empty (zod refine: at least one field required)", async () => {
@@ -173,6 +194,7 @@ describe("PATCH /entity-types/:typeId/fields/:fieldId", () => {
     });
 
     expect(res.status).toBe(404);
+    expect(mockAuditUpdated).not.toHaveBeenCalled();
   });
 
   it("passes tenantId, typeId, fieldId, and input through to the engine", async () => {

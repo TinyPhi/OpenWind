@@ -1,4 +1,14 @@
-import { eq, and, asc, isNull, or, inArray, sql, notExists } from "drizzle-orm";
+import {
+  eq,
+  and,
+  asc,
+  desc,
+  isNull,
+  or,
+  inArray,
+  sql,
+  notExists,
+} from "drizzle-orm";
 import type { DbOrTx } from "@platform/db";
 import {
   entityInstances,
@@ -66,6 +76,7 @@ import {
   resolveLookupFieldsBatch,
 } from "./lookup-resolver.js";
 import { fireEntityAuditHook } from "./audit-hook.js";
+import { assertFieldCapacity } from "./field-limits.js";
 import type { AuditFieldSensitivity } from "./audit-hook.js";
 import { getParentId } from "./child-relations.js";
 import {
@@ -1695,9 +1706,11 @@ export async function listEntities(
   // millisecond bucket, so the existing id tie-break still applies correctly
   // within that bucket.
   const truncatedCreatedAt = sql`date_trunc('milliseconds', ${entityInstances.createdAt})`;
+  const order = input.order ?? "asc";
   if (input.cursor) {
     const decoded = decodeCursor(input.cursor);
-    if (decoded) {
+    // A cursor issued for the other order is treated like an invalid one: it would skip or repeat rows.
+    if (decoded?.order === order) {
       // Built as a single raw SQL fragment, not gt()/eq() over `truncatedCreatedAt` --
       // those helpers expect a real Column on the left side to infer the
       // right side's pg type; handed a bare SQL<unknown> fragment instead,
@@ -1706,8 +1719,9 @@ export async function listEntities(
       // through a `sql` template the way it does for a typed Column
       // comparison -- it needs an ISO string handed to it directly.
       const decodedCreatedAtIso = decoded.createdAt.toISOString();
+      const beyond = order === "desc" ? sql`<` : sql`>`;
       conditions.push(
-        sql`(${truncatedCreatedAt} > ${decodedCreatedAtIso}::timestamptz OR (${truncatedCreatedAt} = ${decodedCreatedAtIso}::timestamptz AND ${entityInstances.id} > ${decoded.id}))`,
+        sql`(${truncatedCreatedAt} ${beyond} ${decodedCreatedAtIso}::timestamptz OR (${truncatedCreatedAt} = ${decodedCreatedAtIso}::timestamptz AND ${entityInstances.id} ${beyond} ${decoded.id}))`,
       );
     }
   }
@@ -1716,14 +1730,18 @@ export async function listEntities(
     .select()
     .from(entityInstances)
     .where(and(...conditions))
-    .orderBy(asc(truncatedCreatedAt), asc(entityInstances.id))
+    .orderBy(
+      ...(order === "desc"
+        ? [desc(truncatedCreatedAt), desc(entityInstances.id)]
+        : [asc(truncatedCreatedAt), asc(entityInstances.id)]),
+    )
     .limit(limit + 1);
 
   const hasMore = rows.length > limit;
   const data = hasMore ? rows.slice(0, limit) : rows;
   const last = data[data.length - 1];
   const nextCursor =
-    hasMore && last ? encodeCursor(last.createdAt, last.id) : null;
+    hasMore && last ? encodeCursor(last.createdAt, last.id, order) : null;
 
   // Batch-resolve lookup fields (two queries per relationType, no N+1),
   // then apply formula fields with lookup values already present.
@@ -1774,6 +1792,8 @@ export async function addEntityField(
   if (!entityType.allowCustomFields && entityType.tenantId !== null) {
     throw new EntityError("CUSTOM_FIELDS_NOT_ALLOWED", { entityTypeId });
   }
+
+  await assertFieldCapacity(db, tenantId, entityTypeId);
 
   const [row] = await db
     .insert(entityFields)

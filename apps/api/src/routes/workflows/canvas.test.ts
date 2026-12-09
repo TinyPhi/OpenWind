@@ -28,6 +28,15 @@ let mockInsertedTransitions: Array<{
   toState: string;
   allowedRoles: string[];
 }> = [];
+let mockInsertedStates: Array<{
+  id: string;
+  name: string;
+  label: string;
+  color: string | null;
+  isTerminal: boolean;
+  slaHours: number | null;
+  sortOrder: number;
+}> = [];
 
 vi.mock("@platform/audit", () => ({
   writeAuditEntry: (...args: unknown[]) => mockWriteAuditEntry(...args),
@@ -78,7 +87,17 @@ vi.mock("@platform/db", () => ({
         return {
           values: () =>
             Object.assign(Promise.resolve(), {
-              returning: () => Promise.resolve(mockInsertedTransitions),
+              returning: () =>
+                Promise.resolve(
+                  isStates
+                    ? mockInsertedStates
+                    : mockInsertedTransitions.map((t) => ({
+                        label: null,
+                        requiresComment: false,
+                        requiresFields: [],
+                        ...t,
+                      })),
+                ),
             }),
         };
       },
@@ -117,6 +136,8 @@ vi.mock("@platform/workflow-engine", async (importOriginal) => {
     ...real,
     getWorkflow: (...args: unknown[]) => mockGetWorkflow(...args),
     isWorkflowAdmin: (...args: unknown[]) => mockIsWorkflowAdmin(...args),
+    // The tests that remove a state have no rules to name it; the engine's own tests cover the check.
+    assertStateNotNamedByRule: () => Promise.resolve(),
   };
 });
 
@@ -178,6 +199,14 @@ function makeApp() {
   return app;
 }
 
+/** The audit entries written so far, optionally only those with this action. */
+function auditEntries(action?: string): Array<Record<string, unknown>> {
+  const entries = mockWriteAuditEntry.mock.calls.map(
+    (c) => c[1] as Record<string, unknown>,
+  );
+  return action ? entries.filter((e) => e["action"] === action) : entries;
+}
+
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 describe("PUT /workflows/:id/canvas", () => {
@@ -187,6 +216,7 @@ describe("PUT /workflows/:id/canvas", () => {
     mockIsWorkflowAdmin.mockReturnValue(true);
     mockWorkflowRow = null;
     mockInsertedTransitions = [];
+    mockInsertedStates = [];
     mockWriteAuditEntry.mockResolvedValue(undefined);
     mockAuthCtx = {
       tenantId: "t-aaa",
@@ -660,8 +690,10 @@ describe("PUT /workflows/:id/canvas", () => {
       ]);
 
       expect(res.status).toBe(200);
-      expect(mockWriteAuditEntry).toHaveBeenCalledTimes(1);
-      const entry = mockWriteAuditEntry.mock.calls[0]?.[1] as {
+      expect(auditEntries("workflow.transition_roles_updated")).toHaveLength(1);
+      const entry = auditEntries(
+        "workflow.transition_roles_updated",
+      )[0] as unknown as {
         action: string;
         resourceType: string;
         resourceId: string;
@@ -691,8 +723,10 @@ describe("PUT /workflows/:id/canvas", () => {
       const res = await save([]);
 
       expect(res.status).toBe(200);
-      expect(mockWriteAuditEntry).toHaveBeenCalledTimes(1);
-      const entry = mockWriteAuditEntry.mock.calls[0]?.[1] as {
+      expect(auditEntries("workflow.transition_roles_updated")).toHaveLength(1);
+      const entry = auditEntries(
+        "workflow.transition_roles_updated",
+      )[0] as unknown as {
         action: string;
         afterSnapshot: Record<string, string[] | null>;
         metadata: {
@@ -717,6 +751,179 @@ describe("PUT /workflows/:id/canvas", () => {
       mockWriteAuditEntry.mockRejectedValue(new Error("audit down"));
 
       const res = await save([existing(["admin"])]);
+
+      expect(res.status).toBe(500);
+    });
+  });
+
+  describe("definition edit audit (#1248)", () => {
+    const saveWith = (states: unknown[], transitions: unknown[]) =>
+      makeApp().request(`/${WF_ID}/canvas`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ states, transitions }),
+      });
+    const sameTransition = BASE_WORKFLOW.transitions[0];
+
+    it("writes nothing for a save that changes no definition", async () => {
+      const res = await saveWith(BASE_WORKFLOW.states, [sameTransition]);
+
+      expect(res.status).toBe(200);
+      expect(auditEntries()).toEqual([]);
+    });
+
+    it("audits a state added, with the new definition", async () => {
+      mockInsertedStates = [
+        {
+          id: "s-new",
+          name: "waiting",
+          label: "Waiting",
+          color: null,
+          isTerminal: false,
+          slaHours: 8,
+          sortOrder: 2,
+        },
+      ];
+      const res = await saveWith(
+        [
+          ...BASE_WORKFLOW.states,
+          {
+            id: "__new_s",
+            name: "waiting",
+            label: "Waiting",
+            isTerminal: false,
+            slaHours: 8,
+            sortOrder: 2,
+          },
+        ],
+        [sameTransition],
+      );
+
+      expect(res.status).toBe(200);
+      expect(auditEntries("workflow.state_added")).toEqual([
+        expect.objectContaining({
+          tenantId: "t-aaa",
+          actorId: "u-bbb",
+          resourceType: "workflow",
+          resourceId: WF_ID,
+          beforeSnapshot: null,
+          afterSnapshot: {
+            "s-new": {
+              name: "waiting",
+              label: "Waiting",
+              color: null,
+              isTerminal: false,
+              slaHours: 8,
+              sortOrder: 2,
+            },
+          },
+        }),
+      ]);
+    });
+
+    it("audits a state removed, with the definition it had", async () => {
+      const res = await saveWith([BASE_WORKFLOW.states[0]], []);
+
+      expect(res.status).toBe(200);
+      expect(auditEntries("workflow.state_removed")).toEqual([
+        expect.objectContaining({
+          resourceId: WF_ID,
+          afterSnapshot: null,
+          beforeSnapshot: {
+            "s-closed": expect.objectContaining({
+              name: "closed",
+              label: "Closed",
+              isTerminal: true,
+            }),
+          },
+        }),
+      ]);
+      // the transition that ended in it goes with it
+      expect(auditEntries("workflow.transition_removed")).toHaveLength(1);
+    });
+
+    it("audits a label change and an SLA change as separate entries, with old and new values", async () => {
+      const res = await saveWith(
+        [
+          { ...BASE_WORKFLOW.states[0], label: "Opened", slaHours: 4 },
+          BASE_WORKFLOW.states[1],
+        ],
+        [sameTransition],
+      );
+
+      expect(res.status).toBe(200);
+      expect(auditEntries("workflow.state_updated")).toEqual([
+        expect.objectContaining({
+          beforeSnapshot: { "s-open": { label: "Open" } },
+          afterSnapshot: { "s-open": { label: "Opened" } },
+          metadata: {
+            states: [{ stateId: "s-open", name: "open", renamed: false }],
+          },
+        }),
+      ]);
+      expect(auditEntries("workflow.sla_hours_updated")).toEqual([
+        expect.objectContaining({
+          beforeSnapshot: { "s-open": { slaHours: null } },
+          afterSnapshot: { "s-open": { slaHours: 4 } },
+        }),
+      ]);
+    });
+
+    it("audits only the SLA when only the SLA changed", async () => {
+      await saveWith(
+        [{ ...BASE_WORKFLOW.states[0], slaHours: 2 }, BASE_WORKFLOW.states[1]],
+        [sameTransition],
+      );
+
+      expect(auditEntries("workflow.state_updated")).toEqual([]);
+      expect(auditEntries("workflow.sla_hours_updated")).toHaveLength(1);
+    });
+
+    it("audits a transition added, with its definition", async () => {
+      mockInsertedTransitions = [
+        {
+          id: "t-new",
+          fromState: "closed",
+          toState: "open",
+          allowedRoles: [],
+        },
+      ];
+      await saveWith(BASE_WORKFLOW.states, [
+        sameTransition,
+        {
+          id: "__new_1",
+          fromState: "closed",
+          toState: "open",
+          label: "Reopen",
+          allowedRoles: [],
+          requiresComment: false,
+          requiresFields: [],
+        },
+      ]);
+
+      expect(auditEntries("workflow.transition_added")).toEqual([
+        expect.objectContaining({
+          beforeSnapshot: null,
+          afterSnapshot: {
+            "t-new": {
+              fromState: "closed",
+              toState: "open",
+              label: null,
+              requiresComment: false,
+              requiresFields: [],
+            },
+          },
+        }),
+      ]);
+    });
+
+    it("fails the request when a definition audit write fails, so the save rolls back", async () => {
+      mockWriteAuditEntry.mockRejectedValue(new Error("audit down"));
+
+      const res = await saveWith(
+        [{ ...BASE_WORKFLOW.states[0], slaHours: 2 }, BASE_WORKFLOW.states[1]],
+        [sameTransition],
+      );
 
       expect(res.status).toBe(500);
     });

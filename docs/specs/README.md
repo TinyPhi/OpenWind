@@ -22,6 +22,8 @@ Last reconciled: 2026-10-26 (#200).
 | [mandatory-ticket-fields](mandatory-ticket-fields.md)               | in-progress | Five mandatory fields on every ticket. PR 1 (title protected, fields visible, ticket page, schedule-rule user id) open; PR 2 (enforcement everywhere + backfill) next; T11 blocked on an ADR-012 amendment                 |
 | [my-org-view](my-org-view.md)                                       | in-progress | Org View tab + team roster + view-as-subordinate on the dashboard, built on the org-directory tree. Built on `feat/my-org-view`; isolation test pending a CI run                                                           |
 | [tenant-access-gate](tenant-access-gate.md)                         | in-progress | Check a login before the dashboard: tenant on this server, usable, OpenWind role; access-denied screen with countdown and full sign-out                                                                                    |
+| [demo-packs](demo-packs.md)                                         | in-progress | Vertical demo packs for sandboxes; plan in demo-packs-tasks.md.                                                                                                                                                            |
+| [line-items-field](line-items-field.md)                             | draft       | Table-of-rows field; ADR-026 accepted 2026-12-08, shared package in #1294, engine wiring next (#1259).                                                                                                                     |
 
 ## Implemented
 

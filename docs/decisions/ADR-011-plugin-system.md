@@ -260,6 +260,8 @@ Named explicitly, each with a trigger condition — not silent omissions.
 
 ## Implementation status
 
+_Historical (noted 2026-12-08): this list was written when the ADR was accepted. Items are not re-verified here. Current delivery state is in `docs/tracker/roadmap-tracker.md` and `docs/tracker/week-log/`._
+
 1. This ADR requires no code changes by itself — it documents Decisions #1-10 as already shipped
    (PR #397) and formalizes the gaps above, including the corrections from adversarial review, as
    tracked rather than silently accepted or silently overstated.

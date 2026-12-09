@@ -297,6 +297,7 @@ new ones.
 | ow-frontend     | 3001          | 3001      | `http://localhost:3001`                                                                                                                         |
 | ow-worker       | —             | —         | No HTTP surface — outbox poller, automation execution, SLA/notification/retention jobs. Without it, BullMQ jobs queue but nothing consumes them |
 | ow-clamav       | —             | —         | No public port — file-attachment malware scanning, used by `ow-worker`/`ow-backend` internally                                                  |
+| ow-migrate      | —             | —         | One-shot: applies the migrations and syncs the module catalog; `ow-backend` and `ow-worker` wait for it                                         |
 | ow-bootstrap    | —             | —         | One-shot, `profile: bootstrap`                                                                                                                  |
 | ow-secrets      | 8200          | 8200      | `http://localhost:8200`                                                                                                                         |
 | ow-secrets-init | —             | —         | One-shot, initializes OpenBao (idempotent — see below)                                                                                          |
@@ -446,6 +447,7 @@ refuses to start if any required variable is missing or malformed.
 | `NOTIFY_WHATSAPP_SUMMARY_TIMEZONE`      | `.env.example`    | IANA timezone for the summary cron. Defaults to `UTC`.                                    |
 | `SCHEDULE_CATCH_UP_MAX`                 | `.env.example`    | Cap on missed fires executed in one catch-up run. Optional — defaults to 24.              |
 | `SCHEDULE_MIN_INTERVAL_MINUTES`         | `.env.example`    | Closest two fires of a schedule rule may be, minutes (1–1380). Optional — defaults to 60. |
+| `DEMO_PACKS_DIR`                        | manual            | Demo-pack directory for `demo:*`. Optional — defaults to `demo-packs`.                    |
 
 **WhatsApp provider key (ADR-025).** There is no server-wide NMS key. With
 `NOTIFY_WHATSAPP_ENABLED=true`, an organisation admin saves the organisation's NMS project key,
@@ -496,6 +498,38 @@ pnpm seed:demo         # re-syncs the module catalog (needs MIGRATION_DATABASE_U
 
 Both run automatically as part of setup. Safe to re-run — all inserts use
 `ON CONFLICT DO NOTHING`.
+
+### Demo packs (sandbox demos)
+
+A demo pack is a directory of config SQL, a JSON data plan and personas that turns a sandbox
+tenant into a believable, populated demo for one vertical. Packs live in the **gitignored**
+`demo-packs/` directory at the repo root (override with `DEMO_PACKS_DIR`, relative paths are
+workspace-relative) and hold synthetic data only. Packs are not part of this repository: they are sales
+material, so keep yours in a private repository of your own and clone it into that folder. Format and
+rules: [demo-packs](specs/demo-packs.md).
+
+```bash
+pnpm demo:validate <pack-id>                              # schema, refs, lint — no database
+pnpm demo:apply <pack-id> --tenant <sandbox-tenant-id>    # needs the stack's Postgres + Redis
+pnpm demo:verify <pack-id> --tenant <sandbox-tenant-id>   # replays the pack's demo path, rolled back
+  [--persona <id>=<zitadel-user-id> ...]                  # bind a persona to a specific account
+  [--wipe]                                                # run the sandbox reset first (see below)
+  [--grant-roles]                                         # give agent/admin personas their Zitadel role
+```
+
+- `apply` only ever targets a sandbox tenant. Create the sandbox in the platform-admin dashboard
+  with **no modules selected**; the pack brings its own config.
+- It refuses a tenant that already has records of the pack's types. Re-run with `--wipe` (it runs
+  the same job as the dashboard's Reset, then applies), or press Reset in the dashboard first.
+  `--wipe` is refused for a sandbox with core modules installed, because reset would reseed their
+  sample data.
+- Teams, services, on-call windows, schedule rules and automation rules are matched by name and
+  updated, so applying twice never duplicates them (reset does not remove them).
+- Personas are bound to the tenant's accounts in e-mail order unless `--persona` says otherwise;
+  the command prints each persona's login. `--grant-roles` is best effort: if an account already has
+  an authorization Zitadel may refuse, in which case set the role in the Zitadel console.
+- **Records are dated into the past** (created, due and updated dates) so dashboards read as overdue
+  and the analytics trend has history. A seeded record's history tab still shows seed time.
 
 ### Direct database access
 
@@ -789,13 +823,15 @@ username" is off (and that the sandbox org has no override).
 ### API exits at startup: module catalog is empty
 
 The API reads the `modules` catalog as `app_user` before it listens and exits non-zero if it has
-no rows, because `app_user` cannot write it. Run the migration step as `migration_user`, which also
-syncs the catalog, then start the API again:
+no rows, because `app_user` cannot write it. `docker compose up -d` now runs the migration step for
+you through the one-shot `ow-migrate` service, and the backend and worker wait for it, so this only
+happens when that service failed (check `docker compose logs migrate`) or in host mode. To run the
+step yourself as `migration_user`, which also syncs the catalog, then start the API again:
 
 ```bash
 pnpm db:migrate        # host mode; needs MIGRATION_DATABASE_URL in .env.local
 # or, in the compose stack:
-docker compose --profile bootstrap up bootstrap
+docker compose run --rm migrate
 ```
 
 `pnpm reset:data` clears and re-syncs the catalog in one transaction, so it never leaves it empty.

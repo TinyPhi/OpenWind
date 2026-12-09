@@ -5,6 +5,7 @@ export type EntityErrorCode =
   | "FIELD_NOT_FOUND"
   | "FIELD_VALIDATION_FAILED"
   | "SYSTEM_FIELD_IMMUTABLE"
+  | "FIELD_IN_USE"
   | "CUSTOM_FIELDS_NOT_ALLOWED"
   | "FIELD_NAME_CONFLICT"
   | "RELATION_NOT_FOUND"
@@ -22,7 +23,10 @@ export type EntityErrorCode =
   | "TAG_NOT_FOUND"
   | "TAG_FORBIDDEN"
   | "TAG_ALREADY_EXISTS"
-  | "STATE_CHANGE_NOT_ALLOWED";
+  | "STATE_CHANGE_NOT_ALLOWED"
+  | "FIELD_LIMIT_EXCEEDED"
+  | "EXPECTED_REV_REQUIRED"
+  | "STALE_WRITE";
 
 export class EntityError extends Error {
   constructor(

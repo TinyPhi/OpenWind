@@ -11,8 +11,78 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Each organisation's admin saves its own NMS project key, sender number and template mapping in Settings → Notifications (`/admin/whatsapp-settings/credentials`, ADR-025). The key is encrypted with OpenBao Transit (tenant as context), stored in the new `tenant_messaging_credentials` table (forced RLS), never returned or logged, and audited without its value. Without saved credentials WhatsApp is unavailable for that organisation; an alert with no template in its mapping is not sent.
 - Flood control: at most one alert per ticket per cooldown, alerts to one person collected for a short window and sent as one bundled message above a threshold, and a gap between two messages to the same phone (all configurable, safe defaults).
 - A scheduled WhatsApp ticket summary (`NOTIFY_WHATSAPP_SUMMARY_CRON` in `NOTIFY_WHATSAPP_SUMMARY_TIMEZONE`, default Monday 10:00 UTC).
-- Settings: every user now sees the Notifications tab, where they give consent, choose which alerts they get and see recent WhatsApp activity; an admin can switch WhatsApp alerts off for the whole organization (`/admin/whatsapp-settings`). A consent pop-up asks once before any message is sent.
+- Settings: every user now sees the Notifications tab, where they give consent, choose which alerts they get and see recent WhatsApp activity; WhatsApp is off for an organisation until its admin turns it on (`/admin/whatsapp-settings`), and can only be turned on once credentials are saved. A consent pop-up asks once per policy version, only when the user has a phone number; "No thanks" is recorded and not asked again until the policy changes.
+- Consent can be withdrawn at any time (Settings → Notifications → Turn off). Withdrawing, saying "No thanks" to a new policy version, moving to a new number or being erased opts the number out at NMS (best effort); a new policy version stops messages until the user agrees again. Audit entries carry the masked number only.
+- The ticket name in alerts is a per-organisation option, off by default (`/admin/whatsapp-settings/ticket-name`); a template that needs it is skipped while it is off.
+- Queues hold user ids only; the send job re-reads consent, the organisation switch and the tenant's status when it sends.
+- Erasing a user removes their WhatsApp consent and summary entries; the tenant purge strips them from the tombstone's `tenants.config`. Migration 0177 adds `tenant_messaging_credentials`; migration 0178 lets `tenant_lifecycle_role` update `tenants.config` for that.
 - A ticket link from a WhatsApp alert now opens that ticket after login, not the dashboard (same-origin paths only).
+
+## [Unreleased — API key expiry notices reach someone who can act, and the banner sees every expiring key (#1311)]
+
+### Fixed
+
+- **Key expiry notice recipient.** The in-app and e-mail notice 14 and 3 days before a key expires went to the key's creator even if they had left the tenant or lost the admin role, so nobody who could rotate the key was told. It now goes to the creator while they are still an admin, and otherwise to the tenant's current admins (at most ten). When the admin list cannot be read, it goes to the creator, as before.
+- **Expiry banner.** The admin banner read the first page of keys (100, newest first) and filtered in the browser, so a tenant with many keys could miss the ones that expire first. `GET /api-keys` takes `expiringWithinDays` (1 to 365): the keys that expire within that window, soonest first, leaving out revoked and expired keys and keys whose replacement is live. The banner uses it, and its colours now come from the shared warning style.
+
+## [Unreleased — superset keeps one account per person and applies only a verified email (#1222, #1224)]
+
+### Fixed
+
+- **Superset: a person whose login name changes in Zitadel keeps their account.** The account is now found by the Zitadel subject it already carries, and its username follows the new login name, instead of a second account being created and the first left with the old name, email and saved work. A login name held by an account that belongs to a different subject is refused rather than handed that person's account; the same login name in two organisations is the usual cause (#1303 tracks making usernames unique). An account duplicated before this fix is not merged: sign-in picks the account named like the login, else the latest, and logs the ids; the runbook says how to remove the old one. An account that has not signed in since #799 is adopted by a login with the same name only when every role on it is one the sign-in hands out, so the bootstrap `admin` is never taken over.
+- **Superset: an unverified email is not applied.** The email claim is used, at account creation and at the sign-in refresh, only when Zitadel reports it verified. Otherwise a new account gets Flask-AppBuilder's placeholder address and an existing account keeps the email it has.
+
+## [Unreleased — partner responses state when the API key expires (X-API-Key-Expires-At, ADR-012 OQ-1)]
+
+### Added
+
+- A request authenticated with an API key now gets an `X-API-Key-Expires-At` response header (ISO 8601 UTC, for example `2027-03-01T10:20:30.000Z`) when the key has an expiry, so a partner integration can see how long it has left and warn its own operators. A key with no expiry gets no header. It is set only after every check has passed and the request is about to run, so an unknown, revoked or expired key, a suspended tenant, an IP block or a rate limit never returns it, and it cannot be used to probe a key. Migration 0176 makes the key lookup function return `expires_at`; the middleware reads the function's whole row and uses `expires_at` only when it is there, so the code and the migration can ship in either order (before the migration runs, there is simply no header).
+
+## [Unreleased — demo packs: load a believable, populated demo into a sandbox tenant]
+
+### Added
+
+- `pnpm demo:validate`, `demo:apply` and `demo:verify` (`apps/worker/src/demo-pack/`). A demo pack is a directory of config SQL, a JSON data plan and personas that turns a **sandbox** tenant into a populated demo for one vertical, dated into the past so dashboards read as lived-in. `validate` checks schema, references and content with no database; `apply` creates the pack's records through the engine in one tenant transaction (idempotent for teams, services, on-call windows, schedule rules and automation rules, which are matched by name; refuses a tenant that already holds the pack's records unless run with `--wipe`); `verify` replays the pack's demo path as each persona's role and rolls it back.
+- Guardrails: only a sandbox tenant is accepted; the loader refuses symbolic links, oversized files and path traversal; a content lint refuses e-mail addresses, phone-looking numbers and hard-coded UUIDs in config SQL; pack config SQL is trusted code, and the lint that refuses role or session changes, schema changes, grants and file copies is a mistake-catcher; apply also rolls the config SQL back if it left the tenant setting or the role changed, and re-checks inside the write transaction that the tenant is still a sandbox; a `webhook` action is refused.
+- `DEMO_PACKS_DIR` (default `demo-packs`, gitignored). Packs themselves are not in this repository.
+
+## [Unreleased — record detail shows names, line breaks and money properly, and phone touch targets are 44px]
+
+### Fixed
+
+- **Record detail (admin UI):** a reference field (for example a hospital or a surgeon) now shows the record's name instead of its raw id, looked up once per id per page session, with the id kept as a tooltip. Long text keeps the line breaks the user typed. A currency amount reads in the viewer's locale with grouped digits and the symbol (₹46,600, not "INR 46600"); an unknown currency code falls back to the plain form.
+- **History tab:** a record whose first recorded step is dated more than an hour after the record itself (which only happens for sample data that was dated into the past) now shows a plain notice that the steps' times may not match the dates above. Real records never show it.
+- **Phone:** on touch screens up to phone width, the controls on the request path (header, request list and board toolbar, create form, request detail) get at least a 44px hit area; the small avatar and refresh icons keep their drawn size and only their tappable area grows. Mouse and desktop layouts are unchanged.
+
+## [Unreleased — an entity type holds at most 200 fields (#1250)]
+
+### Changed
+
+- Adding a field to an entity type that already has 200 fields is refused with `409 FIELD_LIMIT_EXCEEDED` and a message naming the limit. Every field adds validation work to every write and read of the type's records; a measurement found the cost linear at about 0.01 ms per field, and the most any shipped module type has is about 7. A type that already has more keeps working and can still delete fields, and two adds at the same moment cannot both pass the count (ADR-003 EV-04).
+
+## [Unreleased — an API key's creator is told before it expires (#1254)]
+
+### Added
+
+- The person who created an API key now gets an in-app notification and an e-mail at 14 days and again at 3 days before the key expires, so a partner integration does not stop without warning. A key that is revoked, already expired, or already replaced by a live successor is skipped, and a threshold is never sent twice. A key with no recorded creator (minted before creators were stored) cannot be notified. Tenant admins also see a dashboard banner for keys expiring within 14 days (#1284). Migration 0175 adds `api_keys.expiry_notice_days` and the `api_key.expiring` notification type.
+
+## [Unreleased — edits to a workflow or entity type definition are audited (#1248)]
+
+### Added
+
+- Adding, changing, renaming and removing a workflow state, changing a state's SLA hours, adding and removing a transition, and adding, changing and removing an entity field now each write an entry to the admin audit log (`workflow.state_added`, `workflow.state_updated`, `workflow.state_removed`, `workflow.sla_hours_updated`, `workflow.transition_added`, `workflow.transition_removed`, `entity_field.added`, `entity_field.updated`, `entity_field.removed`). Each entry has who did it, the object, and the old and new definition values, never record data; one canvas save writes one entry per kind of change, and an edit that changes nothing writes none. With definitions edited in place and not versioned, this is how to answer "which rules were in force on a given date" (ADR-028 Decision 3). Migration 0175 extends the audit action check.
+
+## [Unreleased — the bootstrap image's tooling is pinned (#1279, ADR-023 OQ-8)]
+
+### Changed
+
+- `Dockerfile.bootstrap`, the image that creates secrets and seeds the database, no longer installs `pnpm`, `tsx` and `turbo` with an unpinned `npm install -g`, and no longer runs `pnpm install --no-frozen-lockfile`. pnpm now comes from the `packageManager` field in `package.json` through corepack (with its hash), every other tool is the version in `pnpm-lock.yaml` (`tsx` resolves from the workspace's `node_modules/.bin`, so the production override's bare `tsx` still works), and the install is `--frozen-lockfile`. A rebuild can no longer pick up different tool versions. A test in `packages/openbao-deploy` fails if the file goes back to an unpinned global install or a non-frozen install.
+
+## [Unreleased — an entity field that a rule, workflow step or formula uses can no longer be deleted (#1247)]
+
+### Changed
+
+- `DELETE /entity-types/:id/fields/:fieldId` now answers `409 FIELD_IN_USE` while an automation rule (condition or action), a workflow transition (condition or required field) or a formula field names the field. The message and a `references` list name what to fix. Before, the field was deleted and the rule, step or formula silently stopped working. A rule or workflow that belongs to a different entity type does not block the delete. Fields nothing uses delete as before (ADR-028 Decision 2, ADR-003 EV-02).
 
 ## [Unreleased — Superset account name and email follow Zitadel at login (#1075, #728 T15)]
 

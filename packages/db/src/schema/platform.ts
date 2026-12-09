@@ -11,6 +11,7 @@ import {
   uniqueIndex,
   boolean,
   integer,
+  smallint,
   primaryKey,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
@@ -169,6 +170,8 @@ export const apiKeys = pgTable(
     applicationNameActive: boolean("application_name_active")
       .default(true)
       .notNull(),
+    /** Migration 0175 — the tightest expiry-notice threshold (14 or 3 days) already sent to the creator; NULL = none yet. apps/worker/src/api-key-expiry-worker.ts claims it with a conditional UPDATE. expires_at only ever shortens (rotation overlap), so the marker only moves towards a tighter threshold; extending an expiry would have to clear it. Never returned by an API route. */
+    expiryNoticeDays: smallint("expiry_notice_days"),
   },
   (t) => ({
     tenantIdx: index("api_keys_tenant_idx").on(t.tenantId),
@@ -490,7 +493,7 @@ export const tenantSettings = pgTable("tenant_settings", {
 
 /**
  * tenantMessagingCredentials — each organisation's messaging-provider credentials for
- * WhatsApp ticket alerts (ADR-025 Decision 6, migration 0174). One row per tenant and
+ * WhatsApp ticket alerts (ADR-025 Decision 6, migration 0177). One row per tenant and
  * provider; no row means WhatsApp is unavailable for that organisation.
  *
  * RLS is enabled and forced. app_user has no SELECT on api_key_ciphertext, so never

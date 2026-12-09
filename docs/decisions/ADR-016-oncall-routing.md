@@ -211,9 +211,11 @@ ends_at`) on a GIST-indexed column; p99 target ≤ 100 ms enforced by an integra
 
 ## Implementation status
 
+_Historical (noted 2026-12-08): this list was written when the ADR was accepted. Items are not re-verified here. Current delivery state is in `docs/tracker/roadmap-tracker.md` and `docs/tracker/week-log/`._
+
 1. Create GitHub issues linking to this ADR for the 4-phase task breakdown in
    `docs/specs/oncall-routing.md`.
-2. Begin Phase 1 (DB migrations) once the ADR is accepted — see `§T` in the spec.
+2. Begin Phase 1 (DB migrations) once the ADR is accepted — see `§T` in the spec. **Done: Phases 1–4 are merged (CLAUDE.md, track 3E).**
 
 ---
 
