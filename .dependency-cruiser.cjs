@@ -138,6 +138,14 @@ module.exports = {
           "^(?:packages/(?:org-directory|db|auth|config|logger)/|@platform/(?:org-directory|db|auth|config|logger)(?:$|/))",
       },
     },
+    {
+      name: "line-items-imports-nothing",
+      comment:
+        "line-items runs in the browser and on the server and imports nothing: no workspace package, no npm package, no Node built-in (ADR-026 Decision 5).",
+      severity: "error",
+      from: { path: "^packages/line-items/src/", pathNot: "\\.test\\.ts$" },
+      to: { path: ".", pathNot: "^packages/line-items/src/" },
+    },
     ...noCrossAppRules,
   ],
   options: {
