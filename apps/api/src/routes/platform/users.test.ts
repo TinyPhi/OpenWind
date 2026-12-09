@@ -69,6 +69,13 @@ const { mockErasureRateLimit } = vi.hoisted(() => ({
 vi.mock("../../lib/rate-limit-tiers.js", () => ({
   enforceErasureRateLimit: mockErasureRateLimit,
 }));
+// The opt-out itself is unit-tested in whatsapp-opt-out.test.ts.
+const { mockOptOutWhatsApp } = vi.hoisted(() => ({
+  mockOptOutWhatsApp: vi.fn(),
+}));
+vi.mock("../../lib/whatsapp-opt-out.js", () => ({
+  optOutWhatsAppNumber: mockOptOutWhatsApp,
+}));
 vi.mock("../../services/user-erasure.js", () => ({
   eraseUserFromTenant: (...args: unknown[]) => mockEraseUserFromTenant(...args),
 }));
@@ -214,7 +221,9 @@ describe("GET /users", () => {
         rotatedApiKeys: [],
         wasMember: true,
         reportingAuditRowsPseudonymised: 3,
+        whatsappPhone: null,
       });
+      mockOptOutWhatsApp.mockResolvedValue(undefined);
       mockEnqueueErasure.mockResolvedValue(QUEUED);
       mockResolveState.mockResolvedValue(SUPERSET_STATE);
       mockOwed.mockReturnValue(false);
@@ -559,6 +568,38 @@ describe("GET /users", () => {
         expect(res.status).toBe(500);
         expect(mockEnqueueErasure).not.toHaveBeenCalled();
       });
+    });
+
+    it("opts the erased user's WhatsApp number out after the erasure commits (ADR-025 Decision 5)", async () => {
+      mockEraseUserFromTenant.mockResolvedValueOnce({
+        rotatedApiKeys: [],
+        wasMember: true,
+        reportingAuditRowsPseudonymised: 0,
+        whatsappPhone: "+919876543210",
+      });
+      mockWithTenantContext.mockImplementationOnce((_tenantId, cb) => cb({}));
+      const res = await makeApp().request("/users/target-user-123", {
+        method: "DELETE",
+      });
+      expect(res.status).toBe(200);
+      expect(mockOptOutWhatsApp).toHaveBeenCalledWith(
+        expect.any(String),
+        "+919876543210",
+        { userId: "target-user-123", reason: "erased" },
+      );
+    });
+
+    it("opts nothing out when the erased user had no WhatsApp number", async () => {
+      mockWithTenantContext.mockImplementationOnce((_tenantId, cb) => cb({}));
+      await makeApp().request("/users/target-user-123", { method: "DELETE" });
+      expect(mockOptOutWhatsApp).not.toHaveBeenCalled();
+    });
+
+    it("opts nothing out when the erasure fails", async () => {
+      mockEraseUserFromTenant.mockRejectedValueOnce(new Error("boom"));
+      mockWithTenantContext.mockImplementationOnce((_tenantId, cb) => cb({}));
+      await makeApp().request("/users/target-user-123", { method: "DELETE" });
+      expect(mockOptOutWhatsApp).not.toHaveBeenCalled();
     });
 
     it("queues no Superset erasure when the platform erasure fails (#728)", async () => {
