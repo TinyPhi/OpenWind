@@ -382,6 +382,21 @@ are not on a matched release line upstream — `novu-api`/`novu-worker`'s `:late
 what was actually running rather than forcing an artificial sync; if Novu compatibility issues
 ever surface, this is the first place to look.
 
+### Upgrading Zitadel
+
+The version is pinned in `scripts/zitadel-compose-template.yml` and `setup.sh` (currently v4.20.6).
+New installs get it from there. An existing install keeps the compose file it generated, so upgrade it
+by hand: change the `zitadel` image tag in `../zitadel/docker-compose.yml`, then
+`docker compose up -d zitadel` in that project. The `start-from-init` command runs the migrations at
+start; the data volume is kept, so take a database backup first (there is no documented rollback).
+
+Notes from the v4.15.1 to v4.20.6 move (tested 2026-12-09 on a throwaway instance, in place on the same
+volume): the migrations ran, users and the service token survived, and duplicate-name (409) and
+password-policy (400) replies were unchanged. Skip v4.18.0 (its setup step fails; use v4.19.0 or later).
+From v4.20.0, outbound TLS refuses chains through the compromised eMudhra CAs, so an SMTP, identity
+provider or webhook endpoint on one of those needs a new certificate. Login V2 is not enabled here, so
+the `ZITADEL_SESSION_COOKIE_SECRET` change for its device-code check does not apply until it is.
+
 ### Novu channel wiring (docs/specs/oncall-routing.md T29)
 
 `dispatch_severity_notification` (packages/automation-engine) writes one in-app `notifications`
