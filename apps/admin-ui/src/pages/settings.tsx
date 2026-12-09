@@ -20,6 +20,10 @@ import { fetchWithAuth, API_URL } from "../lib/api.js";
 import { userManager } from "../authProvider.js";
 import { WhatsAppAlertsSection } from "../components/whatsapp-alerts-section.js";
 import { SettingsIconRow } from "../components/settings-icon-row.js";
+import {
+  WhatsAppCredentialsForm,
+  type OrgWhatsAppSettings,
+} from "../components/whatsapp-credentials-form.js";
 
 type ModuleRow = {
   slug: string;
@@ -84,11 +88,11 @@ export function Settings(): React.ReactElement {
   const [outboundLoading, setOutboundLoading] = useState(false);
   const [outboundToggling, setOutboundToggling] = useState(false);
 
-  // WhatsApp notifications for the whole organisation (admin switch).
-  const [orgWhatsApp, setOrgWhatsApp] = useState<{
-    enabled: boolean;
-    serverAvailable: boolean;
-  } | null>(null);
+  // WhatsApp notifications for the whole organisation (admin switch and the
+  // organisation's own provider key, sender and templates).
+  const [orgWhatsApp, setOrgWhatsApp] = useState<OrgWhatsAppSettings | null>(
+    null,
+  );
   const [orgWhatsAppToggling, setOrgWhatsAppToggling] = useState(false);
 
   const [defaultTimezone, setDefaultTimezone] = useState<string>("");
@@ -191,9 +195,7 @@ export function Settings(): React.ReactElement {
     if (!roleLoaded || !isAdmin) return;
     void fetchWithAuth(`${API_URL}/admin/whatsapp-settings`)
       .then((res) => {
-        const data = (
-          res as { data?: { enabled: boolean; serverAvailable: boolean } }
-        ).data;
+        const data = (res as { data?: OrgWhatsAppSettings }).data;
         if (data) setOrgWhatsApp(data);
       })
       .catch(() => setOrgWhatsApp(null));
@@ -597,9 +599,11 @@ export function Settings(): React.ReactElement {
                 hint={
                   !orgWhatsApp.serverAvailable
                     ? "WhatsApp isn't set up on this server yet."
-                    : orgWhatsApp.enabled
-                      ? "On — users get WhatsApp ticket alerts and can choose a ticket summary."
-                      : "Off — no WhatsApp alerts or summaries for anyone. Users' consent is kept."
+                    : orgWhatsApp.credentials === null
+                      ? "Save your organisation's WhatsApp provider settings below to turn it on."
+                      : orgWhatsApp.enabled
+                        ? "On — users get WhatsApp ticket alerts and can choose a ticket summary."
+                        : "Off — no WhatsApp alerts or summaries for anyone. Users' consent is kept."
                 }
                 control={
                   <label className="settings-toggle">
@@ -608,13 +612,23 @@ export function Settings(): React.ReactElement {
                       aria-label="WhatsApp notifications for the organisation"
                       checked={orgWhatsApp.enabled}
                       disabled={
-                        orgWhatsAppToggling || !orgWhatsApp.serverAvailable
+                        orgWhatsAppToggling ||
+                        !orgWhatsApp.serverAvailable ||
+                        orgWhatsApp.credentials === null
                       }
                       onChange={(e) => void toggleOrgWhatsApp(e.target.checked)}
                     />
                     <span className="settings-toggle-track" />
                   </label>
                 }
+              />
+            )}
+            {/* Admin: the organisation's own NMS key (write-only), sender
+                number and template mapping (ADR-025 Decision 6). */}
+            {isAdmin && orgWhatsApp && (
+              <WhatsAppCredentialsForm
+                credentials={orgWhatsApp.credentials}
+                onSaved={setOrgWhatsApp}
               />
             )}
             {/* Each user's own WhatsApp alerts and ticket summary; reloads

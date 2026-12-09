@@ -384,15 +384,23 @@ describe("WhatsApp alerts through NMS", () => {
     ...MINIMAL_VALID_ENV,
     NOTIFY_WHATSAPP_ENABLED: "true",
     NOTIFY_BASE_URL: "https://notify.example.test",
-    NOTIFY_WABA_ACCESS_TOKEN: "nms-key",
   };
 
-  it("is off by default, with no templates", () => {
+  it("is off by default", () => {
     const env = EnvSchema.parse(MINIMAL_VALID_ENV);
     expect(env.NOTIFY_WHATSAPP_ENABLED).toBe(false);
     expect(env.NOTIFY_BASE_URL).toBeUndefined();
-    expect(env.NOTIFY_WABA_ACCESS_TOKEN).toBeUndefined();
-    expect(env.NOTIFY_WHATSAPP_TEMPLATES).toEqual({});
+  });
+
+  it("has no server-wide provider key, sender number or template list (ADR-025 Decision 6)", () => {
+    const env = EnvSchema.parse(ON) as Record<string, unknown>;
+    for (const removed of [
+      "NOTIFY_WABA_ACCESS_TOKEN",
+      "NOTIFY_WHATSAPP_SENDER_NUMBER",
+      "NOTIFY_WHATSAPP_TEMPLATES",
+    ]) {
+      expect(env).not.toHaveProperty(removed);
+    }
   });
 
   it("collects alerts per person for 2 minutes, bundles 5 or more, and spaces sends 6s apart by default", () => {
@@ -421,11 +429,8 @@ describe("WhatsApp alerts through NMS", () => {
     ).toBe(false);
   });
 
-  it("needs the base URL and the key when switched on", () => {
+  it("needs the base URL when switched on", () => {
     expect(EnvSchema.parse(ON).NOTIFY_WHATSAPP_ENABLED).toBe(true);
-    expect(
-      EnvSchema.safeParse({ ...ON, NOTIFY_WABA_ACCESS_TOKEN: "  " }).success,
-    ).toBe(false);
     const { NOTIFY_BASE_URL: _url, ...noUrl } = ON;
     expect(EnvSchema.safeParse(noUrl).success).toBe(false);
   });
@@ -435,20 +440,6 @@ describe("WhatsApp alerts through NMS", () => {
       EnvSchema.safeParse({
         ...ON,
         NOTIFY_BASE_URL: "http://notify.example.test",
-      }).success,
-    ).toBe(false);
-  });
-
-  it("accepts an optional sender number in international format", () => {
-    expect(EnvSchema.parse(ON).NOTIFY_WHATSAPP_SENDER_NUMBER).toBeUndefined();
-    expect(
-      EnvSchema.parse({ ...ON, NOTIFY_WHATSAPP_SENDER_NUMBER: "+919217842375" })
-        .NOTIFY_WHATSAPP_SENDER_NUMBER,
-    ).toBe("+919217842375");
-    expect(
-      EnvSchema.safeParse({
-        ...ON,
-        NOTIFY_WHATSAPP_SENDER_NUMBER: "9217842375",
       }).success,
     ).toBe(false);
   });
@@ -465,10 +456,16 @@ describe("WhatsApp alerts through NMS", () => {
     ).toBe(false);
   });
 
-  it("sends the summary every Monday 10:00 India time by default", () => {
+  it("sends the summary every Monday 10:00 UTC by default", () => {
     const env = EnvSchema.parse(ON);
     expect(env.NOTIFY_WHATSAPP_SUMMARY_CRON).toBe("0 10 * * 1");
-    expect(env.NOTIFY_WHATSAPP_SUMMARY_TIMEZONE).toBe("Asia/Kolkata");
+    expect(env.NOTIFY_WHATSAPP_SUMMARY_TIMEZONE).toBe("UTC");
+    expect(
+      EnvSchema.parse({
+        ...ON,
+        NOTIFY_WHATSAPP_SUMMARY_TIMEZONE: "Asia/Kolkata",
+      }).NOTIFY_WHATSAPP_SUMMARY_TIMEZONE,
+    ).toBe("Asia/Kolkata");
   });
 
   it("rejects a summary schedule that isn't a 5-field cron or a real timezone", () => {
@@ -490,87 +487,33 @@ describe("WhatsApp alerts through NMS", () => {
     ).toBe(false);
   });
 
-  it("parses a list of templates and defaults variables to none", () => {
-    const env = EnvSchema.parse({
+  it("refuses to switch it on in production unless secrets come from OpenBao (ADR-025 plan item 11)", () => {
+    const result = EnvSchema.safeParse({
       ...ON,
-      NOTIFY_WHATSAPP_TEMPLATES: JSON.stringify([
-        { alert: "test.hello", templateId: "hello_world", language: "en_US" },
-        {
-          alert: "ticket.activity",
-          templateId: "openwind_ticket_activity",
-          language: "en",
-          variables: ["ticket.name"],
-        },
-        {
-          alert: "ticket.assigned",
-          templateId: "ticket_assigned_v2",
-          language: "en",
-          variables: ["ticket.name", "ticket.short_id"],
-          button: "ticket.link",
-        },
-      ]),
+      NODE_ENV: "production",
+      SECRETS_PROVIDER: "local",
     });
-    expect(env.NOTIFY_WHATSAPP_TEMPLATES).toEqual({
-      "test.hello": {
-        templateId: "hello_world",
-        language: "en_US",
-        variables: [],
-      },
-      "ticket.activity": {
-        templateId: "openwind_ticket_activity",
-        language: "en",
-        variables: ["ticket.name"],
-      },
-      "ticket.assigned": {
-        templateId: "ticket_assigned_v2",
-        language: "en",
-        variables: ["ticket.name", "ticket.short_id"],
-        button: "ticket.link",
-      },
-    });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map((i) => i.message)).toContain(
+      "NOTIFY_WHATSAPP_ENABLED=true needs SECRETS_PROVIDER=openbao in production",
+    );
   });
 
-  it.each([
-    ["broken JSON", "[not json"],
-    [
-      "an object instead of a list",
-      JSON.stringify({
-        "ticket.activity": { templateId: "hello_world", language: "en" },
-      }),
-    ],
-    [
-      "a missing alert key",
-      JSON.stringify([{ templateId: "hello_world", language: "en" }]),
-    ],
-    [
-      "the same alert twice",
-      JSON.stringify([
-        { alert: "ticket.activity", templateId: "a", language: "en" },
-        { alert: "ticket.activity", templateId: "b", language: "en" },
-      ]),
-    ],
-    [
-      "a bad template name",
-      JSON.stringify([
-        { alert: "ticket.activity", templateId: "Bad Name", language: "en" },
-      ]),
-    ],
-    [
-      "a bad language",
-      JSON.stringify([
-        { alert: "ticket.activity", templateId: "x", language: "english" },
-      ]),
-    ],
-    [
-      "an unknown field",
-      JSON.stringify([
-        { alert: "ticket.activity", templateId: "x", language: "en", extra: 1 },
-      ]),
-    ],
-  ])("rejects %s in the template list", (_label, raw) => {
+  it("accepts it in production with OpenBao", () => {
+    // PRODUCTION_ENV (below) is an otherwise complete production env.
     expect(
-      EnvSchema.safeParse({ ...ON, NOTIFY_WHATSAPP_TEMPLATES: raw }).success,
-    ).toBe(false);
+      EnvSchema.safeParse({
+        ...PRODUCTION_ENV,
+        NOTIFY_WHATSAPP_ENABLED: "true",
+        NOTIFY_BASE_URL: "https://notify.example.test",
+      }).success,
+    ).toBe(true);
+  });
+
+  it("allows it outside production with the local secrets provider", () => {
+    expect(
+      EnvSchema.safeParse({ ...ON, SECRETS_PROVIDER: "local" }).success,
+    ).toBe(true);
   });
 });
 

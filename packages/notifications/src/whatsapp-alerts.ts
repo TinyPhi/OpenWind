@@ -1,14 +1,11 @@
-import { env, type WhatsAppTemplates } from "@platform/config";
-import {
-  createNmsWhatsAppClient,
-  type NmsTemplateComponent,
-  type NmsWhatsAppClient,
-} from "./whatsapp-nms.js";
+import type { NmsTemplateComponent } from "./whatsapp-nms.js";
+import type { WhatsAppTemplates } from "./whatsapp-credentials.js";
 
 /**
- * Glue between config (NOTIFY_* settings) and the NMS client: which client to
- * use, and which approved template an OpenWind alert maps to. Kept apart from
- * whatsapp-nms.ts so that client stays free of env reads.
+ * Which approved template an OpenWind alert maps to, and its filled-in
+ * placeholders. The mapping is the organisation's own
+ * (tenant_messaging_credentials.templates, ADR-025 Decision 7); the client
+ * comes from loadWhatsAppSender in whatsapp-credentials.ts.
  */
 
 // WhatsApp rejects template values with new lines, tabs or long runs of
@@ -28,35 +25,22 @@ export class WhatsAppTemplateError extends Error {
   }
 }
 
-/** The NMS client, or null when WhatsApp alerts are switched off. */
-export function getNmsWhatsAppClient(): NmsWhatsAppClient | null {
-  if (
-    !env.NOTIFY_WHATSAPP_ENABLED ||
-    env.NOTIFY_BASE_URL === undefined ||
-    env.NOTIFY_WABA_ACCESS_TOKEN === undefined
-  ) {
-    return null;
-  }
-  return createNmsWhatsAppClient({
-    baseUrl: env.NOTIFY_BASE_URL,
-    apiKey: env.NOTIFY_WABA_ACCESS_TOKEN,
-  });
-}
-
 function cleanVariable(value: string): string {
   return value.replace(/\s+/g, " ").trim().slice(0, MAX_VARIABLE_LENGTH);
 }
 
 /**
- * Looks up the template configured for an alert and fills its {{1}}, {{2}}…
- * placeholders, in the order the config lists them, from `values`.
+ * Looks up the organisation's template for an alert and fills its {{1}},
+ * {{2}}… placeholders, in the order the mapping lists them, from `values`.
  */
 export function resolveWhatsAppTemplate(
   alertKey: string,
   values: Record<string, string>,
-  templates: WhatsAppTemplates = env.NOTIFY_WHATSAPP_TEMPLATES,
+  templates: WhatsAppTemplates,
 ): ResolvedWhatsAppTemplate {
-  const template = templates[alertKey];
+  const template = Object.hasOwn(templates, alertKey)
+    ? templates[alertKey]
+    : undefined;
   if (template === undefined) {
     throw new WhatsAppTemplateError(
       `No WhatsApp template configured for alert "${alertKey}"`,

@@ -14,7 +14,7 @@ type Template = {
   button?: string;
 };
 
-const { state, env, nms, redisStore, tables, queued } = vi.hoisted(() => ({
+const { state, org, env, nms, redisStore, tables, queued } = vi.hoisted(() => ({
   // Alerts handed to whatsapp-alert-flush.ts (which does the sending).
   queued: [] as Array<{
     notificationId: string;
@@ -28,6 +28,7 @@ const { state, env, nms, redisStore, tables, queued } = vi.hoisted(() => ({
     queueFails: 0,
     tenantActive: true,
     available: true,
+    credentials: true,
     // notification_recipients for the notification
     recipientIds: ["u-bob", "u-carol"] as string[],
     // per-user consent: who has WhatsApp alerts on, with their number
@@ -44,10 +45,11 @@ const { state, env, nms, redisStore, tables, queued } = vi.hoisted(() => ({
       boolean
     >,
   },
+  // The organisation's template mapping (tenant_messaging_credentials.templates).
+  org: { templates: {} as Record<string, Template> },
   env: {
     NOTIFY_WHATSAPP_COOLDOWN_MINUTES: 15,
     NOTIFY_WHATSAPP_SUMMARY_TIMEZONE: "Asia/Kolkata",
-    NOTIFY_WHATSAPP_TEMPLATES: {} as Record<string, Template>,
   },
   nms: { send: vi.fn() },
   redisStore: new Map<string, string>(),
@@ -165,7 +167,16 @@ vi.mock("@platform/notifications", async (importOriginal) => {
   const actual = await importOriginal<typeof NotificationsModule>();
   return {
     ...actual,
-    getNmsWhatsAppClient: () => (state.available ? nms : null),
+    isWhatsAppServerEnabled: () => state.available,
+    // The organisation's own key and mapping; null = no credentials saved.
+    loadWhatsAppSender: () =>
+      Promise.resolve(
+        state.available && state.credentials
+          ? { client: nms, templates: org.templates }
+          : null,
+      ),
+    getWhatsAppCredentialsMetadata: () =>
+      Promise.resolve(state.credentials ? { templates: org.templates } : null),
     getWhatsAppRecipients: (
       _tx: unknown,
       _tenantId: string,
@@ -184,9 +195,7 @@ vi.mock("@platform/notifications", async (importOriginal) => {
       actual.resolveWhatsAppTemplate(
         alertKey,
         values,
-        env.NOTIFY_WHATSAPP_TEMPLATES as Parameters<
-          typeof actual.resolveWhatsAppTemplate
-        >[2],
+        org.templates as Parameters<typeof actual.resolveWhatsAppTemplate>[2],
       ),
   };
 });
@@ -236,6 +245,7 @@ beforeEach(() => {
   state.queueFails = 0;
   state.tenantActive = true;
   state.available = true;
+  state.credentials = true;
   state.recipientIds = ["u-bob", "u-carol"];
   state.consents = { "u-bob": BOB };
   state.ticket = {
@@ -246,7 +256,7 @@ beforeEach(() => {
   };
   state.states = { open: false, "in-progress": false, closed: true };
   env.NOTIFY_WHATSAPP_COOLDOWN_MINUTES = 15;
-  env.NOTIFY_WHATSAPP_TEMPLATES = {
+  org.templates = {
     "ticket.assigned": {
       templateId: "ticket_assigned_high",
       language: "en",
@@ -299,7 +309,7 @@ describe("processWhatsAppAlert", () => {
   });
 
   it("v2: adds the short ticket id and a button that opens the ticket", async () => {
-    env.NOTIFY_WHATSAPP_TEMPLATES["ticket.assigned"] = {
+    org.templates["ticket.assigned"] = {
       templateId: "ticket_assigned_v2",
       language: "en",
       variables: ["ticket.name", "ticket.short_id", "ticket.severity"],
@@ -426,6 +436,10 @@ describe("processWhatsAppAlert", () => {
 
   it.each([
     ["the server has WhatsApp off", () => (state.available = false)],
+    [
+      "the organisation has no WhatsApp credentials",
+      () => (state.credentials = false),
+    ],
     ["nobody involved turned alerts on", () => (state.consents = {})],
     ["the notification has no recipients", () => (state.recipientIds = [])],
     ["the tenant is not active", () => (state.tenantActive = false)],
@@ -476,7 +490,7 @@ describe("processWhatsAppAlert", () => {
   });
 
   it("queues nothing and does not retry when no template is configured", async () => {
-    env.NOTIFY_WHATSAPP_TEMPLATES = {};
+    org.templates = {};
     await expect(processWhatsAppAlert(ASSIGNED)).resolves.toBeUndefined();
     expect(queued).toEqual([]);
   });

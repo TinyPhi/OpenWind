@@ -9,17 +9,26 @@
  * another tenant's row. The same user id is used in both tenants on purpose:
  * only the tenant may tell them apart.
  *
+ * Each organisation's NMS credentials live in tenant_messaging_credentials
+ * (ADR-025 Decision 6); the admin credential routes are checked here too.
+ *
  * Mounts the real routers behind a pre-populated `auth` context (requireAuth
  * short-circuits when `c.get("auth")` is set) against real Postgres. Only the
- * service boundaries are faked: the Zitadel profile lookup (getUserById) and
- * the NMS WhatsApp client (an external HTTP API).
+ * service boundaries are faked: the Zitadel profile lookup (getUserById), the
+ * NMS WhatsApp client (an external HTTP API) and the Transit encrypt / decrypt
+ * (OpenBao) behind the credentials.
  */
 
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import type { Context, Next } from "hono";
-import { db, tenants, adminAuditLog } from "@platform/db";
+import {
+  db,
+  tenants,
+  adminAuditLog,
+  tenantMessagingCredentials,
+} from "@platform/db";
 import type { AuthContext } from "@platform/auth";
 import type * as PlatformAuth from "@platform/auth";
 import type * as PlatformNotifications from "@platform/notifications";
@@ -38,7 +47,16 @@ vi.mock("@platform/notifications", async (importOriginal) => {
     optIn: () => Promise.resolve(),
     optOut: () => Promise.resolve(),
   };
-  return { ...actual, getNmsWhatsAppClient: () => fakeNms };
+  return {
+    ...actual,
+    isWhatsAppServerEnabled: () => true,
+    // The real read of the organisation's row stays out of this test (it
+    // needs OpenBao to decrypt); the row itself is real, see beforeAll.
+    loadWhatsAppSender: () =>
+      Promise.resolve({ client: fakeNms, templates: {} }),
+    encryptWhatsAppApiKey: (tenantId: string, plain: string) =>
+      Promise.resolve(`placeholder:${tenantId}:${plain.length}`),
+  };
 });
 
 import { preferencesRouter } from "../../src/routes/preferences/index.js";
@@ -110,6 +128,9 @@ async function readConfig(tenantId: string): Promise<Record<string, unknown>> {
 
 async function cleanUp() {
   await db
+    .delete(tenantMessagingCredentials)
+    .where(inArray(tenantMessagingCredentials.tenantId, [TENANT_A, TENANT_B]));
+  await db
     .delete(adminAuditLog)
     .where(inArray(adminAuditLog.tenantId, [TENANT_A, TENANT_B]));
   await db.delete(tenants).where(inArray(tenants.id, [TENANT_A, TENANT_B]));
@@ -129,6 +150,16 @@ beforeAll(async () => {
       slug: `whatsapp-iso-b-${TENANT_B}`,
     },
   ]);
+  // Both organisations have saved credentials, so WhatsApp is available.
+  await db.insert(tenantMessagingCredentials).values(
+    [TENANT_A, TENANT_B].map((tenantId, i) => ({
+      tenantId,
+      provider: "nms",
+      apiKeyCiphertext: `placeholder:${tenantId}`,
+      senderNumber: `+1000000000${i + 1}`,
+      templates: {},
+    })),
+  );
 });
 
 afterAll(cleanUp);
@@ -243,5 +274,74 @@ describe("/admin/whatsapp-settings — tenant isolation and role gate", () => {
     });
     expect(res.status).toBe(403);
     expect((await readConfig(TENANT_B))["whatsapp_enabled"]).toBeUndefined();
+  });
+});
+
+describe("/admin/whatsapp-settings/credentials — tenant isolation and role gate", () => {
+  interface SettingsBody {
+    data: {
+      enabled: boolean;
+      credentials: { senderNumber: string; keySet: boolean } | null;
+    };
+  }
+
+  async function settings(tenantId: string): Promise<SettingsBody["data"]> {
+    const res = await makeApp(tenantId, ["admin"]).request(
+      "/admin/whatsapp-settings",
+    );
+    expect(res.status).toBe(200);
+    return ((await res.json()) as SettingsBody).data;
+  }
+
+  it("tenant A's admin replacing its credentials does not change tenant B's", async () => {
+    const res = await send(
+      makeApp(TENANT_A, ["admin"]),
+      "PUT",
+      "/admin/whatsapp-settings/credentials",
+      {
+        apiKey: ["fake", "key", "a"].join("-"),
+        senderNumber: "+10000000009",
+        templates: {},
+      },
+    );
+    expect(res.status).toBe(200);
+    expect(await res.text()).not.toContain("fake-key-a");
+
+    expect((await settings(TENANT_A)).credentials?.senderNumber).toBe(
+      "+10000000009",
+    );
+    expect((await settings(TENANT_B)).credentials?.senderNumber).toBe(
+      "+10000000002",
+    );
+  });
+
+  it("tenant A's admin removing its credentials leaves tenant B's", async () => {
+    const res = await makeApp(TENANT_A, ["admin"]).request(
+      "/admin/whatsapp-settings/credentials",
+      { method: "DELETE" },
+    );
+    expect(res.status).toBe(200);
+    expect((await settings(TENANT_A)).credentials).toBeNull();
+    expect((await settings(TENANT_B)).credentials).not.toBeNull();
+    expect((await readPreference(TENANT_B)).orgEnabled).toBe(true);
+  });
+
+  it("a non-admin cannot save or remove credentials", async () => {
+    const appAgent = makeApp(TENANT_B, ["agent"]);
+    const save = await send(
+      appAgent,
+      "PUT",
+      "/admin/whatsapp-settings/credentials",
+      { senderNumber: "+10000000008", templates: {} },
+    );
+    expect(save.status).toBe(403);
+    const remove = await appAgent.request(
+      "/admin/whatsapp-settings/credentials",
+      { method: "DELETE" },
+    );
+    expect(remove.status).toBe(403);
+    expect((await settings(TENANT_B)).credentials?.senderNumber).toBe(
+      "+10000000002",
+    );
   });
 });

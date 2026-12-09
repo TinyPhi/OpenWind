@@ -46,6 +46,7 @@ import {
   services,
   teamMembers,
   teams,
+  tenantMessagingCredentials,
   tenantUsers,
   ticketAlerts,
   ticketLabels,
@@ -96,7 +97,7 @@ const BUNDLE_EXCLUSIONS: Readonly<Record<string, string>> = {
   recordsAuthoredByOthers:
     "records written by other people that merely mention or reference the subject are not the subject's data and are not included",
   secrets:
-    "API key hashes, connector credentials, upload tokens and storage paths are never exported",
+    "API key hashes, connector credentials, messaging-provider keys, upload tokens and storage paths are never exported",
 };
 
 // Built on first use, not at import: many packages import the entity-engine with a
@@ -340,6 +341,15 @@ function buildSectionList(): readonly SectionSpec[] {
       keys: ["id", "connectorId", "createdAt", "disabledAt", "disabledBy"],
       userColumns: [{ key: "disabledBy" }],
       orderBy: "id",
+    },
+    {
+      // Who last saved the organisation's WhatsApp provider settings (ADR-025).
+      // Never the key or its ciphertext: app_user cannot read that column.
+      name: "tenantMessagingCredentials",
+      table: tenantMessagingCredentials,
+      keys: ["provider", "createdAt", "updatedAt", "updatedBy"],
+      userColumns: [{ key: "updatedBy" }],
+      orderBy: "provider",
     },
     {
       name: "labels",

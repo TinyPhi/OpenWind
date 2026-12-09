@@ -8,11 +8,13 @@ import {
   NmsError,
   WhatsAppTemplateError,
   buildNmsIdempotencyKey,
-  getNmsWhatsAppClient,
   isWhatsAppEnabledForTenant,
+  isWhatsAppServerEnabled,
+  loadWhatsAppSender,
   maskPhone,
   resolveWhatsAppTemplate,
   type NmsWhatsAppClient,
+  type WhatsAppTemplates,
 } from "@platform/notifications";
 import { connection, notifyWhatsAppFlushQueue } from "./queues.js";
 
@@ -166,6 +168,7 @@ async function takePending(
 /** One send; throws only when a retry can help. */
 async function send(
   client: NmsWhatsAppClient,
+  templates: WhatsAppTemplates,
   context: Record<string, unknown>,
   alertKey: string,
   values: Record<string, string>,
@@ -174,7 +177,7 @@ async function send(
 ): Promise<boolean> {
   let template;
   try {
-    template = resolveWhatsAppTemplate(alertKey, values);
+    template = resolveWhatsAppTemplate(alertKey, values, templates);
   } catch (err) {
     if (err instanceof WhatsAppTemplateError) {
       // A config gap, not a delivery failure — retrying can't fix it.
@@ -229,8 +232,7 @@ export async function flushWhatsAppAlerts(
   wait: (ms: number) => Promise<void> = sleep,
 ): Promise<void> {
   const { tenantId, userId } = data;
-  const client = getNmsWhatsAppClient();
-  if (client === null) return;
+  if (!isWhatsAppServerEnabled()) return;
 
   const items = await takePending(tenantId, userId, jobId);
   // Nothing to send — or an admin turned WhatsApp off for the organisation
@@ -245,7 +247,14 @@ export async function flushWhatsAppAlerts(
     return;
   }
 
-  const templates = env.NOTIFY_WHATSAPP_TEMPLATES;
+  // The organisation's own NMS key and template mapping (ADR-025 Decision 6).
+  // No saved credentials = WhatsApp unavailable for it: drop what was queued.
+  const sender = await loadWhatsAppSender(tenantId);
+  if (sender === null) {
+    await getRedis().del(flushingKey(jobId));
+    return;
+  }
+  const { client, templates } = sender;
   if (
     items.length >= env.NOTIFY_WHATSAPP_BUNDLE_THRESHOLD &&
     templates[BUNDLE_ALERT] !== undefined
@@ -266,6 +275,7 @@ export async function flushWhatsAppAlerts(
     const phone = items.at(-1)?.phone ?? items[0]?.phone ?? "";
     await send(
       client,
+      templates,
       { tenantId, userId, jobId, alerts: items.length },
       BUNDLE_ALERT,
       values,
@@ -284,6 +294,7 @@ export async function flushWhatsAppAlerts(
     try {
       const sent = await send(
         client,
+        templates,
         {
           tenantId,
           userId,

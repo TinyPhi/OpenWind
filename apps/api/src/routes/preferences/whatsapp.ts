@@ -37,10 +37,12 @@ import {
   SummaryScheduleSchema,
   WHATSAPP_ALERTS_AUDIT_RESOURCE,
   getCommunicationPolicy,
-  getNmsWhatsAppClient,
   getSummarySchedule,
   getWhatsAppConsent,
+  getWhatsAppCredentialsMetadata,
   isWhatsAppEnabledForTenant,
+  isWhatsAppServerEnabled,
+  loadWhatsAppSender,
   maskPhone,
   setSummarySchedule,
   setWhatsAppConsent,
@@ -89,6 +91,8 @@ interface WhatsAppPreferenceResponse {
 
 interface StoredState {
   orgEnabled: boolean;
+  /** The organisation's saved sender number; null = no credentials saved. */
+  senderNumber: string | null;
   consent: WhatsAppConsent;
   policy: CommunicationPolicy;
   summary: SummarySchedule | null;
@@ -103,6 +107,9 @@ async function readProfilePhone(userId: string): Promise<string | null> {
 function readStored(tenantId: string, userId: string): Promise<StoredState> {
   return withTenantContext(tenantId, async (tx) => ({
     orgEnabled: await isWhatsAppEnabledForTenant(tx, tenantId),
+    senderNumber:
+      (await getWhatsAppCredentialsMetadata(tx, tenantId))?.senderNumber ??
+      null,
     consent: await getWhatsAppConsent(tx, tenantId, userId),
     policy: await getCommunicationPolicy(tx, tenantId),
     summary: await getSummarySchedule(tx, tenantId, userId),
@@ -114,8 +121,9 @@ function toResponse(
   serverAvailable: boolean,
   profilePhone: string | null,
 ): WhatsAppPreferenceResponse {
-  const { consent, policy, summary, orgEnabled } = stored;
-  const available = serverAvailable && orgEnabled;
+  const { consent, policy, summary, orgEnabled, senderNumber } = stored;
+  // No saved credentials = WhatsApp unavailable for the organisation (ADR-025).
+  const available = serverAvailable && orgEnabled && senderNumber !== null;
   const agreedPolicyVersion = consent.policyVersion ?? null;
   return {
     available,
@@ -124,7 +132,7 @@ function toResponse(
     profilePhone,
     phone: consent.enabled ? consent.phone : null,
     updatedAt: consent.updatedAt,
-    senderNumber: env.NOTIFY_WHATSAPP_SENDER_NUMBER ?? null,
+    senderNumber,
     policy,
     agreedPolicyVersion,
     consentRequired: available && agreedPolicyVersion !== policy.version,
@@ -137,7 +145,7 @@ function toResponse(
 function notConfigured(): { error: string; message: string } {
   return {
     error: "WHATSAPP_NOT_CONFIGURED",
-    message: "WhatsApp alerts are not set up on this server",
+    message: "WhatsApp alerts are not set up for your organisation",
   } as const;
 }
 
@@ -222,7 +230,7 @@ export const getWhatsAppPreferenceHandler = factory.createHandlers(
       readProfilePhone(userId),
     ]);
     return c.json({
-      data: toResponse(stored, getNmsWhatsAppClient() !== null, profilePhone),
+      data: toResponse(stored, isWhatsAppServerEnabled(), profilePhone),
     });
   },
 );
@@ -241,8 +249,11 @@ export const agreeWhatsAppConsentHandler = factory.createHandlers(
     const { tenantId, userId, displayName } = c.get("auth");
     const { policyVersion } = c.req.valid("json");
 
-    const client = getNmsWhatsAppClient();
-    if (client === null) return c.json(notConfigured(), 409);
+    // The organisation's own NMS key, decrypted for this opt-in (ADR-025
+    // Decision 6); null = off on the server or no credentials saved.
+    const sender = await loadWhatsAppSender(tenantId);
+    if (sender === null) return c.json(notConfigured(), 409);
+    const { client } = sender;
 
     const [stored, profilePhone] = await Promise.all([
       readStored(tenantId, userId),
@@ -304,8 +315,11 @@ export const updateWhatsAppPreferenceHandler = factory.createHandlers(
       );
     }
 
-    const client = getNmsWhatsAppClient();
-    if (client === null) return c.json(notConfigured(), 409);
+    // The organisation's own NMS key, decrypted for this opt-in (ADR-025
+    // Decision 6); null = off on the server or no credentials saved.
+    const sender = await loadWhatsAppSender(tenantId);
+    if (sender === null) return c.json(notConfigured(), 409);
+    const { client } = sender;
 
     const [stored, profilePhone] = await Promise.all([
       readStored(tenantId, userId),
@@ -398,7 +412,7 @@ export const updateWhatsAppSummaryHandler = factory.createHandlers(
       readProfilePhone(userId),
     ]);
     return c.json({
-      data: toResponse(stored, getNmsWhatsAppClient() !== null, profilePhone),
+      data: toResponse(stored, isWhatsAppServerEnabled(), profilePhone),
     });
   },
 );

@@ -17,6 +17,7 @@ import {
   files,
   idempotencyKeys,
   connectorCredentials,
+  tenantMessagingCredentials,
   labels,
   ticketLabels,
   notificationPolicies,
@@ -64,6 +65,7 @@ export const USER_REFERENCE_COLUMNS_HANDLED: readonly string[] = [
   "tenant_users.user_id",
   "idempotency_keys.acting_person_id",
   "connector_credentials.disabled_by",
+  "tenant_messaging_credentials.updated_by",
   "labels.created_by",
   "ticket_labels.assigned_by",
   "notification_policies.created_by",
@@ -477,6 +479,17 @@ export async function eraseUserFromTenant(
       and(
         eq(connectorCredentials.tenantId, tenantId),
         eq(connectorCredentials.disabledBy, targetUserId),
+      ),
+    );
+  // Bookkeeping only (who last saved the organisation's WhatsApp provider
+  // settings, ADR-025); nulled, the row itself belongs to the organisation.
+  await tx
+    .update(tenantMessagingCredentials)
+    .set({ updatedBy: null })
+    .where(
+      and(
+        eq(tenantMessagingCredentials.tenantId, tenantId),
+        eq(tenantMessagingCredentials.updatedBy, targetUserId),
       ),
     );
   await tx

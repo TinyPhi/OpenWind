@@ -15,6 +15,7 @@ import {
 const state = vi.hoisted(() => ({
   roles: ["admin"] as string[],
   orgEnabled: true,
+  hasCredentials: true,
   puts: [] as unknown[],
 }));
 
@@ -45,7 +46,20 @@ vi.mock("../lib/api.js", () => ({
         state.orgEnabled = body.enabled;
       }
       return Promise.resolve({
-        data: { enabled: state.orgEnabled, serverAvailable: true },
+        data: {
+          enabled: state.orgEnabled && state.hasCredentials,
+          serverAvailable: true,
+          credentials: state.hasCredentials
+            ? {
+                provider: "nms",
+                keySet: true,
+                senderNumber: "+10000000001",
+                templates: {},
+                createdAt: "2026-12-01T00:00:00.000Z",
+                updatedAt: "2026-12-01T00:00:00.000Z",
+              }
+            : null,
+        },
       });
     }
     if (url === "/api/admin/platform-settings") {
@@ -60,6 +74,7 @@ const { Settings } = await import("./settings.js");
 beforeEach(() => {
   state.roles = ["admin"];
   state.orgEnabled = true;
+  state.hasCredentials = true;
   state.puts = [];
 });
 
@@ -86,12 +101,28 @@ describe("Settings → Notifications: WhatsApp for the organisation", () => {
     ).toBeTruthy();
   });
 
+  it("cannot be turned on before the organisation's credentials are saved", async () => {
+    state.hasCredentials = false;
+    await openNotifications();
+    const toggle = (await screen.findByLabelText(
+      "WhatsApp notifications for the organisation",
+    )) as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+    expect(toggle.disabled).toBe(true);
+    expect(
+      screen.getByRole("form", { name: "WhatsApp provider settings" }),
+    ).toBeTruthy();
+  });
+
   it("is not shown to a user who is not an admin", async () => {
     state.roles = ["agent"];
     await openNotifications();
     expect(await screen.findByText("user whatsapp section")).toBeTruthy();
     expect(
       screen.queryByLabelText("WhatsApp notifications for the organisation"),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("form", { name: "WhatsApp provider settings" }),
     ).toBeNull();
   });
 });
