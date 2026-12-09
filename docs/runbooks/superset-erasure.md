@@ -457,7 +457,13 @@ function in an already-listed file.
    Superset account, and a `tenant:<uuid>` role, only if that platform tenant maps to a Zitadel organisation
    (`tenant_for_org`, migration 0114) and they sign in to Superset. No code path removes a platform admin's Superset account
    when the person is removed. To check whether any exist: list the Superset users and compare them with the platform admins.
-10. **Removal outside OpenWind (not covered).** A user deleted or deactivated directly in the Zitadel console or management
+10. **Identity cleanup after a purge (`pnpm identity:delete-org`)**, `apps/worker/src/identity-cleanup/identity-cleanup.ts`
+    (#1265).
+    - An operator deletes a **purged** tenant's Zitadel organisation (`deleteOrg`), which removes its users' sign-ins. It is
+      refused for a tenant that is not purged, so the tenant erasure of path 2 has already queued the Superset accounts'
+      removal (when Stage 2 is on) before any sign-in is removed here. It removes no `tenant_users` row (the purge did) and
+      queues nothing itself.
+11. **Removal outside OpenWind (not covered).** A user deleted or deactivated directly in the Zitadel console or management
     API is removed from the sign-in but nothing in OpenWind reacts to it (no handler for a Zitadel user-removal event was
     found), so their Superset account and queries stay until someone runs `superset openwind-erase` for them (see "When it
     did not finish", step 2). Treat a removal done outside OpenWind as needing that step.
