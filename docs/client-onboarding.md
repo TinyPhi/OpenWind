@@ -581,7 +581,7 @@ Counsel to confirm. Keep a signed copy per activity.
   `record_reporting_audit()` ([ADR-019](decisions/ADR-019-reporting-tenant-isolation.md),
   Proposed). The Superset logger stores a typed SQL statement **truncated to 4000 characters**
   (`docker/superset/superset_config.py`). Typed SQL can itself contain personal data, and the
-  stored actor is the Zitadel login name in Stage 2. **It is capped, not pseudonymised.** The ADR
+  stored actor is the Zitadel subject (`audit_actor`, never the login name). **It is capped, not pseudonymised.** The ADR
   records a shipped gap where the Superset side did not fire (tracked in #709): confirm the
   current state before relying on this audit. Stage 2 is off by default.
 - **Event history** in `workflow_events` is swept by class (section 6.9).
