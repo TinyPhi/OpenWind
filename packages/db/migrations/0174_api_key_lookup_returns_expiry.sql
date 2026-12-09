@@ -7,8 +7,10 @@
 -- a fifth column. A function's return type cannot be changed in place, so it is dropped and created again.
 --
 -- Unchanged: it is SECURITY DEFINER with search_path = public, returns nothing for a revoked or expired key, never
--- returns key_hash, is not executable by PUBLIC, and app_user keeps EXECUTE. A new column on the end is harmless to
--- code that has not been updated, so the migration and the code can ship in either order.
+-- returns key_hash, is not executable by PUBLIC, and app_user keeps EXECUTE. Ordering: the middleware selects the
+-- function's whole row and reads expires_at only when the column is there, so the code can ship before this runs
+-- (there is no header until it does) and the migration can ship before the code (the extra column is ignored).
+-- The migrator runs every pending migration in one transaction, so the drop and the create are atomic.
 --
 -- Must apply after 0053 and after any later migration that recreates resolve_api_key_by_hash.
 --

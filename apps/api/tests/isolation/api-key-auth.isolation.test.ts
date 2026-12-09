@@ -490,3 +490,54 @@ describe("requireAuth end-to-end with an API key (real Postgres, no mocks)", () 
     expect(bodyB.auth.tenantId).toBe(TENANT_B);
   });
 });
+
+describe("requireAuth against the lookup function as it was before migration 0174 (real Postgres)", () => {
+  // The code can reach production before `pnpm db:migrate` has run. Naming expires_at in the query
+  // would then fail every API-key request, so the query must tolerate a function without it. The
+  // old function is recreated inside a transaction that is rolled back, so the migrated function
+  // is back in place afterwards.
+  class Rollback extends Error {}
+
+  it("still authenticates a key, and sends no expiry header, when the function has no expires_at", async () => {
+    let status = 0;
+    let header: string | null = "unset";
+    await db
+      .transaction(async (tx) => {
+        await tx.execute(
+          sql`DROP FUNCTION IF EXISTS resolve_api_key_by_hash(text)`,
+        );
+        await tx.execute(sql`
+          CREATE FUNCTION resolve_api_key_by_hash(p_key_hash text)
+          RETURNS TABLE (id uuid, tenant_id uuid, scopes text[], key_hash_argon2 text)
+          LANGUAGE sql SECURITY DEFINER SET search_path = public AS $$
+            SELECT id, tenant_id, scopes, key_hash_argon2 FROM api_keys
+            WHERE key_hash = p_key_hash AND revoked_at IS NULL
+              AND (expires_at IS NULL OR expires_at > now()) LIMIT 1;
+          $$
+        `);
+        const app = new Hono<{ Variables: { auth: AuthContext } }>();
+        app.get("/whoami", requireAuth(tx), (c) =>
+          c.json({ auth: c.get("auth") }),
+        );
+        const res = await app.request("/whoami", {
+          headers: { Authorization: `Bearer ${RAW_KEY_G}` },
+        });
+        status = res.status;
+        header = res.headers.get("X-API-Key-Expires-At");
+        throw new Rollback();
+      })
+      .catch((err: unknown) => {
+        if (!(err instanceof Rollback)) throw err;
+      });
+
+    expect(status).toBe(200);
+    expect(header).toBeNull();
+  });
+
+  it("has the migrated function back afterwards", async () => {
+    const rows = await db.execute<{ expires_at: Date | string | null }>(
+      sql`select expires_at from resolve_api_key_by_hash(${hashApiKey(RAW_KEY_G)}::text)`,
+    );
+    expect(rows[0]?.expires_at).toBeDefined();
+  });
+});

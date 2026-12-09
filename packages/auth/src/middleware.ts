@@ -1262,9 +1262,13 @@ async function resolveApiKey(
     tenant_id: string;
     scopes: string[];
     key_hash_argon2: string | null;
+    /** Present only once migration 0174 has run. */
     expires_at?: Date | string | null;
   }>(
-    sql`select id, tenant_id, scopes, key_hash_argon2, expires_at from resolve_api_key_by_hash(${keyHash}::text)`,
+    // `select *`, not a column list: before migration 0174 the function has no expires_at, and naming
+    // a column it lacks would fail every API-key request until the migration ran. The header is read
+    // from the row when the column is there and simply absent when it is not.
+    sql`select * from resolve_api_key_by_hash(${keyHash}::text)`,
   );
   const row = result[0];
 
