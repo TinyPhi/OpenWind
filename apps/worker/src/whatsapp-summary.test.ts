@@ -5,6 +5,7 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type * as NotificationsModule from "@platform/notifications";
+import type * as TenantSweepModule from "./tenant-sweep.js";
 
 type Counts = {
   open: number;
@@ -21,10 +22,13 @@ type Target = {
   schedule: Record<string, unknown> | null;
 };
 
-const { state, env, nms, queue } = vi.hoisted(() => ({
+const { state, env, nms, queue, sweep } = vi.hoisted(() => ({
+  sweep: { listed: 0 },
   state: {
     available: true,
     outbound: true,
+    // Tenants whose consent read fails (one tenant must not stop the rest).
+    failingTenants: new Set<string>(),
     tenants: [{ id: "t-1", trialEndsAt: null }] as Array<{
       id: string;
       trialEndsAt: Date | null;
@@ -77,6 +81,18 @@ vi.mock("./tenant-guard.js", () => ({
   validateActiveTenant: () => Promise.resolve(true),
 }));
 vi.mock("@platform/auth", () => ({ isTenantTrialActive: () => true }));
+// The real helpers, counting the tenant listing so the test can see the
+// sweep reads tenants through them (ADR-025 Implementation plan item 10).
+vi.mock("./tenant-sweep.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof TenantSweepModule>();
+  return {
+    ...actual,
+    listSweepTenants: (...args: Parameters<typeof actual.listSweepTenants>) => {
+      sweep.listed += 1;
+      return actual.listSweepTenants(...args);
+    },
+  };
+});
 vi.mock("@platform/config", () => ({ env }));
 vi.mock("@platform/logger", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -102,7 +118,10 @@ vi.mock("@platform/notifications", async (importOriginal) => {
   return {
     ...actual,
     getNmsWhatsAppClient: () => (state.available ? nms : null),
-    getAllWhatsAppSummaryTargets: () => Promise.resolve(state.recipients),
+    getAllWhatsAppSummaryTargets: (_tx: unknown, tenantId: string) =>
+      state.failingTenants.has(tenantId)
+        ? Promise.reject(new Error("db down"))
+        : Promise.resolve(state.recipients),
     resolveWhatsAppTemplate: (
       alertKey: string,
       values: Record<string, string>,
@@ -140,6 +159,9 @@ beforeEach(() => {
     },
   };
   currentUser = "u-bob";
+  state.tenants = [{ id: "t-1", trialEndsAt: null }];
+  state.failingTenants = new Set();
+  sweep.listed = 0;
   env.NOTIFY_WHATSAPP_ENABLED = true;
   nms.send
     .mockReset()
@@ -149,6 +171,17 @@ beforeEach(() => {
 });
 
 describe("runWhatsAppSummary", () => {
+  it("reads tenants through listSweepTenants, and one tenant's failure does not stop the others", async () => {
+    state.tenants = [
+      { id: "t-broken", trialEndsAt: null },
+      { id: "t-1", trialEndsAt: null },
+    ];
+    state.failingTenants = new Set(["t-broken"]);
+    await expect(runWhatsAppSummary(RUN)).resolves.toBeUndefined();
+    expect(sweep.listed).toBe(1);
+    expect(nms.send).toHaveBeenCalledTimes(1);
+  });
+
   it("sends each opted-in user their own counts, with the summary dates", async () => {
     await runWhatsAppSummary(RUN);
     expect(nms.send).toHaveBeenCalledTimes(1);

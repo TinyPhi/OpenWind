@@ -1,9 +1,7 @@
 import { Worker } from "@platform/telemetry";
-import { ne, sql, type SQL } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import {
-  db,
   isOutboundNotificationsEnabled,
-  tenants,
   withTenantContext,
 } from "@platform/db";
 import { isTenantTrialActive } from "@platform/auth";
@@ -24,6 +22,7 @@ import {
 import { computeNextFireAt, computePreviousFireAt } from "@platform/scheduler";
 import { connection, notifyWhatsAppSummaryQueue } from "./queues.js";
 import { validateActiveTenant } from "./tenant-guard.js";
+import { forEachTenant, listSweepTenants } from "./tenant-sweep.js";
 
 /**
  * WhatsApp ticket summary ("ticket.summary" in NOTIFY_WHATSAPP_TEMPLATES).
@@ -194,114 +193,122 @@ export async function runWhatsAppSummary(
   const timeZone = env.NOTIFY_WHATSAPP_SUMMARY_TIMEZONE;
   const today = shortDate(slot, timeZone);
 
-  const allTenants = await db
-    .select({ id: tenants.id, trialEndsAt: tenants.trialEndsAt })
-    .from(tenants)
-    .where(ne(tenants.status, "deleted"));
+  // Tenants come from the shared sweep helpers (issue #1078): every tenant
+  // that is not deleted, each one's work in its own tenant context, and one
+  // tenant's failure is logged without stopping the others.
+  const activeTrial = (await listSweepTenants()).filter((tenant) =>
+    isTenantTrialActive(tenant.trialEndsAt?.getTime() ?? null),
+  );
 
   let retryable: unknown = null;
   let sent = 0;
-  for (const tenant of allTenants) {
-    if (!isTenantTrialActive(tenant.trialEndsAt?.getTime() ?? null)) continue;
-    const tenantId = tenant.id;
-
-    const targets = await withTenantContext(tenantId, (tx) =>
-      getAllWhatsAppSummaryTargets(tx, tenantId),
-    );
-    // Only users whose summary time is in this slot: (slot - 5 min, slot].
-    const due = targets.flatMap((target) => {
-      const cron = summaryCron(target.schedule);
-      if (cron === null) return [];
-      const firedAt = computePreviousFireAt(cron, timeZone, slot);
-      return firedAt.getTime() > slot.getTime() - SWEEP_MS
-        ? [{ ...target, cron, firedAt }]
-        : [];
-    });
-    if (due.length === 0) continue;
-    if (!(await validateActiveTenant(tenantId, "WhatsApp summary"))) continue;
-
-    for (const { userId, phone, cron, firedAt } of due) {
-      // The fire before this one starts the "since" period; the next fire
-      // ends the "due" one.
-      const since = computePreviousFireAt(
-        cron,
-        timeZone,
-        new Date(firedAt.getTime() - 60_000),
+  const { failedTenantIds } = await forEachTenant(
+    "WhatsApp summary",
+    activeTrial.map((tenant) => tenant.id),
+    async (tenantId) => {
+      const targets = await withTenantContext(tenantId, (tx) =>
+        getAllWhatsAppSummaryTargets(tx, tenantId),
       );
-      const nextSummary = computeNextFireAt(cron, timeZone, firedAt);
-      const counts = await readCounts(
-        tenantId,
-        userId,
-        slot,
-        since,
-        nextSummary,
-      );
-      if (isEmpty(counts)) continue;
+      // Only users whose summary time is in this slot: (slot - 5 min, slot].
+      const due = targets.flatMap((target) => {
+        const cron = summaryCron(target.schedule);
+        if (cron === null) return [];
+        const firedAt = computePreviousFireAt(cron, timeZone, slot);
+        return firedAt.getTime() > slot.getTime() - SWEEP_MS
+          ? [{ ...target, cron, firedAt }]
+          : [];
+      });
+      if (due.length === 0) return;
+      if (!(await validateActiveTenant(tenantId, "WhatsApp summary"))) return;
 
-      let template: ResolvedWhatsAppTemplate;
-      try {
-        template = resolveWhatsAppTemplate(SUMMARY_ALERT, {
-          "summary.date": today,
-          "summary.open": String(counts.open),
-          "summary.high": String(counts.high),
-          "summary.overdue": String(counts.overdue),
-          "summary.due_period": `by ${shortDate(nextSummary, timeZone)}`,
-          "summary.due_upcoming": String(counts.dueUpcoming),
-          "summary.due_count": String(counts.overdue + counts.dueUpcoming),
-          "summary.period": `since ${shortDate(since, timeZone)}`,
-          "summary.new_assigned": String(counts.newAssigned),
-          "summary.severity_up": String(counts.severityUp),
-        });
-      } catch (err) {
-        if (err instanceof WhatsAppTemplateError) {
-          logger.warn(
-            { reason: err.message },
-            "WhatsApp summary: not sent — template not configured",
-          );
-          return;
-        }
-        throw err;
-      }
-
-      try {
-        const result = await client.send({
-          recipient: phone,
-          templateId: template.templateId,
-          language: template.language,
-          ...(template.components !== undefined
-            ? { components: template.components }
-            : {}),
-          // One key per scheduled send: a retry is deduped, the next
-          // scheduled summary (even later the same day) is not.
-          idempotencyKey: buildNmsIdempotencyKey(
-            `summary:${tenantId}:${userId}:${firedAt.toISOString()}`,
-            phone,
-          ),
-        });
-        sent += 1;
-        logger.info(
-          {
-            tenantId,
-            userId,
-            taskId: result.taskId,
-            duplicate: result.duplicate,
-            phone: maskPhone(phone),
-          },
-          "WhatsApp summary: accepted by NMS",
+      for (const { userId, phone, cron, firedAt } of due) {
+        // The fire before this one starts the "since" period; the next fire
+        // ends the "due" one.
+        const since = computePreviousFireAt(
+          cron,
+          timeZone,
+          new Date(firedAt.getTime() - 60_000),
         );
-      } catch (err) {
-        if (err instanceof NmsError && !err.retryable) {
-          logger.warn(
-            { tenantId, userId, code: err.code, phone: maskPhone(phone) },
-            "WhatsApp summary: NMS refused it — not retrying",
-          );
-          continue;
+        const nextSummary = computeNextFireAt(cron, timeZone, firedAt);
+        const counts = await readCounts(
+          tenantId,
+          userId,
+          slot,
+          since,
+          nextSummary,
+        );
+        if (isEmpty(counts)) continue;
+
+        let template: ResolvedWhatsAppTemplate;
+        try {
+          template = resolveWhatsAppTemplate(SUMMARY_ALERT, {
+            "summary.date": today,
+            "summary.open": String(counts.open),
+            "summary.high": String(counts.high),
+            "summary.overdue": String(counts.overdue),
+            "summary.due_period": `by ${shortDate(nextSummary, timeZone)}`,
+            "summary.due_upcoming": String(counts.dueUpcoming),
+            "summary.due_count": String(counts.overdue + counts.dueUpcoming),
+            "summary.period": `since ${shortDate(since, timeZone)}`,
+            "summary.new_assigned": String(counts.newAssigned),
+            "summary.severity_up": String(counts.severityUp),
+          });
+        } catch (err) {
+          if (err instanceof WhatsAppTemplateError) {
+            logger.warn(
+              { tenantId, reason: err.message },
+              "WhatsApp summary: not sent — template not configured",
+            );
+            return;
+          }
+          throw err;
         }
-        retryable = err;
+
+        try {
+          const result = await client.send({
+            recipient: phone,
+            templateId: template.templateId,
+            language: template.language,
+            ...(template.components !== undefined
+              ? { components: template.components }
+              : {}),
+            // One key per scheduled send: a retry is deduped, the next
+            // scheduled summary (even later the same day) is not.
+            idempotencyKey: buildNmsIdempotencyKey(
+              `summary:${tenantId}:${userId}:${firedAt.toISOString()}`,
+              phone,
+            ),
+          });
+          sent += 1;
+          logger.info(
+            {
+              tenantId,
+              userId,
+              taskId: result.taskId,
+              duplicate: result.duplicate,
+              phone: maskPhone(phone),
+            },
+            "WhatsApp summary: accepted by NMS",
+          );
+        } catch (err) {
+          if (err instanceof NmsError && !err.retryable) {
+            logger.warn(
+              { tenantId, userId, code: err.code, phone: maskPhone(phone) },
+              "WhatsApp summary: NMS refused it — not retrying",
+            );
+            continue;
+          }
+          retryable = err;
+        }
       }
-    }
+    },
+  );
+  if (sent > 0 || failedTenantIds.length > 0) {
+    logger.info(
+      { sent, failedTenants: failedTenantIds.length },
+      "WhatsApp summary: run finished",
+    );
   }
-  if (sent > 0) logger.info({ sent }, "WhatsApp summary: run finished");
   if (retryable !== null) throw retryable;
 }
 
