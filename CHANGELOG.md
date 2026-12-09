@@ -3,6 +3,16 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — two migration runs at once no longer collide, and new migrations must declare their locks (#1311)]
+
+### Fixed
+
+- **Starting two migration runs together (operators).** The compose `migrate` service and `bootstrap` can both start on a fresh setup. Without coordination one of them failed half way ("schema drizzle already exists", exit 1). `run-migrations.ts` now takes a session advisory lock first; the second run logs that it is waiting, then finds nothing pending and exits 0. It gives up after ten minutes with a message saying how to find the holder.
+
+### Changed
+
+- **Migration rule (developers).** A migration that takes a strong lock on a large table (a constraint or column-type change, an index, a `DROP INDEX`) must set `lock_timeout` and say in a `-- Locking:` comment what is locked and for how long. A test enforces it for every migration after 0176 and is shown to flag the two that caused trouble (0172, 0173).
+
 ## [Unreleased — superset keeps one account per person and applies only a verified email (#1222, #1224)]
 
 ### Fixed

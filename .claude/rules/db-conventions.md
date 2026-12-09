@@ -65,6 +65,22 @@ Each migration file must include:
 - `-- analytics: excluded (reason)` OR `-- analytics: included(col1,col2,...)` on every `CREATE TABLE`
 - Runs in a transaction — partial migrations are a production incident
 
+**Strong locks on large tables (#1311).** The runner applies every pending migration in one transaction, so a statement that
+takes a strong lock keeps it until the whole run commits, and every later query on that table queues behind a waiting
+lock. `CREATE INDEX CONCURRENTLY` and `NOT VALID` then `VALIDATE` do not help: this runner cannot split them into
+their own transactions. A migration numbered above 0176 that does `ALTER TABLE ... ADD/DROP CONSTRAINT`,
+`ALTER COLUMN ... TYPE` or `SET NOT NULL` on a large table, a `CREATE INDEX` on one, or any `DROP INDEX` must have both:
+
+- `SET LOCAL lock_timeout = '5s';` before the statement, so a blocked lock fails the migration instead of queueing every write;
+- a `-- Locking:` comment: which table, which lock, how long it is held (a scan of N rows) and why that is acceptable.
+
+The large tables are listed in `packages/db/src/migration-lock-safety.ts` (`LARGE_TABLES`); add a new append-heavy table
+there. `migration-lock-safety.test.ts` enforces this for every new migration and shows it would have flagged 0172 and 0173.
+A migration that must run on a table too large for one transaction is not a fit for this runner: say so in the PR.
+
+Only one migration run proceeds at a time: `run-migrations.ts` takes a session advisory lock first
+(`openwind:run-migrations`), so the compose `migrate` service and `bootstrap` starting together do not collide.
+
 Migration PR checklist:
 
 - [ ] `tenant_id NOT NULL` on all new tenant-scoped tables
@@ -74,6 +90,7 @@ Migration PR checklist:
 - [ ] Down migration (rollback SQL) at the top as a comment
 - [ ] Analytics annotation on every `CREATE TABLE`
 - [ ] Wired into tenant purge + per-user erasure (or exempted with a reason)
+- [ ] A strong lock on a large table has `SET LOCAL lock_timeout` and a `-- Locking:` comment
 
 ---
 

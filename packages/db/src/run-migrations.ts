@@ -8,6 +8,7 @@ import { migrate } from "drizzle-orm/postgres-js/migrator";
 import path from "path";
 import { config as loadDotenv } from "dotenv";
 import { syncModuleCatalog } from "./module-catalog.js";
+import { withMigrationLock } from "./migration-lock.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
@@ -74,19 +75,28 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
+  // One connection, on purpose: the migration lock below belongs to that connection (#1311).
   const client = postgres(url, { max: 1 });
   const db = drizzle(client);
 
   console.error("Running migrations from:", migrationsFolder);
 
   try {
-    await migrate(db, { migrationsFolder });
-    console.error("All migrations applied successfully.");
-    await syncReportingBindingKey(client);
-    // ADR-005 Amendment 1: the catalog is written by this migration-role
-    // connection on every run, never by the API (app_user is SELECT-only).
-    const synced = await syncModuleCatalog(db);
-    console.error(`Module catalog synced (${synced} modules).`);
+    // The compose migrate service and bootstrap can both start on a fresh setup; the second waits
+    // for the first and then finds nothing pending.
+    await withMigrationLock(
+      client,
+      async () => {
+        await migrate(db, { migrationsFolder });
+        console.error("All migrations applied successfully.");
+        await syncReportingBindingKey(client);
+        // ADR-005 Amendment 1: the catalog is written by this migration-role
+        // connection on every run, never by the API (app_user is SELECT-only).
+        const synced = await syncModuleCatalog(db);
+        console.error(`Module catalog synced (${synced} modules).`);
+      },
+      { log: (message) => console.error(message) },
+    );
   } catch (err) {
     console.error("Migration failed:", err);
     process.exit(1);
