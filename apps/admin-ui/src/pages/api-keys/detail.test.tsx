@@ -8,6 +8,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { FAR_FUTURE } from "./test-fixtures.js";
 
 const mockFetchWithAuth = vi.fn(
   (..._args: unknown[]): Promise<unknown> => Promise.resolve(null),
@@ -38,12 +39,6 @@ function renderPage(slug: string = ACME_SLUG): ReturnType<typeof render> {
     </MemoryRouter>,
   );
 }
-
-// A key that stays active whatever day the suite runs: a fixed date here stopped the suite passing
-// when it went by.
-const FAR_FUTURE = new Date(
-  Date.now() + 2 * 365 * 24 * 60 * 60 * 1000,
-).toISOString();
 
 const ACTIVE_KEY = {
   id: "key-1",
