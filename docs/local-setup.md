@@ -436,19 +436,24 @@ refuses to start if any required variable is missing or malformed.
 | `OTEL_EXPORTER_OTLP_ENDPOINT`           | `.env.example`    | HTTP endpoint for trace export (e.g., http://localhost:4318/v1/traces)                    |
 | `OTEL_SERVICE_NAME`                     | `.env.example`    | Service name for distributed trace grouping                                               |
 | `SCHEDULE_TICK_INTERVAL_SECONDS`        | `.env.example`    | Temporal scheduler tick poll interval, seconds. Optional — defaults to 60.                |
-| `NOTIFY_WHATSAPP_ENABLED`               | `.env.example`    | WhatsApp ticket alerts through NMS (#368). Defaults to `false`.                           |
+| `NOTIFY_WHATSAPP_ENABLED`               | `.env.example`    | WhatsApp ticket alerts (ADR-025). Defaults to `false`; production needs OpenBao.          |
 | `NOTIFY_BASE_URL`                       | `.env.example`    | NMS base URL, https only. Required when WhatsApp alerts are on.                           |
-| `NOTIFY_WABA_ACCESS_TOKEN`              | manual            | NMS WhatsApp API key, set in `.env.local`. Required when WhatsApp alerts are on.          |
-| `NOTIFY_WHATSAPP_SENDER_NUMBER`         | `.env.example`    | Sender number shown in the consent pop-up (display only). Optional.                       |
 | `NOTIFY_WHATSAPP_COOLDOWN_MINUTES`      | `.env.example`    | At most one alert per ticket in this window. Defaults to 15; 0 = no limit.                |
 | `NOTIFY_WHATSAPP_BUNDLE_WINDOW_SECONDS` | `.env.example`    | How long alerts to one person are collected. Defaults to 120; 0 = send right away.        |
 | `NOTIFY_WHATSAPP_BUNDLE_THRESHOLD`      | `.env.example`    | Alerts in one window that go out as one bundled message. Defaults to 5.                   |
 | `NOTIFY_WHATSAPP_SEND_GAP_SECONDS`      | `.env.example`    | Seconds between two messages to the same phone. Defaults to 6.                            |
 | `NOTIFY_WHATSAPP_SUMMARY_CRON`          | `.env.example`    | When the ticket summary goes out, 5-field cron. Defaults to `0 10 * * 1`.                 |
-| `NOTIFY_WHATSAPP_SUMMARY_TIMEZONE`      | `.env.example`    | IANA timezone for the summary cron. Defaults to `Asia/Kolkata`.                           |
-| `NOTIFY_WHATSAPP_TEMPLATES`             | `.env.example`    | JSON list mapping each alert to an approved WhatsApp template. Defaults to `[]` (none).   |
+| `NOTIFY_WHATSAPP_SUMMARY_TIMEZONE`      | `.env.example`    | IANA timezone for the summary cron. Defaults to `UTC`.                                    |
 | `SCHEDULE_CATCH_UP_MAX`                 | `.env.example`    | Cap on missed fires executed in one catch-up run. Optional — defaults to 24.              |
 | `SCHEDULE_MIN_INTERVAL_MINUTES`         | `.env.example`    | Closest two fires of a schedule rule may be, minutes (1–1380). Optional — defaults to 60. |
+
+**WhatsApp provider key (ADR-025).** There is no server-wide NMS key. With
+`NOTIFY_WHATSAPP_ENABLED=true`, an organisation admin saves the organisation's NMS project key,
+sender number and template mapping in Settings → Notifications. The key is encrypted with the
+configured secrets provider (`SECRETS_PROVIDER`, tenant id as context) before it is stored in
+`tenant_messaging_credentials`, and is never shown again. The dev OpenBao is in memory, so after
+it restarts the saved key no longer decrypts: save it again. Production refuses
+`NOTIFY_WHATSAPP_ENABLED=true` unless `SECRETS_PROVIDER=openbao`.
 
 **Why two database URLs?**
 `app_user` connects via PgBouncer in transaction mode, which is required for

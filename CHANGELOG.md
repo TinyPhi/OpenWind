@@ -7,9 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
-- WhatsApp ticket alerts sent through NMS: a ticket assigned to you, reopened, its due date approaching, or a mention of you. Off unless `NOTIFY_WHATSAPP_ENABLED=true`; `NOTIFY_BASE_URL` (https) and `NOTIFY_WABA_ACCESS_TOKEN` are then required at startup. Each alert uses the approved template mapped in `NOTIFY_WHATSAPP_TEMPLATES`; an alert with no template is not sent.
+- WhatsApp ticket alerts sent through NMS: a ticket assigned to you, reopened, its due date approaching, or a mention of you. Off unless `NOTIFY_WHATSAPP_ENABLED=true`; `NOTIFY_BASE_URL` (https) is then required at startup, and production also requires `SECRETS_PROVIDER=openbao`.
+- Each organisation's admin saves its own NMS project key, sender number and template mapping in Settings → Notifications (`/admin/whatsapp-settings/credentials`, ADR-025). The key is encrypted with OpenBao Transit (tenant as context), stored in the new `tenant_messaging_credentials` table (forced RLS), never returned or logged, and audited without its value. Without saved credentials WhatsApp is unavailable for that organisation; an alert with no template in its mapping is not sent.
 - Flood control: at most one alert per ticket per cooldown, alerts to one person collected for a short window and sent as one bundled message above a threshold, and a gap between two messages to the same phone (all configurable, safe defaults).
-- A scheduled WhatsApp ticket summary (`NOTIFY_WHATSAPP_SUMMARY_CRON` in `NOTIFY_WHATSAPP_SUMMARY_TIMEZONE`, default Monday 10:00 Asia/Kolkata).
+- A scheduled WhatsApp ticket summary (`NOTIFY_WHATSAPP_SUMMARY_CRON` in `NOTIFY_WHATSAPP_SUMMARY_TIMEZONE`, default Monday 10:00 UTC).
 - Settings: every user now sees the Notifications tab, where they give consent, choose which alerts they get and see recent WhatsApp activity; an admin can switch WhatsApp alerts off for the whole organization (`/admin/whatsapp-settings`). A consent pop-up asks once before any message is sent.
 - A ticket link from a WhatsApp alert now opens that ticket after login, not the dashboard (same-origin paths only).
 

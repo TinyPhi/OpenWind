@@ -1,5 +1,5 @@
 // Which in-app notification types also send a WhatsApp alert, and as which
-// alert in NOTIFY_WHATSAPP_TEMPLATES (whatsapp-alert-worker.ts decides the
+// alert in the organisation's template mapping (whatsapp-alert-worker.ts decides the
 // rest: severity, reopen, …). Kept in its own module so notification-worker.ts
 // can read it without starting that worker.
 export const WHATSAPP_ALERT_BY_EVENT_TYPE: ReadonlyMap<string, string> =
