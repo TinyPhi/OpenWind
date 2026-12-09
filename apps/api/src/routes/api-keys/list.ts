@@ -2,7 +2,17 @@ import { zValidator } from "../../lib/validator.js";
 import { z } from "zod";
 import { requireAuth, requireRole, requireIntrospection } from "@platform/auth";
 import { withTenantContext, apiKeys } from "@platform/db";
-import { and, eq, isNull, desc } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  isNotNull,
+  isNull,
+  lte,
+  sql,
+} from "drizzle-orm";
 import { factory } from "./factory.js";
 
 const ListApiKeysQuerySchema = z.object({
@@ -14,6 +24,11 @@ const ListApiKeysQuerySchema = z.object({
   // explicitly so it can show the full active/rotating/expired/revoked
   // lifecycle per spec R10, without changing the default for anyone else.
   includeRevoked: z.coerce.boolean().default(false),
+  // Only keys that expire within this many days, soonest first: active (not revoked, not yet
+  // expired) and not already being replaced, the same rule the expiry notices use (#1254). The
+  // expiry banner asks for this instead of reading a page of keys and filtering in the browser,
+  // which could miss the keys that expire first once a tenant has more than a page of them (#1311).
+  expiringWithinDays: z.coerce.number().int().min(1).max(365).optional(),
 });
 
 export const listApiKeysHandler = factory.createHandlers(
@@ -23,7 +38,9 @@ export const listApiKeysHandler = factory.createHandlers(
   zValidator("query", ListApiKeysQuerySchema),
   async (c) => {
     const { tenantId } = c.get("auth");
-    const { limit, offset, includeRevoked } = c.req.valid("query");
+    const { limit, offset, includeRevoked, expiringWithinDays } =
+      c.req.valid("query");
+    const now = new Date();
 
     const rows = await withTenantContext(tenantId, (tx) =>
       tx
@@ -44,11 +61,33 @@ export const listApiKeysHandler = factory.createHandlers(
         })
         .from(apiKeys)
         .where(
-          includeRevoked
-            ? eq(apiKeys.tenantId, tenantId)
-            : and(eq(apiKeys.tenantId, tenantId), isNull(apiKeys.revokedAt)),
+          expiringWithinDays !== undefined
+            ? and(
+                eq(apiKeys.tenantId, tenantId),
+                isNull(apiKeys.revokedAt),
+                isNotNull(apiKeys.expiresAt),
+                gt(apiKeys.expiresAt, now),
+                lte(
+                  apiKeys.expiresAt,
+                  new Date(now.getTime() + expiringWithinDays * 86_400_000),
+                ),
+                sql`NOT EXISTS (
+                  SELECT 1 FROM api_keys successor
+                  WHERE successor.tenant_id = ${tenantId}
+                    AND successor.rotated_from = ${apiKeys.id}
+                    AND successor.revoked_at IS NULL
+                    AND (successor.expires_at IS NULL OR successor.expires_at > ${now.toISOString()}::timestamptz)
+                )`,
+              )
+            : includeRevoked
+              ? eq(apiKeys.tenantId, tenantId)
+              : and(eq(apiKeys.tenantId, tenantId), isNull(apiKeys.revokedAt)),
         )
-        .orderBy(desc(apiKeys.createdAt))
+        .orderBy(
+          expiringWithinDays !== undefined
+            ? asc(apiKeys.expiresAt)
+            : desc(apiKeys.createdAt),
+        )
         .limit(limit)
         .offset(offset),
     );

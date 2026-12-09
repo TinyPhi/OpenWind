@@ -6,9 +6,10 @@
 -- expiry (apps/worker/src/api-key-expiry-worker.ts).
 --
 -- expiry_notice_days is the once-only marker: the tightest threshold (14 or 3) already notified for
--- this key. NULL means no notice yet. A key's expires_at never changes after it is created (a
--- replacement is a new row from the rotate route), so one column is enough and no per-expiry state
--- is needed. The worker claims a threshold with a conditional UPDATE in the same transaction that
+-- this key. NULL means no notice yet. A key's expires_at can only be shortened after it is created
+-- (the rotate route sets the old key's expiry to the end of the overlap window), never extended, so
+-- one column is enough: the marker only ever has to move towards a tighter threshold. A change that
+-- extended an expiry would have to clear the marker, or the notices for the new date would be skipped. The worker claims a threshold with a conditional UPDATE in the same transaction that
 -- writes the notification, so two worker instances cannot both send it.
 --
 -- api_keys already grants app_user table-level SELECT/INSERT/UPDATE/DELETE (0001), so the new
