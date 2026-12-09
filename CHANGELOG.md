@@ -3,6 +3,13 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — ClamAV is optional for local dev and demos, and required for stage and production]
+
+### Changed
+
+- **ClamAV is off in the local stack.** It moves behind the `av` Compose profile and `.env.example` sets `SKIP_AV_SCAN=true`, so dev, demos and presentations do not start the scanner (about 1.5 GB of RAM) and uploads are marked clean. `docker compose --profile av up -d` with `SKIP_AV_SCAN=false` scans locally. **An existing `.env.local` needs `SKIP_AV_SCAN=true`** (or the `av` profile), otherwise uploads stay `pending`.
+- **Stage and production still scan, with a check for it.** `docker-compose.prod.yml` takes ClamAV off the profile, `pnpm --filter @platform/openbao-deploy check:prod-compose` now fails if ClamAV is not part of the production stack, and the application already refuses to start in production with `SKIP_AV_SCAN=true`. Stage is run like production (`NODE_ENV=production`), so it is covered.
+
 ## [Unreleased — engine-reserved field names are refused by the database too, and line-items rules are tightened before they are wired in (#1259)]
 
 ### Changed

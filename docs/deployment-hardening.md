@@ -57,6 +57,14 @@ $DC exec ow-worker printenv NODE_ENV
 Both commands must print `production`. A missing value or `development` means the production safety
 checks are not active; correct the deployment before exposing it.
 
+## Antivirus scanning
+
+Stage and production scan every upload with ClamAV; a file is only served once it is `clean`. Run them
+exactly as production is run (`docker-compose.prod.yml` with `NODE_ENV=production`): that file starts
+ClamAV, the production compose check fails without it, and the application refuses to start with
+`SKIP_AV_SCAN=true`. Local development, demos and presentations skip the scan (`SKIP_AV_SCAN=true`, ClamAV not
+started); never copy that setting to a shared environment.
+
 ## TLS termination and HSTS
 
 Terminate TLS at a reverse proxy or load balancer. Do not expose the backend,
