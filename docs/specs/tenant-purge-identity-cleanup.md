@@ -3,7 +3,7 @@
 > What a tenant purge should do about the customer's Zitadel organisation and users, what Zitadel
 > keeps after a deletion, and three decisions for the owner. Issue [#1265](../../issues/1265).
 
-status: draft (D1, D2, D3 decided; Zitadel live check and provider options open; nothing built)
+status: decided; T1 checked live, T2, T3 and T5 built in #1328
 created: 2026-12-09
 
 Related: [client onboarding](../client-onboarding.md) section 10.6 and open question 5, ADR-015
@@ -123,12 +123,13 @@ Whatever Zitadel already holds (name, email) stays disclosed as in A.
 ## §R Requirements (D1 = B, D2 = B)
 
 R1: A purge never leaves the identity cleanup unnoticed.
-✓ the purge result and its audit row say whether a Zitadel organisation is outstanding, its id, and who must act.
-✓ a purged tenant with an outstanding organisation shows in a list the platform admin can see.
+✓ the purge's audit row says whether a Zitadel organisation is outstanding, its id, and that an operator must act.
+✓ a purged tenant with an outstanding organisation shows in a list the operator can run (`pnpm identity:outstanding`).
 
 R2: Deleting the organisation is a separate, guarded step.
-✓ a platform-admin action calls `deleteOrg()` after a confirm that names the organisation and the tenant, and writes an audit row.
-✓ refused unless the tenant is `purged` and the id matches the tenant row; the operator confirms by typing the organisation's id, so a customer-owned organisation is never deleted by accident.
+✓ an operator command (`pnpm identity:delete-org --tenant <uuid> --org <org id>`) calls `deleteOrg()` and writes an audit row naming the operator.
+✓ refused unless the tenant is `purged`, has an organisation not yet deleted, and the typed organisation id equals the stored one, so a customer-owned organisation is never deleted by accident; nothing is recorded unless Zitadel accepted the delete.
+_Built as a command, not a platform-admin action: the platform-admin role is read-only on `tenants` (ADR-022 Decision 1) and the task is rare, so no route, grant or ADR change was needed. Moving it into the platform-admin UI is an ADR-022 conversation._
 
 R3 (not built, not planned): an automatic delete for organisations OpenWind created. Revisit only if a customer needs it.
 
@@ -141,8 +142,8 @@ R4: The documents say what is true.
 | --- | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | T0  | **owner:** D1, D2, D3                                                                               | done 2026-12-09 (B, B, C)                                                                                                                                                                                                                                                                                            |
 | T1  | check F1 live: delete a throwaway user and organisation, then read what the event store still holds | **done 2026-12-09 on v4.20.6** (in-place upgrade of a v4.15.1 instance). After deleting the user and its organisation, the projections are empty but `eventstore.events2` still holds the `user.human.added` event with first name, last name, e-mail and phone in clear. F1 confirmed; not re-run on v4.15.1 itself |
-| T2  | record the outstanding organisation in the purge result and audit row; list it                      | ready                                                                                                                                                                                                                                                                                                                |
-| T3  | platform-admin delete action with confirm and audit, tests incl. refusal cases                      | ready (after T2)                                                                                                                                                                                                                                                                                                     |
+| T2  | record the outstanding organisation in the purge result and audit row; list it                      | built in #1328                                                                                                                                                                                                                                                                                                       |
+| T3  | platform-admin delete action with confirm and audit, tests incl. refusal cases                      | built as an operator command (see R2)                                                                                                                                                                                                                                                                                |
 | T4  | provisioning marks organisations OpenWind created; automatic delete for those, switchable           | dropped (D1 = B)                                                                                                                                                                                                                                                                                                     |
-| T5  | update client onboarding 10.6 and 10.10                                                             | ready                                                                                                                                                                                                                                                                                                                |
+| T5  | update client onboarding 10.6 and 10.10                                                             | done in #1328                                                                                                                                                                                                                                                                                                        |
 | T6  | `/security-review` (an irreversible, privileged call)                                               | with T3                                                                                                                                                                                                                                                                                                              |
