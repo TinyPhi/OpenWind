@@ -170,7 +170,7 @@ export const apiKeys = pgTable(
     applicationNameActive: boolean("application_name_active")
       .default(true)
       .notNull(),
-    /** Migration 0174 — the tightest expiry-notice threshold (14 or 3 days) already sent to the creator; NULL = none yet. apps/worker/src/api-key-expiry-worker.ts claims it with a conditional UPDATE. Never returned by an API route. */
+    /** Migration 0175 — the tightest expiry-notice threshold (14 or 3 days) already sent to the creator; NULL = none yet. apps/worker/src/api-key-expiry-worker.ts claims it with a conditional UPDATE. Never returned by an API route. */
     expiryNoticeDays: smallint("expiry_notice_days"),
   },
   (t) => ({

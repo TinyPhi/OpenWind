@@ -5,9 +5,9 @@ The owner chose both an e-mail and a banner. The banner is #1284. This entry is 
 ## Done
 
 - **Worker `api-key-expiry-worker.ts`:** every 6 hours (and on start) it lists the active tenants, then reads each tenant's keys inside an ordinary tenant-scoped transaction. A key that expires within 14 days gets one in-app notification and the usual e-mail for the creator, at the tightest threshold it has crossed (14, then 3 days). The notice links to `/api-keys`.
-- **Once only:** migration 0174 adds `api_keys.expiry_notice_days`, the tightest threshold already sent. It is claimed with a conditional UPDATE in the same transaction that writes the notification, so two worker instances cannot both send it, and a failed write rolls the claim back so the next run retries. A key's `expires_at` never changes (a replacement is a new row), so one column is enough; no notices table was needed, which also means no change to tenant purge, erasure or export coverage.
+- **Once only:** migration 0175 adds `api_keys.expiry_notice_days`, the tightest threshold already sent. It is claimed with a conditional UPDATE in the same transaction that writes the notification, so two worker instances cannot both send it, and a failed write rolls the claim back so the next run retries. A key's `expires_at` never changes (a replacement is a new row), so one column is enough; no notices table was needed, which also means no change to tenant purge, erasure or export coverage.
 - **Skipped on purpose:** revoked and already expired keys; a key whose replacement is live (the rotate route already told its owner); a key with no recorded creator (minted before migration 0053, logged as a warning).
-- **Migration 0174** also adds `api_key.expiring` to the `notifications.type` CHECK, re-listing every value from 0160.
+- **Migration 0175** also adds `api_key.expiring` to the `notifications.type` CHECK, re-listing every value from 0160.
 - **No new database role:** reading tenant by tenant under RLS avoids a cross-tenant sweeper role. The cost is one indexed query per active tenant every 6 hours.
 
 ## Tests

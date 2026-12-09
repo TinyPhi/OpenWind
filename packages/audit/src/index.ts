@@ -225,7 +225,20 @@ export type AuditAction =
   // 0168: written once when an erasure is still open 30 days after the row that owed it (#1195).
   | "superset_erasure.breached"
   // 0172: written once per request the sweep closes because Superset reports Stage 2 off (#1217).
-  | "superset_erasure.not_owed";
+  | "superset_erasure.not_owed"
+  // #1248, ADR-028 Decision 3 — edits to a workflow's or entity type's definition (states,
+  // transitions, SLA hours, entity fields), so "which rules were in force on date X" is answerable
+  // without versioning definitions. One entry per request, with the old and new definition values
+  // and never record data. Migration 0175 extends the DB CHECK constraint in the same commit.
+  | "workflow.state_added"
+  | "workflow.state_updated"
+  | "workflow.state_removed"
+  | "workflow.sla_hours_updated"
+  | "workflow.transition_added"
+  | "workflow.transition_removed"
+  | "entity_field.added"
+  | "entity_field.updated"
+  | "entity_field.removed";
 
 export type AuditEntryInput = {
   tenantId: string;

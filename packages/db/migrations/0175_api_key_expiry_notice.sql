@@ -1,4 +1,4 @@
--- Migration: 0174_api_key_expiry_notice
+-- Migration: 0175_api_key_expiry_notice
 -- analytics: excluded (one nullable column on api_keys, which is not an analytics relation)
 --
 -- #1254. A partner integration breaks when its API key expires and nobody was told. The worker now
