@@ -397,6 +397,144 @@ describe("PLATFORM_ADMIN_MFA_DEV_BYPASS", () => {
   });
 });
 
+describe("WhatsApp alerts through NMS", () => {
+  const ON = {
+    ...MINIMAL_VALID_ENV,
+    NOTIFY_WHATSAPP_ENABLED: "true",
+    NOTIFY_BASE_URL: "https://notify.example.test",
+  };
+
+  it("is off by default", () => {
+    const env = EnvSchema.parse(MINIMAL_VALID_ENV);
+    expect(env.NOTIFY_WHATSAPP_ENABLED).toBe(false);
+    expect(env.NOTIFY_BASE_URL).toBeUndefined();
+  });
+
+  it("has no server-wide provider key, sender number or template list (ADR-025 Decision 6)", () => {
+    const env = EnvSchema.parse(ON) as Record<string, unknown>;
+    for (const removed of [
+      "NOTIFY_WABA_ACCESS_TOKEN",
+      "NOTIFY_WHATSAPP_SENDER_NUMBER",
+      "NOTIFY_WHATSAPP_TEMPLATES",
+    ]) {
+      expect(env).not.toHaveProperty(removed);
+    }
+  });
+
+  it("collects alerts per person for 2 minutes, bundles 5 or more, and spaces sends 6s apart by default", () => {
+    const env = EnvSchema.parse(MINIMAL_VALID_ENV);
+    expect(env.NOTIFY_WHATSAPP_BUNDLE_WINDOW_SECONDS).toBe(120);
+    expect(env.NOTIFY_WHATSAPP_BUNDLE_THRESHOLD).toBe(5);
+    expect(env.NOTIFY_WHATSAPP_SEND_GAP_SECONDS).toBe(6);
+    expect(
+      EnvSchema.parse({
+        ...MINIMAL_VALID_ENV,
+        NOTIFY_WHATSAPP_BUNDLE_WINDOW_SECONDS: "0",
+      }).NOTIFY_WHATSAPP_BUNDLE_WINDOW_SECONDS,
+    ).toBe(0);
+  });
+
+  it.each([
+    ["NOTIFY_WHATSAPP_BUNDLE_WINDOW_SECONDS", "-1"],
+    ["NOTIFY_WHATSAPP_BUNDLE_WINDOW_SECONDS", "3601"],
+    ["NOTIFY_WHATSAPP_BUNDLE_THRESHOLD", "1"],
+    ["NOTIFY_WHATSAPP_BUNDLE_THRESHOLD", "101"],
+    ["NOTIFY_WHATSAPP_SEND_GAP_SECONDS", "61"],
+    ["NOTIFY_WHATSAPP_SEND_GAP_SECONDS", "2.5"],
+  ])("rejects %s=%s", (key, value) => {
+    expect(
+      EnvSchema.safeParse({ ...MINIMAL_VALID_ENV, [key]: value }).success,
+    ).toBe(false);
+  });
+
+  it("needs the base URL when switched on", () => {
+    expect(EnvSchema.parse(ON).NOTIFY_WHATSAPP_ENABLED).toBe(true);
+    const { NOTIFY_BASE_URL: _url, ...noUrl } = ON;
+    expect(EnvSchema.safeParse(noUrl).success).toBe(false);
+  });
+
+  it("refuses a plain http base URL", () => {
+    expect(
+      EnvSchema.safeParse({
+        ...ON,
+        NOTIFY_BASE_URL: "http://notify.example.test",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("limits a ticket to one alert per 15 minutes by default", () => {
+    expect(EnvSchema.parse(ON).NOTIFY_WHATSAPP_COOLDOWN_MINUTES).toBe(15);
+    expect(
+      EnvSchema.parse({ ...ON, NOTIFY_WHATSAPP_COOLDOWN_MINUTES: "0" })
+        .NOTIFY_WHATSAPP_COOLDOWN_MINUTES,
+    ).toBe(0);
+    expect(
+      EnvSchema.safeParse({ ...ON, NOTIFY_WHATSAPP_COOLDOWN_MINUTES: "-1" })
+        .success,
+    ).toBe(false);
+  });
+
+  it("sends the summary every Monday 10:00 UTC by default", () => {
+    const env = EnvSchema.parse(ON);
+    expect(env.NOTIFY_WHATSAPP_SUMMARY_CRON).toBe("0 10 * * 1");
+    expect(env.NOTIFY_WHATSAPP_SUMMARY_TIMEZONE).toBe("UTC");
+    expect(
+      EnvSchema.parse({
+        ...ON,
+        NOTIFY_WHATSAPP_SUMMARY_TIMEZONE: "Asia/Kolkata",
+      }).NOTIFY_WHATSAPP_SUMMARY_TIMEZONE,
+    ).toBe("Asia/Kolkata");
+  });
+
+  it("rejects a summary schedule that isn't a 5-field cron or a real timezone", () => {
+    expect(
+      EnvSchema.safeParse({
+        ...ON,
+        NOTIFY_WHATSAPP_SUMMARY_CRON: "every monday",
+      }).success,
+    ).toBe(false);
+    expect(
+      EnvSchema.safeParse({ ...ON, NOTIFY_WHATSAPP_SUMMARY_TIMEZONE: "India" })
+        .success,
+    ).toBe(false);
+  });
+
+  it("only accepts true or false for the switch", () => {
+    expect(
+      EnvSchema.safeParse({ ...ON, NOTIFY_WHATSAPP_ENABLED: "yes" }).success,
+    ).toBe(false);
+  });
+
+  it("refuses to switch it on in production unless secrets come from OpenBao (ADR-025 plan item 11)", () => {
+    const result = EnvSchema.safeParse({
+      ...ON,
+      NODE_ENV: "production",
+      SECRETS_PROVIDER: "local",
+    });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map((i) => i.message)).toContain(
+      "NOTIFY_WHATSAPP_ENABLED=true needs SECRETS_PROVIDER=openbao in production",
+    );
+  });
+
+  it("accepts it in production with OpenBao", () => {
+    // PRODUCTION_ENV (below) is an otherwise complete production env.
+    expect(
+      EnvSchema.safeParse({
+        ...PRODUCTION_ENV,
+        NOTIFY_WHATSAPP_ENABLED: "true",
+        NOTIFY_BASE_URL: "https://notify.example.test",
+      }).success,
+    ).toBe(true);
+  });
+
+  it("allows it outside production with the local secrets provider", () => {
+    expect(
+      EnvSchema.safeParse({ ...ON, SECRETS_PROVIDER: "local" }).success,
+    ).toBe(true);
+  });
+});
+
 describe("OPS_ALERT_EMAIL", () => {
   it.each([undefined, "", "ops@example.com", "a@example.com, b@example.com"])(
     "accepts %s",

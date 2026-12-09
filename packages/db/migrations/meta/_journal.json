@@ -1240,6 +1240,20 @@
       "when": 1794700800000,
       "tag": "0176_api_key_lookup_returns_expiry",
       "breakpoints": false
+    },
+    {
+      "idx": 177,
+      "version": "7",
+      "when": 1794787200000,
+      "tag": "0177_tenant_messaging_credentials",
+      "breakpoints": false
+    },
+    {
+      "idx": 178,
+      "version": "7",
+      "when": 1794873600000,
+      "tag": "0178_tenant_lifecycle_config_purge",
+      "breakpoints": false
     }
   ]
 }

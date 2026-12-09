@@ -21,6 +21,8 @@ import { RequirePlatformAdminMfa } from "./components/require-platform-admin-mfa
 import { AccessGate } from "./components/access-gate.js";
 import { AccessDenied } from "./pages/access-denied.js";
 import { ACCESS_DENIED_PATH } from "./lib/session-expiry.js";
+import { saveReturnPath } from "./lib/return-path.js";
+import { WhatsAppConsentGate } from "./components/whatsapp-consent-gate.js";
 import {
   Login,
   AuthCallback,
@@ -74,6 +76,14 @@ function AuthenticatedShell({
 }): React.ReactElement {
   useIdleLogout();
   return <>{children}</>;
+}
+
+// Signed out on a protected page (e.g. a ticket link from a WhatsApp alert):
+// remember the page so the sign-in callback can return to it.
+function RedirectToLogin(): React.ReactElement {
+  const { pathname, search, hash } = useLocation();
+  saveReturnPath(`${pathname}${search}${hash}`);
+  return <Navigate to="/login" />;
 }
 
 // Suspense + error boundary live inside the Layout so a lazy route loading (or
@@ -207,20 +217,21 @@ export function App(): React.ReactElement {
             {/* Protected routes */}
             <Route
               element={
-                <Authenticated
-                  key="protected"
-                  fallback={<Navigate to="/login" />}
-                >
+                <Authenticated key="protected" fallback={<RedirectToLogin />}>
                   <RejectPlatformAdmin>
                     {/* docs/specs/tenant-access-gate.md R3: nothing below renders, or loads
                         tenant data, until this login is known to be allowed here. */}
                     <AccessGate>
                       <AuthenticatedShell>
-                        <EntityTypeProvider>
-                          <Layout>
-                            <ShellOutlet />
-                          </Layout>
-                        </EntityTypeProvider>
+                        {/* Communication consent at sign-in: covers OpenWind until the
+                            user agrees to the organisation's policy. */}
+                        <WhatsAppConsentGate>
+                          <EntityTypeProvider>
+                            <Layout>
+                              <ShellOutlet />
+                            </Layout>
+                          </EntityTypeProvider>
+                        </WhatsAppConsentGate>
                       </AuthenticatedShell>
                     </AccessGate>
                   </RejectPlatformAdmin>

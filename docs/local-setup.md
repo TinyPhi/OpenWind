@@ -415,31 +415,47 @@ integration store, not `.env`, so they're never in this repo's environment surfa
 All variables are validated by Zod in `packages/config/src/env.ts`. The app
 refuses to start if any required variable is missing or malformed.
 
-| Variable                              | Written by        | Purpose                                                                                   |
-| ------------------------------------- | ----------------- | ----------------------------------------------------------------------------------------- |
-| `DATABASE_URL`                        | `.env.example`    | App connection via PgBouncer (transaction mode, required for RLS)                         |
-| `MIGRATION_DATABASE_URL`              | `.env.example`    | Direct Postgres for DDL — bypasses PgBouncer                                              |
-| `DATABASE_DIRECT_URL`                 | `.env.example`    | Direct Postgres as `app_user` for advisory locks (#752)                                   |
-| `DATABASE_LOCK_POOL_MAX`              | `.env.example`    | Direct lock pool size per process (default 5); counts toward `max_connections`            |
-| `ZITADEL_MASTERKEY`                   | `setup.sh`/`.ps1` | Zitadel's own encryption key — generated once, reused on re-run                           |
-| `ZITADEL_ADMIN_PASSWORD`              | `setup.sh`/`.ps1` | Password for `owZitadelAdmin@openwind.local` — generated once, reused on re-run           |
-| `ZITADEL_ISSUER`                      | bootstrap         | OIDC issuer URL — must match JWT `iss` claim exactly                                      |
-| `ZITADEL_AUDIENCE`                    | bootstrap         | Project ID — must match JWT `aud` claim                                                   |
-| `ZITADEL_OIDC_CLIENT_ID`              | bootstrap         | Frontend OIDC client (public client, PKCE — no secret in normal operation)                |
-| `ZITADEL_OIDC_CLIENT_SECRET`          | bootstrap         | Empty for the frontend app (registered as a public/PKCE client)                           |
-| `ZITADEL_INTROSPECTION_CLIENT_ID`     | bootstrap         | Token introspection service account                                                       |
-| `ZITADEL_INTROSPECTION_CLIENT_SECRET` | bootstrap         | Token introspection secret                                                                |
-| `ZITADEL_KEY_JSON`                    | bootstrap         | Base64 machine key for M2M API calls                                                      |
-| `VITE_ZITADEL_ISSUER`                 | bootstrap         | Same issuer, prefixed for Vite (browser-accessible)                                       |
-| `VITE_ZITADEL_OIDC_CLIENT_ID`         | bootstrap         | Same client ID for Vite                                                                   |
-| `ANTHROPIC_API_KEY`                   | manual            | Optional — AI features only; unset disables AI (`AiNotConfiguredError`)                   |
-| `TELEMETRY_ENABLED`                   | `.env.example`    | Flag to enable/disable OpenTelemetry and Prometheus collection                            |
-| `OTEL_EXPORTER_OTLP_ENDPOINT`         | `.env.example`    | HTTP endpoint for trace export (e.g., http://localhost:4318/v1/traces)                    |
-| `OTEL_SERVICE_NAME`                   | `.env.example`    | Service name for distributed trace grouping                                               |
-| `SCHEDULE_TICK_INTERVAL_SECONDS`      | `.env.example`    | Temporal scheduler tick poll interval, seconds. Optional — defaults to 60.                |
-| `SCHEDULE_CATCH_UP_MAX`               | `.env.example`    | Cap on missed fires executed in one catch-up run. Optional — defaults to 24.              |
-| `SCHEDULE_MIN_INTERVAL_MINUTES`       | `.env.example`    | Closest two fires of a schedule rule may be, minutes (1–1380). Optional — defaults to 60. |
-| `DEMO_PACKS_DIR`                      | manual            | Demo-pack directory for `demo:*`. Optional — defaults to `demo-packs`.                    |
+| Variable                                | Written by        | Purpose                                                                                   |
+| --------------------------------------- | ----------------- | ----------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                          | `.env.example`    | App connection via PgBouncer (transaction mode, required for RLS)                         |
+| `MIGRATION_DATABASE_URL`                | `.env.example`    | Direct Postgres for DDL — bypasses PgBouncer                                              |
+| `DATABASE_DIRECT_URL`                   | `.env.example`    | Direct Postgres as `app_user` for advisory locks (#752)                                   |
+| `DATABASE_LOCK_POOL_MAX`                | `.env.example`    | Direct lock pool size per process (default 5); counts toward `max_connections`            |
+| `ZITADEL_MASTERKEY`                     | `setup.sh`/`.ps1` | Zitadel's own encryption key — generated once, reused on re-run                           |
+| `ZITADEL_ADMIN_PASSWORD`                | `setup.sh`/`.ps1` | Password for `owZitadelAdmin@openwind.local` — generated once, reused on re-run           |
+| `ZITADEL_ISSUER`                        | bootstrap         | OIDC issuer URL — must match JWT `iss` claim exactly                                      |
+| `ZITADEL_AUDIENCE`                      | bootstrap         | Project ID — must match JWT `aud` claim                                                   |
+| `ZITADEL_OIDC_CLIENT_ID`                | bootstrap         | Frontend OIDC client (public client, PKCE — no secret in normal operation)                |
+| `ZITADEL_OIDC_CLIENT_SECRET`            | bootstrap         | Empty for the frontend app (registered as a public/PKCE client)                           |
+| `ZITADEL_INTROSPECTION_CLIENT_ID`       | bootstrap         | Token introspection service account                                                       |
+| `ZITADEL_INTROSPECTION_CLIENT_SECRET`   | bootstrap         | Token introspection secret                                                                |
+| `ZITADEL_KEY_JSON`                      | bootstrap         | Base64 machine key for M2M API calls                                                      |
+| `VITE_ZITADEL_ISSUER`                   | bootstrap         | Same issuer, prefixed for Vite (browser-accessible)                                       |
+| `VITE_ZITADEL_OIDC_CLIENT_ID`           | bootstrap         | Same client ID for Vite                                                                   |
+| `ANTHROPIC_API_KEY`                     | manual            | Optional — AI features only; unset disables AI (`AiNotConfiguredError`)                   |
+| `TELEMETRY_ENABLED`                     | `.env.example`    | Flag to enable/disable OpenTelemetry and Prometheus collection                            |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`           | `.env.example`    | HTTP endpoint for trace export (e.g., http://localhost:4318/v1/traces)                    |
+| `OTEL_SERVICE_NAME`                     | `.env.example`    | Service name for distributed trace grouping                                               |
+| `SCHEDULE_TICK_INTERVAL_SECONDS`        | `.env.example`    | Temporal scheduler tick poll interval, seconds. Optional — defaults to 60.                |
+| `NOTIFY_WHATSAPP_ENABLED`               | `.env.example`    | WhatsApp ticket alerts (ADR-025). Defaults to `false`; production needs OpenBao.          |
+| `NOTIFY_BASE_URL`                       | `.env.example`    | NMS base URL, https only. Required when WhatsApp alerts are on.                           |
+| `NOTIFY_WHATSAPP_COOLDOWN_MINUTES`      | `.env.example`    | At most one alert per ticket in this window. Defaults to 15; 0 = no limit.                |
+| `NOTIFY_WHATSAPP_BUNDLE_WINDOW_SECONDS` | `.env.example`    | How long alerts to one person are collected. Defaults to 120; 0 = send right away.        |
+| `NOTIFY_WHATSAPP_BUNDLE_THRESHOLD`      | `.env.example`    | Alerts in one window that go out as one bundled message. Defaults to 5.                   |
+| `NOTIFY_WHATSAPP_SEND_GAP_SECONDS`      | `.env.example`    | Seconds between two messages to the same phone. Defaults to 6.                            |
+| `NOTIFY_WHATSAPP_SUMMARY_CRON`          | `.env.example`    | When the ticket summary goes out, 5-field cron. Defaults to `0 10 * * 1`.                 |
+| `NOTIFY_WHATSAPP_SUMMARY_TIMEZONE`      | `.env.example`    | IANA timezone for the summary cron. Defaults to `UTC`.                                    |
+| `SCHEDULE_CATCH_UP_MAX`                 | `.env.example`    | Cap on missed fires executed in one catch-up run. Optional — defaults to 24.              |
+| `SCHEDULE_MIN_INTERVAL_MINUTES`         | `.env.example`    | Closest two fires of a schedule rule may be, minutes (1–1380). Optional — defaults to 60. |
+| `DEMO_PACKS_DIR`                        | manual            | Demo-pack directory for `demo:*`. Optional — defaults to `demo-packs`.                    |
+
+**WhatsApp provider key (ADR-025).** There is no server-wide NMS key. With
+`NOTIFY_WHATSAPP_ENABLED=true`, an organisation admin saves the organisation's NMS project key,
+sender number and template mapping in Settings → Notifications. The key is encrypted with the
+configured secrets provider (`SECRETS_PROVIDER`, tenant id as context) before it is stored in
+`tenant_messaging_credentials`, and is never shown again. The dev OpenBao is in memory, so after
+it restarts the saved key no longer decrypts: save it again. Production refuses
+`NOTIFY_WHATSAPP_ENABLED=true` unless `SECRETS_PROVIDER=openbao`.
 
 **Why two database URLs?**
 `app_user` connects via PgBouncer in transaction mode, which is required for

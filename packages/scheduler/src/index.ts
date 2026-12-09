@@ -1,6 +1,7 @@
 export {
   validateCronExpr,
   computeNextFireAt,
+  computePreviousFireAt,
   getNextFires,
   describeCronExpr,
   minimumFireGapMs,

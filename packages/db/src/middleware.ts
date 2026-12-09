@@ -174,6 +174,28 @@ export async function withTenantPurgeRoleSavepoint<T>(
 }
 
 /**
+ * For the one helper that decrypts an organisation's messaging-provider key
+ * (packages/notifications whatsapp-credentials.ts, ADR-025 Decision 6). Runs `fn` as
+ * messaging_credential_reader (migration 0177): NOLOGIN, NOBYPASSRLS, SELECT on only
+ * tenant_id, provider, api_key_ciphertext and templates of tenant_messaging_credentials, and
+ * nothing else. app_user cannot read api_key_ciphertext. app.tenant_id is set, so the table's
+ * tenant RLS policies still confine the read to `tenantId`; callers keep their explicit
+ * tenant_id filter. Use it for that one read, nothing else.
+ */
+export async function withMessagingCredentialReadContext<T>(
+  tenantId: string,
+  fn: (tx: Tx) => Promise<T>,
+): Promise<T> {
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`SET LOCAL ROLE messaging_credential_reader`);
+    await tx.execute(
+      sql`SELECT set_config('app.tenant_id', ${tenantId}, true)`,
+    );
+    return fn(tx);
+  });
+}
+
+/**
  * For the only paths that may delete workflow_events rows: the retention sweep, tenant purge
  * and sandbox reset (migration 0147). app_user cannot DELETE them. app.tenant_id is set so the
  * table's tenant RLS policy still confines every statement to `tenantId`; callers keep their

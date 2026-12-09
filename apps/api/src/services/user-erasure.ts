@@ -17,6 +17,7 @@ import {
   files,
   idempotencyKeys,
   connectorCredentials,
+  tenantMessagingCredentials,
   labels,
   ticketLabels,
   notificationPolicies,
@@ -33,6 +34,7 @@ import {
 } from "@platform/db";
 import type { EntityField } from "@platform/entity-engine";
 import { compactTeamPositions } from "@platform/teams";
+import { removeWhatsAppUserEntries } from "@platform/notifications";
 
 const REDACTED = "[REDACTED]";
 
@@ -64,6 +66,7 @@ export const USER_REFERENCE_COLUMNS_HANDLED: readonly string[] = [
   "tenant_users.user_id",
   "idempotency_keys.acting_person_id",
   "connector_credentials.disabled_by",
+  "tenant_messaging_credentials.updated_by",
   "labels.created_by",
   "ticket_labels.assigned_by",
   "notification_policies.created_by",
@@ -159,6 +162,12 @@ export type UserErasureResult = {
    * #1139). Recorded on the erase audit row as evidence for criterion 21.
    */
   reportingAuditRowsPseudonymised: number;
+  /**
+   * The WhatsApp number the user had agreed to (ADR-025 Decision 5), now
+   * removed from tenants.config with their consent and summary entries. The
+   * caller opts it out at NMS once the erasure has committed; null if none.
+   */
+  whatsappPhone: string | null;
 };
 
 export async function eraseUserFromTenant(
@@ -479,6 +488,17 @@ export async function eraseUserFromTenant(
         eq(connectorCredentials.disabledBy, targetUserId),
       ),
     );
+  // Bookkeeping only (who last saved the organisation's WhatsApp provider
+  // settings, ADR-025); nulled, the row itself belongs to the organisation.
+  await tx
+    .update(tenantMessagingCredentials)
+    .set({ updatedBy: null })
+    .where(
+      and(
+        eq(tenantMessagingCredentials.tenantId, tenantId),
+        eq(tenantMessagingCredentials.updatedBy, targetUserId),
+      ),
+    );
   await tx
     .update(labels)
     .set({ createdBy: REDACTED })
@@ -713,6 +733,15 @@ export async function eraseUserFromTenant(
       ),
     );
 
+  // ADR-025 Decision 5: the user's WhatsApp consent (with the number they
+  // agreed to) and summary schedule live in tenants.config, per user. Only
+  // those two entries are removed; the rest of config is left alone.
+  const whatsappPhone = await removeWhatsAppUserEntries(
+    tx,
+    tenantId,
+    targetUserId,
+  );
+
   // Last: tenant membership (and the acting-person replay cache tied to it)
   // goes only after every footprint of the user in the tenant is scrubbed.
   await tx
@@ -736,6 +765,7 @@ export async function eraseUserFromTenant(
     rotatedApiKeys,
     wasMember: member !== undefined,
     reportingAuditRowsPseudonymised,
+    whatsappPhone,
   };
 }
 

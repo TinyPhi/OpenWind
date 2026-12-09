@@ -1,0 +1,323 @@
+/**
+ * Unit tests for the WhatsApp ticket summary. DB, NMS and BullMQ are mocked;
+ * these cover what each user is sent, who is skipped, and the schedule.
+ */
+
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import type * as NotificationsModule from "@platform/notifications";
+import type * as TenantSweepModule from "./tenant-sweep.js";
+
+type Counts = {
+  open: number;
+  high: number;
+  overdue: number;
+  due_upcoming: number;
+  new_assigned: number;
+  severity_up: number;
+};
+
+type Target = {
+  userId: string;
+  phone: string;
+  schedule: Record<string, unknown> | null;
+};
+
+const { state, org, env, nms, queue, sweep } = vi.hoisted(() => ({
+  sweep: { listed: 0 },
+  state: {
+    available: true,
+    credentials: true,
+    // Tenants whose credentials cannot be decrypted.
+    unreadable: [] as string[],
+    outbound: true,
+    // Tenants whose consent read fails (one tenant must not stop the rest).
+    failingTenants: new Set<string>(),
+    tenants: [{ id: "t-1", trialEndsAt: null }] as Array<{
+      id: string;
+      trialEndsAt: Date | null;
+    }>,
+    recipients: [
+      { userId: "u-bob", phone: "+918744810119", schedule: null },
+    ] as Target[],
+    counts: {} as Record<string, Counts>,
+  },
+  // The organisation's template mapping (tenant_messaging_credentials.templates).
+  org: {
+    templates: {
+      "ticket.summary": {
+        templateId: "ticket_summary",
+        language: "en",
+        variables: [
+          "summary.date",
+          "summary.open",
+          "summary.high",
+          "summary.overdue",
+          "summary.due_period",
+          "summary.due_upcoming",
+          "summary.period",
+          "summary.new_assigned",
+          "summary.severity_up",
+        ],
+      },
+    } as Record<
+      string,
+      { templateId: string; language: string; variables: string[] }
+    >,
+  },
+  env: {
+    NOTIFY_WHATSAPP_ENABLED: true,
+    NOTIFY_WHATSAPP_SUMMARY_CRON: "0 10 * * 1",
+    NOTIFY_WHATSAPP_SUMMARY_TIMEZONE: "Asia/Kolkata",
+  },
+  nms: { send: vi.fn() },
+  queue: { upsertJobScheduler: vi.fn(), removeJobScheduler: vi.fn() },
+}));
+
+vi.mock("@platform/telemetry", () => ({
+  Worker: class {
+    on = vi.fn();
+    close = vi.fn().mockResolvedValue(undefined);
+  },
+}));
+vi.mock("./queues.js", () => ({
+  connection: {},
+  notifyWhatsAppSummaryQueue: queue,
+}));
+vi.mock("./tenant-guard.js", () => ({
+  validateActiveTenant: () => Promise.resolve(true),
+}));
+vi.mock("@platform/auth", () => ({ isTenantTrialActive: () => true }));
+// The real helpers, counting the tenant listing so the test can see the
+// sweep reads tenants through them (ADR-025 Implementation plan item 10).
+vi.mock("./tenant-sweep.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof TenantSweepModule>();
+  return {
+    ...actual,
+    listSweepTenants: (...args: Parameters<typeof actual.listSweepTenants>) => {
+      sweep.listed += 1;
+      return actual.listSweepTenants(...args);
+    },
+  };
+});
+vi.mock("@platform/config", () => ({ env }));
+vi.mock("@platform/logger", () => ({
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+}));
+
+let currentUser = "";
+vi.mock("@platform/db", () => ({
+  db: {
+    select: () => ({
+      from: () => ({ where: () => Promise.resolve(state.tenants) }),
+    }),
+  },
+  tenants: {},
+  isOutboundNotificationsEnabled: () => Promise.resolve(state.outbound),
+  withTenantContext: (_t: string, fn: (tx: unknown) => unknown) =>
+    fn({
+      execute: () => Promise.resolve([state.counts[currentUser]]),
+    }),
+}));
+
+vi.mock("@platform/notifications", async (importOriginal) => {
+  const actual = await importOriginal<typeof NotificationsModule>();
+  return {
+    ...actual,
+    isWhatsAppServerEnabled: () => state.available,
+    // The organisation's own key and mapping; null = no credentials saved.
+    loadWhatsAppSender: (tenantId: string) =>
+      state.unreadable.includes(tenantId)
+        ? Promise.reject(new Error("transit unavailable"))
+        : Promise.resolve(
+            state.available && state.credentials
+              ? { client: nms, templates: org.templates }
+              : null,
+          ),
+    getWhatsAppCredentialsMetadata: () =>
+      Promise.resolve(state.credentials ? { templates: org.templates } : null),
+    getAllWhatsAppSummaryTargets: (_tx: unknown, tenantId: string) =>
+      state.failingTenants.has(tenantId)
+        ? Promise.reject(new Error("db down"))
+        : Promise.resolve(state.recipients),
+    resolveWhatsAppTemplate: (
+      alertKey: string,
+      values: Record<string, string>,
+    ) =>
+      actual.resolveWhatsAppTemplate(
+        alertKey,
+        values,
+        org.templates as Parameters<typeof actual.resolveWhatsAppTemplate>[2],
+      ),
+  };
+});
+
+const { runWhatsAppSummary, scheduleWhatsAppSummary } =
+  await import("./whatsapp-summary.js");
+
+// Monday 2 Nov 2026, 10:00 India time
+const RUN = new Date("2026-11-02T04:30:00Z");
+
+beforeEach(() => {
+  state.available = true;
+  state.credentials = true;
+  state.unreadable = [];
+  state.tenants = [{ id: "t-1", trialEndsAt: null }];
+  state.outbound = true;
+  state.recipients = [
+    { userId: "u-bob", phone: "+918744810119", schedule: null },
+  ];
+  state.counts = {
+    "u-bob": {
+      open: 12,
+      high: 2,
+      overdue: 3,
+      due_upcoming: 4,
+      new_assigned: 5,
+      severity_up: 1,
+    },
+  };
+  currentUser = "u-bob";
+  state.tenants = [{ id: "t-1", trialEndsAt: null }];
+  state.failingTenants = new Set();
+  sweep.listed = 0;
+  env.NOTIFY_WHATSAPP_ENABLED = true;
+  nms.send
+    .mockReset()
+    .mockResolvedValue({ taskId: "task-1", requestId: "r", duplicate: false });
+  queue.upsertJobScheduler.mockReset();
+  queue.removeJobScheduler.mockReset();
+});
+
+describe("runWhatsAppSummary", () => {
+  it("reads tenants through listSweepTenants, and one tenant's failure does not stop the others", async () => {
+    state.tenants = [
+      { id: "t-broken", trialEndsAt: null },
+      { id: "t-1", trialEndsAt: null },
+    ];
+    state.failingTenants = new Set(["t-broken"]);
+    await expect(runWhatsAppSummary(RUN)).resolves.toBeUndefined();
+    expect(sweep.listed).toBe(1);
+    expect(nms.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends each opted-in user their own counts, with the summary dates", async () => {
+    await runWhatsAppSummary(RUN);
+    expect(nms.send).toHaveBeenCalledTimes(1);
+    const sent = nms.send.mock.calls[0]?.[0];
+    expect(sent.recipient).toBe("+918744810119");
+    expect(sent.templateId).toBe("ticket_summary");
+    expect(
+      sent.components[0].parameters.map((p: { text: string }) => p.text),
+    ).toEqual([
+      "Mon 2 Nov",
+      "12",
+      "2",
+      "3",
+      "by Mon 9 Nov",
+      "4",
+      "since Mon 26 Oct",
+      "5",
+      "1",
+    ]);
+  });
+
+  it("skips a user whose counts are all 0", async () => {
+    state.counts["u-bob"] = {
+      open: 0,
+      high: 0,
+      overdue: 0,
+      due_upcoming: 0,
+      new_assigned: 0,
+      severity_up: 0,
+    };
+    await runWhatsAppSummary(RUN);
+    expect(nms.send).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["WhatsApp is off for the server", () => (state.available = false)],
+    [
+      "the organisation has no WhatsApp credentials",
+      () => (state.credentials = false),
+    ],
+    ["the outbound kill switch is off", () => (state.outbound = false)],
+    ["nobody turned alerts on", () => (state.recipients = [])],
+  ])("sends nothing when %s", async (_label, arrange) => {
+    arrange();
+    await runWhatsAppSummary(RUN);
+    expect(nms.send).not.toHaveBeenCalled();
+  });
+
+  it("still sends to other organisations when one's credentials cannot be read, then fails for a retry", async () => {
+    state.tenants = [
+      { id: "t-broken", trialEndsAt: null },
+      { id: "t-1", trialEndsAt: null },
+    ];
+    state.unreadable = ["t-broken"];
+    await expect(runWhatsAppSummary(RUN)).rejects.toThrow(
+      "transit unavailable",
+    );
+    expect(nms.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses one key per scheduled send, so a retry is deduped", async () => {
+    await runWhatsAppSummary(RUN);
+    await runWhatsAppSummary(new Date(RUN.getTime() + 90_000));
+    const keys = nms.send.mock.calls.map((c) => c[0].idempotencyKey);
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBe(keys[1]);
+  });
+
+  it("sends nothing outside the user's own time", async () => {
+    await runWhatsAppSummary(new Date(RUN.getTime() + 5 * 60_000));
+    expect(nms.send).not.toHaveBeenCalled();
+  });
+
+  it("follows a user's own daily time instead of the server default", async () => {
+    state.recipients = [
+      {
+        userId: "u-bob",
+        phone: "+918744810119",
+        schedule: { frequency: "daily", time: "09:00" },
+      },
+    ];
+    // Tuesday 3 Nov, 09:00 India time — not the Monday default.
+    await runWhatsAppSummary(new Date("2026-11-03T03:30:00Z"));
+    const texts = nms.send.mock.calls[0]?.[0].components[0].parameters.map(
+      (p: { text: string }) => p.text,
+    );
+    expect(texts?.[0]).toBe("Tue 3 Nov");
+    expect(texts?.[4]).toBe("by Wed 4 Nov");
+    expect(texts?.[6]).toBe("since Mon 2 Nov");
+  });
+
+  it("sends nothing to a user who turned the summary off", async () => {
+    state.recipients = [
+      {
+        userId: "u-bob",
+        phone: "+918744810119",
+        schedule: { frequency: "off" },
+      },
+    ];
+    await runWhatsAppSummary(RUN);
+    expect(nms.send).not.toHaveBeenCalled();
+  });
+});
+
+describe("scheduleWhatsAppSummary", () => {
+  it("schedules the 5-minute sweep in the configured timezone", async () => {
+    await scheduleWhatsAppSummary();
+    expect(queue.upsertJobScheduler).toHaveBeenCalledWith(
+      "whatsapp-summary",
+      { pattern: "*/5 * * * *", tz: "Asia/Kolkata" },
+      { name: "sweep" },
+    );
+  });
+
+  it("removes the schedule when WhatsApp is off", async () => {
+    env.NOTIFY_WHATSAPP_ENABLED = false;
+    await scheduleWhatsAppSummary();
+    expect(queue.upsertJobScheduler).not.toHaveBeenCalled();
+    expect(queue.removeJobScheduler).toHaveBeenCalledWith("whatsapp-summary");
+  });
+});

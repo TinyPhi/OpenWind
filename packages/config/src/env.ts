@@ -413,6 +413,72 @@ const EnvSchema = z
     // outbound worker logs and marks the notification 'sent' as a no-op
     // rather than retrying forever against a service that doesn't exist yet.
     NOTIFICATION_SERVICE_URL: z.string().url().optional(),
+    // WhatsApp ticket alerts through NMS (ADR-025). NMS holds the Meta/WABA
+    // setup and the sender; each organisation saves its own NMS project key,
+    // sender number and template mapping in Settings (stored Transit-encrypted
+    // in tenant_messaging_credentials), so the server only needs the switch
+    // and NMS's base URL. Off unless switched on; the refines below require
+    // the base URL (https) when it is, and OpenBao in production.
+    NOTIFY_WHATSAPP_ENABLED: z
+      .enum(["true", "false"])
+      .default("false")
+      .transform((v) => v === "true"),
+    NOTIFY_BASE_URL: z.string().url().optional(),
+    // At most one WhatsApp alert per ticket in this window, so a busy ticket
+    // doesn't flood the phone (each message also costs money). 0 = no limit.
+    NOTIFY_WHATSAPP_COOLDOWN_MINUTES: z.coerce
+      .number()
+      .int()
+      .min(0)
+      .max(1440)
+      .default(15),
+    // Alerts to one person are collected for this long, then sent: one by one
+    // (below the threshold) or as one bundled message. 0 = send right away.
+    NOTIFY_WHATSAPP_BUNDLE_WINDOW_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(0)
+      .max(3600)
+      .default(120),
+    // This many alerts or more in one window go out as one bundled message
+    // (needs a "ticket.bundle" template; without one they go one by one).
+    NOTIFY_WHATSAPP_BUNDLE_THRESHOLD: z.coerce
+      .number()
+      .int()
+      .min(2)
+      .max(100)
+      .default(5),
+    // Seconds between two messages to the same phone, so WhatsApp doesn't
+    // drop a burst. Guaranteed only while the bundle window is above 0.
+    NOTIFY_WHATSAPP_SEND_GAP_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(0)
+      .max(60)
+      .default(6),
+    // When the WhatsApp ticket summary goes out: a 5-field cron in the given
+    // IANA timezone. Default every Monday 10:00 UTC. One time zone for every
+    // schedule in v1; a per-user zone is later work (ADR-025 Decision 6).
+    NOTIFY_WHATSAPP_SUMMARY_CRON: z
+      .string()
+      .trim()
+      .regex(
+        /^\S+\s+\S+\s+\S+\s+\S+\s+\S+$/,
+        'must be a 5-field cron, e.g. "0 10 * * 1"',
+      )
+      .default("0 10 * * 1"),
+    NOTIFY_WHATSAPP_SUMMARY_TIMEZONE: z
+      .string()
+      .trim()
+      .default("UTC")
+      .refine((tz) => {
+        try {
+          new Intl.DateTimeFormat("en", { timeZone: tz });
+          return true;
+        } catch {
+          return false;
+        }
+      }, "must be an IANA timezone, e.g. Asia/Kolkata"),
     // Where operational alerts go (today: the daily Zitadel machine-key expiry digest,
     // docs/deployment-hardening.md). A comma-separated list of addresses; unset or empty
     // means alerts are only logged and exposed as metrics, never emailed.
@@ -577,6 +643,35 @@ const EnvSchema = z
       message:
         "SENTRY_DSN is required when ERROR_TRACKING_PROVIDER is set to a provider",
     },
+  )
+  .refine(
+    (v) => !v.NOTIFY_WHATSAPP_ENABLED || v.NOTIFY_BASE_URL !== undefined,
+    {
+      message:
+        "NOTIFY_BASE_URL is required when NOTIFY_WHATSAPP_ENABLED is true",
+    },
+  )
+  // Each organisation's NMS key is Transit-encrypted; production must not
+  // rely on anything but OpenBao for it (ADR-025 Decision 6, plan item 11).
+  // The persistent OpenBao of ADR-023 (#911) is still a gate for turning it on.
+  .refine(
+    (v) =>
+      !(
+        v.NODE_ENV === "production" &&
+        v.NOTIFY_WHATSAPP_ENABLED &&
+        v.SECRETS_PROVIDER !== "openbao"
+      ),
+    {
+      message:
+        "NOTIFY_WHATSAPP_ENABLED=true needs SECRETS_PROVIDER=openbao in production",
+    },
+  )
+  // The NMS key travels in a header, so never over plain http.
+  .refine(
+    (v) =>
+      v.NOTIFY_BASE_URL === undefined ||
+      v.NOTIFY_BASE_URL.startsWith("https://"),
+    { message: "NOTIFY_BASE_URL must use https" },
   )
   .refine(
     (v) => v.SECRETS_PROVIDER !== "openbao" || v.OPENBAO_ADDR !== undefined,

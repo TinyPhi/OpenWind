@@ -16,7 +16,7 @@
  *   → automationExecutions → automationRules → deadLetterEvents → outboxEvents
  *   → connectorDeliveryAttempts → connectorCredentials → apiKeys → tenantUsers
  *   → viewConfigs → pluginErrors → installedPlugins → idempotencyKeys
- *   → tenant.status = 'purged'
+ *   → tenant.status = 'purged' (WhatsApp consent/summary keys stripped from config)
  *   then on-disk files purged (best-effort, outside DB transaction)
  *   then sandbox handover Redis key deleted (T14, best-effort, no-op for a real tenant)
  *
@@ -68,7 +68,7 @@ import {
   supersetErasureOwed,
   supersetErasureOpenedUnverified,
 } from "@platform/redis";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import {
   db,
   withTenantContext,
@@ -89,12 +89,14 @@ import {
   pluginErrors,
   pluginDefinitions,
   tenantSettings,
+  tenantMessagingCredentials,
 } from "@platform/db";
 import { env, supersetErasureMode } from "@platform/config";
 import { logger } from "@platform/logger";
 import { writeAuditEntry, anonymizeAuditLogForTenant } from "@platform/audit";
 import { deleteTenantFiles } from "@platform/files";
 import { deleteSandboxHandoverCredentials } from "@platform/auth";
+import { WHATSAPP_PERSONAL_CONFIG_KEYS } from "@platform/notifications";
 import { connection } from "./queues.js";
 import { enqueueSupersetCacheFlush } from "./superset-cache-flush.js";
 import { enqueueSupersetErasure } from "./superset-erasure.js";
@@ -182,6 +184,7 @@ export const PURGED_TENANT_TABLES: readonly string[] = [
   "installed_plugins",
   "idempotency_keys",
   "tenant_settings",
+  "tenant_messaging_credentials",
 ];
 
 /**
@@ -567,15 +570,32 @@ export const tenantPurgeWorker = new Worker<PurgeJobData>(
       await tx
         .delete(tenantSettings)
         .where(eq(tenantSettings.tenantId, tenantId));
+
+      // The organisation's WhatsApp provider key, sender and templates (ADR-025
+      // Decision 5/6). The ciphertext only decrypts for this tenant, but the
+      // row has no purpose once the tenant is gone.
+      await tx
+        .delete(tenantMessagingCredentials)
+        .where(eq(tenantMessagingCredentials.tenantId, tenantId));
     });
 
     // Mark the tenant row as 'purged' (keeps a tombstone for audit trail, minus the sandbox
-    // logo -- R12, an image the prospect supplied). app_user can't change tenants.status (#408);
-    // tenant_lifecycle_role can (and may clear logo, 0155).
+    // logo -- R12, an image the prospect supplied -- and minus the WhatsApp consent and summary
+    // entries in config, which hold people's phone numbers: ADR-025 Decision 5). app_user can't
+    // change tenants.status (#408); tenant_lifecycle_role can, and may clear logo (0155) and
+    // config (0178). Only those keys are removed; the rest of config stays on the tombstone.
     await withTenantLifecycleContext((tx) =>
       tx
         .update(tenants)
-        .set({ status: "purged", logo: null, updatedAt: new Date() })
+        .set({
+          status: "purged",
+          logo: null,
+          config: sql`COALESCE(${tenants.config}, '{}'::jsonb) - ARRAY[${sql.join(
+            WHATSAPP_PERSONAL_CONFIG_KEYS.map((key) => sql`${key}`),
+            sql`, `,
+          )}]::text[]`,
+          updatedAt: new Date(),
+        })
         .where(and(eq(tenants.id, tenantId), eq(tenants.status, "deleted"))),
     );
 

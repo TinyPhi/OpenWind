@@ -18,6 +18,7 @@ const SECRET_COLUMNS = [
   "key_hash",
   "key_hash_argon2",
   "secrets",
+  "api_key_ciphertext",
   "cursor_state",
   "upload_token_hash",
   "storage_key",

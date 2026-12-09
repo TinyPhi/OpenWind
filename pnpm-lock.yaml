@@ -1021,6 +1021,9 @@ importers:
       '@platform/logger':
         specifier: workspace:*
         version: link:../logger
+      '@platform/secrets':
+        specifier: workspace:*
+        version: link:../secrets
       '@platform/telemetry':
         specifier: workspace:*
         version: link:../telemetry
