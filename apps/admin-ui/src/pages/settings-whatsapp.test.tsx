@@ -15,7 +15,9 @@ import {
 const state = vi.hoisted(() => ({
   roles: ["admin"] as string[],
   orgEnabled: true,
+  ticketName: false,
   puts: [] as unknown[],
+  ticketNamePuts: [] as unknown[],
 }));
 
 vi.mock("../authProvider.js", () => ({
@@ -48,6 +50,14 @@ vi.mock("../lib/api.js", () => ({
         data: { enabled: state.orgEnabled, serverAvailable: true },
       });
     }
+    if (url === "/api/admin/whatsapp-settings/ticket-name") {
+      if (options?.method === "PUT") {
+        const body = JSON.parse(String(options.body)) as { enabled: boolean };
+        state.ticketNamePuts.push(body);
+        state.ticketName = body.enabled;
+      }
+      return Promise.resolve({ data: { enabled: state.ticketName } });
+    }
     if (url === "/api/admin/platform-settings") {
       return Promise.resolve({ data: { outboundNotificationsEnabled: true } });
     }
@@ -60,7 +70,9 @@ const { Settings } = await import("./settings.js");
 beforeEach(() => {
   state.roles = ["admin"];
   state.orgEnabled = true;
+  state.ticketName = false;
   state.puts = [];
+  state.ticketNamePuts = [];
 });
 
 afterEach(() => cleanup());
@@ -92,6 +104,43 @@ describe("Settings → Notifications: WhatsApp for the organisation", () => {
     expect(await screen.findByText("user whatsapp section")).toBeTruthy();
     expect(
       screen.queryByLabelText("WhatsApp notifications for the organisation"),
+    ).toBeNull();
+  });
+});
+
+describe("Settings → Notifications: ticket name in WhatsApp alerts (ADR-025 OQ-5)", () => {
+  it("shows the option off by default and lets an admin turn it on", async () => {
+    await openNotifications();
+    const toggle = (await screen.findByLabelText(
+      "Include the ticket name in WhatsApp alerts",
+    )) as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+    expect(
+      screen.getByText(
+        "Off — alerts show only the ticket's short id, alert type and severity.",
+      ),
+    ).toBeTruthy();
+    fireEvent.click(toggle);
+    await waitFor(() =>
+      expect(state.ticketNamePuts).toEqual([{ enabled: true }]),
+    );
+  });
+
+  it("cannot be changed while WhatsApp is off for the organisation", async () => {
+    state.orgEnabled = false;
+    await openNotifications();
+    const toggle = (await screen.findByLabelText(
+      "Include the ticket name in WhatsApp alerts",
+    )) as HTMLInputElement;
+    expect(toggle.disabled).toBe(true);
+  });
+
+  it("is not shown to a user who is not an admin", async () => {
+    state.roles = ["agent"];
+    await openNotifications();
+    expect(await screen.findByText("user whatsapp section")).toBeTruthy();
+    expect(
+      screen.queryByLabelText("Include the ticket name in WhatsApp alerts"),
     ).toBeNull();
   });
 });
