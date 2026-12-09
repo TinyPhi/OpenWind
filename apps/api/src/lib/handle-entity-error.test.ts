@@ -99,6 +99,26 @@ describe("handleEntityError", () => {
     expect(json.message).not.toContain("e-1");
   });
 
+  it("says a platform field cannot be changed, and keeps the plain message for a system field (#1311)", async () => {
+    const platform = await makeApp(
+      new EntityError("SYSTEM_FIELD_IMMUTABLE", {
+        fieldId: "f-1",
+        platformField: true,
+      }),
+    ).request("/test");
+    expect(platform.status).toBe(422);
+    const platformJson = (await platform.json()) as { message: string };
+    expect(platformJson.message).toContain("Platform fields");
+    expect(platformJson.message).not.toContain("f-1");
+
+    const system = await makeApp(
+      new EntityError("SYSTEM_FIELD_IMMUTABLE", { fieldId: "f-2" }),
+    ).request("/test");
+    expect(((await system.json()) as { message: string }).message).toBe(
+      "System fields cannot be deleted",
+    );
+  });
+
   it("returns 422 for a ValidationError", async () => {
     const res = await makeApp(
       new ValidationError([{ field: "x", code: "invalid", message: "bad" }]),

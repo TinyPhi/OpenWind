@@ -25,6 +25,35 @@ const TENANT = "aaaaaaaa-1250-4000-a000-000000000001";
 const OTHER = "bbbbbbbb-1250-4000-b000-000000000002";
 
 const typeIds: string[] = [];
+const globalTypeIds: string[] = [];
+
+/** A platform entity type (tenant_id NULL, as module seed SQL makes them) with `globalFields` platform fields. */
+async function newGlobalType(globalFields: number): Promise<string> {
+  const [type] = await db
+    .insert(entityTypes)
+    .values({
+      tenantId: null,
+      name: `global_field_limit_${globalTypeIds.length}_${Date.now()}`,
+      plural: `global_field_limits_${globalTypeIds.length}`,
+      allowCustomFields: true,
+    })
+    .returning({ id: entityTypes.id });
+  if (!type) throw new Error("global type insert failed");
+  globalTypeIds.push(type.id);
+  const rows = [];
+  for (let i = 0; i < globalFields; i++) {
+    rows.push({
+      entityTypeId: type.id,
+      tenantId: null,
+      name: `platform_${String(i).padStart(3, "0")}`,
+      label: `Platform ${i}`,
+      fieldType: "text",
+      config: {},
+    });
+  }
+  if (rows.length > 0) await db.insert(entityFields).values(rows);
+  return type.id;
+}
 
 async function newType(
   tenantId: string,
@@ -85,6 +114,13 @@ async function count(entityTypeId: string): Promise<number> {
   return rows.length;
 }
 
+async function sweepGlobal(): Promise<void> {
+  for (const id of globalTypeIds) {
+    await db.delete(entityFields).where(eq(entityFields.entityTypeId, id));
+    await db.delete(entityTypes).where(eq(entityTypes.id, id));
+  }
+}
+
 async function sweep(tenantId: string): Promise<void> {
   await db.execute(sql`
     DELETE FROM entity_fields WHERE entity_type_id IN
@@ -104,6 +140,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  await sweepGlobal();
   await sweep(TENANT);
   await sweep(OTHER);
   await db.delete(tenants).where(eq(tenants.id, TENANT));
@@ -182,6 +219,29 @@ describe("fields per entity type are capped (#1250)", () => {
     expect(rejected).toHaveLength(1);
     expect(rejected[0]?.reason).toMatchObject({ code: "FIELD_LIMIT_EXCEEDED" });
     expect(await count(typeId)).toBe(200);
+  });
+
+  it("holds on a platform entity type too: two simultaneous adds by one tenant, one gets through (#1311, #1292 G1)", async () => {
+    const typeId = await newGlobalType(199);
+    const results = await Promise.allSettled([
+      add(TENANT, typeId, "global_race_a"),
+      add(TENANT, typeId, "global_race_b"),
+    ]);
+
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const rejected = results.filter(
+      (r): r is PromiseRejectedResult => r.status === "rejected",
+    );
+    expect(rejected[0]?.reason).toMatchObject({ code: "FIELD_LIMIT_EXCEEDED" });
+  });
+
+  it("on a platform type each tenant counts the platform fields plus its own, so one tenant's fields never use up another's room", async () => {
+    const typeId = await newGlobalType(199);
+    await expect(add(TENANT, typeId, "mine")).resolves.toBeDefined();
+    await expect(add(TENANT, typeId, "mine_too")).rejects.toMatchObject({
+      code: "FIELD_LIMIT_EXCEEDED",
+    });
+    await expect(add(OTHER, typeId, "theirs")).resolves.toBeDefined();
   });
 
   it("counts only this type's fields, and another tenant's types are unaffected", async () => {
