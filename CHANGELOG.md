@@ -3,6 +3,12 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — reporting can no longer read the free text of workflow comments (#1311)]
+
+### Changed
+
+- **`workflow_events.comment` withdrawn from the reporting role (migration 0178).** The text a person types on a transition or a ticket can name people or hold anything, and it cannot be masked the way a field tagged `pii` is. Migration 0118 kept it granted because the Superset datasets read it; none does now, so the only effect of the grant was that anyone with SQL access in Superset could read every comment in their tenant. Dashboards are unaffected (they read `event_type`). A report on comment text needs a deliberate grant.
+
 ## [Unreleased — engine-reserved field names are refused by the database too, and line-items rules are tightened before they are wired in (#1259)]
 
 ### Changed
