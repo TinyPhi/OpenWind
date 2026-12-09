@@ -3,7 +3,8 @@
  * their status (#404-#408), so the lifecycle writes (provisioning, suspend/restore/delete,
  * sandbox rollback, purge) switch to this role instead. These tests pin both halves: the
  * #404-#408 hardening on app_user still holds, and the new role can do exactly the lifecycle
- * writes -- no other column. Real Postgres; both helpers SET LOCAL ROLE, so grants are
+ * writes -- no other column. config joined those columns in 0175 so the purge can strip the
+ * WhatsApp consent keys from the tombstone (ADR-025 Decision 5). Real Postgres; both helpers SET LOCAL ROLE, so grants are
  * genuinely enforced even though this suite connects as a superuser.
  */
 import { describe, it, expect, afterAll } from "vitest";
@@ -100,7 +101,6 @@ describe("tenant_lifecycle_role (migration 0143)", () => {
   it.each([
     ["name", { name: "renamed" }],
     ["plan", { plan: "enterprise" }],
-    ["config", { config: { injected: true } }],
     ["isSandbox", { isSandbox: true }],
   ] as const)(
     "cannot update %s -- only lifecycle columns are granted",
@@ -122,6 +122,34 @@ describe("tenant_lifecycle_role (migration 0143)", () => {
       expect(msg).toMatch(/permission denied/);
     },
   );
+
+  it("can update config, so the purge can strip keys from the tombstone (0175)", async () => {
+    await db
+      .insert(tenants)
+      .values({
+        id: TENANT_ID,
+        name: "lifecycle-role probe",
+        slug: `lifecycle-role-probe-${Date.now()}`,
+      })
+      .onConflictDoNothing();
+    // Set here, not on insert: an earlier test may already have created the row.
+    await db
+      .update(tenants)
+      .set({ config: { whatsapp_consent: { u: { enabled: true } }, kept: 1 } })
+      .where(eq(tenants.id, TENANT_ID));
+
+    await withTenantLifecycleContext((tx) =>
+      tx
+        .update(tenants)
+        .set({ config: sql`${tenants.config} - 'whatsapp_consent'` })
+        .where(eq(tenants.id, TENANT_ID)),
+    );
+    const [row] = await db
+      .select({ config: tenants.config })
+      .from(tenants)
+      .where(eq(tenants.id, TENANT_ID));
+    expect(row?.config).toEqual({ kept: 1 });
+  });
 
   it("app_user still cannot change a tenant's status (#408 hardening intact)", async () => {
     await db
