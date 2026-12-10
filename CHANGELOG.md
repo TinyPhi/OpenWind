@@ -3,12 +3,6 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
-## [Unreleased — the line-items row editor and read-only table exist as components, not yet in any form (#1259)]
-
-### Added
-
-- **`LineItemsEditor` and `LineItemsView` (admin UI).** The editor adds, edits, deletes and reorders rows; computed columns are shown, never typed, and a retired column is hidden; totals come from the same `@platform/line-items` code the API uses, so what is shown while editing is what the server returns after saving; errors point at the row and column. Rows are cards of labelled inputs that wrap to the width available (no sideways scroll, 44px controls). The read-only view shows the computed cells and totals, and a plain hint when a stored amount differs from the total it was filled from. All strings are in the 11 locales. Nothing renders them yet: the forms, the record page and the field builder come with the server side (#1321), and the type is still switched off.
-
 ## [Unreleased — engine-reserved field names are refused by the database too, and line-items rules are tightened before they are wired in (#1259)]
 
 ### Changed
@@ -108,6 +102,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Changed
 
 - `DELETE /entity-types/:id/fields/:fieldId` now answers `409 FIELD_IN_USE` while an automation rule (condition or action), a workflow transition (condition or required field) or a formula field names the field. The message and a `references` list name what to fix. Before, the field was deleted and the rule, step or formula silently stopped working. A rule or workflow that belongs to a different entity type does not block the delete. Fields nothing uses delete as before (ADR-028 Decision 2, ADR-003 EV-02).
+
+## [Unreleased — the line-items row editor and read-only table exist as components, not yet in any form (#1259)]
+
+### Added
+
+- **`LineItemsEditor` and `LineItemsView` (admin UI).** The editor adds, edits, deletes and reorders rows; computed columns are shown, never typed, and a retired column is hidden; totals come from the same `@platform/line-items` code the API uses, so what is shown while editing is what the server returns after saving; errors point at the row and column. Rows are cards of labelled inputs that wrap to the width available (no sideways scroll, 44px controls). The read-only view shows the computed cells and totals, and a plain hint when a stored amount differs from the total it was filled from. All strings are in the 11 locales. Nothing renders them yet: the forms, the record page and the field builder come with the server side (#1321), and the type is still switched off.
 
 ## [Unreleased — Superset account name and email follow Zitadel at login (#1075, #728 T15)]
 
