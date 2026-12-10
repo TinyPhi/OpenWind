@@ -24,6 +24,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **`pnpm identity:delete-org` needs `--operator <e-mail or handle>`.** The audit row used the operating-system user name, which says nothing on a shared host (`root`, `node`). A blank or over-long value is refused before Zitadel is called. If the organisation is deleted but its audit row cannot be written, the command prints the details to record by hand and exits 1; before, it logged and exited 0. The exit code comes from `run.ts`, which returns it, and a test pins it (a first version set `process.exitCode` and then called `process.exit(0)`, which overrides it). The operator is written to the audit row and the terminal, not to the application log. For organisations deleted before this change, check each one in Zitadel (`docs/client-onboarding.md` 10.6).
 - **A refused grant no longer suggests the console.** `demo:apply --grant-roles` tells the operator to read the log, and not to grant by hand when the refusal was "not a sandbox" or "another organisation's user". A database error while reading the tenant now returns `false` like every other refusal instead of throwing.
 
+## [Unreleased — the worker says at start-up when ClamAV does not answer (#1340)]
+
+### Changed
+
+- **Start-up check.** With `SKIP_AV_SCAN` not set, the worker sends ClamAV one `PING` (3 s timeout) when it starts and logs a warning naming the host and port if it does not answer `PONG`: uploads would stay `pending`, and the hourly cleanup deletes a `pending` file after 24 hours. An existing `.env.local` from before the `av` profile hits exactly this. The check is not awaited and never throws, so it cannot hold up or break start-up; it does not run when scanning is skipped.
+
 ## [Unreleased — the record page forgets referenced titles at sign-out, and the analytics role guard sees every route a privilege can take (#1311)]
 
 ### Fixed
