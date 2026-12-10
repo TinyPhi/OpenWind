@@ -1,3 +1,5 @@
+import type { ORG_ID_CLAIM, ROLES_CLAIM } from "./claims.js";
+
 export interface AuthContext {
   userId: string;
   tenantId: string;
@@ -31,12 +33,10 @@ export interface ZitadelClaims {
   family_name?: string;
   // Zitadel sets organization context via this claim — only present when the
   // "urn:zitadel:iam:user:resourceowner" scope is requested at login.
-  "urn:zitadel:iam:user:resourceowner:id"?: string;
+  // Keyed by the constants in claims.ts, so the type and the code that reads the claim cannot drift.
+  [ORG_ID_CLAIM]?: string;
   // Project-level roles: { [projectId]: { [roleName]: { [orgId]: string } } }
-  "urn:zitadel:iam:org:project:roles"?: Record<
-    string,
-    Record<string, Record<string, string>>
-  >;
+  [ROLES_CLAIM]?: Record<string, Record<string, Record<string, string>>>;
   // Standard OIDC "Authentication Methods References" claim. Zitadel includes the second
   // factor used (e.g. "otp", "mfa") when the org/login policy required one. Checked by
   // jwks.ts's hasMfaFactor for the platform_admin login path (docs/specs/

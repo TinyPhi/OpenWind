@@ -85,6 +85,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Superset: a person whose login name changes in Zitadel keeps their account.** The account is now found by the Zitadel subject it already carries, and its username follows the new login name, instead of a second account being created and the first left with the old name, email and saved work. A login name held by an account that belongs to a different subject is refused rather than handed that person's account; the same login name in two organisations is the usual cause (#1303 tracks making usernames unique). An account duplicated before this fix is not merged: sign-in picks the account named like the login, else the latest, and logs the ids; the runbook says how to remove the old one. An account that has not signed in since #799 is adopted by a login with the same name only when every role on it is one the sign-in hands out, so the bootstrap `admin` is never taken over.
 - **Superset: an unverified email is not applied.** The email claim is used, at account creation and at the sign-in refresh, only when Zitadel reports it verified. Otherwise a new account gets Flask-AppBuilder's placeholder address and an existing account keeps the email it has.
 
+## [Unreleased — notes and checks from the reviews of the Zitadel, retention and Superset changes (#1342)]
+
+### Changed
+
+- **Tested versions.** The sandbox role grant (#1327) and the identity cleanup after a purge (#1328) were tested against Zitadel **v4.20.6 only**. On another version, check the v2 user and authorization calls first.
+- **Superset saved queries (after #1325).** Reporting can no longer read `workflow_events.comment`. A saved Superset query that selects it will now fail. To find them, run in Superset's metadata database: `SELECT id, label FROM saved_query WHERE sql ILIKE '%comment%';` (the table name is Flask-AppBuilder's; check it on your version).
+- **Docs.** Backup and restore commands for Zitadel's database and a one-line eMudhra chain check (`docs/local-setup.md`); a query listing Superset accounts that have no `owsub:` role (`docs/runbooks/superset-erasure.md`); the breach runbook names the incident commander by role, with the name and number kept in a private contact sheet; the authNexus token-verification finding is marked as inferred.
+- **Code.** A comment at the automation-executions retention sweep says when to revisit it (a replay path that does not go through `dead_letter_events`); the claims type in `@platform/auth` is keyed by the claim-name constants so they cannot drift; a test fails if the UI's `ROLES_CLAIM` differs from the auth package's.
+
 ## [Unreleased — a demo pack and the admin routes bound teams, services and schedule rules by the same schemas (#1300)]
 
 ### Changed
