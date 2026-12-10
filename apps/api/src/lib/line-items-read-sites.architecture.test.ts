@@ -29,6 +29,8 @@ const SITES: Record<string, Verdict> = {
   "packages/entity-engine/src/line-items-usage.ts": "audited",
   "apps/worker/src/retention-sweep.ts": "audited",
   "apps/api/src/services/user-erasure.ts": "audited",
+  // Selects named columns (ids, dates, state, severity, assignee) and counts or groups them; never `fields`.
+  "apps/api/src/routes/dashboard/overview.ts": "audited",
   // Not yet reviewed.
   "apps/api/src/routes/admin/schedule-rules.ts": "todo",
   "apps/api/src/routes/dashboard/my-view.ts": "todo",
