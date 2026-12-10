@@ -40,11 +40,13 @@ fails at once with `TRANSITION_LOCKED`, and the edit still commits (pinned by
 
 - **API (agent UI and partner API):** `409` with `Retry-After: 5` (the partner API does not cache
   it). The admin UI shows the message, which says to retry; it does not retry by itself.
-- **Automation `transition` actions: NOT handled, the transition is lost (#1347).** The action
-  throws, but `executor.ts` catches it per rule, saves the run as `failed` and returns normally, so
-  BullMQ never sees an error: no retry, no dead letter. Each such failure counts towards the circuit
-  breaker (five pause the tenant's transition actions for up to 5 minutes). The queue's 3 attempts
-  cover only errors outside a rule.
+- **Automation `transition` actions: retried in the action (#1347).** `executor.ts` catches an
+  action's error per rule and returns normally, so BullMQ never retries a failed rule (its 3
+  attempts cover only errors outside a rule). The transition action therefore retries a
+  `TRANSITION_LOCKED` itself, 3 times at 0.2, 0.4 and 0.8 s, each try in its own savepoint (the failed
+  `NOWAIT` lock aborts the surrounding transaction, so a plain retry would never work). If the lock
+  is still held the run is recorded as `failed`, and the circuit breaker does not count it. The
+  pauses keep the rule's transaction open for up to 1.4 s.
 - **SLA breacher:** never transitions and takes no `NOWAIT` lock.
 - **Seed and demo-pack code:** one step at a time, so it never overlaps itself.
 

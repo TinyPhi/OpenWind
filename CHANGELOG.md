@@ -55,6 +55,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **200-field limit on a platform entity type.** Two requests adding a field at the same moment to a platform type (one defined by a module) could both pass the check and take the type over 200. The check now serialises per tenant and type with an advisory lock, because a row lock on a platform type took nothing for a tenant.
 - **Deleting or editing a platform field.** A tenant cannot change a field defined by a module (the row security policy has always blocked it), but the delete answered success while deleting nothing and the edit answered "not found". Both now answer `422 SYSTEM_FIELD_IMMUTABLE` with a message that says it is a platform field.
 
+## [Unreleased — an automation's transition is retried when a field edit holds the record, instead of being lost (#1347)]
+
+### Fixed
+
+- **A locked transition in an automation is retried.** Saving a record's fields locks its row for the length of the save, and a transition on the same record fails at once (`TRANSITION_LOCKED`) if it meets that lock. For an API caller that is a 409 with `Retry-After`, but an automation's `transition` action had no retry: the executor recorded the run as failed and the transition was lost. The action now retries up to 3 times, 0.2, 0.4 and 0.8 s apart, each try in its own savepoint (the failed lock would otherwise abort the rule's transaction). The pauses keep the rule's transaction open for at most 1.4 s.
+- **A lock collision is not a circuit-breaker failure.** If the lock is still held after the last retry the run is recorded as failed, as before, but it is no longer counted: five of them used to pause the tenant's transition actions for up to 5 minutes. Every other failure is counted as before.
+
 ## [Unreleased — two migration runs at once no longer collide, and new migrations must declare their locks (#1311)]
 
 ### Fixed
