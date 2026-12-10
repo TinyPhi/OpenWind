@@ -14,9 +14,11 @@ import {
   validateConfig,
   validateRows,
   type LineItemsConfig,
+  type RowError,
   type StoredRow,
 } from "@platform/line-items";
 import en from "../locales/en/common.json";
+import indexCss from "../index.css?inline";
 import { LineItemsEditor } from "./line-items-editor.js";
 import { LineItemsView } from "./line-items-view.js";
 
@@ -285,5 +287,142 @@ describe("LineItemsView", () => {
       ),
     );
     expect(screen.queryByText("Old column")).toBeNull();
+  });
+});
+
+/** A caller that keeps the rows in state, as a form does: the editor's own output goes back in. */
+function Harness({
+  initial,
+  errors,
+}: {
+  initial: StoredRow[];
+  errors?: RowError[];
+}): React.ReactElement {
+  const [rows, setRows] = React.useState<StoredRow[]>(initial);
+  return (
+    <LineItemsEditor
+      config={config}
+      rows={rows}
+      onChange={setRows}
+      {...(errors ? { errors } : {})}
+    />
+  );
+}
+
+const codeInputs = (): HTMLInputElement[] =>
+  screen.getAllByLabelText(/^Code/) as HTMLInputElement[];
+
+describe("a new row keeps its identity (#1338)", () => {
+  it("keeps the same input, value and focus when the row above it is deleted", () => {
+    render(wrap(<Harness initial={[]} />));
+    fireEvent.click(screen.getByRole("button", { name: "Add row" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add row" }));
+    fireEvent.change(codeInputs()[0] as HTMLInputElement, {
+      target: { value: "first" },
+    });
+    fireEvent.change(codeInputs()[1] as HTMLInputElement, {
+      target: { value: "second" },
+    });
+    const second = codeInputs()[1] as HTMLInputElement;
+    second.focus();
+    expect(document.activeElement).toBe(second);
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove row 1" }));
+
+    const remaining = codeInputs();
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0]).toBe(second);
+    expect(remaining[0]?.value).toBe("second");
+    expect(document.activeElement).toBe(second);
+  });
+
+  it("keeps a typed value with its row when the rows are moved", () => {
+    render(wrap(<Harness initial={[]} />));
+    fireEvent.click(screen.getByRole("button", { name: "Add row" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add row" }));
+    fireEvent.change(codeInputs()[0] as HTMLInputElement, {
+      target: { value: "A" },
+    });
+    fireEvent.change(codeInputs()[1] as HTMLInputElement, {
+      target: { value: "B" },
+    });
+    const a = codeInputs()[0] as HTMLInputElement;
+    fireEvent.click(screen.getByRole("button", { name: "Move row 1 down" }));
+    expect(codeInputs().map((i) => i.value)).toEqual(["B", "A"]);
+    expect(codeInputs()[1]).toBe(a);
+  });
+});
+
+describe("an error stays on its row when rows move or go (#1338)", () => {
+  const rows = (): StoredRow[] => [
+    { id: "a", code: "A", qty: "1.5" },
+    { id: "b", code: "B" },
+    { code: "new" },
+  ];
+  // The server reported the first row's qty and the third (new) row's qty, by position.
+  const errors: RowError[] = [
+    {
+      row: 0,
+      column: "qty",
+      code: "TOO_MANY_DECIMALS",
+      message: "Qty: too many decimals",
+    },
+    {
+      row: 2,
+      column: "qty",
+      code: "TOO_MANY_DECIMALS",
+      message: "Qty: new row problem",
+    },
+  ];
+
+  it("follows the row it was reported for when another row is moved above it", () => {
+    render(wrap(<Harness initial={rows()} errors={errors} />));
+    expect(screen.getByText("Qty: too many decimals")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Move row 3 up" }));
+    // The new row is now second; its error moved with it.
+    const cards = screen.getAllByRole("group");
+    expect(
+      within(cards[1] as HTMLElement).getByText("Qty: new row problem"),
+    ).toBeTruthy();
+    expect(
+      within(cards[0] as HTMLElement).getByText("Qty: too many decimals"),
+    ).toBeTruthy();
+    expect(within(cards[2] as HTMLElement).queryByText(/Qty:/)).toBeNull();
+  });
+
+  it("drops the error of a row that is deleted and keeps the others on their rows", () => {
+    render(wrap(<Harness initial={rows()} errors={errors} />));
+    fireEvent.click(screen.getByRole("button", { name: "Remove row 1" }));
+    expect(screen.queryByText("Qty: too many decimals")).toBeNull();
+    const cards = screen.getAllByRole("group");
+    expect(
+      within(cards[1] as HTMLElement).getByText("Qty: new row problem"),
+    ).toBeTruthy();
+  });
+});
+
+describe("the 44px touch target (#1338)", () => {
+  it("is set in the stylesheet for every line-items input and button", () => {
+    expect(indexCss.length).toBeGreaterThan(1000);
+    // The declarations of the first rule whose selector list contains `selector` as one of its entries.
+    const declarations = (selector: string): string => {
+      for (const block of indexCss.split("}")) {
+        const [selectors, body] = block.split("{");
+        if (
+          body !== undefined &&
+          selectors
+            ?.split(",")
+            .map((s) => s.trim())
+            .includes(selector)
+        ) {
+          if (/min-height/.test(body)) return body;
+        }
+      }
+      return "";
+    };
+    for (const selector of [".line-items-input", ".line-items-button"]) {
+      expect(declarations(selector)).toMatch(/min-height:\s*44px/);
+    }
+    expect(declarations(".line-items-button")).toMatch(/min-width:\s*44px/);
   });
 });
