@@ -554,9 +554,22 @@ Every sign-in copies the current first name, last name and email from Zitadel on
 - **An account with no `owsub:` marker** (one that has not signed in since #799) is **not** matched to its owner any more:
   its username is a login name, the person now signs in as their subject, and a new account is created. The old one is
   left as it is. Delete it in Superset (Settings → List Users) after checking it owns nothing worth keeping. Stage 2 has
-  not been on for any organisation, so none is expected. An unmarked account holding a role this sign-in does not hand
+  not been on for any organisation, so none is expected. To list them before Stage 2 is on anywhere, run this
+  in Superset's metadata database (Flask-AppBuilder tables; check the names on your Superset version first):
+
+  ```sql
+  SELECT u.id, u.username, u.email
+  FROM ab_user u
+  WHERE NOT EXISTS (
+    SELECT 1 FROM ab_user_role ur JOIN ab_role r ON r.id = ur.role_id
+    WHERE ur.user_id = u.id AND r.name LIKE 'owsub:%'
+  );
+  ```
+
+  The bootstrap `admin` and any account made by hand will be in the list; they are not the target. An unmarked account holding a role this sign-in does not hand
   out (the bootstrap `admin`, one made by hand) is never touched by a login: it is refused only if a login claims its exact
   username, which a subject cannot be.
+
 - **A name that belongs to someone else is still refused** if an account carrying a different subject somehow holds the
   username (it cannot, short of hand editing): sign-in is refused and logged by account id (`login refused: …`).
 - **An account duplicated before this fix** (a person renamed in Zitadel, signed in, got a second account): both

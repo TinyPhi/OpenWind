@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
+import authClaimsSource from "../../../../packages/auth/src/claims.ts?raw";
 import { ROLES_CLAIM, rolesFromProfile } from "./identity-claims.js";
+
+describe("ROLES_CLAIM", () => {
+  it("is the same string as in @platform/auth (the UI cannot import it)", () => {
+    const match = /export const ROLES_CLAIM = "([^"]+)"/.exec(authClaimsSource);
+    expect(match?.[1]).toBe(ROLES_CLAIM);
+  });
+});
 
 describe("rolesFromProfile", () => {
   it("returns the role names", () => {

@@ -64,6 +64,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **200-field limit on a platform entity type.** Two requests adding a field at the same moment to a platform type (one defined by a module) could both pass the check and take the type over 200. The check now serialises per tenant and type with an advisory lock, because a row lock on a platform type took nothing for a tenant.
 - **Deleting or editing a platform field.** A tenant cannot change a field defined by a module (the row security policy has always blocked it), but the delete answered success while deleting nothing and the edit answered "not found". Both now answer `422 SYSTEM_FIELD_IMMUTABLE` with a message that says it is a platform field.
 
+## [Unreleased — an automation's transition is retried when a field edit holds the record, instead of being lost (#1347)]
+
+### Fixed
+
+- **A locked transition in an automation is retried.** Saving a record's fields locks its row for the length of the save, and a transition on the same record fails at once (`TRANSITION_LOCKED`) if it meets that lock. For an API caller that is a 409 with `Retry-After`, but an automation's `transition` action had no retry: the executor recorded the run as failed and the transition was lost. The action now retries up to 3 times, 0.2, 0.4 and 0.8 s apart, each try in its own savepoint (the failed lock would otherwise abort the rule's transaction). The pauses keep the rule's transaction open for at most 1.4 s.
+- **A lock collision is not a circuit-breaker failure.** If the lock is still held after the last retry the run is recorded as failed, as before, but it is no longer counted: five of them used to pause the tenant's transition actions for up to 5 minutes. Every other failure is counted as before.
+
 ## [Unreleased — two migration runs at once no longer collide, and new migrations must declare their locks (#1311)]
 
 ### Fixed
@@ -80,6 +87,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - **`workflow_events.comment` withdrawn from the reporting role (migration 0178).** The text a person types on a transition or a ticket can name people or hold anything, and it cannot be masked the way a field tagged `pii` is. Migration 0118 kept it granted because the Superset datasets read it; none does now, so the only effect of the grant was that anyone with SQL access in Superset could read every comment in their tenant. Dashboards are unaffected (they read `event_type`). A report on comment text needs a deliberate grant.
 
+## [Unreleased — a skipped antivirus scan is announced at startup, and a prospect-facing demo server is told to scan (#1340)]
+
+### Changed
+
+- **Startup warning.** The API and the worker log a warning when `SKIP_AV_SCAN=true`: every upload is marked clean without being scanned, which is right for a laptop or a presenter-only demo and wrong for a server that prospects or customers sign in to. The production guard does not cover a demo server run from the development compose file, so this was silent before.
+- **Docs.** `docs/identity-options.md`, `docs/deployment-hardening.md` and `docs/local-setup.md` now say a demo server open to prospects runs ClamAV (`--profile av`, `SKIP_AV_SCAN=false`, about 1.5 GB more RAM) and only a laptop or presenter-only demo skips it. Not in this change: a distinct stored status for a skipped scan (`unscanned`), tracked on #1340.
+
 ## [Unreleased — API key expiry notices reach someone who can act, and the banner sees every expiring key (#1311)]
 
 ### Fixed
@@ -93,6 +107,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - **Superset: a person whose login name changes in Zitadel keeps their account.** The account is now found by the Zitadel subject it already carries, and its username follows the new login name, instead of a second account being created and the first left with the old name, email and saved work. A login name held by an account that belongs to a different subject is refused rather than handed that person's account; the same login name in two organisations is the usual cause (#1303 tracks making usernames unique). An account duplicated before this fix is not merged: sign-in picks the account named like the login, else the latest, and logs the ids; the runbook says how to remove the old one. An account that has not signed in since #799 is adopted by a login with the same name only when every role on it is one the sign-in hands out, so the bootstrap `admin` is never taken over.
 - **Superset: an unverified email is not applied.** The email claim is used, at account creation and at the sign-in refresh, only when Zitadel reports it verified. Otherwise a new account gets Flask-AppBuilder's placeholder address and an existing account keeps the email it has.
+
+## [Unreleased — notes and checks from the reviews of the Zitadel, retention and Superset changes (#1342)]
+
+### Changed
+
+- **Tested versions.** The sandbox role grant (#1327) and the identity cleanup after a purge (#1328) were tested against Zitadel **v4.20.6 only**. On another version, check the v2 user and authorization calls first.
+- **Superset saved queries (after #1325).** Reporting can no longer read `workflow_events.comment`. A saved Superset query that selects it will now fail. To find them, run in Superset's metadata database: `SELECT id, label FROM saved_query WHERE sql ILIKE '%comment%';` (the table name is Flask-AppBuilder's; check it on your version).
+- **Docs.** Backup and restore commands for Zitadel's database and a one-line eMudhra chain check (`docs/local-setup.md`); a query listing Superset accounts that have no `owsub:` role (`docs/runbooks/superset-erasure.md`); the breach runbook names the incident commander by role, with the name and number kept in a private contact sheet; the authNexus token-verification finding is marked as inferred.
+- **Code.** A comment at the automation-executions retention sweep says when to revisit it (a replay path that does not go through `dead_letter_events`); the claims type in `@platform/auth` is keyed by the claim-name constants so they cannot drift; a test fails if the UI's `ROLES_CLAIM` differs from the auth package's.
 
 ## [Unreleased — a demo pack and the admin routes bound teams, services and schedule rules by the same schemas (#1300)]
 

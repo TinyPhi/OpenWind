@@ -95,8 +95,10 @@ import {
 import { stopSandboxProvisioningWorker } from "./sandbox-provisioning-worker.js";
 import { stopSandboxResetWorker } from "./sandbox-reset-worker.js";
 import { stopSandboxDeleteWorker } from "./sandbox-delete-worker.js";
+import { logAvScanSkipWarning } from "@platform/files";
 
 logger.info({}, "Worker process starting");
+logAvScanSkipWarning();
 for (const warning of supersetConfigWarnings(env)) logger.warn({}, warning);
 
 // Pollers (interval-based, must be explicitly started and stopped)

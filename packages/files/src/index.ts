@@ -34,6 +34,7 @@ import { isServableScanStatus } from "./scan-status.js";
 export { FileError } from "./errors.js";
 export type { FileErrorCode } from "./errors.js";
 export { isServableScanStatus } from "./scan-status.js";
+export { logAvScanSkipWarning } from "./av-warning.js";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 

@@ -52,8 +52,10 @@ OpenWind rather than in the Zitadel profile.
 
 - **Laptop:** the self-hosted Zitadel from `setup.sh`. Nothing else is needed, and it works without a network.
 - **A single cloud server made for the demo:** the same stack on a small virtual machine (about 4 vCPU and 8 GB of
-  RAM), with ClamAV and Superset left off. Antivirus scanning is optional for demos and required for stage and
-  production (see `docs/local-setup.md` and `docs/deployment-hardening.md`).
+  RAM), with Superset left off. **Turn ClamAV on** (`docker compose --profile av up -d`, `SKIP_AV_SCAN=false`, about
+  1.5 GB more RAM, so about 10 GB in all) for any server prospects sign in to: with the scan
+  skipped, a prospect's upload is stored unscanned and served to others in that sandbox from a host under OpenWind's name.
+  Skip it only on a laptop or a presenter-only demo (see `docs/local-setup.md` and `docs/deployment-hardening.md`).
 - **Prospects:** each gets a sandbox with seeded accounts, a login link and a password. No email is involved.
 
 ## Decisions, 2026-12-09
