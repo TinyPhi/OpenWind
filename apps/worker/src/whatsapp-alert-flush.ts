@@ -18,6 +18,10 @@ import {
 } from "@platform/notifications";
 import { connection, notifyWhatsAppFlushQueue } from "./queues.js";
 import { validateActiveTenant } from "./tenant-guard.js";
+import {
+  WhatsAppMembershipUnknownError,
+  getWhatsAppMemberIds,
+} from "./whatsapp-membership.js";
 
 /**
  * Sends the WhatsApp ticket alerts collected for one person
@@ -37,8 +41,9 @@ import { validateActiveTenant } from "./tenant-guard.js";
  * Queued alerts and pending lists hold only the user id, never the phone
  * number (ADR-025 Decisions 4 and 5). The flush reads the user's consent and
  * number at send time, so nothing is sent to someone who withdrew, declined
- * a new policy version or was erased while the alerts were collected, nor
- * for an organisation that turned WhatsApp off or is no longer active. The
+ * a new policy version, was erased or was removed from the organisation
+ * while the alerts were collected, nor for an organisation that turned
+ * WhatsApp off or is no longer active. The
  * ticket name is sent only while the organisation's option allows it.
  */
 
@@ -281,6 +286,19 @@ export async function flushWhatsAppAlerts(
     logger.info(
       { tenantId, userId, jobId, alerts: items.length },
       "WhatsApp alert: dropped — no consent, WhatsApp off or tenant inactive at send time",
+    );
+    await getRedis().del(flushingKey(jobId));
+    return;
+  }
+  // Someone removed from the organisation gets nothing until added back
+  // (owner decision 2026-12-10). Unknown (Zitadel unreachable) = retry: the
+  // job keeps its taken list, so nothing is lost or sent unchecked.
+  const members = await getWhatsAppMemberIds(tenantId);
+  if (members === null) throw new WhatsAppMembershipUnknownError();
+  if (!members.has(userId)) {
+    logger.info(
+      { tenantId, userId, jobId, alerts: items.length },
+      "WhatsApp alert: dropped — user is no longer in the organisation",
     );
     await getRedis().del(flushingKey(jobId));
     return;

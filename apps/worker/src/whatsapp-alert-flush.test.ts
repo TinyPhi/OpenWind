@@ -6,6 +6,7 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type * as NotificationsModule from "@platform/notifications";
+import type * as MembershipModule from "./whatsapp-membership.js";
 
 type Template = {
   templateId: string;
@@ -24,6 +25,8 @@ const { env, org, nms, lists, strings, flushQueue, state } = vi.hoisted(() => ({
     // withdrew, declined a new policy version or were erased.
     phone: "+918744810119" as string | null,
     ticketName: false,
+    // Users still in the organisation; null = Zitadel could not be read.
+    members: new Set(["u-bob"]) as Set<string> | null,
   },
   // The organisation's template mapping (tenant_messaging_credentials.templates).
   org: { templates: {} as Record<string, Template> },
@@ -115,6 +118,14 @@ vi.mock("@platform/db", () => ({
     fn({}),
 }));
 
+vi.mock("./whatsapp-membership.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof MembershipModule>();
+  return {
+    ...actual,
+    getWhatsAppMemberIds: () => Promise.resolve(state.members),
+  };
+});
+
 vi.mock("@platform/notifications", async (importOriginal) => {
   const actual = await importOriginal<typeof NotificationsModule>();
   return {
@@ -197,6 +208,7 @@ beforeEach(() => {
   state.active = true;
   state.phone = BOB;
   state.ticketName = false;
+  state.members = new Set(["u-bob"]);
   env.NOTIFY_WHATSAPP_BUNDLE_WINDOW_SECONDS = 120;
   env.NOTIFY_WHATSAPP_BUNDLE_THRESHOLD = 3;
   env.NOTIFY_WHATSAPP_SEND_GAP_SECONDS = 6;
@@ -438,6 +450,49 @@ describe("flushWhatsAppAlerts — consent read at send time (ADR-025 Decisions 4
         idempotencyKey: buildNmsIdempotencyKey("n-1", "+919000000001"),
       }),
     );
+  });
+});
+
+describe("flushWhatsAppAlerts — only people still in the organisation (owner decision 2026-12-10)", () => {
+  it("sends nothing to a user removed from the organisation while the alerts were collected", async () => {
+    await queue(alert(1), alert(2));
+    state.members = new Set(["u-someone-else"]);
+    await flushWhatsAppAlerts({ tenantId: TENANT, userId: "u-bob" }, JOB, wait);
+    expect(nms.send).not.toHaveBeenCalled();
+    expect(lists.size).toBe(0);
+  });
+
+  it("sends again once the user is back in the organisation", async () => {
+    state.members = new Set(["u-someone-else"]);
+    await queue(alert(1));
+    await flushWhatsAppAlerts({ tenantId: TENANT, userId: "u-bob" }, JOB, wait);
+    expect(nms.send).not.toHaveBeenCalled();
+
+    state.members = new Set(["u-bob"]);
+    await queue(alert(2));
+    await flushWhatsAppAlerts(
+      { tenantId: TENANT, userId: "u-bob" },
+      "flush-job-2",
+      wait,
+    );
+    expect(nms.send).toHaveBeenCalledTimes(1);
+    expect(nms.send).toHaveBeenCalledWith(
+      expect.objectContaining({ recipient: BOB }),
+    );
+  });
+
+  it("retries, sending nothing and keeping the alerts, when membership cannot be read", async () => {
+    await queue(alert(1));
+    state.members = null;
+    await expect(
+      flushWhatsAppAlerts({ tenantId: TENANT, userId: "u-bob" }, JOB, wait),
+    ).rejects.toThrow(/membership/);
+    expect(nms.send).not.toHaveBeenCalled();
+
+    // The retry finds the same taken list and sends once Zitadel answers.
+    state.members = new Set(["u-bob"]);
+    await flushWhatsAppAlerts({ tenantId: TENANT, userId: "u-bob" }, JOB, wait);
+    expect(nms.send).toHaveBeenCalledTimes(1);
   });
 });
 

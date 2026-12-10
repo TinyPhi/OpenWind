@@ -24,6 +24,10 @@ import { computeNextFireAt, computePreviousFireAt } from "@platform/scheduler";
 import { connection, notifyWhatsAppSummaryQueue } from "./queues.js";
 import { validateActiveTenant } from "./tenant-guard.js";
 import { forEachTenant, listSweepTenants } from "./tenant-sweep.js";
+import {
+  WhatsAppMembershipUnknownError,
+  getWhatsAppMemberIds,
+} from "./whatsapp-membership.js";
 
 /**
  * WhatsApp ticket summary ("ticket.summary" in each organisation's template
@@ -222,6 +226,19 @@ export async function runWhatsAppSummary(
       if (due.length === 0) return;
       if (!(await validateActiveTenant(tenantId, "WhatsApp summary"))) return;
 
+      // Nobody removed from the organisation gets a summary until added back
+      // (owner decision 2026-12-10). Unknown (Zitadel unreachable) = skip this
+      // organisation and retry the run.
+      const members = await getWhatsAppMemberIds(tenantId);
+      if (members === null) {
+        logger.warn(
+          { tenantId },
+          "WhatsApp summary: could not read the organisation's members",
+        );
+        retryable = new WhatsAppMembershipUnknownError();
+        return;
+      }
+
       // The organisation's own NMS key and templates (ADR-025 Decision 6);
       // none saved = WhatsApp unavailable for it.
       let sender;
@@ -241,6 +258,7 @@ export async function runWhatsAppSummary(
       const { client, templates } = sender;
 
       for (const { userId, phone, cron, firedAt } of due) {
+        if (!members.has(userId)) continue;
         // The fire before this one starts the "since" period; the next fire
         // ends the "due" one.
         const since = computePreviousFireAt(

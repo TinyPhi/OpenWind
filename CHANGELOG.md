@@ -15,6 +15,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Consent can be withdrawn at any time (Settings → Notifications → Turn off). Withdrawing, saying "No thanks" to a new policy version, moving to a new number or being erased opts the number out at NMS (best effort); a new policy version stops messages until the user agrees again. Audit entries carry the masked number only.
 - The ticket name in alerts is a per-organisation option, off by default (`/admin/whatsapp-settings/ticket-name`); a template that needs it is skipped while it is off.
 - Queues hold user ids only; the send job re-reads consent, the organisation switch and the tenant's status when it sends.
+- Alerts and summaries go only to people still in the organisation (active in its Zitadel org, with a role). Someone removed gets nothing until they are added back; their consent is kept for then. If Zitadel cannot be read, nothing is sent and the job is retried.
 - Erasing a user removes their WhatsApp consent and summary entries; the tenant purge strips them from the tombstone's `tenants.config`. Migration 0178 adds `tenant_messaging_credentials`; migration 0179 lets `tenant_lifecycle_role` update `tenants.config` for that.
 - A ticket link from a WhatsApp alert now opens that ticket after login, not the dashboard (same-origin paths only).
 

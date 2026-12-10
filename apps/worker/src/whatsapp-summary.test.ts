@@ -6,6 +6,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type * as NotificationsModule from "@platform/notifications";
 import type * as TenantSweepModule from "./tenant-sweep.js";
+import type * as MembershipModule from "./whatsapp-membership.js";
 
 type Counts = {
   open: number;
@@ -40,6 +41,8 @@ const { state, org, env, nms, queue, sweep } = vi.hoisted(() => ({
       { userId: "u-bob", phone: "+918744810119", schedule: null },
     ] as Target[],
     counts: {} as Record<string, Counts>,
+    // Users still in the organisation; null = Zitadel could not be read.
+    members: new Set(["u-bob"]) as Set<string> | null,
   },
   // The organisation's template mapping (tenant_messaging_credentials.templates).
   org: {
@@ -87,6 +90,13 @@ vi.mock("./tenant-guard.js", () => ({
   validateActiveTenant: () => Promise.resolve(true),
 }));
 vi.mock("@platform/auth", () => ({ isTenantTrialActive: () => true }));
+vi.mock("./whatsapp-membership.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof MembershipModule>();
+  return {
+    ...actual,
+    getWhatsAppMemberIds: () => Promise.resolve(state.members),
+  };
+});
 // The real helpers, counting the tenant listing so the test can see the
 // sweep reads tenants through them (ADR-025 Implementation plan item 10).
 vi.mock("./tenant-sweep.js", async (importOriginal) => {
@@ -177,6 +187,7 @@ beforeEach(() => {
     },
   };
   currentUser = "u-bob";
+  state.members = new Set(["u-bob"]);
   state.tenants = [{ id: "t-1", trialEndsAt: null }];
   state.failingTenants = new Set();
   sweep.listed = 0;
@@ -289,6 +300,18 @@ describe("runWhatsAppSummary", () => {
     expect(texts?.[0]).toBe("Tue 3 Nov");
     expect(texts?.[4]).toBe("by Wed 4 Nov");
     expect(texts?.[6]).toBe("since Mon 2 Nov");
+  });
+
+  it("sends nothing to a user removed from the organisation (owner decision 2026-12-10)", async () => {
+    state.members = new Set(["u-someone-else"]);
+    await runWhatsAppSummary(RUN);
+    expect(nms.send).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing and fails for a retry when the organisation's members cannot be read", async () => {
+    state.members = null;
+    await expect(runWhatsAppSummary(RUN)).rejects.toThrow(/membership/);
+    expect(nms.send).not.toHaveBeenCalled();
   });
 
   it("sends nothing to a user who turned the summary off", async () => {

@@ -6,6 +6,7 @@
 - **Off by default (Decision 3).** WhatsApp is off for an organisation until its admin turns it on, and can be turned on only once credentials are saved.
 - **Consent and withdrawal (Decision 4, OQ-1 (a)).** "No thanks" on the pop-up, turn off in Settings, and a new policy version stops messages until the user agrees again. NMS is asked to opt the number out on withdrawal, a number change and erasure (best effort). Audit entries carry masked numbers.
 - **Send-time checks (Decisions 4, 5).** Queues hold user ids only, with removal limits; the flush job re-reads consent, the organisation switch and the tenant's status before it sends.
+- **Removed from the organisation (owner decision 2026-12-10).** Alerts and summaries go only to active users of the tenant's Zitadel org who still hold a role. Someone deleted, deactivated, locked or stripped of all roles gets nothing; their stored consent stays, so alerts start again once they are added back. Zitadel's lists are cached for five minutes, so a removal takes effect within that time. If Zitadel cannot be read, nothing is sent and the job is retried.
 - **Erasure and purge (Decision 5).** Erasing a user removes their consent and summary entries; the tenant purge strips them from the tombstone (migration 0179 lets `tenant_lifecycle_role` update `tenants.config`).
 - **Ticket name (OQ-5 (c)).** A per-organisation option, off by default; a template that needs it is skipped while it is off.
 - **Summary.** The sweep uses `listSweepTenants()` / `forEachTenant()`; the default time zone is UTC.
