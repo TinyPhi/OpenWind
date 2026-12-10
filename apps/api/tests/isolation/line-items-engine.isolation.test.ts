@@ -29,6 +29,7 @@ import {
   registerEntityAuditHook,
   type EntityAuditHookParams,
 } from "@platform/entity-engine";
+import { executeTransition, WorkflowError } from "@platform/workflow-engine";
 
 const TENANT = "aaaaaaaa-1259-4000-a000-0000000000c1";
 let typeId = "";
@@ -315,6 +316,43 @@ describe("get and list (#1259)", () => {
       rowCount: 0,
       totals: { qty: 0, amount: 0 },
     });
+  });
+
+  it("a list entry for a record that never had a table shows it empty at revision 0 and carries no revision key", async () => {
+    const id = await make({});
+    const page = await as((tx) =>
+      listEntities(tx, TENANT, { entityTypeId: typeId, limit: 200 }),
+    );
+    const item = page.data.find((i) => i.id === id);
+    expect(item?.fields["used"]).toEqual({
+      rev: 0,
+      rowCount: 0,
+      totals: { qty: 0, amount: 0 },
+    });
+    expect(item?.fields).not.toHaveProperty("__rev");
+  });
+});
+
+describe("a field edit and a transition overlap (#1338, ADR-002)", () => {
+  it("a transition started while a PATCH of a non-table field holds the row fails with TRANSITION_LOCKED, and the edit still commits", async () => {
+    const id = await make({});
+    let overlap: unknown;
+    await as(async (editTx) => {
+      await updateEntity(editTx, TENANT, id, {
+        fields: { title: "edited while locked" },
+      });
+      overlap = await as((transitionTx) =>
+        executeTransition(transitionTx, TENANT, {
+          instanceId: id,
+          transitionId: "00000000-0000-4000-8000-000000000000",
+          actorId: "u-1",
+        }),
+      ).catch((err: unknown) => err);
+    });
+    expect(overlap).toBeInstanceOf(WorkflowError);
+    expect((overlap as WorkflowError).code).toBe("TRANSITION_LOCKED");
+    const got = await as((tx) => getEntity(tx, TENANT, id));
+    expect(got.fields["title"]).toBe("edited while locked");
   });
 });
 

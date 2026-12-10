@@ -1,0 +1,8 @@
+# 2026-12-10 — line-items engine checklist (#1338, engine part)
+
+- **Done:** child create checks by field name (G2); `expectedRevs` capped at 50 in the route and the engine (S3); a real-database test that a transition started while a field edit holds the row fails with `TRANSITION_LOCKED` and the edit still commits (G1); a list-shape test for a never-written table (S4); the transition-caller audit and the lock note in `.claude/context/workflow-engine.md`.
+- **Caller audit result:** nothing needs a change. API and partner API return 409 with `Retry-After: 5`; automation transition actions retry (3 attempts, exponential backoff from 1 s); the SLA breacher never transitions and takes no `NOWAIT` lock; seed and demo-pack code is sequential. The admin UI shows the message but does not retry by itself.
+- **Found:** the context doc said `TRANSITION_LOCKED` is 423 and "never 409"; the code and its tests are 409. The doc was wrong; corrected. ADR-002 may carry the same wording (not touched; ADRs are the owner's).
+- **S2 (sort by a table or `__` key):** nothing to do. The list endpoint orders only by creation time (`order=asc|desc`); there is no sort-by-field option.
+- **S1 (`loadEntityFields` on every get):** not changed. It is an uncached query, not a cache hit. Caching it would touch the schema cache, which is off-limits (#4), and skipping it on a record with no `__rev` would stop a never-written table reading as empty at revision 0. Left for the owner.
+- **Not done here:** the CodeQL "useless conditional" note (dismiss it in Code scanning, the constant is typed `boolean` on purpose), the privacy item, and the editor UI items.

@@ -252,19 +252,6 @@ export async function createChildRelation(
     throw err;
   }
 
-  // A child is inserted below without the type's field validation, so a line-items table cannot be
-  // written here: it would be stored without row checks, ids, a revision or a size bound, and its rows
-  // would go out in the created event (#1259). Only a payload that could be a table is looked at: a
-  // table's value is a list or null.
-  if (Object.values(childFields).some((v) => Array.isArray(v) || v === null)) {
-    const tableErrors = bulkLineItemErrors(
-      await loadEntityFields(db, entityTypeId, tenantId),
-      childFields,
-      "update",
-    );
-    if (tableErrors.length > 0) throw new ValidationError(tableErrors);
-  }
-
   // Workflow limits — parent must have a workflow_id (top-level ticket)
   if (!parent.workflowId) {
     throw new EntityError("CHILDREN_DISABLED", {
@@ -318,6 +305,15 @@ export async function createChildRelation(
       cap: limits.maxChildrenPerParent,
     });
   }
+
+  // A child is inserted below without the type's field validation, so a line-items table cannot be
+  // written here: it would be stored without row checks, ids, a revision or a size bound, and its rows
+  // would go out in the created event (#1259). Checked by field name, not by the shape of the value:
+  // an object or a string under a table's name would otherwise skip the check. The same field list
+  // serves the created event below.
+  const allFields = await loadEntityFields(db, entityTypeId, tenantId);
+  const tableErrors = bulkLineItemErrors(allFields, childFields, "update");
+  if (tableErrors.length > 0) throw new ValidationError(tableErrors);
 
   // Seed the child's access list with the UNION of the parent's own
   // __accessUsers grants and the new assignee — previously this only ever
@@ -431,7 +427,6 @@ export async function createChildRelation(
   // own emission. Without the entity.assigned row, an assignee set at
   // sub-task creation never gets the notify-action email/in-app notification
   // that top-level ticket creation already fires.
-  const allFields = await loadEntityFields(db, entityTypeId, tenantId);
   const redactedFieldsForEvents = redactFields(
     childInstance.fields as Record<string, unknown>,
     buildSensitivityMap(allFields),
