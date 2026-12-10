@@ -279,6 +279,15 @@ describe("reporting role cannot read PII payloads (migrations 0118/0120/0122)", 
     ).rejects.toThrow(/permission denied/i);
   });
 
+  it("refuses the free-text comment on an event (migration 0178)", async () => {
+    await expect(
+      asAnalyst(
+        { tenant: TENANT_A },
+        (tx) => tx`SELECT comment FROM workflow_events LIMIT 1`,
+      ),
+    ).rejects.toThrow(/permission denied/i);
+  });
+
   it("refuses user email addresses (B6)", async () => {
     await expect(
       asAnalyst(
@@ -431,19 +440,17 @@ describe("reporting role is bounded by tenant and by own rows", () => {
     const rows = await asAnalyst(
       { tenant: TENANT_A, scope: "own", userId: OWNER },
       (tx) => tx`
-        SELECT comment FROM workflow_events WHERE workflow_id = ${workflowAId}
+        SELECT actor_id FROM workflow_events WHERE workflow_id = ${workflowAId}
       `,
     );
-    expect(rows.map((r) => r["comment"])).toEqual([
-      `Reporting iso event for ${OWNER}`,
-    ]);
+    expect(rows.map((r) => r["actor_id"])).toEqual([OWNER]);
   });
 
   it("gives a staff session every event in its tenant", async () => {
     const rows = await asAnalyst(
       { tenant: TENANT_A },
       (tx) => tx`
-        SELECT comment FROM workflow_events WHERE workflow_id = ${workflowAId}
+        SELECT actor_id FROM workflow_events WHERE workflow_id = ${workflowAId}
       `,
     );
     expect(rows).toHaveLength(2);

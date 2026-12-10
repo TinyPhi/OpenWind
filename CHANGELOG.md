@@ -37,6 +37,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - **Migration rule (developers).** A migration that takes a strong lock on a large table (a constraint or column-type change, an index, a `DROP INDEX`) must set `lock_timeout` and say in a `-- Locking:` comment what is locked and for how long. A test enforces it for every migration after 0176 and is shown to flag the two that caused trouble (0172, 0173).
 
+## [Unreleased — reporting can no longer read the free text of workflow comments (#1311)]
+
+### Changed
+
+- **`workflow_events.comment` withdrawn from the reporting role (migration 0178).** The text a person types on a transition or a ticket can name people or hold anything, and it cannot be masked the way a field tagged `pii` is. Migration 0118 kept it granted because the Superset datasets read it; none does now, so the only effect of the grant was that anyone with SQL access in Superset could read every comment in their tenant. Dashboards are unaffected (they read `event_type`). A report on comment text needs a deliberate grant.
+
 ## [Unreleased — API key expiry notices reach someone who can act, and the banner sees every expiring key (#1311)]
 
 ### Fixed
