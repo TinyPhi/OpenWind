@@ -3,7 +3,7 @@ import { z } from "zod";
 import { eq, and } from "drizzle-orm";
 import { requireAuth, requireRole } from "@platform/auth";
 import { entityInstances, tenantUsers, withTenantContext } from "@platform/db";
-import { updateEntity } from "@platform/entity-engine";
+import { MAX_EXPECTED_REVS, updateEntity } from "@platform/entity-engine";
 import { getWorkflow, isWorkflowAdmin } from "@platform/workflow-engine";
 import { factory } from "./factory.js";
 import { handleEntityError } from "../../lib/handle-entity-error.js";
@@ -15,8 +15,8 @@ const UpdateEntitySchema = z.object({
   // table the request sets, ignored for any other field.
   expectedRevs: z
     .record(z.string(), z.number().int().min(0))
-    .refine((revs) => Object.keys(revs).length <= 50, {
-      message: "expectedRevs names too many fields (at most 50)",
+    .refine((revs) => Object.keys(revs).length <= MAX_EXPECTED_REVS, {
+      message: `expectedRevs names too many fields (at most ${MAX_EXPECTED_REVS})`,
     })
     .optional(),
   // null unassigns; an unassigned ticket shows under the records list's "Unassigned" filter.

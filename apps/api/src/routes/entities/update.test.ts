@@ -190,7 +190,7 @@ describe("PATCH /entities/:id", () => {
     expect((await send(50)).status).toBe(200);
     mockUpdateEntity.mockClear();
     const res = await send(51);
-    expect([400, 422]).toContain(res.status);
+    expect(res.status).toBe(400);
     expect(mockUpdateEntity).not.toHaveBeenCalled();
   });
 

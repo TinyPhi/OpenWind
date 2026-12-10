@@ -36,12 +36,17 @@ backoff. This prevents TOCTOU races between reading `currentState` and writing t
 **A field edit takes the same lock.** Every write of a record's `fields` (`updateEntity`, bulk
 update, a line-items table write) locks the row, so a transition that starts while one is open
 fails at once with `TRANSITION_LOCKED`, and the edit still commits (pinned by
-`apps/api/tests/isolation/line-items-engine.isolation.test.ts`). Checked 2026-12-10, every caller
-of a transition copes: the API (agent UI and partner API) answers `409` with `Retry-After: 5`
-(the partner API does not cache it); automation `transition` actions throw and the BullMQ job
-retries 3 times with exponential backoff from 1 s; the SLA breacher never transitions and takes no
-`NOWAIT` lock; seed and demo-pack code run one step at a time. The admin UI shows the error message,
-which says to retry; it does not retry by itself.
+`apps/api/tests/isolation/line-items-engine.isolation.test.ts`). Callers, checked 2026-12-10:
+
+- **API (agent UI and partner API):** `409` with `Retry-After: 5` (the partner API does not cache
+  it). The admin UI shows the message, which says to retry; it does not retry by itself.
+- **Automation `transition` actions: NOT handled, the transition is lost (#1347).** The action
+  throws, but `executor.ts` catches it per rule, saves the run as `failed` and returns normally, so
+  BullMQ never sees an error: no retry, no dead letter. Each such failure counts towards the circuit
+  breaker (five pause the tenant's transition actions for up to 5 minutes). The queue's 3 attempts
+  cover only errors outside a rule.
+- **SLA breacher:** never transitions and takes no `NOWAIT` lock.
+- **Seed and demo-pack code:** one step at a time, so it never overlaps itself.
 
 **Transitions are irreversible by design.** There is no undo. A reverse transition must be
 explicitly defined in the workflow config. See ADR-002 (WE-02).

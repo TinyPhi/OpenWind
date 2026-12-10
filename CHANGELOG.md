@@ -37,8 +37,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Changed
 
 - **Child create refuses a line-items table by field name.** `createChildRelation` checked the shape of each value (a list or null), so an object, string or number under a table's field name skipped the check. It now looks at the name, with one field-list query that also serves the created event (no extra query). The type's table is still not available to admins.
-- **`expectedRevs` carries at most 50 fields.** `PATCH /entities/:id` answers 422 for more, and the engine refuses it too (`TOO_MANY`), so a caller cannot send an unbounded map to be walked.
-- **Docs.** `.claude/context/workflow-engine.md` now says a field edit takes the same row lock as a transition, records that every transition caller copes with `TRANSITION_LOCKED`, and corrects the status (409 with `Retry-After: 5`, not 423).
+- **`expectedRevs` carries at most 50 fields.** `PATCH /entities/:id` answers 400 for more (the shared validator's answer for a schema failure), and the engine refuses it too (`TOO_MANY`, 422 for a direct caller), so a caller cannot send an unbounded map to be walked. One exported constant, `MAX_EXPECTED_REVS`, sets both.
+- **Docs.** `.claude/context/workflow-engine.md` now says a field edit takes the same row lock as a transition, lists how each transition caller meets `TRANSITION_LOCKED`, and corrects the status (409 with `Retry-After: 5`, not 423). **Known gap, filed as #1347:** an automation's transition action that meets an open field edit is lost (the executor records it as a failed run and does not retry).
 
 ## [Unreleased — adding fields to a platform entity type cannot exceed the limit, and platform fields say they cannot be changed (#1311)]
 
