@@ -8,6 +8,7 @@ import type { EntityType } from "../../entity-type-context.js";
 import { userManager } from "../../authProvider.js";
 import { resolveCardIcon } from "../../lib/icon.js";
 import { Button } from "@platform/ui";
+import { rolesFromProfile } from "../../lib/identity-claims.js";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -124,10 +125,7 @@ export function AdminRecords(): React.ReactElement {
         setUserLoaded(true);
         return;
       }
-      const roleClaim = u.profile["urn:zitadel:iam:org:project:roles"] as
-        | Record<string, unknown>
-        | undefined;
-      const roles = roleClaim ? Object.keys(roleClaim) : [];
+      const roles = rolesFromProfile(u.profile);
       setCurrentUserRoles(roles);
       setUserLoaded(true);
     });

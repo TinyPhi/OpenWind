@@ -1,4 +1,4 @@
--- Migration: 0178_tenants_identity_cleanup
+-- Migration: 0179_tenants_identity_cleanup
 -- analytics: excluded (no new table: one nullable column on tenants, not in the analytics grant)
 --
 -- DOWN MIGRATION (rollback):

@@ -17,14 +17,12 @@ import { OrgChartPanel } from "./org-directory.js";
 import { ConfirmDeleteDialog } from "../components/confirm-delete-dialog.js";
 import { showAlert } from "../components/global-alert-dialog.js";
 import { showToast, type ToastTone } from "../components/toast.js";
+import { rolesFromProfile } from "../lib/identity-claims.js";
 
 function getRolesFromProfile(
   profile: Record<string, unknown> | undefined,
 ): string[] {
-  if (!profile) return [];
-  const rolesMap = (profile["urn:zitadel:iam:org:project:roles"] ??
-    {}) as Record<string, unknown>;
-  return Object.keys(rolesMap);
+  return rolesFromProfile(profile);
 }
 
 declare const window: Window & { __CONFIG__?: Record<string, string> };

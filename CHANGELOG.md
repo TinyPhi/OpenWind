@@ -20,6 +20,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - **Analytics role guard (tests).** The grant-set test now also asks Postgres what `analytics_user` can actually do, which covers a grant to `PUBLIC`, a grant to a role it is a member of, `EXECUTE` on a `SECURITY DEFINER` function, other schemas, default privileges and the role's attributes. No behaviour change.
 
+## [Unreleased — Zitadel is pinned to v4.20.6]
+
+### Changed
+
+- **Zitadel v4.15.1 to v4.20.6.** New installs use it. An existing install keeps its generated compose file and upgrades by changing the image tag (see `docs/local-setup.md`, "Upgrading Zitadel"); take a database backup first. Do not use v4.18.0. From v4.20.0, outbound TLS to a mail, identity-provider or webhook endpoint refuses certificate chains through the compromised eMudhra intermediate CAs.
+
 ## [Unreleased — adding fields to a platform entity type cannot exceed the limit, and platform fields say they cannot be changed (#1311)]
 
 ### Fixed
@@ -37,6 +43,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - **Migration rule (developers).** A migration that takes a strong lock on a large table (a constraint or column-type change, an index, a `DROP INDEX`) must set `lock_timeout` and say in a `-- Locking:` comment what is locked and for how long. A test enforces it for every migration after 0176 and is shown to flag the two that caused trouble (0172, 0173).
 
+## [Unreleased — reporting can no longer read the free text of workflow comments (#1311)]
+
+### Changed
+
+- **`workflow_events.comment` withdrawn from the reporting role (migration 0178).** The text a person types on a transition or a ticket can name people or hold anything, and it cannot be masked the way a field tagged `pii` is. Migration 0118 kept it granted because the Superset datasets read it; none does now, so the only effect of the grant was that anyone with SQL access in Superset could read every comment in their tenant. Dashboards are unaffected (they read `event_type`). A report on comment text needs a deliberate grant.
+
 ## [Unreleased — API key expiry notices reach someone who can act, and the banner sees every expiring key (#1311)]
 
 ### Fixed
@@ -51,6 +63,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Superset: a person whose login name changes in Zitadel keeps their account.** The account is now found by the Zitadel subject it already carries, and its username follows the new login name, instead of a second account being created and the first left with the old name, email and saved work. A login name held by an account that belongs to a different subject is refused rather than handed that person's account; the same login name in two organisations is the usual cause (#1303 tracks making usernames unique). An account duplicated before this fix is not merged: sign-in picks the account named like the login, else the latest, and logs the ids; the runbook says how to remove the old one. An account that has not signed in since #799 is adopted by a login with the same name only when every role on it is one the sign-in hands out, so the bootstrap `admin` is never taken over.
 - **Superset: an unverified email is not applied.** The email claim is used, at account creation and at the sign-in refresh, only when Zitadel reports it verified. Otherwise a new account gets Flask-AppBuilder's placeholder address and an existing account keeps the email it has.
 
+## [Unreleased — a demo pack and the admin routes bound teams, services and schedule rules by the same schemas (#1300)]
+
+### Changed
+
+- **Shared field schemas.** The limits on a team, a service, an on-call window's label and a schedule rule's name, description, cron and timezone now live in `@platform/teams` and `@platform/scheduler`, and the admin routes and the demo-pack apply both use them. Before, the worker kept its own copy: a pack could carry a name with surrounding spaces that the route would have trimmed. No change for API callers.
+- **Contract test.** `apps/worker/src/demo-pack/route-contract.test.ts` pins that a value the pack loader accepts is the value the route schema accepts, and comes out the same, over the edge cases (padded, empty, 200 and 201 characters, descriptions).
+
 ## [Unreleased — partner responses state when the API key expires (X-API-Key-Expires-At, ADR-012 OQ-1)]
 
 ### Added
@@ -64,6 +83,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `pnpm demo:validate`, `demo:apply` and `demo:verify` (`apps/worker/src/demo-pack/`). A demo pack is a directory of config SQL, a JSON data plan and personas that turns a **sandbox** tenant into a populated demo for one vertical, dated into the past so dashboards read as lived-in. `validate` checks schema, references and content with no database; `apply` creates the pack's records through the engine in one tenant transaction (idempotent for teams, services, on-call windows, schedule rules and automation rules, which are matched by name; refuses a tenant that already holds the pack's records unless run with `--wipe`); `verify` replays the pack's demo path as each persona's role and rolls it back.
 - Guardrails: only a sandbox tenant is accepted; the loader refuses symbolic links, oversized files and path traversal; a content lint refuses e-mail addresses, phone-looking numbers and hard-coded UUIDs in config SQL; pack config SQL is trusted code, and the lint that refuses role or session changes, schema changes, grants and file copies is a mistake-catcher; apply also rolls the config SQL back if it left the tenant setting or the role changed, and re-checks inside the write transaction that the tenant is still a sandbox; a `webhook` action is refused.
 - `DEMO_PACKS_DIR` (default `demo-packs`, gitignored). Packs themselves are not in this repository.
+
+## [Unreleased — `demo:apply --grant-roles` actually grants the role to a sandbox account (#1301)]
+
+### Fixed
+
+- **`--grant-roles` reported success without granting.** A sandbox account already holds the `user` role, and Zitadel answers a second authorization for the same user, project and organisation with 409 `already_exists` and adds nothing, even for a different role. The command treated that as done and printed "granted agent", so a persona never became an agent. A new `ensureUserRoles` reads the account's existing authorization and adds the missing role to it, keeping the roles it holds; running it twice changes nothing. Provisioning of fresh sandbox accounts is unchanged.
 
 ## [Unreleased — record detail shows names, line breaks and money properly, and phone touch targets are 44px]
 
@@ -83,7 +108,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
-- **Migration 0178: `tenants.identity_cleanup_at`.** The purged tombstone keeps `zitadel_org_id`, so the id alone could not say whether the organisation was still there. The column records when it was deleted; only `tenant_lifecycle_role` can write it.
+- **Migration 0179: `tenants.identity_cleanup_at`.** The purged tombstone keeps `zitadel_org_id`, so the id alone could not say whether the organisation was still there. The column records when it was deleted; only `tenant_lifecycle_role` can write it.
 - **Purge result.** The `purge.completed` audit row now carries `identityCleanup`: `{ outstanding: true, zitadelOrgId, actionBy: "operator" }`, or `{ outstanding: false }`. The worker logs a warning with the organisation id. The purge itself still does not call Zitadel (owner decision on #1265: an operator deletes it, no automatic deletion).
 - **`pnpm identity:outstanding`** lists purged tenants whose organisation is still there. **`pnpm identity:delete-org --tenant <uuid> --org <org id>`** deletes it: refused unless the tenant is purged, has an organisation not yet deleted, and the typed organisation id equals the stored one; Zitadel must accept the delete before anything is recorded; an audit row names the operator.
 
@@ -102,6 +127,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Added
 
 - Adding, changing, renaming and removing a workflow state, changing a state's SLA hours, adding and removing a transition, and adding, changing and removing an entity field now each write an entry to the admin audit log (`workflow.state_added`, `workflow.state_updated`, `workflow.state_removed`, `workflow.sla_hours_updated`, `workflow.transition_added`, `workflow.transition_removed`, `entity_field.added`, `entity_field.updated`, `entity_field.removed`). Each entry has who did it, the object, and the old and new definition values, never record data; one canvas save writes one entry per kind of change, and an edit that changes nothing writes none. With definitions edited in place and not versioned, this is how to answer "which rules were in force on a given date" (ADR-028 Decision 3). Migration 0175 extends the audit action check.
+
+## [Unreleased — a Superset account is named after the Zitadel subject, so the same login name in two organisations cannot collide (#1303)]
+
+### Changed
+
+- **Superset username = Zitadel subject (Stage 2).** A login name is unique per Zitadel organisation, not across them; keying the Superset account on it meant a person in organisation B called `admin` was refused (#1222) while organisation A's `admin` held the name. The username is now the opaque subject, so two such people have different accounts. Superset no longer holds a login name as an identifier; a new account's placeholder email is `<subject>@email.notfound`. Superset's user list shows opaque ids next to the real first and last names, and the top-right label shows the name.
+- **Existing accounts** are found by their `owsub:` marker and renamed to the subject at their next sign-in; nothing is lost. An account with no marker (not signed in since #799) is no longer matched to its owner: a new account is created and the old one is left to delete by hand. Stage 2 has not been on for any organisation, so none is expected. See `docs/runbooks/superset-erasure.md`.
+- **Doc correction.** The client onboarding page said the Superset audit actor is the login name; it is the subject (`audit_actor`), as before.
 
 ## [Unreleased — the bootstrap image's tooling is pinned (#1279, ADR-023 OQ-8)]
 
@@ -127,6 +160,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - `docs/deployment-hardening.md` says `SUPERSET_INTERNAL_URL` (plain http by default) carries the Superset service-account password and the answers the erasure sweep relies on, so it must stay on a private network or be https, and the go-live checklist has a line for it.
 
+## [Unreleased — ClamAV is optional for local dev and demos, and required for stage and production]
+
+### Changed
+
+- **ClamAV is off in the local stack.** It moves behind the `av` Compose profile and `.env.example` sets `SKIP_AV_SCAN=true`, so dev, demos and presentations do not start the scanner (about 1.5 GB of RAM) and uploads are marked clean. `docker compose --profile av up -d` with `SKIP_AV_SCAN=false` scans locally. **An existing `.env.local` needs `SKIP_AV_SCAN=true`** (or the `av` profile), otherwise uploads stay `pending`.
+- **Stage and production still scan, with a check for it.** `docker-compose.prod.yml` takes ClamAV off the profile, `pnpm --filter @platform/openbao-deploy check:prod-compose` now fails if ClamAV is not part of the production stack, and the application already refuses to start in production with `SKIP_AV_SCAN=true`. Stage is run like production (`NODE_ENV=production`), so it is covered.
+
 ## [Unreleased — next-fires `local` is in the rule's timezone, and the preview shows it there (#1227)]
 
 ### Fixed
@@ -139,6 +179,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Changed
 
 - `rules:below-floor` is now a root script (`pnpm rules:below-floor [--floor N]`) running `scripts/list-rules-below-floor.ts`. It no longer lives in `@platform/scheduler`, which drops its direct `postgres` dependency and no longer carries a cross-tenant read path (`SET LOCAL ROLE schedule_sweeper`) that goes around `@platform/db`. Behaviour and output are unchanged, except that the query now runs in a read-only transaction, so the borrowed `schedule_sweeper` role (which can UPDATE `schedule_rules`) cannot write through it. The scheduler needs a build first (`pnpm --filter @platform/scheduler build`), and the runbook says so.
+
+## [Unreleased — one place reads the identity provider's roles and organisation claims]
+
+### Changed
+
+- **Claim reads centralised.** The API's token code (`packages/auth`) and the admin UI each had the Zitadel role claim parsed by hand, 3 times in the API and 14 in the UI, and the organisation claim read in three. They now go through `roleKeysFromClaims` and `orgIdFromClaims` (`packages/auth/src/claims.ts`) and `rolesFromProfile` (`apps/admin-ui/src/lib/identity-claims.ts`), which hold the claim names. No behaviour change for a well-formed token; a roles claim that is not an object now reads as no roles, where a string or array used to yield its keys. This is the first step toward running against another OIDC provider (`docs/specs/identity-provider-requirements.md`).
 
 ## [Unreleased — the Superset "not owed" close asks Superset itself, not Redis (#1231)]
 
@@ -160,6 +206,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Notes
 
 - `admin_audit_log_erasure_source_idx` (also from 0169) is kept on purpose. The sweep no longer reads it either, but `GET /admin/audit` does when an admin filters by `action=deleted` and `resourceType=user` or by `purge.completed`: on a 2M-row table with one 1.5M-row tenant that query takes 0.013 ms with the index and 99 ms without, while the index is 80 kB and adds about 0.5% to a 1M-row insert. Dropping it as well is a one-line follow-up if the owners prefer.
+
+## [Unreleased — a staff Overview page with tiles and charts, counted on the server]
+
+### Added
+
+- **Overview (admin UI, `/overview`).** For admins and agents: open and overdue counts, created and resolved this period against the previous one, average time to resolve, and charts of created and resolved per day, records by state, open by severity, open by age and open work by person. Period (7, 14, 30 or 90 days) and workflow filters; reflows to one column on a phone; every string in the 11 locales. It works for every module because it reads workflow states. The charts use Recharts, loaded only with this page.
+- **`GET /dashboard/overview`.** The numbers behind it, computed in SQL for the caller's tenant; a customer gets 403. The older Analytics page, which counts in the browser, is unchanged.
+
+[spec](docs/specs/overview-dashboard.md)
 
 ## [Unreleased — schedule_executions size gauges, alerts, runbook and dashboard panels (#1205)]
 

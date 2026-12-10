@@ -18,6 +18,7 @@ import {
 } from "../lib/language.js";
 import { fetchWithAuth, API_URL } from "../lib/api.js";
 import { userManager } from "../authProvider.js";
+import { rolesFromProfile } from "../lib/identity-claims.js";
 
 type ModuleRow = {
   slug: string;
@@ -131,10 +132,7 @@ export function Settings(): React.ReactElement {
         setRoleLoaded(true);
         return;
       }
-      const roleClaim = u.profile["urn:zitadel:iam:org:project:roles"] as
-        | Record<string, unknown>
-        | undefined;
-      const roles = roleClaim ? Object.keys(roleClaim) : [];
+      const roles = rolesFromProfile(u.profile);
       setIsAdmin(roles.includes("admin"));
       setRoleLoaded(true);
     });

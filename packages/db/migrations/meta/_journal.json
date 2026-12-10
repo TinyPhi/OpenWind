@@ -1252,7 +1252,14 @@
       "idx": 178,
       "version": "7",
       "when": 1794873600000,
-      "tag": "0178_tenants_identity_cleanup",
+      "tag": "0178_analytics_revoke_workflow_events_comment",
+      "breakpoints": false
+    },
+    {
+      "idx": 179,
+      "version": "7",
+      "when": 1794960000000,
+      "tag": "0179_tenants_identity_cleanup",
       "breakpoints": false
     }
   ]

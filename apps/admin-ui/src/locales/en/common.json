@@ -64,6 +64,7 @@
   },
   "nav": {
     "dashboard": "Dashboard",
+    "overview": "Overview",
     "workflows": "Workflows",
     "records": "Records",
     "users": "Users",
@@ -2128,5 +2129,50 @@
     "searchAriaLabel": "{{label}} search",
     "optionsAriaLabel": "{{label}} options",
     "noMatches": "No matches"
+  },
+  "overview": {
+    "title": "Overview",
+    "subtitle": "How the work is going across your organisation",
+    "period": "Period",
+    "lastDays": "Last {{n}} days",
+    "workflow": "Workflow",
+    "allWorkflows": "All workflows",
+    "loading": "Loading the overview…",
+    "failed": "The overview could not be loaded.",
+    "retry": "Try again",
+    "forbidden": "The overview is for admins and agents.",
+    "empty": "No records to show yet. Create a few and the charts appear here.",
+    "open": "Open",
+    "overdue": "Overdue",
+    "created": "Created",
+    "resolved": "Resolved",
+    "avgResolution": "Average time to resolve",
+    "hours": "{{value}} h",
+    "days": "{{value}} d",
+    "versus": "{{change}} vs previous {{days}} days",
+    "noChange": "No activity in either period",
+    "noPrevious": "Nothing to compare yet",
+    "trend": "Created and resolved per day",
+    "trendSummary": "{{created}} created and {{resolved}} resolved in the last {{days}} days",
+    "byState": "Records by state",
+    "records": "Records",
+    "bySeverity": "Open by severity",
+    "agingTitle": "Open by age",
+    "aging": {
+      "under_1d": "Under 1 day",
+      "1_to_3d": "1–3 days",
+      "3_to_7d": "3–7 days",
+      "7_to_14d": "1–2 weeks",
+      "over_14d": "Over 2 weeks"
+    },
+    "workload": "Open work by person",
+    "unassigned": "Unassigned",
+    "severity": {
+      "critical": "Critical",
+      "high": "High",
+      "medium": "Medium",
+      "low": "Low",
+      "unset": "Not set"
+    }
   }
 }
