@@ -26,14 +26,22 @@ vi.mock("node:http", () => ({ request: mockHttpRequest }));
 
 // What the tenants lookup in ensureSandboxUserRoles returns: [] = no tenant owns the organisation.
 const { tenantRows } = vi.hoisted(() => ({
-  tenantRows: { value: [] as Array<{ isSandbox: boolean }> },
+  tenantRows: {
+    value: [] as Array<{ isSandbox: boolean }>,
+    fail: false,
+  },
 }));
 vi.mock("@platform/db", () => ({
   tenants: { isSandbox: "is_sandbox", zitadelOrgId: "zitadel_org_id" },
   db: {
     select: () => ({
       from: () => ({
-        where: () => ({ limit: () => Promise.resolve(tenantRows.value) }),
+        where: () => ({
+          limit: () =>
+            tenantRows.fail
+              ? Promise.reject(new Error("database unavailable"))
+              : Promise.resolve(tenantRows.value),
+        }),
       }),
     }),
   },
@@ -921,6 +929,20 @@ describe("ensureSandboxUserRoles", () => {
         ensureSandboxUserRoles("user-1", "org-real", ["admin"]),
       ).resolves.toBe(false);
       expect(mockHttpRequest).not.toHaveBeenCalled();
+    }
+  });
+
+  it("returns false, not a throw, when the tenant lookup fails, without calling Zitadel", async () => {
+    mockHttpRequest.mockClear();
+    tenantRows.fail = true;
+    try {
+      setProvisioningKey();
+      await expect(
+        ensureSandboxUserRoles("user-1", "org-sbx", ["admin"]),
+      ).resolves.toBe(false);
+      expect(mockHttpRequest).not.toHaveBeenCalled();
+    } finally {
+      tenantRows.fail = false;
     }
   });
 

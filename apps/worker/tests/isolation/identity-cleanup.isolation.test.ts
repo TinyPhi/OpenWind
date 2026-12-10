@@ -15,6 +15,7 @@ import {
 import { and, eq, inArray } from "drizzle-orm";
 import { adminAuditLog, db, tenants } from "@platform/db";
 import type * as AuditModule from "@platform/audit";
+import type { CliIo } from "../../src/identity-cleanup/run.js";
 
 const mockDeleteOrg = vi.fn<(orgId: string) => Promise<boolean>>();
 vi.mock("@platform/auth", () => ({
@@ -38,7 +39,7 @@ const {
   IdentityCleanupError,
   listOutstandingIdentityCleanups,
 } = await import("../../src/identity-cleanup/identity-cleanup.js");
-
+const { runIdentityCli } = await import("../../src/identity-cleanup/run.js");
 const RUN = Date.now();
 const T = {
   purged: "ffffffff-1265-4000-a000-000000000001",
@@ -47,6 +48,8 @@ const T = {
   cleaned: "ffffffff-1265-4000-a000-000000000004",
   deleted: "ffffffff-1265-4000-a000-000000000005",
   auditFails: "ffffffff-1265-4000-a000-000000000006",
+  cliAuditFails: "ffffffff-1265-4000-a000-000000000007",
+  cliOk: "ffffffff-1265-4000-a000-000000000008",
 };
 const ORG = {
   purged: `org-1265-purged-${RUN}`,
@@ -54,6 +57,8 @@ const ORG = {
   cleaned: `org-1265-cleaned-${RUN}`,
   deleted: `org-1265-deleted-${RUN}`,
   auditFails: `org-1265-audit-fails-${RUN}`,
+  cliAuditFails: `org-1265-cli-audit-fails-${RUN}`,
+  cliOk: `org-1265-cli-ok-${RUN}`,
 };
 const ALL = Object.values(T);
 
@@ -89,6 +94,8 @@ beforeAll(async () => {
       row(T.cleaned, "purged", ORG.cleaned, new Date()),
       row(T.deleted, "deleted", ORG.deleted),
       row(T.auditFails, "purged", ORG.auditFails),
+      row(T.cliAuditFails, "purged", ORG.cliAuditFails),
+      row(T.cliOk, "purged", ORG.cliOk),
     ]);
 });
 
@@ -107,7 +114,9 @@ describe("listOutstandingIdentityCleanups", () => {
     const ids = (await listOutstandingIdentityCleanups())
       .map((r) => r.tenantId)
       .filter((id) => ALL.includes(id));
-    expect(ids.sort()).toEqual([T.purged, T.auditFails].sort());
+    expect(ids.sort()).toEqual(
+      [T.purged, T.auditFails, T.cliAuditFails, T.cliOk].sort(),
+    );
   });
 });
 
@@ -271,5 +280,73 @@ describe("deleteTenantIdentityOrg", () => {
         }),
       ),
     ).toBe("ALREADY_DONE");
+  });
+});
+
+describe("runIdentityCli exit codes (#1339)", () => {
+  const io = (): { out: string[]; err: string[]; io: CliIo } => {
+    const out: string[] = [];
+    const err: string[] = [];
+    return {
+      out,
+      err,
+      io: { out: (l) => out.push(l), err: (l) => err.push(l) },
+    };
+  };
+  const deleteArgs = (tenant: string, org: string, operator?: string) => [
+    "delete-org",
+    "--tenant",
+    tenant,
+    "--org",
+    org,
+    ...(operator === undefined ? [] : ["--operator", operator]),
+  ];
+
+  it("exits 0 when the organisation is deleted and audited", async () => {
+    mockDeleteOrg.mockResolvedValue(true);
+    const c = io();
+    expect(
+      await runIdentityCli(
+        deleteArgs(T.cliOk, ORG.cliOk, "tester@example.com"),
+        c.io,
+      ),
+    ).toBe(0);
+    expect(c.err).toEqual([]);
+  });
+
+  it("exits 1 and says to record it by hand when the audit row cannot be written", async () => {
+    mockDeleteOrg.mockResolvedValue(true);
+    auditShouldFail = true;
+    const c = io();
+    expect(
+      await runIdentityCli(
+        deleteArgs(T.cliAuditFails, ORG.cliAuditFails, "tester@example.com"),
+        c.io,
+      ),
+    ).toBe(1);
+    expect(c.err.join("\n")).toContain("AUDIT ROW COULD NOT BE WRITTEN");
+    expect(c.err.join("\n")).toContain("tester@example.com");
+  });
+
+  it("exits 1 for a refused guard, and 2 for a missing, empty or flag-like operator", async () => {
+    const refused = io();
+    expect(
+      await runIdentityCli(
+        deleteArgs(T.active, ORG.active, "tester"),
+        refused.io,
+      ),
+    ).toBe(1);
+    expect(refused.err.join("\n")).toContain("NOT_PURGED");
+    for (const operator of [undefined, "", "--tenant"]) {
+      const c = io();
+      expect(
+        await runIdentityCli(deleteArgs(T.active, ORG.active, operator), c.io),
+      ).toBe(2);
+    }
+    expect(mockDeleteOrg).not.toHaveBeenCalled();
+  });
+
+  it("exits 2 for an unknown command", async () => {
+    expect(await runIdentityCli(["nope"], io().io)).toBe(2);
   });
 });

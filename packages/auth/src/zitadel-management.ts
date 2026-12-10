@@ -845,11 +845,20 @@ export async function ensureSandboxUserRoles(
     );
     return false;
   }
-  const [tenant] = await db
-    .select({ isSandbox: tenants.isSandbox })
-    .from(tenants)
-    .where(eq(tenants.zitadelOrgId, orgId))
-    .limit(1);
+  let tenant: { isSandbox: boolean } | undefined;
+  try {
+    [tenant] = await db
+      .select({ isSandbox: tenants.isSandbox })
+      .from(tenants)
+      .where(eq(tenants.zitadelOrgId, orgId))
+      .limit(1);
+  } catch (err) {
+    logger.error(
+      { err, userId, orgId },
+      "ensureSandboxUserRoles: could not read the tenant; nothing was granted",
+    );
+    return false;
+  }
   if (tenant?.isSandbox !== true) {
     logger.error(
       { userId, orgId },

@@ -195,12 +195,13 @@ export async function deleteTenantIdentityOrg(
   ).catch((err: unknown) => {
     auditWritten = false;
     logger.error(
-      { err, tenantId, zitadelOrgId: orgId, operator },
+      { err, tenantId, zitadelOrgId: orgId },
       "identity cleanup: the organisation was deleted and recorded, but its audit row could not be written",
     );
   });
+  // The operator is personal data (an e-mail address): it goes to the audit row and the terminal, not the log.
   logger.info(
-    { tenantId, zitadelOrgId: orgId, operator },
+    { tenantId, zitadelOrgId: orgId },
     "identity cleanup: Zitadel organisation deleted",
   );
   return { tenantId, zitadelOrgId: orgId, auditWritten };

@@ -131,7 +131,7 @@ async function grantRoles(
     out(
       ok
         ? `  granted ${p.role} to ${p.email ?? p.userId}`
-        : `  could not grant ${p.role} to ${p.email ?? p.userId} — set the role in the Zitadel console`,
+        : `  did not grant ${p.role} to ${p.email ?? p.userId}: see the log for the reason. If it says the tenant is not a sandbox or the user belongs to another organisation, do not grant it by hand; otherwise set the role in the Zitadel console`,
     );
   }
 }
