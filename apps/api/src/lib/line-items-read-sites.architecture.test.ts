@@ -18,9 +18,31 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import { LINE_ITEMS_FIELD_ENABLED } from "@platform/entity-engine";
 
 const REPO_ROOT = join(__dirname, "..", "..", "..", "..");
+
+/**
+ * The gate, read from the source text and not imported: importing `@platform/entity-engine` needs every
+ * package it depends on to be built, and this guard also runs on commits where nothing is (a docs-only
+ * change), where the import failed and turned main red.
+ */
+export function readGate(): boolean {
+  const source = readFileSync(
+    join(REPO_ROOT, "packages/entity-engine/src/line-items-wiring.ts"),
+    "utf8",
+  );
+  const m =
+    /export const LINE_ITEMS_FIELD_ENABLED\s*:\s*boolean\s*=\s*(true|false)\s*;/.exec(
+      source,
+    );
+  if (m === null) {
+    throw new Error(
+      "could not read LINE_ITEMS_FIELD_ENABLED from line-items-wiring.ts",
+    );
+  }
+  return m[1] === "true";
+}
+const LINE_ITEMS_FIELD_ENABLED = readGate();
 
 type Verdict = "audited" | "todo";
 
