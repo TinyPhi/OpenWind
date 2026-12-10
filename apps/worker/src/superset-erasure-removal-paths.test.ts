@@ -113,8 +113,9 @@ describe("user-removal sites match the runbook list (#1140 criterion 16)", () =>
     ]);
   });
 
-  it("deleteOrg: sandbox delete and the provisioning rollback, plus the definition and re-export", () => {
+  it("deleteOrg: sandbox delete, the provisioning rollback and the post-purge identity cleanup, plus the definition and re-export", () => {
     expect(filesWhere((s) => mentionsIdentifier(s, "deleteOrg"))).toEqual([
+      "apps/worker/src/identity-cleanup/identity-cleanup.ts",
       "apps/worker/src/sandbox-delete-worker.ts",
       "apps/worker/src/sandbox-provisioning-worker.ts",
       "packages/auth/src/index.ts",

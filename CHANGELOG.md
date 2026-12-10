@@ -110,6 +110,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Adding a field to an entity type that already has 200 fields is refused with `409 FIELD_LIMIT_EXCEEDED` and a message naming the limit. Every field adds validation work to every write and read of the type's records; a measurement found the cost linear at about 0.01 ms per field, and the most any shipped module type has is about 7. A type that already has more keeps working and can still delete fields, and two adds at the same moment cannot both pass the count (ADR-003 EV-04).
 
+## [Unreleased — a tenant purge says its Zitadel organisation is still there, and an operator command deletes it (#1265)]
+
+### Added
+
+- **Migration 0179: `tenants.identity_cleanup_at`.** The purged tombstone keeps `zitadel_org_id`, so the id alone could not say whether the organisation was still there. The column records when it was deleted; only `tenant_lifecycle_role` can write it.
+- **Purge result.** The `purge.completed` audit row now carries `identityCleanup`: `{ outstanding: true, zitadelOrgId, actionBy: "operator" }`, or `{ outstanding: false }`. The worker logs a warning with the organisation id. The purge itself still does not call Zitadel (owner decision on #1265: an operator deletes it, no automatic deletion).
+- **`pnpm identity:outstanding`** lists purged tenants whose organisation is still there. **`pnpm identity:delete-org --tenant <uuid> --org <org id>`** deletes it: refused unless the tenant is purged, has an organisation not yet deleted, and the typed organisation id equals the stored one; Zitadel must accept the delete before anything is recorded; an audit row names the operator.
+
+### Changed
+
+- The sandbox delete worker records `identity_cleanup_at` when it deletes the sandbox's organisation, so a deleted sandbox with its organisation gone is not listed as outstanding.
+
 ## [Unreleased — an API key's creator is told before it expires (#1254)]
 
 ### Added
