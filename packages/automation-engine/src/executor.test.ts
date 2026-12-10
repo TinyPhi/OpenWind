@@ -607,6 +607,47 @@ describe("executeAutomationRules", () => {
     );
   });
 
+  describe("circuit breaker and a locked transition (#1347)", () => {
+    const run = async (failure: Error): Promise<ReturnType<typeof vi.fn>> => {
+      const incr = vi.fn().mockResolvedValue(1);
+      const redis = {
+        get: vi.fn().mockResolvedValue(null),
+        del: vi.fn().mockResolvedValue(1),
+        incr,
+        expire: vi.fn().mockResolvedValue(1),
+      };
+      mockSelect.mockResolvedValue([
+        {
+          ...NOTIFY_RULE,
+          actions: [{ type: "set_field", config: { field: "x", value: 1 } }],
+        },
+      ]);
+      mockUpdateEntity.mockRejectedValue(failure);
+      await executeAutomationRules(
+        dbMock as never,
+        TENANT_ID,
+        BASE_EVENT,
+        0,
+        redis as never,
+      );
+      return incr;
+    };
+
+    it("does not count a lock collision towards the circuit breaker, and still records the run as failed", async () => {
+      const locked = Object.assign(new Error("locked"), {
+        code: "TRANSITION_LOCKED",
+      });
+      const incr = await run(locked);
+      expect(incr).not.toHaveBeenCalled();
+      expect(mockUpdate).toHaveBeenCalled();
+    });
+
+    it("still counts any other failure", async () => {
+      const incr = await run(new Error("DB error"));
+      expect(incr).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("throws INVALID_EVENT_PAYLOAD for unknown event shapes", async () => {
     const { AutomationError } = await import("./types.js");
     await expect(

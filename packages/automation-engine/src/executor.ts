@@ -24,6 +24,7 @@ import { executeCreateChildAction } from "./actions/create-child.js";
 import { executeResolveOncallAction } from "./actions/resolve-oncall.js";
 import { executeDispatchSeverityNotificationAction } from "./actions/dispatch-severity-notification.js";
 import { isOpen, recordFailure, reset } from "./circuit-breaker.js";
+import { isTransitionLocked } from "./lock-contention.js";
 import { ruleInScope } from "./trigger-scope.js";
 
 const MAX_DEPTH = 10;
@@ -428,7 +429,11 @@ async function runAction(
     }
     await reset(redis, tenantId, action.type);
   } catch (err) {
-    await recordFailure(redis, tenantId, action.type);
+    // A transition that kept meeting another writer's row lock is a collision, not a fault in the
+    // action: five of them must not pause the tenant's transition actions (#1347).
+    if (!isTransitionLocked(err)) {
+      await recordFailure(redis, tenantId, action.type);
+    }
     throw err;
   }
 
