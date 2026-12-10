@@ -3,6 +3,7 @@ import type { LineItemsConfig } from "@platform/line-items";
 import { EntityError, ValidationError } from "./errors.js";
 import {
   MAX_AUDIT_BYTES,
+  MAX_EXPECTED_REVS,
   assertColumnChange,
   assertExpectedRevs,
   columnChangeProblems,
@@ -372,6 +373,19 @@ describe("the per-table revision", () => {
       );
       expect(err.code).toBe("EXPECTED_REV_REQUIRED");
       expect(err.meta).toEqual({ fields: ["used"] });
+    }
+  });
+
+  it("refuses more than MAX_EXPECTED_REVS keys, and accepts exactly that many (#1338)", () => {
+    const keys = (n: number): Record<string, number> =>
+      Object.fromEntries(Array.from({ length: n }, (_, i) => [`t${i}`, 0]));
+    expect(() =>
+      assertExpectedRevs([], keys(MAX_EXPECTED_REVS), {}),
+    ).not.toThrow();
+    for (const touched of [[], ["t0"]]) {
+      expect(() =>
+        assertExpectedRevs(touched, keys(MAX_EXPECTED_REVS + 1), {}),
+      ).toThrow(ValidationError);
     }
   });
 

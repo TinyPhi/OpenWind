@@ -6,7 +6,7 @@
  * read surface is shaped), so the field row is inserted directly, as module seed SQL would.
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import {
   db,
   withTenantContext,
@@ -29,6 +29,7 @@ import {
   registerEntityAuditHook,
   type EntityAuditHookParams,
 } from "@platform/entity-engine";
+import { executeTransition, WorkflowError } from "@platform/workflow-engine";
 
 const TENANT = "aaaaaaaa-1259-4000-a000-0000000000c1";
 let typeId = "";
@@ -315,6 +316,66 @@ describe("get and list (#1259)", () => {
       rowCount: 0,
       totals: { qty: 0, amount: 0 },
     });
+  });
+
+  it("a list entry for a record that never had a table shows it empty at revision 0 and carries no revision key", async () => {
+    const id = await make({});
+    const page = await as((tx) =>
+      listEntities(tx, TENANT, { entityTypeId: typeId, limit: 200 }),
+    );
+    const item = page.data.find((i) => i.id === id);
+    expect(item?.fields["used"]).toEqual({
+      rev: 0,
+      rowCount: 0,
+      totals: { qty: 0, amount: 0 },
+    });
+    expect(item?.fields).not.toHaveProperty("__rev");
+  });
+});
+
+describe("a field edit and a concurrent writer (#1338, ADR-002)", () => {
+  it("an edit that starts while another writer holds the row waits for it, and keeps what that writer stored", async () => {
+    const id = await make({});
+    let edit: Promise<unknown> | undefined;
+    await as(async (holderTx) => {
+      await holderTx.execute(
+        sql`UPDATE entity_instances SET fields = fields || '{"note": "from the holder"}'::jsonb WHERE id = ${id}::uuid`,
+      );
+      // Started while the holder's change is uncommitted: with the row locked before the read, the edit
+      // reads after the holder commits and merges onto it; without the lock it would read the old row and
+      // write that back over the holder's change.
+      edit = as((editTx) =>
+        updateEntity(editTx, TENANT, id, { fields: { title: "edited" } }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    await edit;
+    const got = await as((tx) => getEntity(tx, TENANT, id));
+    expect(got.fields["title"]).toBe("edited");
+    expect(got.fields["note"]).toBe("from the holder");
+  });
+
+  it("documents the outcome for a caller: a transition started while a PATCH of a non-table field holds the row fails with TRANSITION_LOCKED, and the edit still commits", async () => {
+    // Not a test of the lock itself: the edit has already written when the transition starts, so its
+    // UPDATE holds the row whether or not the earlier read locked it (the test above covers that).
+    const id = await make({});
+    let overlap: unknown;
+    await as(async (editTx) => {
+      await updateEntity(editTx, TENANT, id, {
+        fields: { title: "edited while locked" },
+      });
+      overlap = await as((transitionTx) =>
+        executeTransition(transitionTx, TENANT, {
+          instanceId: id,
+          transitionId: "00000000-0000-4000-8000-000000000000",
+          actorId: "u-1",
+        }),
+      ).catch((err: unknown) => err);
+    });
+    expect(overlap).toBeInstanceOf(WorkflowError);
+    expect((overlap as WorkflowError).code).toBe("TRANSITION_LOCKED");
+    const got = await as((tx) => getEntity(tx, TENANT, id));
+    expect(got.fields["title"]).toBe("edited while locked");
   });
 });
 

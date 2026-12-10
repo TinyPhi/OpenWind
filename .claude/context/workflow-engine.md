@@ -30,8 +30,23 @@ atomically, and schedules/cancels SLA timers via the outbox.
 
 **Pessimistic lock with `FOR UPDATE NOWAIT`.** `executeTransition()` acquires an exclusive row
 lock on the entity instance. If another transaction holds it, Postgres throws `55P03`
-immediately — the engine re-throws as `TRANSITION_LOCKED` (423). Callers must retry with
+immediately — the engine re-throws as `TRANSITION_LOCKED`. Callers must retry with
 backoff. This prevents TOCTOU races between reading `currentState` and writing the update.
+
+**A field edit takes the same lock.** Every write of a record's `fields` (`updateEntity`, bulk
+update, a line-items table write) locks the row, so a transition that starts while one is open
+fails at once with `TRANSITION_LOCKED`, and the edit still commits (pinned by
+`apps/api/tests/isolation/line-items-engine.isolation.test.ts`). Callers, checked 2026-12-10:
+
+- **API (agent UI and partner API):** `409` with `Retry-After: 5` (the partner API does not cache
+  it). The admin UI shows the message, which says to retry; it does not retry by itself.
+- **Automation `transition` actions: NOT handled, the transition is lost (#1347).** The action
+  throws, but `executor.ts` catches it per rule, saves the run as `failed` and returns normally, so
+  BullMQ never sees an error: no retry, no dead letter. Each such failure counts towards the circuit
+  breaker (five pause the tenant's transition actions for up to 5 minutes). The queue's 3 attempts
+  cover only errors outside a rule.
+- **SLA breacher:** never transitions and takes no `NOWAIT` lock.
+- **Seed and demo-pack code:** one step at a time, so it never overlaps itself.
 
 **Transitions are irreversible by design.** There is no undo. A reverse transition must be
 explicitly defined in the workflow config. See ADR-002 (WE-02).
@@ -85,15 +100,16 @@ Reads: `entity_instances` (current state + fields), `entity_fields` (sensitivity
 ## Errors
 
 `WorkflowError` codes: `INSTANCE_NOT_FOUND`, `TRANSITION_NOT_AVAILABLE`, `TRANSITION_FORBIDDEN`,
-`TRANSITION_LOCKED` (423 — transient, retry), `CONDITION_NOT_MET`, `REQUIRED_FIELDS_MISSING`,
+`TRANSITION_LOCKED` (409 with `Retry-After: 5` — transient, retry), `CONDITION_NOT_MET`, `REQUIRED_FIELDS_MISSING`,
 `SLA_TIMER_FAILED`, `WORKFLOW_NOT_FOUND`, `WORKFLOW_STATE_NOT_FOUND`.
 
 ---
 
 ## Gotchas
 
-- `TRANSITION_LOCKED` is **transient** — return 423 with `Retry-After` header. Never 409.
-  The lock releases when the competing transaction commits (usually milliseconds).
+- `TRANSITION_LOCKED` is **transient** — the API returns 409 with a `Retry-After` header (what
+  `error-handler.ts` and the partner API do, and their tests pin; an earlier version of this note
+  said 423). The lock releases when the competing transaction commits (usually milliseconds).
 - `getAvailableTransitions()` silently omits transitions the actor can't take (role mismatch
   or condition false). The client cannot distinguish the two — by design.
 - Condition evaluation is **short-circuit**: `and` stops at first false, `or` stops at first true.

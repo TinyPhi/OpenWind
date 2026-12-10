@@ -29,6 +29,9 @@ export const REVISION_KEY = "__rev";
 /** An audit or event entry for one table change stays under this many UTF-8 bytes, whatever the table size (R10). */
 export const MAX_AUDIT_BYTES = 3500;
 
+/** The most tables one write can name in `expectedRevs`; a type has far fewer fields than this. */
+export const MAX_EXPECTED_REVS = 50;
+
 const encoder = new TextEncoder();
 /** Bytes on the wire, not UTF-16 code units: Hindi or Tamil text takes two or three bytes a character. */
 function utf8Bytes(value: unknown): number {
@@ -315,8 +318,17 @@ export function assertExpectedRevs(
   expectedRevs: unknown,
   fields: Record<string, unknown> | null | undefined,
 ): void {
-  if (touched.length === 0) return;
   const expected = isRecord(expectedRevs) ? expectedRevs : {};
+  if (Object.keys(expected).length > MAX_EXPECTED_REVS) {
+    throw new ValidationError([
+      {
+        field: "expectedRevs",
+        code: "TOO_MANY",
+        message: `expectedRevs names ${Object.keys(expected).length} fields; at most ${MAX_EXPECTED_REVS} are accepted`,
+      },
+    ]);
+  }
+  if (touched.length === 0) return;
   const missing = touched.filter((name) => {
     const rev = expected[name];
     return !(typeof rev === "number" && Number.isSafeInteger(rev) && rev >= 0);
