@@ -51,6 +51,7 @@
   },
   "nav": {
     "dashboard": "Dashboard",
+    "overview": "ওভারভিউ",
     "workflows": "Workflows",
     "records": "Records",
     "users": "Users",
@@ -2128,5 +2129,50 @@
     "searchAriaLabel": "{{label}} search",
     "optionsAriaLabel": "{{label}} options",
     "noMatches": "No matches"
+  },
+  "overview": {
+    "title": "ওভারভিউ",
+    "subtitle": "আপনার সংস্থায় কাজ কেমন চলছে",
+    "period": "সময়কাল",
+    "lastDays": "গত {{n}} দিন",
+    "workflow": "ওয়ার্কফ্লো",
+    "allWorkflows": "সব ওয়ার্কফ্লো",
+    "loading": "ওভারভিউ লোড হচ্ছে…",
+    "failed": "ওভারভিউ লোড করা যায়নি।",
+    "retry": "আবার চেষ্টা করুন",
+    "forbidden": "ওভারভিউ শুধু অ্যাডমিন ও এজেন্টদের জন্য।",
+    "empty": "দেখানোর মতো কোনো রেকর্ড এখনও নেই। কিছু তৈরি করুন, চার্ট এখানে দেখা যাবে।",
+    "open": "খোলা",
+    "overdue": "সময়সীমা পেরিয়েছে",
+    "created": "তৈরি হয়েছে",
+    "resolved": "সমাধান হয়েছে",
+    "avgResolution": "সমাধানের গড় সময়",
+    "hours": "{{value}} ঘণ্টা",
+    "days": "{{value}} দিন",
+    "versus": "আগের {{days}} দিনের তুলনায় {{change}}",
+    "noChange": "কোনো সময়কালেই কার্যকলাপ নেই",
+    "noPrevious": "তুলনা করার মতো কিছু এখনও নেই",
+    "trend": "প্রতিদিন তৈরি ও সমাধান",
+    "trendSummary": "গত {{days}} দিনে {{created}}টি তৈরি ও {{resolved}}টি সমাধান হয়েছে",
+    "byState": "অবস্থা অনুযায়ী রেকর্ড",
+    "records": "রেকর্ড",
+    "bySeverity": "তীব্রতা অনুযায়ী খোলা",
+    "agingTitle": "বয়স অনুযায়ী খোলা",
+    "aging": {
+      "under_1d": "১ দিনের কম",
+      "1_to_3d": "১–৩ দিন",
+      "3_to_7d": "৩–৭ দিন",
+      "7_to_14d": "১–২ সপ্তাহ",
+      "over_14d": "২ সপ্তাহের বেশি"
+    },
+    "workload": "ব্যক্তি অনুযায়ী খোলা কাজ",
+    "unassigned": "কাউকে দেওয়া হয়নি",
+    "severity": {
+      "critical": "জটিল",
+      "high": "উচ্চ",
+      "medium": "মাঝারি",
+      "low": "কম",
+      "unset": "ঠিক করা নেই"
+    }
   }
 }

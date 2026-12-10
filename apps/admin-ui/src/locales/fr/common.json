@@ -51,6 +51,7 @@
   },
   "nav": {
     "dashboard": "Dashboard",
+    "overview": "Vue d'ensemble",
     "workflows": "Workflows",
     "records": "Records",
     "users": "Users",
@@ -2128,5 +2129,50 @@
     "searchAriaLabel": "{{label}} search",
     "optionsAriaLabel": "{{label}} options",
     "noMatches": "No matches"
+  },
+  "overview": {
+    "title": "Vue d'ensemble",
+    "subtitle": "Comment avance le travail dans votre organisation",
+    "period": "Période",
+    "lastDays": "{{n}} derniers jours",
+    "workflow": "Workflow",
+    "allWorkflows": "Tous les workflows",
+    "loading": "Chargement de la vue d'ensemble…",
+    "failed": "La vue d'ensemble n'a pas pu être chargée.",
+    "retry": "Réessayer",
+    "forbidden": "La vue d'ensemble est réservée aux administrateurs et aux agents.",
+    "empty": "Aucun enregistrement à afficher pour l'instant. Créez-en quelques-uns et les graphiques apparaîtront ici.",
+    "open": "Ouverts",
+    "overdue": "En retard",
+    "created": "Créés",
+    "resolved": "Résolus",
+    "avgResolution": "Délai moyen de résolution",
+    "hours": "{{value}} h",
+    "days": "{{value}} j",
+    "versus": "{{change}} par rapport aux {{days}} jours précédents",
+    "noChange": "Aucune activité sur les deux périodes",
+    "noPrevious": "Rien à comparer pour l'instant",
+    "trend": "Créés et résolus par jour",
+    "trendSummary": "{{created}} créés et {{resolved}} résolus sur les {{days}} derniers jours",
+    "byState": "Enregistrements par état",
+    "records": "Enregistrements",
+    "bySeverity": "Ouverts par gravité",
+    "agingTitle": "Ouverts par ancienneté",
+    "aging": {
+      "under_1d": "Moins d'un jour",
+      "1_to_3d": "1 à 3 jours",
+      "3_to_7d": "3 à 7 jours",
+      "7_to_14d": "1 à 2 semaines",
+      "over_14d": "Plus de 2 semaines"
+    },
+    "workload": "Travail ouvert par personne",
+    "unassigned": "Non assigné",
+    "severity": {
+      "critical": "Critique",
+      "high": "Élevée",
+      "medium": "Moyenne",
+      "low": "Faible",
+      "unset": "Non définie"
+    }
   }
 }

@@ -29,6 +29,7 @@ import {
   PlatformAdminDashboard,
   Dashboard,
   Analytics,
+  Overview,
   ReportingPage,
   Modules,
   Plugins,
@@ -143,6 +144,11 @@ export function App(): React.ReactElement {
             meta: { label: t("nav.dashboard") },
           },
           {
+            name: "overview",
+            list: "/overview",
+            meta: { label: t("nav.overview") },
+          },
+          {
             name: "analytics",
             list: "/analytics",
             meta: { label: t("nav.analytics") },
@@ -235,6 +241,8 @@ export function App(): React.ReactElement {
                   this route existing grants nothing. */}
               <Route path="/dashboard/team/:userId" element={<Dashboard />} />
               <Route path="/analytics" element={<Analytics />} />
+              {/* Staff overview: the API answers 403 to a customer, and the page says so. */}
+              <Route path="/overview" element={<Overview />} />
               <Route path="/reporting" element={<ReportingPage />} />
               <Route path="/records" element={<AdminRecords />} />
               <Route

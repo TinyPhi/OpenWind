@@ -1,0 +1,83 @@
+/* Staff overview (docs/specs/overview-dashboard.md). Wraps to the width available: tiles and chart cards
+   reflow to one column on a phone, with no horizontal scroll. */
+.overview {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+.overview-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+}
+.overview-subtitle {
+  margin: 4px 0 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.overview-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.overview-controls select {
+  min-height: 44px;
+  min-width: 10rem;
+}
+.overview-message {
+  color: var(--text-secondary);
+  margin: 0;
+}
+.overview-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: 12px;
+}
+.overview-tile {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: 14px 16px;
+  min-width: 0;
+}
+.overview-tile-label {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.overview-tile-value {
+  margin: 6px 0 2px;
+  font-size: 28px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+.overview-tile-change {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.overview-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  gap: 16px;
+}
+.overview-card {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: 16px;
+  min-width: 0;
+}
+.overview-card-title {
+  margin: 0 0 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.overview-chart {
+  min-width: 0;
+}
