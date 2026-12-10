@@ -28,6 +28,8 @@ const { mockAuth, state, nms, audit } = vi.hoisted(() => ({
     },
     summary: null as Record<string, unknown> | null,
     orgEnabled: true,
+    // One entry per profile read: true = asked Zitadel fresh, false = cache allowed.
+    profileReads: [] as boolean[],
   },
   nms: { optIn: vi.fn(), optOut: vi.fn() },
   audit: {
@@ -46,12 +48,14 @@ vi.mock("@platform/auth", () => ({
       c.set("auth", mockAuth as AuthContext);
       await next();
     },
-  getUserById: () =>
-    Promise.resolve(
+  getUserById: (_userId: string, options: { fresh?: boolean } = {}) => {
+    state.profileReads.push(options.fresh === true);
+    return Promise.resolve(
       state.profilePhone === null
         ? { phone: undefined }
         : { phone: state.profilePhone },
-    ),
+    );
+  },
 }));
 
 vi.mock("@platform/db", () => ({
@@ -178,6 +182,7 @@ beforeEach(() => {
   };
   state.summary = null;
   state.orgEnabled = true;
+  state.profileReads = [];
   nms.optIn
     .mockReset()
     .mockResolvedValue({ phoneNumber: PHONE, optedIn: true });
@@ -216,6 +221,29 @@ function expectNoFullNumberInAudit(): void {
   expect(written).not.toContain(PHONE);
   expect(written).not.toContain(OLD_PHONE);
 }
+
+describe("profile number read (ADR-025 step 5: short cache)", () => {
+  it("lets opening the page use the cached profile, never a fresh Zitadel read", async () => {
+    await getPref();
+    expect(state.profileReads).toEqual([false]);
+  });
+
+  it("reads the number fresh when the user agrees", async () => {
+    expect((await agree()).status).toBe(200);
+    expect(state.profileReads).toEqual([true]);
+  });
+
+  it("reads the number fresh when the user turns alerts on", async () => {
+    state.consent = consent({ policyVersion: "2" });
+    expect((await put({ enabled: true, policyVersion: "2" })).status).toBe(200);
+    expect(state.profileReads).toEqual([true]);
+  });
+
+  it("lets No thanks use the cached profile", async () => {
+    await agree({ agreed: false, policyVersion: "2" });
+    expect(state.profileReads).toEqual([false]);
+  });
+});
 
 describe("GET /preferences/whatsapp", () => {
   it("asks a user who never answered to accept the policy", async () => {
