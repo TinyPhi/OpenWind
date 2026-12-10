@@ -16,6 +16,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Reserved field names (database).** `entity_fields.name` cannot start with `__` or be `constructor` or `prototype` (migration 0177). The engine already refused them; module seed SQL and direct inserts did not go through the engine. `__rev`, the per-table revision of the coming line-items field, shares the namespace with `__accessUsers`.
 - **Line-items rules, not yet reachable.** Cells are read from the row itself, never inherited (a column called `constructor` satisfied "required" with `Object.prototype.constructor`; `constructor` and `prototype` are no longer valid column keys); the audit size cap counts bytes, so Hindi or Tamil text cannot pass a character count and exceed it; a column change that makes a stored row invalid no longer locks the record, only new and changed rows are checked.
 
+## [Unreleased — granting a demo persona a role is limited to sandbox users, and the identity cleanup records who did it (#1339)]
+
+### Changed
+
+- **`demo:apply --grant-roles` (a rename and three checks).** The function is now `ensureSandboxUserRoles`. Before it asks Zitadel for anything it checks the tenant is a sandbox, and that the user belongs to that tenant's organisation; otherwise it grants nothing and says so. A user it cannot read counts as not belonging.
+- **`pnpm identity:delete-org` needs `--operator <e-mail or handle>`.** The audit row used the operating-system user name, which says nothing on a shared host (`root`, `node`). A blank or over-long value is refused before Zitadel is called. If the organisation is deleted but its audit row cannot be written, the command prints the details to record by hand and exits 1; before, it logged and exited 0. The exit code comes from `run.ts`, which returns it, and a test pins it (a first version set `process.exitCode` and then called `process.exit(0)`, which overrides it). The operator is written to the audit row and the terminal, not to the application log. For organisations deleted before this change, check each one in Zitadel (`docs/client-onboarding.md` 10.6).
+- **A refused grant no longer suggests the console.** `demo:apply --grant-roles` tells the operator to read the log, and not to grant by hand when the refusal was "not a sandbox" or "another organisation's user". A database error while reading the tenant now returns `false` like every other refusal instead of throwing.
+
 ## [Unreleased — the record page forgets referenced titles at sign-out, and the analytics role guard sees every route a privilege can take (#1311)]
 
 ### Fixed

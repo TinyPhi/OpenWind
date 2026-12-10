@@ -31,7 +31,10 @@ export type IdentityCleanupErrorCode =
   | "NO_ORG"
   | "ALREADY_DONE"
   | "ORG_MISMATCH"
+  | "OPERATOR_REQUIRED"
   | "ZITADEL_REFUSED";
+
+const MAX_OPERATOR_LENGTH = 200;
 
 export class IdentityCleanupError extends Error {
   constructor(
@@ -73,8 +76,19 @@ export interface DeleteIdentityOrgInput {
   tenantId: string;
   /** The organisation id the operator typed. It must equal the one on the purged tenant. */
   confirmOrgId: string;
-  /** Who is acting, for the audit row. */
+  /**
+   * Who is acting, for the audit row: an e-mail address or a handle that names a person. Required, because
+   * the audit row is the only record of who deleted the organisation, and an operating-system user name
+   * (`root`, `node`) does not say.
+   */
   operator: string;
+}
+
+export interface DeleteIdentityOrgResult {
+  tenantId: string;
+  zitadelOrgId: string;
+  /** false when the organisation is gone and recorded but its audit row could not be written. */
+  auditWritten: boolean;
 }
 
 /**
@@ -85,8 +99,15 @@ export interface DeleteIdentityOrgInput {
  */
 export async function deleteTenantIdentityOrg(
   input: DeleteIdentityOrgInput,
-): Promise<{ tenantId: string; zitadelOrgId: string }> {
-  const { tenantId, confirmOrgId, operator } = input;
+): Promise<DeleteIdentityOrgResult> {
+  const { tenantId, confirmOrgId } = input;
+  const operator = input.operator.trim();
+  if (operator === "" || operator.length > MAX_OPERATOR_LENGTH) {
+    throw new IdentityCleanupError(
+      "OPERATOR_REQUIRED",
+      `Say who is deleting it (--operator <e-mail or handle>, up to ${MAX_OPERATOR_LENGTH} characters): the audit row is the only record`,
+    );
+  }
   const [tenant] = await db
     .select({
       status: tenants.status,
@@ -157,7 +178,9 @@ export async function deleteTenantIdentityOrg(
   );
   // 'updated' on the tenant: a new audit action would need a rewrite of admin_audit_log's CHECK
   // constraint, a large table, for one operator command. The organisation is already gone and
-  // recorded by now, so a failure to write the audit row is logged loudly rather than thrown.
+  // recorded by now, so a failed audit write is not thrown: it is logged and reported in the result,
+  // and the command prints it and exits non-zero so the operator records it by hand.
+  let auditWritten = true;
   await withTenantContext(tenantId, (tx) =>
     writeAuditEntry(tx, {
       tenantId,
@@ -170,14 +193,16 @@ export async function deleteTenantIdentityOrg(
       metadata: { event: "identity_org_deleted", zitadelOrgId: orgId },
     }),
   ).catch((err: unknown) => {
+    auditWritten = false;
     logger.error(
-      { err, tenantId, zitadelOrgId: orgId, operator },
+      { err, tenantId, zitadelOrgId: orgId },
       "identity cleanup: the organisation was deleted and recorded, but its audit row could not be written",
     );
   });
+  // The operator is personal data (an e-mail address): it goes to the audit row and the terminal, not the log.
   logger.info(
-    { tenantId, zitadelOrgId: orgId, operator },
+    { tenantId, zitadelOrgId: orgId },
     "identity cleanup: Zitadel organisation deleted",
   );
-  return { tenantId, zitadelOrgId: orgId };
+  return { tenantId, zitadelOrgId: orgId, auditWritten };
 }
