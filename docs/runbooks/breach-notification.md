@@ -26,20 +26,23 @@ control), [backup and DR](../specs/backup-dr-runbook.md) (availability, a differ
 These are unknown today. They are deliberately left as placeholders. Do not guess them and do not
 copy values from elsewhere. Fill them in through a reviewed change.
 
-| Item                                        | Value                         |
-| ------------------------------------------- | ----------------------------- |
-| Security intake contact and channel         | `TBD: not decided`            |
-| Incident commander (on-call owner) rota     | `TBD: not decided`            |
-| Legal / compliance reviewer of this runbook | `TBD: not decided`            |
-| Legal / compliance contact during incidents | `TBD: not decided`            |
-| Supervisory authority, hosted deployments   | `TBD: depends on the entity`  |
-| Supervisory authority, self-hosted (each)   | `TBD: set by each operator`   |
-| Customer notification contacts (hosted)     | `TBD: from each customer DPA` |
-| Breach register location                    | `TBD: not decided`            |
-| Date of last legal review                   | `TBD: never reviewed`         |
+| Item                                        | Value                                                                                                              |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Security intake contact and channel         | A `security@` address the owner controls. `TBD: the address, to be set here`                                       |
+| Incident commander (on-call owner) rota     | Abhinav Mishra (owner), hosted deployments, until a second person can share the rota (owner decision, 2026-12-09)  |
+| Legal / compliance reviewer of this runbook | External counsel, to be engaged before the first customer's data goes in (owner decision, 2026-12-09). `TBD: name` |
+| Legal / compliance contact during incidents | The same counsel. `TBD: name and number`                                                                           |
+| Supervisory authority, hosted deployments   | `TBD: depends on the entity`                                                                                       |
+| Supervisory authority, self-hosted (each)   | `TBD: set by each operator`                                                                                        |
+| Customer notification contacts (hosted)     | `TBD: from each customer DPA`                                                                                      |
+| Breach register location                    | A private file in OpenWind's own records, not in this repository. `TBD: location`                                  |
+| Date of last legal review                   | `TBD: never reviewed`                                                                                              |
 
-For self-hosted, the operator fills in their own supervisory authority and contacts. OpenWind does
-not know them.
+The named people above are OpenWind's, for **hosted** deployments. For self-hosted, the operator fills in
+their own incident commander, reviewer, supervisory authority and contacts. OpenWind does not know them.
+
+Stage 2's gate (criterion 20 on #728) needs a named breach owner, which the incident commander now is,
+and a review of this runbook, which stays open until the reviewer above has signed it off.
 
 ## What this platform can and cannot detect today
 
