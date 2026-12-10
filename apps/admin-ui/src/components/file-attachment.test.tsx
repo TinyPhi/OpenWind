@@ -1,13 +1,21 @@
 import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import i18next from "i18next";
 import { I18nextProvider, initReactI18next } from "react-i18next";
 import en from "../locales/en/common.json";
 
+const mockFetchRaw = vi.fn<(url: string) => Promise<unknown>>();
 vi.mock("../lib/api.js", () => ({
   API_URL: "/api",
   fetchWithAuth: vi.fn(),
+  fetchRawWithAuth: (url: string): Promise<unknown> => mockFetchRaw(url),
 }));
 
 const { FileCard, FileChip, StagedFileChip } =
@@ -84,5 +92,40 @@ describe("a file stored without a scan (#1340)", () => {
   it("keeps a clean file as it was: a size on the card and no Not scanned label", () => {
     render(wrap(<FileCard file={file("clean")} onPreview={vi.fn()} />));
     expect(screen.queryByText("Not scanned")).toBeNull();
+  });
+
+  it("tells the person why when the server refuses the download, instead of a bare status", async () => {
+    mockFetchRaw.mockResolvedValue({
+      ok: false,
+      status: 422,
+      json: () =>
+        Promise.resolve({
+          error: "FILE_NOT_SCANNED",
+          message:
+            "File was uploaded without an antivirus scan, and this server scans uploads",
+        }),
+    });
+    const shown: string[] = [];
+    const listener = (e: Event): void => {
+      shown.push((e as CustomEvent<{ message: string }>).detail.message);
+    };
+    window.addEventListener("ui:alert-dialog", listener);
+    try {
+      render(
+        wrap(
+          <FileCard
+            file={{ ...file("unscanned"), mimeType: "application/zip" }}
+            onPreview={vi.fn()}
+          />,
+        ),
+      );
+      // A card with nothing to preview offers Download twice (the view button and the download button).
+      fireEvent.click(screen.getAllByTitle("Download")[0] as HTMLElement);
+      await waitFor(() => expect(shown).toHaveLength(1));
+      expect(shown[0]).toContain("without an antivirus scan");
+      expect(shown[0]).not.toContain("(422)");
+    } finally {
+      window.removeEventListener("ui:alert-dialog", listener);
+    }
   });
 });

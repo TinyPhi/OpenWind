@@ -1,8 +1,12 @@
 -- Migration: 0180_files_scan_status_unscanned
 -- analytics: excluded (no new table: a CHECK constraint on files)
 --
--- DOWN MIGRATION (rollback): first move the rows that use the new value, then restore the old rule:
---   UPDATE files SET scan_status = 'pending' WHERE scan_status = 'unscanned';
+-- DOWN MIGRATION (rollback): first move the rows that use the new value, then restore the old rule.
+-- Move them to 'scan_failed', NEVER to 'pending': the old code refuses to serve a scan_failed file and the
+-- hourly file-cleanup job leaves it alone, but it deletes every `pending` file older than 24 hours, from
+-- disk and from the table, because it takes it for an abandoned upload. Setting them to `pending` by
+-- hand to "get them scanned" has the same result: no scan is queued for them, and cleanup removes them.
+--   UPDATE files SET scan_status = 'scan_failed' WHERE scan_status = 'unscanned';
 --   ALTER TABLE files DROP CONSTRAINT files_scan_status_check;
 --   ALTER TABLE files ADD CONSTRAINT files_scan_status_check
 --     CHECK (scan_status IN ('pending', 'clean', 'quarantined', 'scan_failed', 'deleted'));
@@ -21,4 +25,4 @@ ALTER TABLE files DROP CONSTRAINT files_scan_status_check;
 ALTER TABLE files ADD CONSTRAINT files_scan_status_check
   CHECK (scan_status IN ('pending', 'clean', 'quarantined', 'scan_failed', 'deleted', 'unscanned'));
 -- The migrations of a batch share one transaction: give later ones back the session's lock wait.
-RESET lock_timeout;
+SET LOCAL lock_timeout = DEFAULT;

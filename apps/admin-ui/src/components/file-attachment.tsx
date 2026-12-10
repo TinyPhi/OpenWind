@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { fetchRawWithAuth, API_URL } from "../lib/api.js";
 import type { StagedFile } from "../hooks/use-file-upload.js";
 import { ConfirmDeleteDialog } from "./confirm-delete-dialog.js";
+import { showAlert } from "./global-alert-dialog.js";
 
 /* ── Types ─────────────────────────────────────────────────────── */
 
@@ -29,7 +30,18 @@ async function fetchFileBlob(fileId: string, inline?: boolean): Promise<Blob> {
     `${API_URL}/files/${fileId}${inline ? "?inline=1" : ""}`,
   );
   if (!res.ok) {
-    throw new Error(`Download failed (${res.status})`);
+    // The server says why when it refuses (for example a file stored without a scan on a server that
+    // scans, #1340); a bare status tells the person nothing.
+    let reason: string | undefined;
+    try {
+      const body = (await res.json()) as { message?: unknown };
+      if (typeof body.message === "string" && body.message !== "") {
+        reason = body.message;
+      }
+    } catch {
+      // not JSON: fall back to the status
+    }
+    throw new Error(reason ?? `Download failed (${res.status})`);
   }
   return res.blob();
 }
@@ -292,8 +304,8 @@ export function FileCard({
       a.download = file.originalName;
       a.click();
       setTimeout(() => URL.revokeObjectURL(objUrl), 10_000);
-    } catch {
-      /* swallow */
+    } catch (err) {
+      showAlert(err instanceof Error ? err.message : "Download failed");
     }
   }
 
@@ -561,8 +573,10 @@ export function FileChip({
                 a.download = file.originalName;
                 a.click();
                 setTimeout(() => URL.revokeObjectURL(objUrl), 10_000);
-              } catch {
-                /* swallow */
+              } catch (err) {
+                showAlert(
+                  err instanceof Error ? err.message : "Download failed",
+                );
               }
             })();
           }}
