@@ -8,6 +8,7 @@ import { withAlpha } from "../lib/theme.js";
 import { userManager } from "../authProvider.js";
 import { useLocale } from "../lib/language.js";
 import { Button } from "@platform/ui";
+import { rolesFromProfile } from "../lib/identity-claims.js";
 
 type WorkflowState = {
   name: string;
@@ -911,9 +912,7 @@ export function Analytics(): React.ReactElement {
       // Zitadel-specific roles claim isn't part of its type, so this can't
       // be inferred.
       const profile = u?.profile as Record<string, unknown> | undefined;
-      const rolesMap = (profile?.["urn:zitadel:iam:org:project:roles"] ??
-        {}) as Record<string, unknown>;
-      const r = Object.keys(rolesMap);
+      const r = rolesFromProfile(profile);
       setRoles(r);
       const customer =
         (r.includes("user") || r.includes("customer")) &&

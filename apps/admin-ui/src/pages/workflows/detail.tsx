@@ -114,6 +114,7 @@ import { userManager } from "../../authProvider.js";
 import { MultiUserPicker } from "../../components/user-picker.js";
 import type { UserOption } from "../../components/user-picker.js";
 import { toWorkflowSlug } from "../../lib/format.js";
+import { rolesFromProfile } from "../../lib/identity-claims.js";
 
 type WorkflowState = {
   id: string;
@@ -1492,10 +1493,7 @@ export function WorkflowDetail(): React.ReactElement {
       .then((u) => {
         if (!u) return;
         setCurrentUserId(u.profile.sub);
-        const roleClaim = u.profile["urn:zitadel:iam:org:project:roles"] as
-          | Record<string, unknown>
-          | undefined;
-        setCurrentUserRoles(roleClaim ? Object.keys(roleClaim) : []);
+        setCurrentUserRoles(rolesFromProfile(u.profile));
       })
       .catch(() => {
         /* leave defaults */

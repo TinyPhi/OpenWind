@@ -21,6 +21,7 @@ import {
   isPlatformAdminToken,
 } from "./jwks.js";
 import { introspectToken } from "./introspection.js";
+import { orgIdFromClaims } from "./claims.js";
 import type { AuthContext, PlatformAdminAuthContext } from "./types.js";
 import {
   isMfaVerified,
@@ -741,8 +742,7 @@ export const requireAuth = (db?: DbOrTx): MiddlewareHandler =>
         logger.warn(
           {
             sub: claims.sub,
-            orgId:
-              claims["urn:zitadel:iam:user:resourceowner:id"] ?? "(missing)",
+            orgId: orgIdFromClaims(claims) ?? "(missing)",
           },
           "JWT missing required claims — sub or urn:zitadel:iam:user:resourceowner:id not present",
         );

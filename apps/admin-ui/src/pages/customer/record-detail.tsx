@@ -57,6 +57,7 @@ import {
 import { formatFieldValue, initials } from "../../lib/format.js";
 import { historyStartsAfterRecord } from "../../lib/history-consistency.js";
 import { EntityRefValue } from "../../components/entity-ref-value.js";
+import { rolesFromProfile } from "../../lib/identity-claims.js";
 
 type EntityField = {
   id: string;
@@ -1644,10 +1645,7 @@ export function CustomerRecordDetail(): React.ReactElement {
       .getUser()
       .then((u) => {
         if (!u) return;
-        const roleClaim = u.profile["urn:zitadel:iam:org:project:roles"] as
-          | Record<string, unknown>
-          | undefined;
-        setCurrentUserRoles(roleClaim ? Object.keys(roleClaim) : []);
+        setCurrentUserRoles(rolesFromProfile(u.profile));
         // Inject the current user into the users list so their name always resolves,
         // even when the /users API treats them as a ghost entry (no email/displayName in DB).
         const sub = u.profile.sub as string | undefined;

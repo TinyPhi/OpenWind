@@ -8,6 +8,7 @@ import { initials } from "../lib/format.js";
 import { NotificationBell } from "./notification-bell.js";
 import { HeaderBrand } from "./header-brand.js";
 import { useOrgBranding } from "../hooks/use-org-branding.js";
+import { rolesFromProfile } from "../lib/identity-claims.js";
 
 // ── Admin nav items ──────────────────────────────────────────────────────────
 
@@ -344,10 +345,7 @@ const SETTINGS_NAV = {
 function getRolesFromProfile(
   profile: Record<string, unknown> | undefined,
 ): string[] {
-  if (!profile) return [];
-  const rolesMap = (profile["urn:zitadel:iam:org:project:roles"] ??
-    {}) as Record<string, unknown>;
-  return Object.keys(rolesMap);
+  return rolesFromProfile(profile);
 }
 
 // â”€â”€ Layout â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€

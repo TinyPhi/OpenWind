@@ -32,6 +32,12 @@ export {
   setTenantRateLimitOverride,
   _clearTenantRateLimitCacheForTests,
 } from "./tenant-rate-limit.js";
+export {
+  ROLES_CLAIM,
+  ORG_ID_CLAIM,
+  roleKeysFromClaims,
+  orgIdFromClaims,
+} from "./claims.js";
 export type {
   AuthContext,
   PlatformAdminAuthContext,
