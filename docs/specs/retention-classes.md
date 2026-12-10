@@ -56,6 +56,15 @@ deleted case history by age alone.
    #1044): its rows hold no personal data, nothing reads them to decide a fire, and tenant purge
    and sandbox reset remove them.
 
+   **Accepted residual: dedupe rows go with the sweep (#1283, owner, 2026-12-09).** An automation
+   execution's success row is also what stops the same event running a rule twice, so after the window an
+   event old enough to have lost it could in theory run the rule's actions again. This is accepted: the
+   dedupe covers delivery retries, which happen within minutes or hours; the only way to replay an old
+   event is an admin replaying a dead-lettered one; and the same sweep deletes `dead_letter_events` at the
+   same age, so an event old enough to have lost its dedupe row has lost its dead-letter row too. A tenant
+   that sets a short `retention_days` (the minimum is 7) narrows the margin to that many days. If a replay
+   path that does not go through `dead_letter_events` is ever added, revisit this.
+
 8. **Data-subject export files (#642).** The same daily sweep also deletes a tenant's
    `userdata-*.json` export files older than `USER_EXPORT_TTL_DAYS` (default 7)
    (docs/specs/user-data-export.md). This runs before the hold check, because a hold keeps records, not
