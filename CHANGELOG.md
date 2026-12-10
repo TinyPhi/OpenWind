@@ -71,6 +71,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - **`workflow_events.comment` withdrawn from the reporting role (migration 0178).** The text a person types on a transition or a ticket can name people or hold anything, and it cannot be masked the way a field tagged `pii` is. Migration 0118 kept it granted because the Superset datasets read it; none does now, so the only effect of the grant was that anyone with SQL access in Superset could read every comment in their tenant. Dashboards are unaffected (they read `event_type`). A report on comment text needs a deliberate grant.
 
+## [Unreleased — a skipped antivirus scan is announced at startup, and a prospect-facing demo server is told to scan (#1340)]
+
+### Changed
+
+- **Startup warning.** The API and the worker log a warning when `SKIP_AV_SCAN=true`: every upload is marked clean without being scanned, which is right for a laptop or a presenter-only demo and wrong for a server that prospects or customers sign in to. The production guard does not cover a demo server run from the development compose file, so this was silent before.
+- **Docs.** `docs/identity-options.md`, `docs/deployment-hardening.md` and `docs/local-setup.md` now say a demo server open to prospects runs ClamAV (`--profile av`, `SKIP_AV_SCAN=false`, about 1.5 GB more RAM) and only a laptop or presenter-only demo skips it. Not in this change: a distinct stored status for a skipped scan (`unscanned`), tracked on #1340.
+
 ## [Unreleased — API key expiry notices reach someone who can act, and the banner sees every expiring key (#1311)]
 
 ### Fixed

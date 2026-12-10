@@ -123,7 +123,9 @@ there are always correctly scoped.)
 ClamAV needs about 1.5 GB of RAM and a signature download, so the local stack does not start it:
 `SKIP_AV_SCAN=true` (from `.env.example`) marks every upload clean. An existing `.env.local` from before
 this change lacks the line, so uploads would stay `pending`; add `SKIP_AV_SCAN=true`, or start the scanner
-with `docker compose --profile av up -d` and set `SKIP_AV_SCAN=false`.
+with `docker compose --profile av up -d` and set `SKIP_AV_SCAN=false`. This is for your own machine only: any
+server that prospects or customers sign in to must scan, and the API and worker log a warning at startup while
+`SKIP_AV_SCAN=true`.
 
 Stage and production always scan. Stage is run exactly like production (`docker-compose.prod.yml`,
 `NODE_ENV=production`), so the guards below cover it too: the production compose file takes ClamAV off
