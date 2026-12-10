@@ -10,7 +10,9 @@ named this ADR's `tenant_config.plan` billing gate as a placeholder seam, Decisi
 Decisions), issue #19 (this ADR's source ticket), issue #6 (GDPR-per-user-erasure and
 IP-allowlisting items this ADR absorbs — see Decision #4), issue #18 (3C, AI layer — the future
 producer of the `ai_tokens` usage metric below, not yet started), issue #192 (backup/DR runbook —
-scope boundary discussed in Deferred Decisions).  
+scope boundary discussed in Deferred Decisions), issue #639 (the Article 33 breach-notification
+runbook, [docs/runbooks/breach-notification.md](../runbooks/breach-notification.md), which this ADR's
+audit, retention and erasure controls feed).  
 **Supersedes:** —  
 **Superseded by:** —
 
