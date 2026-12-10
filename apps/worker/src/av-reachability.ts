@@ -53,8 +53,10 @@ export async function warnIfClamavUnreachable(
   } catch {
     // fall through to the warning
   }
+  // The address is not logged: it comes from the environment config, and a logged value read from there is
+  // what CodeQL's clear-text-logging rule flags. The operator knows which settings to look at.
   logger.warn(
-    { host: target.host, port: target.port },
-    "ClamAV did not answer at start-up and SKIP_AV_SCAN is not set: uploads will stay pending (and are deleted after 24 hours) until it does. Start it with `docker compose --profile av up -d`, or set SKIP_AV_SCAN=true for a laptop demo",
+    {},
+    "ClamAV did not answer at start-up (CLAMAV_HOST and CLAMAV_PORT) and SKIP_AV_SCAN is not set: uploads will stay pending (and are deleted after 24 hours) until it does. Start it with `docker compose --profile av up -d`, or set SKIP_AV_SCAN=true for a laptop demo",
   );
 }

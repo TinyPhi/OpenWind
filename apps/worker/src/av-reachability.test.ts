@@ -56,14 +56,16 @@ describe("warnIfClamavUnreachable (#1340)", () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it("warns once, naming host and port, when nothing is listening", async () => {
+  it("warns once, naming the settings and logging no address, when nothing is listening", async () => {
     const port = await closedPort();
     await warnIfClamavUnreachable(
       { skipped: false, host: "127.0.0.1", port },
       1000,
     );
     expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn.mock.calls[0]?.[0]).toEqual({ host: "127.0.0.1", port });
+    expect(warn.mock.calls[0]?.[0]).toEqual({});
+    expect(String(warn.mock.calls[0]?.[1])).toContain("CLAMAV_HOST");
+    expect(String(warn.mock.calls[0]?.[1])).not.toContain(String(port));
     expect(String(warn.mock.calls[0]?.[1])).toContain(
       "uploads will stay pending",
     );
@@ -106,6 +108,6 @@ describe("warnIfClamavUnreachable (#1340)", () => {
     // The mocked config points at 127.0.0.1:3310, where nothing listens in the test environment.
     await warnIfClamavUnreachable(undefined, 300);
     expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn.mock.calls[0]?.[0]).toEqual({ host: "127.0.0.1", port: 3310 });
+    expect(warn.mock.calls[0]?.[0]).toEqual({});
   });
 });
