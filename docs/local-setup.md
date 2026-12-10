@@ -403,13 +403,28 @@ The version is pinned in `scripts/zitadel-compose-template.yml` and `setup.sh` (
 New installs get it from there. An existing install keeps the compose file it generated, so upgrade it
 by hand: change the `zitadel` image tag in `../zitadel/docker-compose.yml`, then
 `docker compose up -d zitadel` in that project. The `start-from-init` command runs the migrations at
-start; the data volume is kept, so take a database backup first (there is no documented rollback).
+start; the data volume is kept, so take a database backup first (there is no documented rollback). With the
+compose file `setup.sh` generates (container `zitadel-db`, user and database `zitadel`):
+
+```bash
+# backup, before the upgrade
+docker exec zitadel-db pg_dump -U zitadel -Fc zitadel > zitadel-backup-$(date +%F).dump
+# restore: stop Zitadel, load the dump over the database, start it again
+docker stop zitadel
+docker exec -i zitadel-db pg_restore -U zitadel -d zitadel --clean --if-exists < zitadel-backup-<date>.dump
+docker start zitadel
+```
+
+These are the standard `pg_dump` and `pg_restore` forms; the restore was not rehearsed against a Zitadel
+database here, so try it on a copy first. A volume snapshot of the database works as well.
 
 Notes from the v4.15.1 to v4.20.6 move (tested 2026-12-09 on a throwaway instance, in place on the same
 volume): the migrations ran, users and the service token survived, and duplicate-name (409) and
 password-policy (400) replies were unchanged. Skip v4.18.0 (its setup step fails; use v4.19.0 or later).
 From v4.20.0, outbound TLS refuses chains through the compromised eMudhra CAs, so an SMTP, identity
-provider or webhook endpoint on one of those needs a new certificate. Login V2 is not enabled here, so
+provider or webhook endpoint on one of those needs a new certificate. To check an endpoint:
+`openssl s_client -connect <host>:<port> -showcerts </dev/null 2>/dev/null | grep -i emudhra`; any
+line means a certificate in its chain was issued by eMudhra. Login V2 is not enabled here, so
 the `ZITADEL_SESSION_COOKIE_SECRET` change for its device-code check does not apply until it is.
 
 ### Novu channel wiring (docs/specs/oncall-routing.md T29)
