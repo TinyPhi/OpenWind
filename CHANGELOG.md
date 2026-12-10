@@ -3,12 +3,6 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
-## [Unreleased — `demo:apply --grant-roles` actually grants the role to a sandbox account (#1301)]
-
-### Fixed
-
-- **`--grant-roles` reported success without granting.** A sandbox account already holds the `user` role, and Zitadel answers a second authorization for the same user, project and organisation with 409 `already_exists` and adds nothing, even for a different role. The command treated that as done and printed "granted agent", so a persona never became an agent. A new `ensureUserRoles` reads the account's existing authorization and adds the missing role to it, keeping the roles it holds; running it twice changes nothing. Provisioning of fresh sandbox accounts is unchanged.
-
 ## [Unreleased — engine-reserved field names are refused by the database too, and line-items rules are tightened before they are wired in (#1259)]
 
 ### Changed
@@ -70,6 +64,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `pnpm demo:validate`, `demo:apply` and `demo:verify` (`apps/worker/src/demo-pack/`). A demo pack is a directory of config SQL, a JSON data plan and personas that turns a **sandbox** tenant into a populated demo for one vertical, dated into the past so dashboards read as lived-in. `validate` checks schema, references and content with no database; `apply` creates the pack's records through the engine in one tenant transaction (idempotent for teams, services, on-call windows, schedule rules and automation rules, which are matched by name; refuses a tenant that already holds the pack's records unless run with `--wipe`); `verify` replays the pack's demo path as each persona's role and rolls it back.
 - Guardrails: only a sandbox tenant is accepted; the loader refuses symbolic links, oversized files and path traversal; a content lint refuses e-mail addresses, phone-looking numbers and hard-coded UUIDs in config SQL; pack config SQL is trusted code, and the lint that refuses role or session changes, schema changes, grants and file copies is a mistake-catcher; apply also rolls the config SQL back if it left the tenant setting or the role changed, and re-checks inside the write transaction that the tenant is still a sandbox; a `webhook` action is refused.
 - `DEMO_PACKS_DIR` (default `demo-packs`, gitignored). Packs themselves are not in this repository.
+
+## [Unreleased — `demo:apply --grant-roles` actually grants the role to a sandbox account (#1301)]
+
+### Fixed
+
+- **`--grant-roles` reported success without granting.** A sandbox account already holds the `user` role, and Zitadel answers a second authorization for the same user, project and organisation with 409 `already_exists` and adds nothing, even for a different role. The command treated that as done and printed "granted agent", so a persona never became an agent. A new `ensureUserRoles` reads the account's existing authorization and adds the missing role to it, keeping the roles it holds; running it twice changes nothing. Provisioning of fresh sandbox accounts is unchanged.
 
 ## [Unreleased — record detail shows names, line breaks and money properly, and phone touch targets are 44px]
 
