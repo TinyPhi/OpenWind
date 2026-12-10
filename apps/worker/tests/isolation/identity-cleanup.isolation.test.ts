@@ -14,11 +14,24 @@ import {
 } from "vitest";
 import { and, eq, inArray } from "drizzle-orm";
 import { adminAuditLog, db, tenants } from "@platform/db";
+import type * as AuditModule from "@platform/audit";
 
 const mockDeleteOrg = vi.fn<(orgId: string) => Promise<boolean>>();
 vi.mock("@platform/auth", () => ({
   deleteOrg: (orgId: string) => mockDeleteOrg(orgId),
 }));
+
+let auditShouldFail = false;
+vi.mock("@platform/audit", async (importOriginal) => {
+  const actual = await importOriginal<AuditModule>();
+  return {
+    ...actual,
+    writeAuditEntry: (...args: Parameters<typeof actual.writeAuditEntry>) =>
+      auditShouldFail
+        ? Promise.reject(new Error("audit store unavailable"))
+        : actual.writeAuditEntry(...args),
+  };
+});
 
 const {
   deleteTenantIdentityOrg,
@@ -33,12 +46,14 @@ const T = {
   active: "ffffffff-1265-4000-a000-000000000003",
   cleaned: "ffffffff-1265-4000-a000-000000000004",
   deleted: "ffffffff-1265-4000-a000-000000000005",
+  auditFails: "ffffffff-1265-4000-a000-000000000006",
 };
 const ORG = {
   purged: `org-1265-purged-${RUN}`,
   active: `org-1265-active-${RUN}`,
   cleaned: `org-1265-cleaned-${RUN}`,
   deleted: `org-1265-deleted-${RUN}`,
+  auditFails: `org-1265-audit-fails-${RUN}`,
 };
 const ALL = Object.values(T);
 
@@ -73,10 +88,12 @@ beforeAll(async () => {
       row(T.active, "active", ORG.active),
       row(T.cleaned, "purged", ORG.cleaned, new Date()),
       row(T.deleted, "deleted", ORG.deleted),
+      row(T.auditFails, "purged", ORG.auditFails),
     ]);
 });
 
 beforeEach(() => {
+  auditShouldFail = false;
   mockDeleteOrg.mockReset();
 });
 
@@ -90,7 +107,7 @@ describe("listOutstandingIdentityCleanups", () => {
     const ids = (await listOutstandingIdentityCleanups())
       .map((r) => r.tenantId)
       .filter((id) => ALL.includes(id));
-    expect(ids).toEqual([T.purged]);
+    expect(ids.sort()).toEqual([T.purged, T.auditFails].sort());
   });
 });
 
@@ -133,6 +150,23 @@ describe("deleteTenantIdentityOrg guards", () => {
     },
   );
 
+  it.each([
+    ["an empty operator", ""],
+    ["a blank operator", "   "],
+    ["an operator longer than 200 characters", "x".repeat(201)],
+  ])("refuses %s, and never calls Zitadel", async (_name, operator) => {
+    expect(
+      await codeOf(
+        deleteTenantIdentityOrg({
+          tenantId: T.purged,
+          confirmOrgId: ORG.purged,
+          operator,
+        }),
+      ),
+    ).toBe("OPERATOR_REQUIRED");
+    expect(mockDeleteOrg).not.toHaveBeenCalled();
+  });
+
   it("records nothing when Zitadel refuses", async () => {
     mockDeleteOrg.mockResolvedValue(false);
     expect(
@@ -162,7 +196,11 @@ describe("deleteTenantIdentityOrg", () => {
       confirmOrgId: ORG.purged,
       operator: "tester",
     });
-    expect(result).toEqual({ tenantId: T.purged, zitadelOrgId: ORG.purged });
+    expect(result).toEqual({
+      tenantId: T.purged,
+      zitadelOrgId: ORG.purged,
+      auditWritten: true,
+    });
     expect(mockDeleteOrg).toHaveBeenCalledExactlyOnceWith(ORG.purged);
 
     const [row] = await db
@@ -195,6 +233,32 @@ describe("deleteTenantIdentityOrg", () => {
       (r) => r.tenantId,
     );
     expect(ids).not.toContain(T.purged);
+  });
+
+  it("keeps the deletion recorded and reports it when the audit row cannot be written", async () => {
+    mockDeleteOrg.mockResolvedValue(true);
+    auditShouldFail = true;
+
+    const result = await deleteTenantIdentityOrg({
+      tenantId: T.auditFails,
+      confirmOrgId: ORG.auditFails,
+      operator: "  tester  ",
+    });
+    expect(result).toEqual({
+      tenantId: T.auditFails,
+      zitadelOrgId: ORG.auditFails,
+      auditWritten: false,
+    });
+    const [row] = await db
+      .select({ at: tenants.identityCleanupAt })
+      .from(tenants)
+      .where(eq(tenants.id, T.auditFails));
+    expect(row?.at).toBeInstanceOf(Date);
+    const audit = await db
+      .select({ id: adminAuditLog.id })
+      .from(adminAuditLog)
+      .where(eq(adminAuditLog.tenantId, T.auditFails));
+    expect(audit).toHaveLength(0);
   });
 
   it("refuses a second run for the same tenant", async () => {

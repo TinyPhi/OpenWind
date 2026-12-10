@@ -10,7 +10,7 @@
  * reseed their sample data into the pack's tenant.
  */
 import { eq } from "drizzle-orm";
-import { ensureUserRoles } from "@platform/auth";
+import { ensureSandboxUserRoles } from "@platform/auth";
 import { env } from "@platform/config";
 import { db, tenants } from "@platform/db";
 import {
@@ -127,7 +127,7 @@ async function grantRoles(
   }
   for (const p of result.personas) {
     if (p.role === "user") continue; // sandbox accounts already carry the user role
-    const ok = await ensureUserRoles(p.userId, tenant.orgId, [p.role]);
+    const ok = await ensureSandboxUserRoles(p.userId, tenant.orgId, [p.role]);
     out(
       ok
         ? `  granted ${p.role} to ${p.email ?? p.userId}`

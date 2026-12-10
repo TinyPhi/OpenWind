@@ -2,13 +2,14 @@
  * Identity cleanup after a tenant purge (#1265).
  *
  *   pnpm identity:outstanding
- *   pnpm identity:delete-org --tenant <uuid> --org <zitadel org id>
+ *   pnpm identity:delete-org --tenant <uuid> --org <zitadel org id> --operator <e-mail or handle>
  *
- * `--org` is the confirmation: type the organisation id the list shows for that tenant. The command
- * deletes the organisation in Zitadel, which is irreversible, and runs only for a purged tenant.
+ * `--org` is the confirmation: type the organisation id the list shows for that tenant. `--operator`
+ * names who is doing it, for the audit row (required). The command deletes the organisation in
+ * Zitadel, which is irreversible, and runs only for a purged tenant. If the audit row cannot be
+ * written after the organisation is gone, it says so and exits 1 so it can be recorded by hand.
  * Needs the same Zitadel provisioning credential the sandbox delete uses.
  */
-import { userInfo } from "node:os";
 import {
   deleteTenantIdentityOrg,
   IdentityCleanupError,
@@ -24,7 +25,7 @@ function usage(): never {
     [
       "usage:",
       "  identity:outstanding",
-      "  identity:delete-org --tenant <uuid> --org <zitadel org id>",
+      "  identity:delete-org --tenant <uuid> --org <zitadel org id> --operator <your e-mail or handle>",
     ].join("\n"),
   );
   process.exit(2);
@@ -52,22 +53,30 @@ async function main(): Promise<void> {
       );
     }
     out(
-      "\nCheck the organisation is OpenWind's to delete (not a customer-run Zitadel), then:\n  pnpm identity:delete-org --tenant <uuid> --org <org id>",
+      "\nCheck the organisation is OpenWind's to delete (not a customer-run Zitadel), then:\n  pnpm identity:delete-org --tenant <uuid> --org <org id> --operator <your e-mail or handle>",
     );
     return;
   }
   if (command === "delete-org") {
     const tenantId = flag(rest, "--tenant");
     const confirmOrgId = flag(rest, "--org");
-    if (!tenantId || !confirmOrgId) usage();
+    const operator = flag(rest, "--operator");
+    if (!tenantId || !confirmOrgId || !operator || operator.startsWith("--"))
+      usage();
     const result = await deleteTenantIdentityOrg({
       tenantId,
       confirmOrgId,
-      operator: userInfo().username,
+      operator,
     });
     out(
       `Deleted Zitadel organisation ${result.zitadelOrgId} of tenant ${result.tenantId}.\nZitadel's event history keeps the earlier profile values; see docs/specs/tenant-purge-identity-cleanup.md.`,
     );
+    if (!result.auditWritten) {
+      console.error(
+        `\nThe organisation is deleted and recorded on the tenant, but its AUDIT ROW COULD NOT BE WRITTEN.\nRecord it by hand: tenant ${result.tenantId}, organisation ${result.zitadelOrgId}, deleted by ${operator}.`,
+      );
+      process.exitCode = 1;
+    }
     return;
   }
   usage();

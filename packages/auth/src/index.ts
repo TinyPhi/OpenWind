@@ -76,7 +76,7 @@ export {
   createHumanUser,
   grantProjectToOrg,
   authorizeUser,
-  ensureUserRoles,
+  ensureSandboxUserRoles,
   setUserOrgMetadata,
   SANDBOX_GRANTED_ROLE_KEYS,
   listMachineKeys,
