@@ -20,6 +20,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - **Analytics role guard (tests).** The grant-set test now also asks Postgres what `analytics_user` can actually do, which covers a grant to `PUBLIC`, a grant to a role it is a member of, `EXECUTE` on a `SECURITY DEFINER` function, other schemas, default privileges and the role's attributes. No behaviour change.
 
+## [Unreleased — Zitadel is pinned to v4.20.6]
+
+### Changed
+
+- **Zitadel v4.15.1 to v4.20.6.** New installs use it. An existing install keeps its generated compose file and upgrades by changing the image tag (see `docs/local-setup.md`, "Upgrading Zitadel"); take a database backup first. Do not use v4.18.0. From v4.20.0, outbound TLS to a mail, identity-provider or webhook endpoint refuses certificate chains through the compromised eMudhra intermediate CAs.
+
 ## [Unreleased — adding fields to a platform entity type cannot exceed the limit, and platform fields say they cannot be changed (#1311)]
 
 ### Fixed
