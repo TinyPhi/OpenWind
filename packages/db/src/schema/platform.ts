@@ -258,7 +258,7 @@ export const files = pgTable(
     storageKey: text("storage_key").notNull(),
     mimeType: text("mime_type").notNull(),
     sizeBytes: bigint("size_bytes", { mode: "number" }).notNull(),
-    /** pending | clean | quarantined | scan_failed | deleted */
+    /** pending | clean | quarantined | scan_failed | deleted | unscanned (stored while SKIP_AV_SCAN was true) */
     scanStatus: text("scan_status").default("pending").notNull(),
     uploadedBy: text("uploaded_by").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })

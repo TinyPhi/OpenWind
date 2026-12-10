@@ -1261,6 +1261,13 @@
       "when": 1794960000000,
       "tag": "0179_tenants_identity_cleanup",
       "breakpoints": false
+    },
+    {
+      "idx": 180,
+      "version": "7",
+      "when": 1795046400000,
+      "tag": "0180_files_scan_status_unscanned",
+      "breakpoints": false
     }
   ]
 }

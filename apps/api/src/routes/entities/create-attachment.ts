@@ -1,6 +1,7 @@
 import { zValidator } from "../../lib/validator.js";
 import { z } from "zod";
 import { requireAuth, requireRole } from "@platform/auth";
+import { isServableScanStatus } from "@platform/files";
 import {
   entityInstances,
   files,
@@ -94,7 +95,7 @@ export const createAttachmentHandler = factory.createHandlers(
         return c.json({ error: "NOT_FOUND", message: "File not found" }, 404);
       }
 
-      if (file.scanStatus !== "clean") {
+      if (!isServableScanStatus(file.scanStatus)) {
         // L-1: don't leak AV pipeline scanStatus enum values to the caller
         return c.json(
           {

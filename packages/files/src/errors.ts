@@ -2,6 +2,7 @@ export type FileErrorCode =
   | "QUOTA_EXCEEDED"
   | "FILE_TOO_LARGE"
   | "FILE_PENDING_SCAN"
+  | "FILE_NOT_SCANNED"
   | "FILE_QUARANTINED"
   | "FILE_SCAN_FAILED"
   | "FILE_NOT_FOUND"

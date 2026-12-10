@@ -3,7 +3,12 @@ import { fetchWithAuth, API_URL } from "../lib/api.js";
 import { userManager, waitForAuth, silentRefresh } from "../authProvider.js";
 import { showAlert } from "../components/global-alert-dialog.js";
 
-export type ScanStatus = "pending" | "clean" | "quarantined" | "scan_failed";
+export type ScanStatus =
+  | "pending"
+  | "clean"
+  | "quarantined"
+  | "scan_failed"
+  | "unscanned";
 
 export type StagedFile = {
   fileId: string;
@@ -385,7 +390,7 @@ export function useFileUpload({
     (f) => f.scanStatus === "pending",
   ).length;
   const cleanFileIds = stagedFiles
-    .filter((f) => f.scanStatus === "clean")
+    .filter((f) => f.scanStatus === "clean" || f.scanStatus === "unscanned")
     .map((f) => f.fileId);
 
   return {

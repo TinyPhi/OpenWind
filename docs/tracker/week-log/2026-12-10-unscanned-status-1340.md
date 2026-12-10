@@ -1,0 +1,10 @@
+# 2026-12-10 — `unscanned` status for skipped antivirus scans (#1340 Q2)
+
+Owner decision on #1340: Q2 both, a startup warning (PR #1348) and a stored status for a skipped scan.
+
+- **Design:** `unscanned` is stored when `SKIP_AV_SCAN=true` at upload. `isServableScanStatus` (in `@platform/files`) says a file is servable if it is `clean`, or `unscanned` while the setting is still true. The stream path (`getFileStream`), the three attach routes (`create-attachment`, `add-comment`, `add-comment-attachment`) and the partner download use it. The old switch in `getFileStream` served anything it did not list; it now refuses any status that is not servable, so a status added later is denied by default.
+- **Why servable while the setting is on:** a laptop demo has no scanner, so a file that was never scanned has to open there. The same row on a server that scans is refused, which is the point of the issue: a copied demo database must not carry files that look checked.
+- **Migration 0180:** drops and re-adds `files_scan_status_check` with the new value, `lock_timeout` 5 s, a rollback block. The table is scanned once under the lock; fine at current sizes, noted in the file. Applied and checked on a fresh migrated database.
+- **Tests:** unit (the helper; upload stores `unscanned`; stream refuses with scanning on, serves with it off, refuses an unknown status; agent download answers 422 with its own message; the list filter), component (Not scanned on the card, the chip and the staged chip, not Scan failed), real database (the constraint accepts `unscanned` and still refuses an unknown value; the stream is refused on a server that scans).
+- **Left for after #1348 merges:** reword "marks every upload clean" in `docs/local-setup.md`, `docs/deployment-hardening.md`, the `docker-compose.yml` comment and the startup warning text; they sit next to #1348's edits and would conflict.
+- **Not done:** the attach routes have no route-level test for the new guard (their unit tests mock the database); the real-database test covers the stream, not the attach routes.

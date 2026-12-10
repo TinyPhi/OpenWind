@@ -62,7 +62,9 @@ export const listAttachmentsHandler = factory.createHandlers(
               // M-5: infected files must never appear in the list (only
               // clean and still-scanning files) — previously only "deleted"
               // was excluded, so infected files were listed and downloadable.
-              inArray(files.scanStatus, ["clean", "pending"]),
+              // An unscanned file is listed so it can be labelled; whether it can be downloaded
+              // is decided at download time (isServableScanStatus).
+              inArray(files.scanStatus, ["clean", "pending", "unscanned"]),
             ),
           )
           .orderBy(files.createdAt),

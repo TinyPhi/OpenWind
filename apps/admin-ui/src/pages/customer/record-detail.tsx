@@ -1153,7 +1153,12 @@ function tagColor(text: string): { bg: string; border: string; fg: string } {
   };
 }
 
-const TERMINAL_SCAN_STATUSES = new Set(["clean", "quarantined", "scan_failed"]);
+const TERMINAL_SCAN_STATUSES = new Set([
+  "clean",
+  "quarantined",
+  "scan_failed",
+  "unscanned",
+]);
 
 /**
  * Poll GET /files/:id/status until the AV scan reaches a terminal state.
@@ -4998,7 +5003,10 @@ export function CustomerRecordDetail(): React.ReactElement {
                               const finalStatus = await pollFileScanStatus(
                                 uploadRes.data.fileId,
                               );
-                              if (finalStatus === "clean") {
+                              if (
+                                finalStatus === "clean" ||
+                                finalStatus === "unscanned"
+                              ) {
                                 await fetchWithAuth(
                                   `${API_URL}/entities/${id}/attachments`,
                                   {
