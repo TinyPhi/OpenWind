@@ -15,7 +15,9 @@
 //   - any `environment:` key is not on that service's allowlist below — the
 //     allowlist IS the definition of non-secret wiring (ADR-023 OQ-1);
 //   - a secret-holding service doesn't start through the OpenBao loader, or
-//     lacks the loader's settings.
+//     lacks the loader's settings;
+//   - ClamAV is not part of the stack (the base file puts it behind the `av`
+//     profile for local runs; stage and production must scan uploads).
 // A standalone CLI like packages/db's scripts: it reads COMPOSE_PROFILES the
 // same way Docker Compose does, so direct process.env access is intentional.
 /* eslint-disable no-restricted-syntax */
@@ -241,6 +243,12 @@ export function checkComposeConfig(
   const problems: string[] = [];
   const services = activeServices(config, profiles);
   const pathKind = options.pathKind ?? realPathKind;
+
+  if (!("clamav" in services)) {
+    problems.push(
+      "clamav: not part of the production stack (stage and production must scan uploads; take the `av` profile off it in docker-compose.prod.yml)",
+    );
+  }
 
   for (const name of DEV_OPENBAO) {
     if (name in services) {
