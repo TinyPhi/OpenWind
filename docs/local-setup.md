@@ -24,6 +24,7 @@ repo's compose file (there isn't one).
   - [Production hardening checklist](deployment-hardening.md)
 - [What setup does — step by step](#what-setup-does--step-by-step)
 - [Services reference](#services-reference)
+- [Choosing how people sign in (identity provider options)](identity-options.md)
 - [Environment variables reference](#environment-variables-reference)
 - [Database operations](#database-operations)
 - [Troubleshooting](#troubleshooting)
