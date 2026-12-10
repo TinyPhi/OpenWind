@@ -3,6 +3,12 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — the engine can store, revise and read a line-items table (not yet available to admins) (#1259)]
+
+### Added
+
+- **Engine paths for the line-items field (not reachable yet).** Create, update, get and list handle a table of rows inside a record: rows are validated and given server ids, an empty table is stored as absent, an update that sets a table needs the revision it was read at (`expectedRevs`; missing is `422 EXPECTED_REV_REQUIRED`, stale is `409 STALE_WRITE` with the current revision) and takes the record's row lock, a get returns the rows with their computed cells and totals, a list returns only the count and totals, events, outbox rows and audit entries carry a summary and a row-level diff instead of the rows, the reserved revision key is never part of a read, and bulk operations and child records refuse tables. Every write of a record's fields now takes the record's row lock first, so an edit of one field can no longer silently undo a concurrent change to another (this affects all types, not only line items); a list filter cannot probe a table's cells. `PATCH /entities/:id` accepts `expectedRevs`. An admin still cannot create such a field: the type is switched off until every place that reads a record's fields is reviewed, and a test lists them.
+
 ## [Unreleased — engine-reserved field names are refused by the database too, and line-items rules are tightened before they are wired in (#1259)]
 
 ### Changed

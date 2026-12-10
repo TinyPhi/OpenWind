@@ -25,6 +25,8 @@ export const FIELD_TYPES = [
   "files",
   "formula",
   "lookup",
+  // A table of rows inside the record (ADR-026). Not creatable until LINE_ITEMS_FIELD_ENABLED.
+  "line_items",
 ] as const;
 
 export type FieldType = (typeof FIELD_TYPES)[number];
