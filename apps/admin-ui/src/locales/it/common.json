@@ -2174,5 +2174,26 @@
       "low": "Bassa",
       "unset": "Non impostata"
     }
+  },
+  "lineItems": {
+    "empty": "Ancora nessuna riga",
+    "rowHeading": "Riga {{n}}",
+    "calculated": "calcolato",
+    "choose": "Scegli…",
+    "moveUp": "Sposta su la riga {{n}}",
+    "moveDown": "Sposta giù la riga {{n}}",
+    "remove": "Rimuovi",
+    "removeRow": "Rimuovi la riga {{n}}",
+    "addRow": "Aggiungi riga",
+    "tableLimit": "Una tabella contiene al massimo {{max}} righe",
+    "totals": "Totali",
+    "rowCount": "Righe",
+    "aggregate": {
+      "sum": "Totale {{column}}",
+      "count": "Numero di {{column}}",
+      "min": "{{column}} minimo",
+      "max": "{{column}} massimo"
+    },
+    "differsFromTotal": "L'importo salvato {{stored}} differisce dal totale degli articoli {{total}}"
   }
 }

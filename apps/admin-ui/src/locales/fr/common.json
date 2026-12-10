@@ -2174,5 +2174,26 @@
       "low": "Faible",
       "unset": "Non définie"
     }
+  },
+  "lineItems": {
+    "empty": "Aucune ligne pour l'instant",
+    "rowHeading": "Ligne {{n}}",
+    "calculated": "calculé",
+    "choose": "Choisir…",
+    "moveUp": "Monter la ligne {{n}}",
+    "moveDown": "Descendre la ligne {{n}}",
+    "remove": "Supprimer",
+    "removeRow": "Supprimer la ligne {{n}}",
+    "addRow": "Ajouter une ligne",
+    "tableLimit": "Un tableau contient au plus {{max}} lignes",
+    "totals": "Totaux",
+    "rowCount": "Lignes",
+    "aggregate": {
+      "sum": "Total {{column}}",
+      "count": "Nombre de {{column}}",
+      "min": "{{column}} minimum",
+      "max": "{{column}} maximum"
+    },
+    "differsFromTotal": "Le montant enregistré {{stored}} diffère du total des articles {{total}}"
   }
 }

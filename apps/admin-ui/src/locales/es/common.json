@@ -2174,5 +2174,26 @@
       "low": "Baja",
       "unset": "Sin definir"
     }
+  },
+  "lineItems": {
+    "empty": "Todavía no hay filas",
+    "rowHeading": "Fila {{n}}",
+    "calculated": "calculado",
+    "choose": "Elegir…",
+    "moveUp": "Subir la fila {{n}}",
+    "moveDown": "Bajar la fila {{n}}",
+    "remove": "Quitar",
+    "removeRow": "Quitar la fila {{n}}",
+    "addRow": "Añadir fila",
+    "tableLimit": "Una tabla admite como máximo {{max}} filas",
+    "totals": "Totales",
+    "rowCount": "Filas",
+    "aggregate": {
+      "sum": "Total de {{column}}",
+      "count": "Cantidad de {{column}}",
+      "min": "{{column}} mínimo",
+      "max": "{{column}} máximo"
+    },
+    "differsFromTotal": "El importe guardado {{stored}} difiere del total de los artículos {{total}}"
   }
 }

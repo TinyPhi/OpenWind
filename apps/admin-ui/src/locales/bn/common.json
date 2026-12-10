@@ -2174,5 +2174,26 @@
       "low": "কম",
       "unset": "ঠিক করা নেই"
     }
+  },
+  "lineItems": {
+    "empty": "এখনও কোনো সারি নেই",
+    "rowHeading": "সারি {{n}}",
+    "calculated": "হিসাব করা",
+    "choose": "বেছে নিন…",
+    "moveUp": "সারি {{n}} উপরে সরান",
+    "moveDown": "সারি {{n}} নিচে সরান",
+    "remove": "সরান",
+    "removeRow": "সারি {{n}} সরান",
+    "addRow": "সারি যোগ করুন",
+    "tableLimit": "একটি টেবিলে সর্বোচ্চ {{max}}টি সারি থাকতে পারে",
+    "totals": "মোট",
+    "rowCount": "সারি",
+    "aggregate": {
+      "sum": "{{column}}-এর মোট",
+      "count": "{{column}}-এর সংখ্যা",
+      "min": "{{column}}-এর সর্বনিম্ন",
+      "max": "{{column}}-এর সর্বোচ্চ"
+    },
+    "differsFromTotal": "সংরক্ষিত পরিমাণ {{stored}} আইটেমের মোট {{total}} থেকে আলাদা"
   }
 }

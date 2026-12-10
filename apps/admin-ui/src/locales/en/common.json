@@ -2174,5 +2174,26 @@
       "low": "Low",
       "unset": "Not set"
     }
+  },
+  "lineItems": {
+    "empty": "No rows yet",
+    "rowHeading": "Row {{n}}",
+    "calculated": "calculated",
+    "choose": "Choose…",
+    "moveUp": "Move row {{n}} up",
+    "moveDown": "Move row {{n}} down",
+    "remove": "Remove",
+    "removeRow": "Remove row {{n}}",
+    "addRow": "Add row",
+    "tableLimit": "A table holds at most {{max}} rows",
+    "totals": "Totals",
+    "rowCount": "Rows",
+    "aggregate": {
+      "sum": "Total {{column}}",
+      "count": "Count of {{column}}",
+      "min": "Lowest {{column}}",
+      "max": "Highest {{column}}"
+    },
+    "differsFromTotal": "The stored amount {{stored}} differs from the items total {{total}}"
   }
 }

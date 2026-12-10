@@ -2174,5 +2174,26 @@
       "low": "Niedrig",
       "unset": "Nicht gesetzt"
     }
+  },
+  "lineItems": {
+    "empty": "Noch keine Zeilen",
+    "rowHeading": "Zeile {{n}}",
+    "calculated": "berechnet",
+    "choose": "Auswählen…",
+    "moveUp": "Zeile {{n}} nach oben",
+    "moveDown": "Zeile {{n}} nach unten",
+    "remove": "Entfernen",
+    "removeRow": "Zeile {{n}} entfernen",
+    "addRow": "Zeile hinzufügen",
+    "tableLimit": "Eine Tabelle enthält höchstens {{max}} Zeilen",
+    "totals": "Summen",
+    "rowCount": "Zeilen",
+    "aggregate": {
+      "sum": "Summe {{column}}",
+      "count": "Anzahl {{column}}",
+      "min": "Niedrigster Wert {{column}}",
+      "max": "Höchster Wert {{column}}"
+    },
+    "differsFromTotal": "Der gespeicherte Betrag {{stored}} weicht von der Positionssumme {{total}} ab"
   }
 }

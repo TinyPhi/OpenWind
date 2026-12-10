@@ -2174,5 +2174,26 @@
       "low": "कमी",
       "unset": "ठरवलेले नाही"
     }
+  },
+  "lineItems": {
+    "empty": "अजून एकही ओळ नाही",
+    "rowHeading": "ओळ {{n}}",
+    "calculated": "मोजलेले",
+    "choose": "निवडा…",
+    "moveUp": "ओळ {{n}} वर हलवा",
+    "moveDown": "ओळ {{n}} खाली हलवा",
+    "remove": "काढा",
+    "removeRow": "ओळ {{n}} काढा",
+    "addRow": "ओळ जोडा",
+    "tableLimit": "एका तक्त्यात जास्तीत जास्त {{max}} ओळी असू शकतात",
+    "totals": "एकूण",
+    "rowCount": "ओळी",
+    "aggregate": {
+      "sum": "{{column}} ची बेरीज",
+      "count": "{{column}} ची संख्या",
+      "min": "{{column}} चे किमान",
+      "max": "{{column}} चे कमाल"
+    },
+    "differsFromTotal": "जतन केलेली रक्कम {{stored}} वस्तूंच्या एकूण {{total}} पेक्षा वेगळी आहे"
   }
 }
