@@ -179,7 +179,9 @@ export async function buildOverview(
       )
       , created_per_day AS (
         SELECT (created_at AT TIME ZONE 'UTC')::date AS day, count(*) AS n
-          FROM scope GROUP BY 1
+          FROM scope
+         WHERE created_at >= ${sinceTs}
+         GROUP BY 1
       ), resolved_per_day AS (
         SELECT (resolved_at AT TIME ZONE 'UTC')::date AS day, count(*) AS n
           FROM resolutions GROUP BY 1
