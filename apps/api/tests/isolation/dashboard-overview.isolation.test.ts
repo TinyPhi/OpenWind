@@ -58,6 +58,7 @@ async function addWorkflow(tenantId: string): Promise<string> {
       name: "open",
       label: "Open",
       color: "#3b82f6",
+      slaHours: 12,
       sortOrder: 0,
     },
     {
@@ -66,6 +67,7 @@ async function addWorkflow(tenantId: string): Promise<string> {
       name: "in_progress",
       label: "In progress",
       color: "#f59e0b",
+      slaHours: 72,
       sortOrder: 1,
     },
     {
@@ -172,17 +174,33 @@ beforeAll(async () => {
       dueDate: at("2026-12-08T09:00:00"),
       severity: "high",
       assignedTo: U1,
+      fields: { subject: "Reset password" },
     }),
     // in progress, about 5 days old, due later, no severity, Asha's
     await ticket(TENANT_A, workflowA, "in_progress", "2026-12-05T10:00:00", {
       dueDate: at("2026-12-20T09:00:00"),
       assignedTo: U1,
+      fields: { title: "Printer jam" },
     }),
-    // open, 20 days old, unassigned, medium
+    // open, 20 days old, unassigned, medium; re-opened 2 days ago (see the event below). Its `name` is a
+    // line-items-shaped object, not text: it must not become the title.
     await ticket(TENANT_A, workflowA, "open", "2026-11-20T10:00:00", {
       severity: "medium",
+      fields: { name: { rows: [{ code: "X" }] } },
     }),
   );
+  // The 20-day-old record entered "open" again on 12-08T12:00: past SLA is counted from there (48 h in
+  // the state, 36 h past a 12 h SLA), not from its creation.
+  await db.insert(workflowEvents).values({
+    tenantId: TENANT_A,
+    instanceId: created[2] as string, // pushed just above, in this order
+    workflowId: workflowA,
+    fromState: "resolved",
+    toState: "open",
+    triggeredBy: "user",
+    actorId: U1,
+    createdAt: at("2026-12-08T12:00:00"),
+  });
   const resolvedNow = await ticket(
     TENANT_A,
     workflowA,
@@ -308,6 +326,58 @@ describe("buildOverview numbers (tenant A, 7 days, fixed clock)", () => {
     const o = await buildOverview(TENANT_A, 7, undefined, NOW);
     expect(o.workflows.map((w) => w.id)).toEqual([workflowA]);
   });
+
+  it("counts open records past their state's SLA from the latest entry into the state, not from creation (#1341)", async () => {
+    const o = await buildOverview(TENANT_A, 7, undefined, NOW);
+    // r1: open 18 h, SLA 12 h -> 6 h past. r2: in progress 122 h (created, no event), SLA 72 h -> 50 h past.
+    // r3: re-opened 48 h ago, SLA 12 h -> 36 h past (from creation it would be 458 h).
+    expect(o.kpis.pastSla).toBe(3);
+    expect(
+      o.needsAttention.map((r) => [r.id, r.stateLabel, r.hoursPastSla]),
+    ).toEqual([
+      [created[1], "In progress", 50],
+      [created[2], "Open", 36],
+      [created[0], "Open", 6],
+    ]);
+    expect(o.needsAttention.every((r) => r.workflowId === workflowA)).toBe(
+      true,
+    );
+  });
+
+  it("titles a needs-attention row from subject, title or name, and only when it is text", async () => {
+    const o = await buildOverview(TENANT_A, 7, undefined, NOW);
+    expect(o.needsAttention.map((r) => r.title)).toEqual([
+      "Printer jam",
+      null,
+      "Reset password",
+    ]);
+  });
+
+  it("gives one row per workflow with the same numbers as the headline figures (#1341)", async () => {
+    const o = await buildOverview(TENANT_A, 7, undefined, NOW);
+    expect(o.byWorkflow).toEqual([
+      {
+        workflowId: workflowA,
+        name: expect.stringContaining("Overview"),
+        isActive: true,
+        total: 5,
+        open: 3,
+        closed: 2,
+        overdue: 1,
+        pastSla: 3,
+      },
+    ]);
+    const sum = (key: "open" | "overdue" | "pastSla"): number =>
+      o.byWorkflow.reduce((acc, w) => acc + w[key], 0);
+    expect(sum("open")).toBe(o.kpis.open);
+    expect(sum("overdue")).toBe(o.kpis.overdue);
+    expect(sum("pastSla")).toBe(o.kpis.pastSla);
+  });
+
+  it("a state with no SLA never counts as past SLA", async () => {
+    const o = await buildOverview(TENANT_A, 7, undefined, NOW);
+    expect(o.needsAttention.map((r) => r.stateLabel)).not.toContain("Resolved");
+  });
 });
 
 describe("tenant isolation", () => {
@@ -319,13 +389,23 @@ describe("tenant isolation", () => {
       { userId: U1, name: "Someone Else in B", count: 2 },
     ]);
     expect(o.workflows.map((w) => w.id)).toEqual([workflowB]);
+    expect(o.byWorkflow.map((w) => [w.workflowId, w.open, w.pastSla])).toEqual([
+      [workflowB, 2, 2],
+    ]);
+    expect(o.needsAttention.map((r) => r.workflowId)).toEqual([
+      workflowB,
+      workflowB,
+    ]);
   });
 
   it("returns nothing for another tenant's workflow id", async () => {
     const o = await buildOverview(TENANT_A, 7, workflowB, NOW);
     expect(o.kpis.open).toBe(0);
+    expect(o.kpis.pastSla).toBe(0);
     expect(o.byState).toEqual([]);
     expect(o.workload).toEqual([]);
+    expect(o.byWorkflow).toEqual([]);
+    expect(o.needsAttention).toEqual([]);
   });
 
   it("filters to one workflow", async () => {

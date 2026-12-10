@@ -23,6 +23,7 @@ import { factory } from "./factory.js";
 
 export const OVERVIEW_DAYS = [7, 14, 30, 90] as const;
 const TOP_ASSIGNEES = 8;
+const NEEDS_ATTENTION = 5;
 
 const QuerySchema = z.object({
   days: z.coerce
@@ -56,6 +57,7 @@ function scopeCte(tenantId: string, workflowId: string | undefined): SQL {
            COALESCE(ws.is_terminal, false) AS is_terminal,
            COALESCE(ws.label, ei.current_state) AS state_label,
            ws.color AS state_color,
+           ws.sla_hours AS sla_hours,
            COALESCE(ws.sort_order, 0) AS sort_order
       FROM entity_instances ei
       LEFT JOIN workflow_states ws
@@ -66,6 +68,27 @@ function scopeCte(tenantId: string, workflowId: string | undefined): SQL {
        AND ei.deleted_at IS NULL
        AND ei.workflow_id IS NOT NULL
        AND (${workflowId ?? null}::uuid IS NULL OR ei.workflow_id = ${workflowId ?? null}::uuid)
+  )`;
+}
+
+/**
+ * Open records past their state's SLA (docs/specs/metric-definitions.md). Hours in the state run from the
+ * latest transition into the current state, or from creation when there has been none; only states with a
+ * positive `sla_hours` count. Not the same as overdue, which is the due date.
+ */
+function pastSlaCte(tenantId: string, nowTs: SQL): SQL {
+  return sql`past_sla AS (
+    SELECT s.id, s.workflow_id, s.state_label, s.state_color, s.sla_hours,
+           EXTRACT(EPOCH FROM (${nowTs} - COALESCE(
+             (SELECT max(we.created_at) FROM workflow_events we
+               WHERE we.tenant_id = ${tenantId}
+                 AND we.instance_id = s.id
+                 AND we.to_state = s.current_state),
+             s.created_at))) / 3600 AS hours_in_state
+      FROM scope s
+     WHERE NOT s.is_terminal AND s.sla_hours IS NOT NULL AND s.sla_hours > 0
+  ), breached AS (
+    SELECT * FROM past_sla WHERE hours_in_state > sla_hours
   )`;
 }
 
@@ -93,6 +116,7 @@ export interface OverviewData {
   kpis: {
     open: number;
     overdue: number;
+    pastSla: number;
     created: { current: number; previous: number };
     resolved: { current: number; previous: number };
     avgResolutionHours: number | null;
@@ -113,6 +137,27 @@ export interface OverviewData {
     userId: string | null;
     name: string | null;
     count: number;
+  }>;
+  /** One row per workflow with records in scope, by name. */
+  byWorkflow: Array<{
+    workflowId: string;
+    name: string;
+    isActive: boolean;
+    total: number;
+    open: number;
+    closed: number;
+    overdue: number;
+    pastSla: number;
+  }>;
+  /** The open records furthest past their state's SLA, most overdue first. */
+  needsAttention: Array<{
+    id: string;
+    title: string | null;
+    workflowId: string;
+    workflowName: string;
+    stateLabel: string;
+    stateColor: string | null;
+    hoursPastSla: number;
   }>;
 }
 
@@ -247,6 +292,60 @@ export async function buildOverview(
        WHERE w.tenant_id = ${tenantId} AND w.is_active
        ORDER BY w.name LIMIT 50`);
 
+    const slaTs = pastSlaCte(tenantId, nowTs);
+    const [slaTotal] = await rows<{ past_sla: string }>(
+      sql`WITH ${scope}, ${slaTs} SELECT count(*) AS past_sla FROM breached`,
+    );
+
+    const byWorkflow = await rows<{
+      workflow_id: string;
+      name: string;
+      is_active: boolean;
+      total: string;
+      open: string;
+      closed: string;
+      overdue: string;
+      past_sla: string | null;
+    }>(sql`WITH ${scope}, ${slaTs},
+      breach_counts AS (SELECT workflow_id, count(*) AS n FROM breached GROUP BY workflow_id)
+      SELECT w.id AS workflow_id, w.name, w.is_active,
+             count(s.id) AS total,
+             count(s.id) FILTER (WHERE NOT s.is_terminal) AS open,
+             count(s.id) FILTER (WHERE s.is_terminal) AS closed,
+             count(s.id) FILTER (WHERE NOT s.is_terminal AND s.due_date < ${nowTs}) AS overdue,
+             max(b.n) AS past_sla
+        FROM workflows w
+        LEFT JOIN scope s ON s.workflow_id = w.id
+        LEFT JOIN breach_counts b ON b.workflow_id = w.id
+       WHERE w.tenant_id = ${tenantId}
+         AND (${workflowId ?? null}::uuid IS NULL OR w.id = ${workflowId ?? null}::uuid)
+       GROUP BY w.id, w.name, w.is_active
+       ORDER BY w.name
+       LIMIT 200`);
+
+    const needsAttention = await rows<{
+      id: string;
+      title: string | null;
+      workflow_id: string;
+      workflow_name: string;
+      state_label: string;
+      state_color: string | null;
+      hours_past: string;
+    }>(sql`WITH ${scope}, ${slaTs}
+      SELECT b.id,
+             COALESCE(
+               CASE WHEN jsonb_typeof(ei.fields->'subject') = 'string' THEN ei.fields->>'subject' END,
+               CASE WHEN jsonb_typeof(ei.fields->'title') = 'string' THEN ei.fields->>'title' END,
+               CASE WHEN jsonb_typeof(ei.fields->'name') = 'string' THEN ei.fields->>'name' END
+             ) AS title,
+             b.workflow_id, w.name AS workflow_name, b.state_label, b.state_color,
+             b.hours_in_state - b.sla_hours AS hours_past
+        FROM breached b
+        JOIN entity_instances ei ON ei.id = b.id AND ei.tenant_id = ${tenantId}
+        JOIN workflows w ON w.id = b.workflow_id AND w.tenant_id = ${tenantId}
+       ORDER BY hours_past DESC, b.id
+       LIMIT ${NEEDS_ATTENTION}`);
+
     const avg = resolved?.avg_hours;
     return {
       days,
@@ -255,6 +354,7 @@ export async function buildOverview(
       kpis: {
         open: n(kpi?.open),
         overdue: n(kpi?.overdue),
+        pastSla: n(slaTotal?.past_sla),
         created: {
           current: n(kpi?.created_now),
           previous: n(kpi?.created_prev),
@@ -291,6 +391,25 @@ export async function buildOverview(
         userId: r.user_id,
         name: r.name,
         count: n(r.count),
+      })),
+      byWorkflow: byWorkflow.map((r) => ({
+        workflowId: r.workflow_id,
+        name: r.name,
+        isActive: r.is_active,
+        total: n(r.total),
+        open: n(r.open),
+        closed: n(r.closed),
+        overdue: n(r.overdue),
+        pastSla: n(r.past_sla),
+      })),
+      needsAttention: needsAttention.map((r) => ({
+        id: r.id,
+        title: r.title,
+        workflowId: r.workflow_id,
+        workflowName: r.workflow_name,
+        stateLabel: r.state_label,
+        stateColor: r.state_color,
+        hoursPastSla: Math.round(n(r.hours_past) * 10) / 10,
       })),
     };
   });

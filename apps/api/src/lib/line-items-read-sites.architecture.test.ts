@@ -51,7 +51,9 @@ const SITES: Record<string, Verdict> = {
   "packages/entity-engine/src/line-items-usage.ts": "audited",
   "apps/worker/src/retention-sweep.ts": "audited",
   "apps/api/src/services/user-erasure.ts": "audited",
-  // Selects named columns (ids, dates, state, severity, assignee) and counts or groups them; never `fields`.
+  // Selects named columns (ids, dates, state, severity, assignee) and counts or groups them. The one read of
+  // `fields` is the title of a needs-attention row: `subject`, `title` or `name`, taken only when the stored
+  // value is a JSON string, so a line-items table that happens to carry one of those names is never read.
   "apps/api/src/routes/dashboard/overview.ts": "audited",
   // Not yet reviewed.
   "apps/api/src/routes/admin/schedule-rules.ts": "todo",

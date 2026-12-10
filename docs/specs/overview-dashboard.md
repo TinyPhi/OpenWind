@@ -59,12 +59,12 @@ R3: Every string is translated.
 
 ## §T Tasks
 
-| id  | task                                                                                                   | status |
-| --- | ------------------------------------------------------------------------------------------------------ | ------ |
-| T1  | endpoint, SQL, isolation test                                                                          | done   |
-| T2  | page, charts, nav, route, locales, tests                                                               | done   |
-| T3  | phone check on a real device; tune chart heights                                                       | todo   |
-| T4  | decide the fate of the older Analytics page (it counts in the browser) and the embedded Reporting page | owner  |
+| id  | task                                                                                                   | status                                                                                                |
+| --- | ------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| T1  | endpoint, SQL, isolation test                                                                          | done                                                                                                  |
+| T2  | page, charts, nav, route, locales, tests                                                               | done                                                                                                  |
+| T3  | phone check on a real device; tune chart heights                                                       | todo                                                                                                  |
+| T4  | decide the fate of the older Analytics page (it counts in the browser) and the embedded Reporting page | decided 2026-12-10 (#1341): one definition, enforced; see [metric-definitions](metric-definitions.md) |
 
 ## §B Notes and limits
 
