@@ -116,6 +116,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Adding, changing, renaming and removing a workflow state, changing a state's SLA hours, adding and removing a transition, and adding, changing and removing an entity field now each write an entry to the admin audit log (`workflow.state_added`, `workflow.state_updated`, `workflow.state_removed`, `workflow.sla_hours_updated`, `workflow.transition_added`, `workflow.transition_removed`, `entity_field.added`, `entity_field.updated`, `entity_field.removed`). Each entry has who did it, the object, and the old and new definition values, never record data; one canvas save writes one entry per kind of change, and an edit that changes nothing writes none. With definitions edited in place and not versioned, this is how to answer "which rules were in force on a given date" (ADR-028 Decision 3). Migration 0175 extends the audit action check.
 
+## [Unreleased — a Superset account is named after the Zitadel subject, so the same login name in two organisations cannot collide (#1303)]
+
+### Changed
+
+- **Superset username = Zitadel subject (Stage 2).** A login name is unique per Zitadel organisation, not across them; keying the Superset account on it meant a person in organisation B called `admin` was refused (#1222) while organisation A's `admin` held the name. The username is now the opaque subject, so two such people have different accounts. Superset no longer holds a login name as an identifier; a new account's placeholder email is `<subject>@email.notfound`. Superset's user list shows opaque ids next to the real first and last names, and the top-right label shows the name.
+- **Existing accounts** are found by their `owsub:` marker and renamed to the subject at their next sign-in; nothing is lost. An account with no marker (not signed in since #799) is no longer matched to its owner: a new account is created and the old one is left to delete by hand. Stage 2 has not been on for any organisation, so none is expected. See `docs/runbooks/superset-erasure.md`.
+- **Doc correction.** The client onboarding page said the Superset audit actor is the login name; it is the subject (`audit_actor`), as before.
+
 ## [Unreleased — the bootstrap image's tooling is pinned (#1279, ADR-023 OQ-8)]
 
 ### Changed
