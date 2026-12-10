@@ -14,6 +14,7 @@ function makeQueryBuilder(finalResult: () => unknown[]) {
   q["where"] = () => q;
   q["orderBy"] = () => q;
   q["limit"] = () => q;
+  q["for"] = () => q;
   q["offset"] = () => q;
   q["then"] = (resolve: (v: unknown[]) => void) =>
     Promise.resolve(finalResult()).then(resolve);

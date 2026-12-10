@@ -130,7 +130,7 @@ services:
 
   zitadel:
     container_name: zitadel
-    image: ghcr.io/zitadel/zitadel:v4.15.1
+    image: ghcr.io/zitadel/zitadel:v4.20.6
     restart: unless-stopped
     command: start-from-init --masterkey "${ZITADEL_MASTERKEY}" --tlsMode ${ZITADEL_TLS_MODE}
     environment:

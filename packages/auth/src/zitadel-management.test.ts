@@ -62,6 +62,7 @@ const {
   grantProjectToOrg,
   setUserOrgMetadata,
   authorizeUser,
+  ensureUserRoles,
   listUserRolesByUserId,
   getUserById,
   deleteUser,
@@ -859,6 +860,148 @@ describe("authorizeUser", () => {
       false,
     );
   });
+});
+
+describe("ensureUserRoles", () => {
+  const SERVICE = "/zitadel.authorization.v2.AuthorizationService";
+  const requestedPaths = (): string[] =>
+    mockHttpRequest.mock.calls.map(
+      (c) => (c[0] as { path?: string }).path ?? "",
+    );
+  const conflict = {
+    code: "already_exists",
+    message: "User grant already exists",
+  };
+  const authorization = (roles: string[], extra: object = {}) => ({
+    id: "authz-1",
+    project: { id: "project-777" },
+    organization: { id: "org-sbx" },
+    roles: roles.map((key) => ({ key })),
+    ...extra,
+  });
+
+  function start(): void {
+    setProvisioningKey();
+    queueFailedIssuerDiscovery();
+    queueJsonResponse(200, { access_token: "ptoken", expires_in: 0 });
+  }
+
+  it("creates the authorization for a user who has none", async () => {
+    start();
+    const sent = queueCapturedJsonResponse(200, { id: "authz-1" });
+
+    await expect(ensureUserRoles("user-1", "org-sbx", ["agent"])).resolves.toBe(
+      true,
+    );
+    expect(sent.path).toBe(
+      "/zitadel.authorization.v2.AuthorizationService/CreateAuthorization",
+    );
+  });
+
+  // Live on v4.20.6 (#1301): a second CreateAuthorization on the same user, project and org is a
+  // 409 even for a different role, and adds nothing. A sandbox persona already holds `user`.
+  it("adds the role to an authorization the user already holds, keeping the roles they have", async () => {
+    start();
+    queueJsonResponse(409, conflict);
+    queueJsonResponse(200, { authorizations: [authorization(["user"])] });
+    const sent = queueCapturedJsonResponse(200, { changeDate: "2026-12-09" });
+
+    await expect(ensureUserRoles("user-1", "org-sbx", ["agent"])).resolves.toBe(
+      true,
+    );
+    expect(sent.path).toBe(
+      "/zitadel.authorization.v2.AuthorizationService/UpdateAuthorization",
+    );
+    expect(sent.body).toEqual({
+      id: "authz-1",
+      roleKeys: ["user", "agent"],
+    });
+  });
+
+  it("does not touch an authorization that already holds the role", async () => {
+    start();
+    queueJsonResponse(409, conflict);
+    queueJsonResponse(200, {
+      authorizations: [authorization(["user", "agent"])],
+    });
+    mockHttpRequest.mockClear();
+
+    await expect(ensureUserRoles("user-1", "org-sbx", ["agent"])).resolves.toBe(
+      true,
+    );
+    expect(requestedPaths()).toContain(`${SERVICE}/ListAuthorizations`);
+    expect(requestedPaths()).not.toContain(`${SERVICE}/UpdateAuthorization`);
+  });
+
+  it("picks the authorization for this project and org, not another one the user holds", async () => {
+    start();
+    queueJsonResponse(409, conflict);
+    queueJsonResponse(200, {
+      authorizations: [
+        authorization(["admin"], {
+          id: "other",
+          organization: { id: "org-x" },
+        }),
+        authorization(["user"]),
+      ],
+    });
+    const sent = queueCapturedJsonResponse(200, {});
+
+    await ensureUserRoles("user-1", "org-sbx", ["agent"]);
+    expect(sent.body).toEqual({
+      id: "authz-1",
+      roleKeys: ["user", "agent"],
+    });
+  });
+
+  it("returns false when Zitadel says one exists but none matches this project and org", async () => {
+    start();
+    queueJsonResponse(409, conflict);
+    queueJsonResponse(200, { authorizations: [] });
+
+    await expect(ensureUserRoles("user-1", "org-sbx", ["agent"])).resolves.toBe(
+      false,
+    );
+  });
+
+  it("returns false when the role cannot be added", async () => {
+    start();
+    queueJsonResponse(409, conflict);
+    queueJsonResponse(200, { authorizations: [authorization(["user"])] });
+    queueJsonResponse(403, { message: "denied" });
+
+    await expect(ensureUserRoles("user-1", "org-sbx", ["agent"])).resolves.toBe(
+      false,
+    );
+  });
+
+  it("returns false on a failure that is not a conflict, without listing", async () => {
+    start();
+    queueJsonResponse(500, { message: "boom" });
+    mockHttpRequest.mockClear();
+
+    await expect(ensureUserRoles("user-1", "org-sbx", ["agent"])).resolves.toBe(
+      false,
+    );
+    expect(requestedPaths()).not.toContain(`${SERVICE}/ListAuthorizations`);
+  });
+
+  it.each([["superadmin"], ["platform_admin"], []])(
+    "refuses role keys %j without calling Zitadel",
+    async (...roleKeys: string[]) => {
+      mockHttpRequest.mockClear();
+      setProvisioningKey();
+
+      await expect(
+        ensureUserRoles(
+          "user-1",
+          "org-sbx",
+          roleKeys as unknown as ("admin" | "agent" | "user")[],
+        ),
+      ).resolves.toBe(false);
+      expect(mockHttpRequest).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("listUserRolesByUserId", () => {

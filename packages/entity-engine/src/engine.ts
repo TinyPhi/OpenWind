@@ -89,6 +89,18 @@ import {
   entityTypeHasWorkflow,
 } from "./mandatory-refs.js";
 import { redactFields, buildSensitivityMap } from "./redact.js";
+import {
+  LINE_ITEMS_FIELD_ENABLED,
+  bulkLineItemErrors,
+  bumpWrittenRevisions,
+  lineItemFields,
+  lineItemsAuditSnapshots,
+  lineItemsSummaryView,
+  prepareLineItemsOnCreate,
+  prepareLineItemsOnUpdate,
+  shapeLineItemsForRead,
+} from "./line-items-wiring.js";
+import { REVISION_KEY, parseLineItemsConfig } from "./line-items-field.js";
 
 type EntityValidator = (
   fields: Record<string, unknown>,
@@ -527,6 +539,14 @@ export async function createEntity(
     currentState = currentState ?? "initial";
   }
 
+  // Line-items tables: validated, given row ids and a first revision (ADR-026). A no-op for a type
+  // with no such field.
+  const lineItemsWrite = prepareLineItemsOnCreate(
+    allFields,
+    fieldsWithFormulas,
+  );
+  const storedFields = lineItemsWrite.fields;
+
   const [row] = await db
     .insert(entityInstances)
     .values({
@@ -534,7 +554,7 @@ export async function createEntity(
       tenantId,
       workflowId: input.workflowId ?? null,
       currentState,
-      fields: fieldsWithFormulas,
+      fields: storedFields,
       createdBy: input.createdBy ?? null,
       assignedTo: input.assignedTo ?? null,
       dueDate: input.dueDate ? new Date(input.dueDate) : null,
@@ -565,8 +585,9 @@ export async function createEntity(
   // forward the payload to external URLs) get the same "[REDACTED]"
   // treatment admin_audit_log already applies, via redactFields/buildSensitivityMap.
   const creationSensitivity = buildSensitivityMap(allFields);
+  // Events, the outbox and the audit entry carry a summary of a line-items table, never its rows.
   const redactedFieldsForEvents = redactFields(
-    fieldsWithFormulas,
+    lineItemsSummaryView(allFields, storedFields),
     creationSensitivity,
   );
 
@@ -663,14 +684,20 @@ export async function createEntity(
     resourceId: row.id,
     action: "created",
     beforeSnapshot: null,
-    afterSnapshot: row.fields as Record<string, unknown>,
+    afterSnapshot: lineItemsAuditSnapshots(
+      allFields,
+      null,
+      row.fields as Record<string, unknown>,
+    ).after,
     entityFields: allFields.map((f) => ({
       name: f.name,
       sensitivity: f.sensitivity,
     })),
   });
 
-  return rowToInstance(row);
+  const created = rowToInstance(row);
+  created.fields = shapeLineItemsForRead(allFields, created.fields, "get");
+  return created;
 }
 
 export async function getEntity(
@@ -708,7 +735,11 @@ export async function getEntity(
   );
 
   const instanceWithFormulas = rowToInstance(row);
-  instanceWithFormulas.fields = fieldsWithFormulas;
+  instanceWithFormulas.fields = shapeLineItemsForRead(
+    allFields,
+    fieldsWithFormulas,
+    "get",
+  );
   return instanceWithFormulas;
 }
 
@@ -718,7 +749,7 @@ export async function updateEntity(
   instanceId: string,
   input: UpdateEntityInput,
 ): Promise<EntityInstance> {
-  const [existing] = await db
+  const existingQuery = db
     .select()
     .from(entityInstances)
     .where(
@@ -729,6 +760,13 @@ export async function updateEntity(
       ),
     )
     .limit(1);
+  // A write of fields rewrites the whole column from this read, so the row is locked first: another
+  // writer's change to any key, a line-items table above all, can no longer be silently undone by a
+  // write that sets no table (which would also roll its revision back). Without a transaction the
+  // lock is released at once, as before.
+  const [existing] = await (input.fields !== undefined
+    ? existingQuery.for("update")
+    : existingQuery);
 
   if (!existing) throw new EntityError("ENTITY_NOT_FOUND", { instanceId });
 
@@ -856,8 +894,29 @@ export async function updateEntity(
       validatedFields,
     );
 
+    // Line-items tables named in the input: checked against the revision, validated, stored with
+    // row ids, revision raised by one. Everything else about the record is as before.
+    const lineItemsWrite = prepareLineItemsOnUpdate(
+      allFields,
+      existing.fields as Record<string, unknown>,
+      providedFields,
+      input.expectedRevs,
+    );
+    const storedFields = bumpWrittenRevisions(
+      {
+        ...fieldsWithFormulas,
+        ...Object.fromEntries(
+          lineItemsWrite.written.map((name) => [
+            name,
+            lineItemsWrite.fields[name],
+          ]),
+        ),
+      },
+      lineItemsWrite.written,
+    );
+
     const updates: Partial<typeof entityInstances.$inferInsert> = {
-      fields: fieldsWithFormulas,
+      fields: storedFields,
       updatedAt: new Date(),
     };
     if (input.assignedTo !== undefined) {
@@ -1029,11 +1088,25 @@ export async function updateEntity(
       const oldFields = existing.fields as Record<string, unknown>;
       const newFields = row.fields as Record<string, unknown>;
       const changed: Record<string, { old: unknown; new: unknown }> = {};
+      // A line-items table is recorded as its row count, totals and a row-level diff, never its rows;
+      // a table tagged pii or financial keeps count and totals and redacts the diff (ADR-026 Decision 8).
+      const oldView = lineItemsSummaryView(allFields, oldFields);
+      const newView = lineItemsSummaryView(allFields, newFields, oldFields);
+      const tableNames = new Set(lineItemFields(allFields).map((f) => f.name));
       for (const key of Object.keys(newFields)) {
+        if (key === REVISION_KEY) continue;
         if (JSON.stringify(oldFields[key]) !== JSON.stringify(newFields[key])) {
           const sensitivity = updateSensitivity.get(key);
           const isSensitive =
             sensitivity === "pii" || sensitivity === "financial";
+          if (tableNames.has(key)) {
+            const after = newView[key] as Record<string, unknown>;
+            changed[key] = {
+              old: oldView[key],
+              new: isSensitive ? { ...after, diff: "[REDACTED]" } : after,
+            };
+            continue;
+          }
           changed[key] = {
             old: isSensitive ? "[REDACTED]" : oldFields[key],
             new: isSensitive ? "[REDACTED]" : newFields[key],
@@ -1119,15 +1192,25 @@ export async function updateEntity(
       resourceType: entityType.name,
       resourceId: instanceId,
       action: "updated",
-      beforeSnapshot: existing.fields as Record<string, unknown>,
-      afterSnapshot: row.fields as Record<string, unknown>,
+      beforeSnapshot: lineItemsAuditSnapshots(
+        allFields,
+        existing.fields as Record<string, unknown>,
+        row.fields as Record<string, unknown>,
+      ).before,
+      afterSnapshot: lineItemsAuditSnapshots(
+        allFields,
+        existing.fields as Record<string, unknown>,
+        row.fields as Record<string, unknown>,
+      ).after,
       entityFields: allFields.map((f) => ({
         name: f.name,
         sensitivity: f.sensitivity,
       })),
     });
 
-    return rowToInstance(row);
+    const updated = rowToInstance(row);
+    updated.fields = shapeLineItemsForRead(allFields, updated.fields, "get");
+    return updated;
   }
 
   // Fields not provided — updating assignedTo and/or currentState and/or dueDate
@@ -1341,10 +1424,10 @@ export async function updateEntity(
       }
     }
 
-    return rowToInstance(row);
+    return rowToShapedInstance(db, tenantId, row, true);
   }
 
-  return rowToInstance(existing);
+  return rowToShapedInstance(db, tenantId, existing, true);
 }
 
 // docs/specs/ticket-severity-and-tags.md, Phase 2 (T7). Deliberately NOT folded
@@ -1578,7 +1661,11 @@ export async function deleteEntity(
     resourceType: entityType.name,
     resourceId: instanceId,
     action: "deleted",
-    beforeSnapshot: row.fields as Record<string, unknown>,
+    beforeSnapshot: lineItemsAuditSnapshots(
+      allFields,
+      row.fields as Record<string, unknown>,
+      null,
+    ).before,
     afterSnapshot: null,
     entityFields: allFields.map((f) => ({
       name: f.name,
@@ -1671,6 +1758,26 @@ export async function listEntities(
     input.fieldFilters !== undefined &&
     Object.keys(input.fieldFilters).length > 0
   ) {
+    // A containment filter would let a caller probe the cells of a line-items table, or an engine
+    // key, one guess at a time, although a list shows only counts and totals (#1259).
+    const filterKeys = Object.keys(input.fieldFilters);
+    const tableNames = new Set(
+      lineItemFields(
+        await loadEntityFields(db, input.entityTypeId, tenantId),
+      ).map((f) => f.name),
+    );
+    const refused = filterKeys.filter(
+      (k) => k.startsWith("__") || tableNames.has(k),
+    );
+    if (refused.length > 0) {
+      throw new ValidationError(
+        refused.map((k) => ({
+          field: k,
+          code: "NOT_FILTERABLE",
+          message: "This field cannot be used to filter a list.",
+        })),
+      );
+    }
     conditions.push(
       sql`${entityInstances.fields} @> ${JSON.stringify(input.fieldFilters)}::jsonb`,
     );
@@ -1763,7 +1870,7 @@ export async function listEntities(
         resolvedMap.get(row.id) ?? (row.fields as Record<string, unknown>);
       const withFormulas = await applyFormulaFields(allFields, withLookups);
       const instance = rowToInstance(row);
-      instance.fields = withFormulas;
+      instance.fields = shapeLineItemsForRead(allFields, withFormulas, "list");
       return instance;
     }),
   );
@@ -1785,6 +1892,20 @@ export async function addEntityField(
         message: `Field name '${field.name}' is reserved for internal engine use`,
       },
     ]);
+  }
+
+  if (field.fieldType === "line_items") {
+    if (!LINE_ITEMS_FIELD_ENABLED) {
+      throw new ValidationError([
+        {
+          field: "fieldType",
+          code: "NOT_AVAILABLE",
+          message: "The line-items field type is not available yet.",
+        },
+      ]);
+    }
+    // A bad definition is refused here, naming the column, never at read time (ADR-026 Decision 4).
+    parseLineItemsConfig(field.config);
   }
 
   const entityType = await loadEntityType(db, entityTypeId, tenantId);
@@ -1934,6 +2055,42 @@ function rowToInstance(
   };
 }
 
+/**
+ * The instance as a read returns it: the reserved revision key is never part of a read, and a
+ * line-items table is shaped (ADR-026). A record that has never had a table written has no revision
+ * key, so nothing needs shaping and no extra query is made.
+ */
+async function rowToShapedInstance(
+  db: DbOrTx,
+  tenantId: string,
+  row: typeof entityInstances.$inferSelect,
+  always = false,
+): Promise<EntityInstance> {
+  const instance = rowToInstance(row);
+  if (!always && !(REVISION_KEY in instance.fields)) return instance;
+  const allFields = await loadEntityFields(db, row.entityTypeId, tenantId);
+  instance.fields = shapeLineItemsForRead(allFields, instance.fields, "get");
+  return instance;
+}
+
+/** Audit snapshots for a record that may hold tables, without a field query when it cannot. */
+async function auditSnapshotsFor(
+  db: DbOrTx,
+  tenantId: string,
+  entityTypeId: string,
+  before: Record<string, unknown> | null,
+  after: Record<string, unknown> | null,
+): Promise<{
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+}> {
+  if (!(REVISION_KEY in (before ?? {})) && !(REVISION_KEY in (after ?? {}))) {
+    return { before, after };
+  }
+  const allFields = await loadEntityFields(db, entityTypeId, tenantId);
+  return lineItemsAuditSnapshots(allFields, before, after);
+}
+
 // ── Bulk operations ───────────────────────────────────────────────────────────
 
 export async function bulkCreateEntities(
@@ -2013,6 +2170,11 @@ export async function bulkCreateEntities(
     }
 
     const { entityType, allFields } = await getTypeMeta(input.entityTypeId);
+    const tableErrors = bulkLineItemErrors(allFields, input.fields, "create");
+    if (tableErrors.length > 0) {
+      errors.push({ index: i, fields: tableErrors });
+      continue;
+    }
     const crossErrors = runCrossFieldValidators(
       entityType.name,
       result.data as Record<string, unknown>,
@@ -2293,9 +2455,12 @@ export async function bulkUpdateEntities(
   // need a VALUES-based multi-row UPDATE not used anywhere else in this
   // file, so this fixes the read side only, per the confirmed-real half of
   // #196.
-  const existingRows =
+  // Items that write fields rewrite the whole column from this read, so the rows are locked here, in
+  // one statement and in id order: two overlapping bulk updates lock in the same order and cannot
+  // deadlock, and a table written meanwhile by another writer is not undone (#1259).
+  const existingQuery =
     updates.length > 0
-      ? await db
+      ? db
           .select()
           .from(entityInstances)
           .where(
@@ -2308,7 +2473,14 @@ export async function bulkUpdateEntities(
               isNull(entityInstances.deletedAt),
             ),
           )
-      : [];
+          .orderBy(entityInstances.id)
+      : null;
+  const existingRows =
+    existingQuery === null
+      ? []
+      : await (updates.some((u) => u.input.fields !== undefined)
+          ? existingQuery.for("update")
+          : existingQuery);
   const existingMap = new Map(existingRows.map((r) => [r.id, r]));
 
   await Promise.all(
@@ -2411,6 +2583,20 @@ export async function bulkUpdateEntities(
           existing.entityTypeId,
           tenantId,
         );
+        const tableErrors = bulkLineItemErrors(
+          allFields,
+          input.fields,
+          "update",
+        );
+        if (tableErrors.length > 0) {
+          errors.push({
+            index: i,
+            id,
+            code: "VALIDATION_ERROR",
+            fields: tableErrors,
+          });
+          return;
+        }
         // Same as updateEntity: keys the type doesn't define survive the edit.
         const fieldsWithFormulas = await applyFormulaFields(allFields, {
           ...(existing.fields as Record<string, unknown>),
@@ -2470,7 +2656,7 @@ export async function bulkUpdateEntities(
           .returning();
 
         if (row) {
-          updated.push(rowToInstance(row));
+          updated.push(await rowToShapedInstance(db, tenantId, row));
           if (
             row.assignedTo !== null &&
             row.assignedTo !== existing.assignedTo
@@ -2518,6 +2704,13 @@ export async function bulkUpdateEntities(
               row.dueDate,
             );
           }
+          const snapshots = await auditSnapshotsFor(
+            db,
+            tenantId,
+            existing.entityTypeId,
+            existing.fields as Record<string, unknown>,
+            row.fields as Record<string, unknown>,
+          );
           await fireEntityAuditHook({
             db,
             tenantId,
@@ -2528,8 +2721,8 @@ export async function bulkUpdateEntities(
             resourceType: entityType.name,
             resourceId: id,
             action: "updated",
-            beforeSnapshot: existing.fields as Record<string, unknown>,
-            afterSnapshot: row.fields as Record<string, unknown>,
+            beforeSnapshot: snapshots.before,
+            afterSnapshot: snapshots.after,
             entityFields: allFields.map((f) => ({
               name: f.name,
               sensitivity: f.sensitivity,
@@ -2591,7 +2784,7 @@ export async function bulkUpdateEntities(
           .returning();
 
         if (row) {
-          updated.push(rowToInstance(row));
+          updated.push(await rowToShapedInstance(db, tenantId, row));
           if (
             row.assignedTo !== null &&
             row.assignedTo !== existing.assignedTo
@@ -2645,6 +2838,13 @@ export async function bulkUpdateEntities(
             loadEntityType(db, existing.entityTypeId, tenantId),
             loadEntityFields(db, existing.entityTypeId, tenantId),
           ]);
+          const snapshots = await auditSnapshotsFor(
+            db,
+            tenantId,
+            existing.entityTypeId,
+            existing.fields as Record<string, unknown>,
+            row.fields as Record<string, unknown>,
+          );
           await fireEntityAuditHook({
             db,
             tenantId,
@@ -2655,8 +2855,8 @@ export async function bulkUpdateEntities(
             resourceType: bulkEntityType.name,
             resourceId: id,
             action: "updated",
-            beforeSnapshot: existing.fields as Record<string, unknown>,
-            afterSnapshot: row.fields as Record<string, unknown>,
+            beforeSnapshot: snapshots.before,
+            afterSnapshot: snapshots.after,
             entityFields: bulkAllFields.map((f) => ({
               name: f.name,
               sensitivity: f.sensitivity,
@@ -2664,7 +2864,7 @@ export async function bulkUpdateEntities(
           });
         }
       } else {
-        updated.push(rowToInstance(existing));
+        updated.push(await rowToShapedInstance(db, tenantId, existing));
       }
     }),
   );
@@ -3137,5 +3337,5 @@ export async function setEntityState(
     })),
   });
 
-  return rowToInstance(row);
+  return rowToShapedInstance(db, tenantId, row, true);
 }

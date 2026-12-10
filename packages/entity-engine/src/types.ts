@@ -192,6 +192,11 @@ export type CreateEntityInput = {
 
 export type UpdateEntityInput = {
   fields?: Record<string, unknown> | undefined;
+  /**
+   * The revision each line-items table in `fields` was read at (ADR-026 Decision 7). Required for a
+   * table the write sets: missing is EXPECTED_REV_REQUIRED, stale is STALE_WRITE.
+   */
+  expectedRevs?: Record<string, number> | undefined;
   assignedTo?: string | null | undefined;
   /** ISO datetime string, or null to clear. Independent of workflow state/SLA. */
   dueDate?: string | null | undefined;

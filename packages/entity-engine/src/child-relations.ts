@@ -18,6 +18,7 @@ import { EntityError, ValidationError } from "./errors.js";
 import { validateReservedFieldNames } from "./validation/index.js";
 import { DEFAULT_TICKET_SEVERITY } from "./severity-and-tags.js";
 import { checkMandatoryFields } from "./mandatory-fields.js";
+import { bulkLineItemErrors } from "./line-items-wiring.js";
 import { assertTeamInTenant } from "./mandatory-refs.js";
 import {
   buildEntityAssignedPayload,
@@ -249,6 +250,19 @@ export async function createChildRelation(
       );
     }
     throw err;
+  }
+
+  // A child is inserted below without the type's field validation, so a line-items table cannot be
+  // written here: it would be stored without row checks, ids, a revision or a size bound, and its rows
+  // would go out in the created event (#1259). Only a payload that could be a table is looked at: a
+  // table's value is a list or null.
+  if (Object.values(childFields).some((v) => Array.isArray(v) || v === null)) {
+    const tableErrors = bulkLineItemErrors(
+      await loadEntityFields(db, entityTypeId, tenantId),
+      childFields,
+      "update",
+    );
+    if (tableErrors.length > 0) throw new ValidationError(tableErrors);
   }
 
   // Workflow limits — parent must have a workflow_id (top-level ticket)

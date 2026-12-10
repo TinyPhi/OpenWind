@@ -1,0 +1,386 @@
+/**
+ * Isolation tests for GET /dashboard/overview (docs/specs/overview-dashboard.md). Real Postgres, no
+ * mocks: records, states and transitions are seeded directly, `buildOverview` is called with a fixed
+ * clock for the numbers, and the real handler is mounted with a fake auth context for the role gate
+ * and the query validation.
+ *
+ * Tenant B has tickets of its own, a workflow of its own and a person with the same user id as one in
+ * tenant A, so a query that ignored the tenant would change tenant A's numbers or names.
+ */
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { eq, inArray } from "drizzle-orm";
+import { Hono } from "hono";
+import type { Context, Next } from "hono";
+import {
+  db,
+  tenants,
+  tenantUsers,
+  entityTypes,
+  entityInstances,
+  workflows,
+  workflowStates,
+  workflowEvents,
+} from "@platform/db";
+import type { AuthContext } from "@platform/auth";
+import {
+  overviewHandler,
+  buildOverview,
+} from "../../src/routes/dashboard/overview.js";
+
+const TENANT_A = "aaaaaaaa-0000-4000-a000-000000000081";
+const TENANT_B = "bbbbbbbb-0000-4000-b000-000000000082";
+const NOW = new Date("2026-12-10T12:00:00Z");
+const U1 = "ovw-user-1";
+
+let entityTypeId: string;
+let workflowA: string;
+let workflowB: string;
+
+function at(iso: string): Date {
+  return new Date(`${iso}Z`);
+}
+
+async function addWorkflow(tenantId: string): Promise<string> {
+  const [wf] = await db
+    .insert(workflows)
+    .values({
+      tenantId,
+      entityTypeId,
+      name: `Overview ${tenantId.slice(0, 4)}`,
+      initialState: "open",
+    })
+    .returning({ id: workflows.id });
+  if (!wf) throw new Error("workflow insert failed");
+  await db.insert(workflowStates).values([
+    {
+      tenantId,
+      workflowId: wf.id,
+      name: "open",
+      label: "Open",
+      color: "#3b82f6",
+      sortOrder: 0,
+    },
+    {
+      tenantId,
+      workflowId: wf.id,
+      name: "in_progress",
+      label: "In progress",
+      color: "#f59e0b",
+      sortOrder: 1,
+    },
+    {
+      tenantId,
+      workflowId: wf.id,
+      name: "resolved",
+      label: "Resolved",
+      color: "#10b981",
+      isTerminal: true,
+      sortOrder: 2,
+    },
+  ]);
+  return wf.id;
+}
+
+async function ticket(
+  tenantId: string,
+  workflowId: string | null,
+  state: string,
+  createdAt: string,
+  extra: Partial<typeof entityInstances.$inferInsert> = {},
+): Promise<string> {
+  const [row] = await db
+    .insert(entityInstances)
+    .values({
+      tenantId,
+      entityTypeId,
+      workflowId,
+      currentState: state,
+      fields: {},
+      createdAt: at(createdAt),
+      ...extra,
+    })
+    .returning({ id: entityInstances.id });
+  if (!row) throw new Error("ticket insert failed");
+  return row.id;
+}
+
+async function resolve(
+  tenantId: string,
+  workflowId: string,
+  instanceId: string,
+  when: string,
+): Promise<void> {
+  await db.insert(workflowEvents).values({
+    tenantId,
+    instanceId,
+    workflowId,
+    fromState: "open",
+    toState: "resolved",
+    triggeredBy: "user",
+    actorId: U1,
+    createdAt: at(when),
+  });
+}
+
+function app(
+  auth: Partial<AuthContext> & { roles: string[]; tenantId: string },
+): Hono {
+  const a = new Hono<{ Variables: { auth: AuthContext } }>();
+  a.use("*", async (c: Context, next: Next) => {
+    c.set("auth", {
+      userId: "ovw-caller",
+      email: "caller@example.invalid",
+      displayName: "Caller",
+      ...auth,
+    } as AuthContext);
+    await next();
+  });
+  a.get("/overview", ...overviewHandler);
+  return a;
+}
+
+const created: string[] = [];
+
+beforeAll(async () => {
+  await db.insert(tenants).values([
+    { id: TENANT_A, name: "OVW A", slug: `ovw-a-${Date.now()}` },
+    { id: TENANT_B, name: "OVW B", slug: `ovw-b-${Date.now()}` },
+  ]);
+  const [et] = await db
+    .insert(entityTypes)
+    .values({
+      tenantId: null,
+      name: `ovw_${Date.now()}`,
+      plural: `ovws_${Date.now()}`,
+      allowCustomFields: true,
+    })
+    .returning();
+  if (!et) throw new Error("entity type insert failed");
+  entityTypeId = et.id;
+  workflowA = await addWorkflow(TENANT_A);
+  workflowB = await addWorkflow(TENANT_B);
+
+  await db.insert(tenantUsers).values([
+    { tenantId: TENANT_A, userId: U1, displayName: "Asha from A" },
+    { tenantId: TENANT_B, userId: U1, displayName: "Someone Else in B" },
+  ]);
+
+  // Tenant A. Fixed clock: 2026-12-10T12:00Z; a 7-day window starts 12-03T12:00, the one before 11-26T12:00.
+  created.push(
+    // open, 18 hours old, overdue, high severity, Asha's
+    await ticket(TENANT_A, workflowA, "open", "2026-12-09T18:00:00", {
+      dueDate: at("2026-12-08T09:00:00"),
+      severity: "high",
+      assignedTo: U1,
+    }),
+    // in progress, about 5 days old, due later, no severity, Asha's
+    await ticket(TENANT_A, workflowA, "in_progress", "2026-12-05T10:00:00", {
+      dueDate: at("2026-12-20T09:00:00"),
+      assignedTo: U1,
+    }),
+    // open, 20 days old, unassigned, medium
+    await ticket(TENANT_A, workflowA, "open", "2026-11-20T10:00:00", {
+      severity: "medium",
+    }),
+  );
+  const resolvedNow = await ticket(
+    TENANT_A,
+    workflowA,
+    "resolved",
+    "2026-12-04T08:00:00",
+  );
+  await resolve(TENANT_A, workflowA, resolvedNow, "2026-12-06T08:00:00");
+  const resolvedBefore = await ticket(
+    TENANT_A,
+    workflowA,
+    "resolved",
+    "2026-11-28T08:00:00",
+  );
+  await resolve(TENANT_A, workflowA, resolvedBefore, "2026-11-30T08:00:00");
+  created.push(resolvedNow, resolvedBefore);
+  // left out: a deleted ticket, a record with no workflow
+  created.push(
+    await ticket(TENANT_A, workflowA, "open", "2026-12-09T10:00:00", {
+      deletedAt: at("2026-12-09T11:00:00"),
+    }),
+    await ticket(TENANT_A, null, "open", "2026-12-09T10:00:00"),
+  );
+
+  // Tenant B: must never show in A's numbers.
+  created.push(
+    await ticket(TENANT_B, workflowB, "open", "2026-12-09T18:00:00", {
+      assignedTo: U1,
+      severity: "critical",
+      dueDate: at("2026-12-01T09:00:00"),
+    }),
+    await ticket(TENANT_B, workflowB, "open", "2026-12-08T18:00:00", {
+      assignedTo: U1,
+    }),
+  );
+});
+
+afterAll(async () => {
+  await db
+    .delete(workflowEvents)
+    .where(inArray(workflowEvents.tenantId, [TENANT_A, TENANT_B]));
+  await db
+    .delete(entityInstances)
+    .where(inArray(entityInstances.tenantId, [TENANT_A, TENANT_B]));
+  await db
+    .delete(workflowStates)
+    .where(inArray(workflowStates.tenantId, [TENANT_A, TENANT_B]));
+  await db
+    .delete(workflows)
+    .where(inArray(workflows.tenantId, [TENANT_A, TENANT_B]));
+  await db
+    .delete(tenantUsers)
+    .where(inArray(tenantUsers.tenantId, [TENANT_A, TENANT_B]));
+  await db.delete(tenants).where(inArray(tenants.id, [TENANT_A, TENANT_B]));
+  await db.delete(entityTypes).where(eq(entityTypes.id, entityTypeId));
+});
+
+describe("buildOverview numbers (tenant A, 7 days, fixed clock)", () => {
+  it("counts open, overdue, created and resolved, against the previous period", async () => {
+    const o = await buildOverview(TENANT_A, 7, undefined, NOW);
+    expect(o.kpis.open).toBe(3);
+    expect(o.kpis.overdue).toBe(1);
+    expect(o.kpis.created).toEqual({ current: 3, previous: 1 });
+    expect(o.kpis.resolved).toEqual({ current: 1, previous: 1 });
+    expect(o.kpis.avgResolutionHours).toBe(48);
+  });
+
+  it("gives a zero-filled day series of the right length with the right days", async () => {
+    const o = await buildOverview(TENANT_A, 7, undefined, NOW);
+    expect(o.series).toHaveLength(7);
+    expect(o.series[0]?.day).toBe("2026-12-04");
+    expect(o.series[6]?.day).toBe("2026-12-10");
+    const by = new Map(o.series.map((d) => [d.day, d]));
+    expect(by.get("2026-12-04")).toEqual({
+      day: "2026-12-04",
+      created: 1,
+      resolved: 0,
+    });
+    expect(by.get("2026-12-05")?.created).toBe(1);
+    expect(by.get("2026-12-06")?.resolved).toBe(1);
+    expect(by.get("2026-12-09")?.created).toBe(1);
+    expect(by.get("2026-12-07")).toEqual({
+      day: "2026-12-07",
+      created: 0,
+      resolved: 0,
+    });
+  });
+
+  it("counts by state in the workflow's order, with the terminal flag", async () => {
+    const o = await buildOverview(TENANT_A, 7, undefined, NOW);
+    expect(o.byState.map((s) => [s.label, s.count, s.isTerminal])).toEqual([
+      ["Open", 2, false],
+      ["In progress", 1, false],
+      ["Resolved", 2, true],
+    ]);
+  });
+
+  it("counts open work by severity, age and assignee", async () => {
+    const o = await buildOverview(TENANT_A, 7, undefined, NOW);
+    expect(
+      Object.fromEntries(o.bySeverity.map((s) => [s.severity, s.count])),
+    ).toEqual({ high: 1, unset: 1, medium: 1 });
+    expect(Object.fromEntries(o.aging.map((a) => [a.bucket, a.count]))).toEqual(
+      {
+        under_1d: 1,
+        "1_to_3d": 0,
+        "3_to_7d": 1,
+        "7_to_14d": 0,
+        over_14d: 1,
+      },
+    );
+    expect(o.workload).toEqual([
+      { userId: U1, name: "Asha from A", count: 2 },
+      { userId: null, name: null, count: 1 },
+    ]);
+  });
+
+  it("leaves out a deleted ticket and a record with no workflow", async () => {
+    const o = await buildOverview(TENANT_A, 30, undefined, NOW);
+    expect(o.byState.reduce((sum, s) => sum + s.count, 0)).toBe(5);
+  });
+
+  it("lists only this tenant's workflows", async () => {
+    const o = await buildOverview(TENANT_A, 7, undefined, NOW);
+    expect(o.workflows.map((w) => w.id)).toEqual([workflowA]);
+  });
+});
+
+describe("tenant isolation", () => {
+  it("shows tenant B its own numbers and its own name for the shared user id", async () => {
+    const o = await buildOverview(TENANT_B, 7, undefined, NOW);
+    expect(o.kpis.open).toBe(2);
+    expect(o.kpis.overdue).toBe(1);
+    expect(o.workload).toEqual([
+      { userId: U1, name: "Someone Else in B", count: 2 },
+    ]);
+    expect(o.workflows.map((w) => w.id)).toEqual([workflowB]);
+  });
+
+  it("returns nothing for another tenant's workflow id", async () => {
+    const o = await buildOverview(TENANT_A, 7, workflowB, NOW);
+    expect(o.kpis.open).toBe(0);
+    expect(o.byState).toEqual([]);
+    expect(o.workload).toEqual([]);
+  });
+
+  it("filters to one workflow", async () => {
+    const o = await buildOverview(TENANT_A, 7, workflowA, NOW);
+    expect(o.kpis.open).toBe(3);
+  });
+});
+
+describe("GET /dashboard/overview", () => {
+  it.each([["agent"], ["admin"]])("answers a %s", async (role) => {
+    const res = await app({ tenantId: TENANT_A, roles: [role] }).request(
+      "/overview?days=7",
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      data: { days: number; kpis: { open: number } };
+    };
+    expect(body.data.days).toBe(7);
+    expect(typeof body.data.kpis.open).toBe("number");
+  });
+
+  it("refuses a customer", async () => {
+    const res = await app({ tenantId: TENANT_A, roles: ["user"] }).request(
+      "/overview",
+    );
+    expect(res.status).toBe(403);
+  });
+
+  it("defaults to 30 days and refuses a period it does not offer", async () => {
+    const ok = await app({ tenantId: TENANT_A, roles: ["agent"] }).request(
+      "/overview",
+    );
+    expect(((await ok.json()) as { data: { days: number } }).data.days).toBe(
+      30,
+    );
+    for (const bad of [
+      "days=5",
+      "days=abc",
+      "days=0",
+      "workflowId=not-a-uuid",
+    ]) {
+      const res = await app({ tenantId: TENANT_A, roles: ["agent"] }).request(
+        `/overview?${bad}`,
+      );
+      expect([400, 422]).toContain(res.status);
+    }
+  });
+
+  it("scopes the answer to the caller's tenant", async () => {
+    const res = await app({ tenantId: TENANT_B, roles: ["agent"] }).request(
+      "/overview?days=90",
+    );
+    const body = (await res.json()) as {
+      data: { workflows: Array<{ id: string }> };
+    };
+    expect(body.data.workflows.map((w) => w.id)).toEqual([workflowB]);
+  });
+});

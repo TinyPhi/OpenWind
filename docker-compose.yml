@@ -221,8 +221,15 @@ services:
   # "scan_failed") — files are never downloadable.
   # First boot downloads the virus signature database (freshclam) — can take
   # a few minutes; start_period below gives it room before healthcheck fails.
+  # Optional in the local stack (profile `av`): dev, demos and presentations run with
+  # SKIP_AV_SCAN=true, which marks every upload clean. It is REQUIRED in stage and production:
+  # docker-compose.prod.yml takes the profile off, the worker waits for it, `pnpm --filter
+  # @platform/openbao-deploy check:prod-compose` fails without it, and the API refuses to start
+  # in production with SKIP_AV_SCAN=true. To scan locally: `docker compose --profile av up -d`
+  # with SKIP_AV_SCAN=false in .env.local.
   clamav:
     container_name: ow-clamav
+    profiles: [av]
     # pinned 2026-08-06 — digest resolved from the "stable" tag published
     # upstream for this image; bump deliberately, in its own commit (the
     # freshclam virus-database update inside the container still runs on its
@@ -556,8 +563,10 @@ services:
         condition: service_healthy
       openbao:
         condition: service_healthy
+      # Only when the `av` profile is on; production restates this as required.
       clamav:
         condition: service_healthy
+        required: false
     volumes:
       - "${FILES_STORAGE_PATH_HOST:-../openwind-files}:/data/files"
 

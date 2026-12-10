@@ -219,6 +219,23 @@ class VerifiedEmailOnly(unittest.TestCase):
                 self.assertNotIn("testUser2", logs.output[0])
                 self.assertIn("386221886528290819", logs.output[0])
 
+    def test_the_username_is_the_subject_not_the_login_name(self):
+        # #1303: a login name is unique per Zitadel organisation, not across them.
+        info = zitadel_info(self.config, self.body(email_verified=True))
+        self.assertEqual(info["username"], "386221886528290819")
+        self.assertNotIn("testUser2", str(info["username"]))
+
+    def test_two_organisations_with_the_same_login_name_get_different_usernames(self):
+        a = zitadel_info(self.config, self.body(email_verified=True, sub="111", preferred_username="admin"))
+        b = zitadel_info(self.config, self.body(email_verified=True, sub="222", preferred_username="admin"))
+        self.assertNotEqual(a["username"], b["username"])
+
+    def test_no_subject_means_no_username_so_the_login_is_refused(self):
+        body = self.body(email_verified=True)
+        del body["sub"]
+        with self.assertLogs(self.config.logger, "WARNING"):
+            self.assertEqual(zitadel_info(self.config, body)["username"], "")
+
     def test_no_email_claim_is_still_no_email(self):
         body = self.body(email_verified=True)
         del body["email"]
@@ -233,7 +250,8 @@ class VerifiedEmailOnly(unittest.TestCase):
         sm.auth_user_registration = True
         sm.add_user.return_value = types.SimpleNamespace(is_active=True)
         BaseSecurityManager.auth_user_oauth(sm, info)
-        self.assertEqual(sm.add_user.call_args.kwargs["email"], "testUser2@email.notfound")
+        # The subject, not the login name: the account is named after the subject (#1303).
+        self.assertEqual(sm.add_user.call_args.kwargs["email"], "386221886528290819@email.notfound")
 
     def test_an_unverified_address_leaves_the_stored_email_alone_at_refresh(self):
         info = zitadel_info(self.config, self.body(email_verified=False))
@@ -288,6 +306,25 @@ class SubjectMatchedAccount(unittest.TestCase):
     def test_a_renamed_login_finds_the_account_by_subject_and_renames_it(self):
         old = marked(5, "alice", self.SUBJECT)
         self.assertEqual(self.lookup("alicia", holders=[old]), ("alice", "alicia"))
+
+    def test_an_account_named_after_a_login_name_is_renamed_to_the_subject_at_its_next_login(self):
+        # #1303: the username is now the subject; the account is found by its marker.
+        old = marked(5, "alice", self.SUBJECT)
+        self.assertEqual(self.lookup(self.SUBJECT, holders=[old]), ("alice", self.SUBJECT))
+
+    def test_an_account_already_named_after_the_subject_changes_nothing(self):
+        mine = marked(5, self.SUBJECT, self.SUBJECT)
+        self.assertEqual(self.lookup(self.SUBJECT, holders=[mine], named=mine), (self.SUBJECT, None))
+
+    def test_a_namesake_in_another_organisation_no_longer_reaches_this_persons_account(self):
+        # Before #1303 both logged in as "admin" and the second was handed the first's account.
+        second = "999"
+        sm = self.manager.__new__(self.manager)
+        sm._accounts_for_subject = mock.Mock(return_value=[])
+        sm.find_user = mock.Mock(return_value=None)
+        # Their username is their own subject; nothing is named that, so they get a new account.
+        self.assertEqual(self.manager._lookup_for_subject(sm, second, second), (second, None))
+        sm.find_user.assert_called_once_with(username=second)
 
     def test_an_unchanged_login_name_changes_nothing(self):
         mine = marked(5, "alice", self.SUBJECT)

@@ -119,6 +119,27 @@ describe("handleEntityError", () => {
     );
   });
 
+  it("returns 422 EXPECTED_REV_REQUIRED naming the table, and 409 STALE_WRITE with the current revision (#1259)", async () => {
+    const missing = await makeApp(
+      new EntityError("EXPECTED_REV_REQUIRED", { fields: ["used"] }),
+    ).request("/test");
+    expect(missing.status).toBe(422);
+    expect(await missing.json()).toMatchObject({
+      error: "EXPECTED_REV_REQUIRED",
+      fields: ["used"],
+    });
+
+    const stale = await makeApp(
+      new EntityError("STALE_WRITE", { field: "used", currentRev: 4 }),
+    ).request("/test");
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({
+      error: "STALE_WRITE",
+      field: "used",
+      currentRev: 4,
+    });
+  });
+
   it("returns 422 for a ValidationError", async () => {
     const res = await makeApp(
       new ValidationError([{ field: "x", code: "invalid", message: "bad" }]),

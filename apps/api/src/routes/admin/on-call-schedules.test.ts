@@ -115,7 +115,9 @@ let rotationRowExists = true;
 let teamMemberIds: string[] = [];
 let activeRotationExists = false;
 
-vi.mock("@platform/teams", () => ({
+vi.mock("@platform/teams", async () => ({
+  // The shared field schemas are the real ones: a route and the demo-pack apply must bound a value the same way.
+  ...(await vi.importActual<object>("@platform/teams")),
   ROTATION_MIN_CYCLE_DAYS: 3,
   ROTATION_MAX_CYCLE_DAYS: 90,
   loadTeamMemberIds: () => Promise.resolve(teamMemberIds),
