@@ -32,6 +32,7 @@ import { FileError } from "./errors.js";
 
 export { FileError } from "./errors.js";
 export type { FileErrorCode } from "./errors.js";
+export { logAvScanSkipWarning } from "./av-warning.js";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
