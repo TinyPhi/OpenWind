@@ -63,6 +63,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Superset: a person whose login name changes in Zitadel keeps their account.** The account is now found by the Zitadel subject it already carries, and its username follows the new login name, instead of a second account being created and the first left with the old name, email and saved work. A login name held by an account that belongs to a different subject is refused rather than handed that person's account; the same login name in two organisations is the usual cause (#1303 tracks making usernames unique). An account duplicated before this fix is not merged: sign-in picks the account named like the login, else the latest, and logs the ids; the runbook says how to remove the old one. An account that has not signed in since #799 is adopted by a login with the same name only when every role on it is one the sign-in hands out, so the bootstrap `admin` is never taken over.
 - **Superset: an unverified email is not applied.** The email claim is used, at account creation and at the sign-in refresh, only when Zitadel reports it verified. Otherwise a new account gets Flask-AppBuilder's placeholder address and an existing account keeps the email it has.
 
+## [Unreleased — a demo pack and the admin routes bound teams, services and schedule rules by the same schemas (#1300)]
+
+### Changed
+
+- **Shared field schemas.** The limits on a team, a service, an on-call window's label and a schedule rule's name, description, cron and timezone now live in `@platform/teams` and `@platform/scheduler`, and the admin routes and the demo-pack apply both use them. Before, the worker kept its own copy: a pack could carry a name with surrounding spaces that the route would have trimmed. No change for API callers.
+- **Contract test.** `apps/worker/src/demo-pack/route-contract.test.ts` pins that a value the pack loader accepts is the value the route schema accepts, and comes out the same, over the edge cases (padded, empty, 200 and 201 characters, descriptions).
+
 ## [Unreleased — partner responses state when the API key expires (X-API-Key-Expires-At, ADR-012 OQ-1)]
 
 ### Added

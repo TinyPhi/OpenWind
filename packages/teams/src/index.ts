@@ -18,6 +18,16 @@ export {
   type FieldError,
 } from "./cross-tenant-ref-validator.js";
 
+export {
+  CONFIG_NAME_MAX_LENGTH,
+  CONFIG_DESCRIPTION_MAX_LENGTH,
+  ConfigNameSchema,
+  ConfigDescriptionSchema,
+  TeamFieldsSchema,
+  ServiceFieldsSchema,
+  OnCallLabelSchema,
+} from "./config-fields.js";
+
 export { compactTeamPositions, replaceTeamMembers } from "./team-members.js";
 
 export {

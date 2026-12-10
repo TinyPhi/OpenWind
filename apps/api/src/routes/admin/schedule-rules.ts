@@ -46,6 +46,7 @@ import {
   describeCronExpr,
   isValidTimezone,
   TemplateSchema,
+  ScheduleRuleFieldsSchema,
   validateScheduleRuleRefs,
   InvalidCronExpressionError,
   CronIntervalTooShortError,
@@ -68,11 +69,7 @@ const ListRulesQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });
 
-const CreateRuleSchema = z.object({
-  name: z.string().trim().min(1).max(200),
-  description: z.string().trim().max(2000).optional(),
-  cronExpr: z.string().min(1),
-  timezone: z.string().min(1).default("UTC"),
+const CreateRuleSchema = ScheduleRuleFieldsSchema.extend({
   // Optional so the client never has to guess/supply it -- resolveEntityTypeId
   // resolves it server-side, the single source of truth for "which entity
   // type", rather than a client-side lookup against a possibly-paginated
@@ -87,7 +84,6 @@ const CreateRuleSchema = z.object({
   // and ship with the core helpdesk module, so every tenant has them.
   entityTypeId: z.guid().optional(),
   workflowId: z.guid().optional(),
-  catchUp: z.boolean().default(false),
   template: TemplateSchema,
 });
 

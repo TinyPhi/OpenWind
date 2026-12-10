@@ -17,7 +17,7 @@ import type { AuthContext } from "@platform/auth";
 import { requireAuth, requireRole } from "@platform/auth";
 import type { DbOrTx } from "@platform/db";
 import { db, withTenantContext, teams, teamMembers } from "@platform/db";
-import { replaceTeamMembers } from "@platform/teams";
+import { replaceTeamMembers, TeamFieldsSchema } from "@platform/teams";
 import { writeAuditEntry } from "@platform/audit";
 import { logger } from "@platform/logger";
 import {
@@ -79,9 +79,7 @@ const MemberUserIdsSchema = z
   .array(z.string().trim().min(1).max(255))
   .max(MAX_TEAM_MEMBERS);
 
-const CreateTeamSchema = z.object({
-  name: z.string().trim().min(1).max(200),
-  description: z.string().trim().max(2000).optional(),
+const CreateTeamSchema = TeamFieldsSchema.extend({
   memberUserIds: MemberUserIdsSchema.optional(),
 });
 
