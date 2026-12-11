@@ -14,6 +14,7 @@ export {
   notificationDispatchDurationSeconds,
   notificationPolicyMatchTotal,
   mentionRecordFailureTotal,
+  avScanTotal,
   supersetErasureTotal,
   supersetErasureSelfcheckTotal,
   retentionDeletedRowsTotal,

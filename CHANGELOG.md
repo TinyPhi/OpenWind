@@ -39,6 +39,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - **Start-up check.** With `SKIP_AV_SCAN` not set, the worker sends ClamAV one `PING` (3 s timeout) when it starts and logs a warning (naming `CLAMAV_HOST` and `CLAMAV_PORT`, not their values) if it does not answer `PONG`: every upload would fail its scan (5 tries over about 15 seconds, then `scan_failed`), and nothing scans it again, so it must be uploaded again once ClamAV is running. An existing `.env.local` from before the `av` profile hits exactly this. The check is not awaited and never throws, so it cannot hold up or break start-up; it does not run when scanning is skipped.
 
+## [Unreleased — a metric and an alert say when ClamAV goes down after start-up (#1356)]
+
+### Added
+
+- **`openwind_av_scan_total{outcome}`.** The av-scan worker counts every finished scan: `clean`, `quarantined`, or `failed` (counted once, when a job's fifth try is spent and the file is set to `scan_failed`). Each series exists from start-up at 0, so Prometheus sees the first failure as an increase. Not labelled by tenant (the tenant stays in the log line).
+- **`AvScanFailing` alert** (`docker/observability/alert.rules.yml`, warning): fires when any scan ends `failed` in 10 minutes. The usual cause is ClamAV being down or unreachable; each failed file is refused and must be uploaded again once it runs. Covered by promtool tests (a failure raises it and it clears; clean and quarantined scans never do); run `pnpm test:alerts` after changing the rules (CI does not run it).
+- Not added: a gauge that pings ClamAV on a timer. The counter catches an outage at the first failed upload, and the start-up check (#1355) catches one that is already there when the worker starts; a proactive ping would run in every process that serves metrics.
+
 ## [Unreleased — the record page forgets referenced titles at sign-out, and the analytics role guard sees every route a privilege can take (#1311)]
 
 ### Fixed
