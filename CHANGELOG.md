@@ -90,6 +90,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - **Migration rule (developers).** A migration that takes a strong lock on a large table (a constraint or column-type change, an index, a `DROP INDEX`) must set `lock_timeout` and say in a `-- Locking:` comment what is locked and for how long. A test enforces it for every migration after 0176 and is shown to flag the two that caused trouble (0172, 0173).
 
+## [Unreleased — the Overview endpoint is the one definition of open, overdue and past SLA (#1341)]
+
+### Added
+
+- **`GET /dashboard/overview` returns three more things.** `kpis.pastSla`: open records whose time in their state exceeds the state's `sla_hours`. `byWorkflow`: total, open, closed, overdue and past-SLA counts for every workflow of the tenant, active or not. `needsAttention`: the five open records furthest past their state's SLA, with title, workflow, state and hours past. Past SLA counts the hours from the latest transition into the current state, not from `updatedAt` or creation, and is a separate metric from overdue (the due date). Only a real transition (from-state different from to-state) restarts the clock: a comment, tag, severity change, attachment, file download or field edit does not, so a breached ticket does not drop out of the figures when someone comments on it. `byWorkflow` holds at most 200 workflows; the headline `kpis.pastSla` always counts every record.
+- **`docs/specs/metric-definitions.md`** defines open, closed, overdue, past SLA, created, resolved and the rest once, and names the surfaces that must agree. The Analytics page, which still counts in the browser, moves onto this endpoint next (owner decision on #1341).
+- Note: the needs-attention titles are read straight from `subject`, `title` or `name` in SQL, so they are not redacted by field sensitivity; the endpoint is for admins and agents, who can read these records anyway.
+
 ## [Unreleased — reporting can no longer read the free text of workflow comments (#1311)]
 
 ### Changed
