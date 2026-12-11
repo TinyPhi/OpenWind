@@ -2073,6 +2073,7 @@
     "blocked": "Blocked",
     "scanning": "Scanning…",
     "scanFailed": "Scan failed",
+    "notScanned": "Not scanned",
     "preview": "Preview",
     "download": "Download",
     "delete": "Delete",

@@ -155,6 +155,7 @@ export const downloadAttachmentHandler = factory.createHandlers(
         switch (err.code) {
           case "FILE_NOT_FOUND":
           case "FILE_PENDING_SCAN":
+          case "FILE_NOT_SCANNED":
           case "FILE_QUARANTINED":
           case "FILE_SCAN_FAILED":
             return notFound(c);

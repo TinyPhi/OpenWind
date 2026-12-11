@@ -121,7 +121,8 @@ there are always correctly scoped.)
 ### Antivirus scanning (ClamAV) is off locally
 
 ClamAV needs about 1.5 GB of RAM and a signature download, so the local stack does not start it:
-`SKIP_AV_SCAN=true` (from `.env.example`) marks every upload clean. An existing `.env.local` from before
+`SKIP_AV_SCAN=true` (from `.env.example`) stores every upload as `unscanned`, which opens only while the
+setting stays true (a database copied onto a server that scans gets those files refused). An existing `.env.local` from before
 this change lacks the line, so uploads would stay `pending`; add `SKIP_AV_SCAN=true`, or start the scanner
 with `docker compose --profile av up -d` and set `SKIP_AV_SCAN=false`. This is for your own machine only: any
 server that prospects or customers sign in to must scan, and the API and worker log a warning at startup while
@@ -460,32 +461,32 @@ integration store, not `.env`, so they're never in this repo's environment surfa
 All variables are validated by Zod in `packages/config/src/env.ts`. The app
 refuses to start if any required variable is missing or malformed.
 
-| Variable                              | Written by        | Purpose                                                                                                                                                         |
-| ------------------------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SKIP_AV_SCAN`                        | `.env.example`    | `true` locally: uploads are marked clean and ClamAV is not started. `false` plus `--profile av` to scan locally. Refused in production (the API will not start) |
-| `DATABASE_URL`                        | `.env.example`    | App connection via PgBouncer (transaction mode, required for RLS)                                                                                               |
-| `MIGRATION_DATABASE_URL`              | `.env.example`    | Direct Postgres for DDL — bypasses PgBouncer                                                                                                                    |
-| `DATABASE_DIRECT_URL`                 | `.env.example`    | Direct Postgres as `app_user` for advisory locks (#752)                                                                                                         |
-| `DATABASE_LOCK_POOL_MAX`              | `.env.example`    | Direct lock pool size per process (default 5); counts toward `max_connections`                                                                                  |
-| `ZITADEL_MASTERKEY`                   | `setup.sh`/`.ps1` | Zitadel's own encryption key — generated once, reused on re-run                                                                                                 |
-| `ZITADEL_ADMIN_PASSWORD`              | `setup.sh`/`.ps1` | Password for `owZitadelAdmin@openwind.local` — generated once, reused on re-run                                                                                 |
-| `ZITADEL_ISSUER`                      | bootstrap         | OIDC issuer URL — must match JWT `iss` claim exactly                                                                                                            |
-| `ZITADEL_AUDIENCE`                    | bootstrap         | Project ID — must match JWT `aud` claim                                                                                                                         |
-| `ZITADEL_OIDC_CLIENT_ID`              | bootstrap         | Frontend OIDC client (public client, PKCE — no secret in normal operation)                                                                                      |
-| `ZITADEL_OIDC_CLIENT_SECRET`          | bootstrap         | Empty for the frontend app (registered as a public/PKCE client)                                                                                                 |
-| `ZITADEL_INTROSPECTION_CLIENT_ID`     | bootstrap         | Token introspection service account                                                                                                                             |
-| `ZITADEL_INTROSPECTION_CLIENT_SECRET` | bootstrap         | Token introspection secret                                                                                                                                      |
-| `ZITADEL_KEY_JSON`                    | bootstrap         | Base64 machine key for M2M API calls                                                                                                                            |
-| `VITE_ZITADEL_ISSUER`                 | bootstrap         | Same issuer, prefixed for Vite (browser-accessible)                                                                                                             |
-| `VITE_ZITADEL_OIDC_CLIENT_ID`         | bootstrap         | Same client ID for Vite                                                                                                                                         |
-| `ANTHROPIC_API_KEY`                   | manual            | Optional — AI features only; unset disables AI (`AiNotConfiguredError`)                                                                                         |
-| `TELEMETRY_ENABLED`                   | `.env.example`    | Flag to enable/disable OpenTelemetry and Prometheus collection                                                                                                  |
-| `OTEL_EXPORTER_OTLP_ENDPOINT`         | `.env.example`    | HTTP endpoint for trace export (e.g., http://localhost:4318/v1/traces)                                                                                          |
-| `OTEL_SERVICE_NAME`                   | `.env.example`    | Service name for distributed trace grouping                                                                                                                     |
-| `SCHEDULE_TICK_INTERVAL_SECONDS`      | `.env.example`    | Temporal scheduler tick poll interval, seconds. Optional — defaults to 60.                                                                                      |
-| `SCHEDULE_CATCH_UP_MAX`               | `.env.example`    | Cap on missed fires executed in one catch-up run. Optional — defaults to 24.                                                                                    |
-| `SCHEDULE_MIN_INTERVAL_MINUTES`       | `.env.example`    | Closest two fires of a schedule rule may be, minutes (1–1380). Optional — defaults to 60.                                                                       |
-| `DEMO_PACKS_DIR`                      | manual            | Demo-pack directory for `demo:*`. Optional — defaults to `demo-packs`.                                                                                          |
+| Variable                              | Written by        | Purpose                                                                                                                                                               |
+| ------------------------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SKIP_AV_SCAN`                        | `.env.example`    | `true` locally: uploads are stored `unscanned` and ClamAV is not started. `false` plus `--profile av` to scan locally. Refused in production (the API will not start) |
+| `DATABASE_URL`                        | `.env.example`    | App connection via PgBouncer (transaction mode, required for RLS)                                                                                                     |
+| `MIGRATION_DATABASE_URL`              | `.env.example`    | Direct Postgres for DDL — bypasses PgBouncer                                                                                                                          |
+| `DATABASE_DIRECT_URL`                 | `.env.example`    | Direct Postgres as `app_user` for advisory locks (#752)                                                                                                               |
+| `DATABASE_LOCK_POOL_MAX`              | `.env.example`    | Direct lock pool size per process (default 5); counts toward `max_connections`                                                                                        |
+| `ZITADEL_MASTERKEY`                   | `setup.sh`/`.ps1` | Zitadel's own encryption key — generated once, reused on re-run                                                                                                       |
+| `ZITADEL_ADMIN_PASSWORD`              | `setup.sh`/`.ps1` | Password for `owZitadelAdmin@openwind.local` — generated once, reused on re-run                                                                                       |
+| `ZITADEL_ISSUER`                      | bootstrap         | OIDC issuer URL — must match JWT `iss` claim exactly                                                                                                                  |
+| `ZITADEL_AUDIENCE`                    | bootstrap         | Project ID — must match JWT `aud` claim                                                                                                                               |
+| `ZITADEL_OIDC_CLIENT_ID`              | bootstrap         | Frontend OIDC client (public client, PKCE — no secret in normal operation)                                                                                            |
+| `ZITADEL_OIDC_CLIENT_SECRET`          | bootstrap         | Empty for the frontend app (registered as a public/PKCE client)                                                                                                       |
+| `ZITADEL_INTROSPECTION_CLIENT_ID`     | bootstrap         | Token introspection service account                                                                                                                                   |
+| `ZITADEL_INTROSPECTION_CLIENT_SECRET` | bootstrap         | Token introspection secret                                                                                                                                            |
+| `ZITADEL_KEY_JSON`                    | bootstrap         | Base64 machine key for M2M API calls                                                                                                                                  |
+| `VITE_ZITADEL_ISSUER`                 | bootstrap         | Same issuer, prefixed for Vite (browser-accessible)                                                                                                                   |
+| `VITE_ZITADEL_OIDC_CLIENT_ID`         | bootstrap         | Same client ID for Vite                                                                                                                                               |
+| `ANTHROPIC_API_KEY`                   | manual            | Optional — AI features only; unset disables AI (`AiNotConfiguredError`)                                                                                               |
+| `TELEMETRY_ENABLED`                   | `.env.example`    | Flag to enable/disable OpenTelemetry and Prometheus collection                                                                                                        |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`         | `.env.example`    | HTTP endpoint for trace export (e.g., http://localhost:4318/v1/traces)                                                                                                |
+| `OTEL_SERVICE_NAME`                   | `.env.example`    | Service name for distributed trace grouping                                                                                                                           |
+| `SCHEDULE_TICK_INTERVAL_SECONDS`      | `.env.example`    | Temporal scheduler tick poll interval, seconds. Optional — defaults to 60.                                                                                            |
+| `SCHEDULE_CATCH_UP_MAX`               | `.env.example`    | Cap on missed fires executed in one catch-up run. Optional — defaults to 24.                                                                                          |
+| `SCHEDULE_MIN_INTERVAL_MINUTES`       | `.env.example`    | Closest two fires of a schedule rule may be, minutes (1–1380). Optional — defaults to 60.                                                                             |
+| `DEMO_PACKS_DIR`                      | manual            | Demo-pack directory for `demo:*`. Optional — defaults to `demo-packs`.                                                                                                |
 
 **Why two database URLs?**
 `app_user` connects via PgBouncer in transaction mode, which is required for

@@ -3,6 +3,7 @@ import { logger } from "@platform/logger";
 import { z } from "zod";
 import { eq, and, sql } from "drizzle-orm";
 import { requireAuth, requireRole } from "@platform/auth";
+import { isServableScanStatus } from "@platform/files";
 import {
   workflowEvents,
   entityInstances,
@@ -156,7 +157,7 @@ export const addCommentHandler = factory.createHandlers(
         if (!file || file.scanStatus === "deleted") {
           return c.json({ error: "NOT_FOUND", message: "File not found" }, 404);
         }
-        if (file.scanStatus !== "clean") {
+        if (!isServableScanStatus(file.scanStatus)) {
           // L-1: don't leak AV pipeline scanStatus enum values to the caller
           return c.json(
             { error: "FILE_NOT_READY", message: "File is not yet available" },

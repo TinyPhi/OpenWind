@@ -481,7 +481,8 @@ const EnvSchema = z
     // ClamAV — virus scanning for uploaded files (2A platform services)
     CLAMAV_HOST: z.string().default("localhost"),
     CLAMAV_PORT: z.coerce.number().int().min(1).max(65535).default(3310),
-    // Set to "true" in dev when ClamAV is not running — files skip the queue and are marked clean immediately
+    // Set to "true" in dev when ClamAV is not running — files skip the queue and are stored as `unscanned`,
+    // which is served only while this stays true (#1340)
     SKIP_AV_SCAN: z
       .string()
       .transform((v) => v === "true")
@@ -683,7 +684,7 @@ const EnvSchema = z
   })
   .refine((v) => !(v.NODE_ENV === "production" && v.SKIP_AV_SCAN), {
     message:
-      "SKIP_AV_SCAN must not be true in production — it marks every upload clean without running antivirus scanning",
+      "SKIP_AV_SCAN must not be true in production — it stores every upload without running antivirus scanning",
   })
   .refine(
     (v) =>

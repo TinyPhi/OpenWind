@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { fetchRawWithAuth, API_URL } from "../lib/api.js";
 import type { StagedFile } from "../hooks/use-file-upload.js";
 import { ConfirmDeleteDialog } from "./confirm-delete-dialog.js";
+import { showAlert } from "./global-alert-dialog.js";
 
 /* ── Types ─────────────────────────────────────────────────────── */
 
@@ -29,7 +30,18 @@ async function fetchFileBlob(fileId: string, inline?: boolean): Promise<Blob> {
     `${API_URL}/files/${fileId}${inline ? "?inline=1" : ""}`,
   );
   if (!res.ok) {
-    throw new Error(`Download failed (${res.status})`);
+    // The server says why when it refuses (for example a file stored without a scan on a server that
+    // scans, #1340); a bare status tells the person nothing.
+    let reason: string | undefined;
+    try {
+      const body = (await res.json()) as { message?: unknown };
+      if (typeof body.message === "string" && body.message !== "") {
+        reason = body.message;
+      }
+    } catch {
+      // not JSON: fall back to the status
+    }
+    throw new Error(reason ?? `Download failed (${res.status})`);
   }
   return res.blob();
 }
@@ -276,7 +288,10 @@ export function FileCard({
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const isQuarantined = file.scanStatus === "quarantined";
-  const isClean = file.scanStatus === "clean";
+  // "Clean" here means the file can be opened. An unscanned file offers the same buttons, labelled "Not
+  // scanned": the server refuses it if this server scans (#1340).
+  const isUnscanned = file.scanStatus === "unscanned";
+  const isClean = file.scanStatus === "clean" || isUnscanned;
   const isPending = file.scanStatus === "pending";
   const isFailed = file.scanStatus === "scan_failed";
 
@@ -289,8 +304,8 @@ export function FileCard({
       a.download = file.originalName;
       a.click();
       setTimeout(() => URL.revokeObjectURL(objUrl), 10_000);
-    } catch {
-      /* swallow */
+    } catch (err) {
+      showAlert(err instanceof Error ? err.message : "Download failed");
     }
   }
 
@@ -334,7 +349,9 @@ export function FileCard({
                 ? t("fileAttachment.scanning")
                 : isFailed
                   ? t("fileAttachment.scanFailed")
-                  : formatBytes(file.sizeBytes)}
+                  : isUnscanned
+                    ? t("fileAttachment.notScanned")
+                    : formatBytes(file.sizeBytes)}
           </span>
         </div>
 
@@ -488,7 +505,8 @@ export function FileChip({
   const { t } = useTranslation();
   const isDeleted = file.scanStatus === "deleted";
   const isQuarantined = file.scanStatus === "quarantined";
-  const isClean = file.scanStatus === "clean";
+  const isUnscanned = file.scanStatus === "unscanned";
+  const isClean = file.scanStatus === "clean" || isUnscanned;
   const isPending = file.scanStatus === "pending";
 
   return (
@@ -511,6 +529,11 @@ export function FileChip({
       {isPending && (
         <span className="fa-chip-tag fa-chip-tag-pending">
           {t("fileAttachment.scanning")}
+        </span>
+      )}
+      {isUnscanned && (
+        <span className="fa-chip-tag fa-chip-tag-pending">
+          {t("fileAttachment.notScanned")}
         </span>
       )}
       {isClean && canPreview(file.mimeType) && (
@@ -550,8 +573,10 @@ export function FileChip({
                 a.download = file.originalName;
                 a.click();
                 setTimeout(() => URL.revokeObjectURL(objUrl), 10_000);
-              } catch {
-                /* swallow */
+              } catch (err) {
+                showAlert(
+                  err instanceof Error ? err.message : "Download failed",
+                );
               }
             })();
           }}
@@ -622,6 +647,10 @@ export function StagedFileChip({
       ) : file.scanStatus === "clean" ? (
         <span className="fa-chip-tag fa-chip-tag-clean">
           {t("fileAttachment.ready")}
+        </span>
+      ) : file.scanStatus === "unscanned" ? (
+        <span className="fa-chip-tag fa-chip-tag-pending">
+          {t("fileAttachment.notScanned")}
         </span>
       ) : file.scanStatus === "quarantined" ? (
         <span className="fa-chip-tag fa-chip-tag-blocked">
