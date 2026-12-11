@@ -1349,6 +1349,7 @@
     "kpiAcrossWorkflows": "across all workflows",
     "kpiOpen": "Open / In-Progress",
     "kpiOverdue": "{{count}} overdue",
+    "kpiPastSla": "{{count}} past SLA",
     "kpiResolved": "{{count}} resolved",
     "kpiNoneResolved": "none resolved yet",
     "kpiInstalledModules": "Installed Modules",
