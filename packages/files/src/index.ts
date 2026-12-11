@@ -35,6 +35,8 @@ export { FileError } from "./errors.js";
 export type { FileErrorCode } from "./errors.js";
 export { isServableScanStatus } from "./scan-status.js";
 export { logAvScanSkipWarning } from "./av-warning.js";
+export { requeueUnscannedFiles } from "./rescan.js";
+export type { RescanResult } from "./rescan.js";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
