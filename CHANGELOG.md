@@ -18,6 +18,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **A test pins the 44px touch target in the stylesheet** (`min-height` on the inputs and buttons, `min-width` on the buttons). The admin-ui test config lets `index.css` through as text for it; other stylesheets are still stubbed.
 - Not done: formatting totals from the exact decimal string (#1338 S3). It needs an additive function in the shared `@platform/line-items` package for amounts of more than 15 significant digits.
 
+## [Unreleased — three places that return a record's fields now shape a line-items table, and every read site is reviewed (#1259)]
+
+### Fixed
+
+- **Search results, "my tickets" and a parent's child list returned a table's rows.** They select records themselves and returned `fields` as stored, so once the line-items type is on, a table would have gone out in full, with its revision key, past the size bound and the privacy rules. They now use `shapeFieldsForList`, which gives what the engine's own list gives: the table as its row count and totals, no rows, no revision key. One field-list query per entity type, however many records. Not reachable yet (the type is off).
+- **`PATCH /entities/:id/severity` returned the stored record.** `setEntityInstanceSeverity` returned the raw row, so a record with a table came back with its rows unshaped and the engine's `__rev` map. It now returns the record shaped like a get (the table with its computed cells and revision, no `__rev`). Found by an independent review of the audit, not by the guard: the engine's own file is exempt from the scan.
+- **The data-subject export carried `__rev`.** The export of a person's records listed `fields` as a column and removed only the access list; it now also removes the engine's revision map. A line-items table in a record the person created is still exported in full, on purpose (it is held about them; whether it belongs there is the owner's call).
+
+### Changed
+
+- **The read-site guard has no `todo` left.** All 34 sites that were unreviewed are classified `audited` with a reason: three are shaped; 21 read only the access list (`__accessUsers`) to decide who may see a record; the rest read one key, a title that is text, or evaluate conditions without returning the fields. Two new checks cover what the scan cannot see: the number of `rowToInstance(` calls in `engine.ts` (a new return path must be looked at) and any table descriptor that names the `fields` column. The type stays off: the guard fails if it is switched on with any `todo`, and the surfaces in the week-log still have to be made to shape a table first.
+
 ## [Unreleased — engine-reserved field names are refused by the database too, and line-items rules are tightened before they are wired in (#1259)]
 
 ### Changed

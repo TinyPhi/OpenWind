@@ -55,42 +55,52 @@ const SITES: Record<string, Verdict> = {
   // `fields` is the title of a needs-attention row: `subject`, `title` or `name`, taken only when the stored
   // value is a JSON string, so a line-items table that happens to carry one of those names is never read.
   "apps/api/src/routes/dashboard/overview.ts": "audited",
-  // Not yet reviewed.
-  "apps/api/src/routes/admin/schedule-rules.ts": "todo",
-  "apps/api/src/routes/dashboard/my-view.ts": "todo",
-  "apps/api/src/routes/dashboard/view-builder.ts": "todo",
-  "apps/api/src/routes/entities/add-comment.ts": "todo",
-  "apps/api/src/routes/entities/create-alert.ts": "todo",
-  "apps/api/src/routes/entities/create-attachment.ts": "todo",
-  "apps/api/src/routes/entities/get-access.ts": "todo",
-  "apps/api/src/routes/entities/grant-access.ts": "todo",
-  "apps/api/src/routes/entities/list-alerts.ts": "todo",
-  "apps/api/src/routes/entities/list-attachments.ts": "todo",
-  "apps/api/src/routes/entities/list-notification-failures.ts": "todo",
-  "apps/api/src/routes/entities/my-tickets.ts": "todo",
-  "apps/api/src/routes/entities/resolve-access-request.ts": "todo",
-  "apps/api/src/routes/entities/revoke-access.ts": "todo",
-  "apps/api/src/routes/entities/scoped-access.ts": "todo",
-  "apps/api/src/routes/entities/update-access.ts": "todo",
-  "apps/api/src/routes/entities/update-alert.ts": "todo",
-  "apps/api/src/routes/files/download.ts": "todo",
-  "apps/api/src/routes/files/status.ts": "todo",
-  "apps/api/src/routes/third-party/attachments-download.ts": "todo",
-  "apps/api/src/routes/third-party/attachments-presign.ts": "todo",
-  "apps/api/src/routes/third-party/children.ts": "todo",
-  "apps/api/src/routes/third-party/comments.ts": "todo",
-  "apps/api/src/routes/third-party/transitions.ts": "todo",
-  "apps/api/src/scripts/vendor-approval-demo.ts": "todo",
-  "apps/api/src/websocket/notifications.ts": "todo",
-  "apps/worker/src/demo-pack/verify.ts": "todo",
-  "apps/worker/src/mention-resolution-worker.ts": "todo",
-  "apps/worker/src/notification-recipients.ts": "todo",
+  // Returned fields, shaped through `shapeFieldsForList` (a table as its count and totals, no revision key):
+  // tested against a real database in tests/isolation/line-items-read-sites.isolation.test.ts.
+  "apps/api/src/routes/entities/my-tickets.ts": "audited",
+  "packages/entity-engine/src/search.ts": "audited",
+  "packages/entity-engine/src/child-relations.ts": "audited", // listChildInstances shapes; a created child cannot hold a table (#1346)
+  // Read the access list only (`__accessUsers`), through the shared helpers in workflow-engine's
+  // entity-access.ts or inline, to decide who may see the record; the response never carries the fields.
+  "apps/api/src/routes/entities/add-comment.ts": "audited",
+  "apps/api/src/routes/entities/create-alert.ts": "audited",
+  "apps/api/src/routes/entities/create-attachment.ts": "audited",
+  "apps/api/src/routes/entities/get-access.ts": "audited",
+  "apps/api/src/routes/entities/grant-access.ts": "audited",
+  "apps/api/src/routes/entities/list-alerts.ts": "audited",
+  "apps/api/src/routes/entities/list-attachments.ts": "audited",
+  "apps/api/src/routes/entities/list-notification-failures.ts": "audited",
+  "apps/api/src/routes/entities/resolve-access-request.ts": "audited",
+  "apps/api/src/routes/entities/revoke-access.ts": "audited",
+  "apps/api/src/routes/entities/scoped-access.ts": "audited", // a SQL predicate on `__accessUsers`
+  "apps/api/src/routes/entities/update-access.ts": "audited",
+  "apps/api/src/routes/entities/update-alert.ts": "audited",
+  "apps/api/src/routes/files/download.ts": "audited",
+  "apps/api/src/routes/files/status.ts": "audited",
+  "apps/api/src/routes/third-party/attachments-download.ts": "audited",
+  "apps/api/src/routes/third-party/attachments-presign.ts": "audited",
+  "apps/api/src/routes/third-party/comments.ts": "audited",
+  "apps/api/src/websocket/notifications.ts": "audited",
+  "apps/worker/src/mention-resolution-worker.ts": "audited",
+  "apps/worker/src/notification-recipients.ts": "audited",
+  // The parent is read for the access check only; the create response is the new child (which cannot hold a
+  // table, #1346) after the partner API's redact-then-strip pass.
+  "apps/api/src/routes/third-party/children.ts": "audited",
+  // Locks the row and runs the transition; returns the workflow event, not the record.
+  "apps/api/src/routes/third-party/transitions.ts": "audited",
+  // Reads one key to decide something, or only a title that is text.
+  "apps/api/src/routes/admin/schedule-rules.ts": "audited", // `title`, stringified into a label
+  "apps/api/src/routes/dashboard/my-view.ts": "audited", // deriveTitle: `title`, `subject` or `name`, only if text
+  "apps/api/src/routes/dashboard/view-builder.ts": "audited", // deriveTitle, as above
+  "apps/worker/src/demo-pack/verify.ts": "audited", // matches a record by `fields->>'title'`; returns nothing
   "packages/automation-engine/src/actions/dispatch-severity-notification.ts":
-    "todo",
-  "packages/entity-engine/src/child-relations.ts": "todo",
-  "packages/entity-engine/src/lookup-resolver.ts": "todo",
-  "packages/entity-engine/src/search.ts": "todo",
-  "packages/workflow-engine/src/engine.ts": "todo",
+    "audited", // reads `team_id`
+  // Evaluates transition conditions against the stored fields; never returns them.
+  "packages/workflow-engine/src/engine.ts": "audited",
+  // An operator demo script reading `external_ref` and two keys for existence; its output is its own log.
+  "apps/api/src/scripts/vendor-approval-demo.ts": "audited",
+  // Copies one named field of the referenced record, and never an engine key or a table (see lookupValue).
+  "packages/entity-engine/src/lookup-resolver.ts": "audited",
 };
 
 /**
@@ -210,5 +220,51 @@ describe("places that read a record's fields outside the engine (#1259)", () => 
       ).toEqual([]);
     }
     expect(typeof LINE_ITEMS_FIELD_ENABLED).toBe("boolean");
+  });
+});
+
+/**
+ * What the regex above cannot see (found by the independent review of the read-site audit, #1259).
+ *
+ * 1. The engine's own file is exempt from the scan, so a return path inside it that skips the shaper is
+ *    invisible. `rowToInstance` copies the stored fields; every return to a caller must go through
+ *    `rowToShapedInstance` (which calls it) or shape on its own. PATCH /entities/:id/severity returned the
+ *    raw row for a while.
+ * 2. A generic table descriptor names the column as a string (`keys: [..., "fields", ...]`), which no
+ *    `entityInstances.fields` match catches.
+ */
+describe("reads the column scan cannot see (#1259)", () => {
+  const engine = readFileSync(join(REPO_ROOT, SHAPER), "utf8");
+
+  it("engine.ts calls rowToInstance in the five places reviewed, and in no new one", () => {
+    // create (the response is shaped below), get (shaped after formulas), the update path (shaped before
+    // returning), list (summary-shaped per row), and rowToShapedInstance itself. A sixth call is a new
+    // path that may return the stored fields: shape it, then raise this number with the reason.
+    const calls = engine.match(/\browToInstance\(/g)?.length ?? 0;
+    const definitions = engine.match(/function rowToInstance\(/g)?.length ?? 0;
+    expect(
+      calls - definitions,
+      "A new rowToInstance( call in engine.ts: make sure what it returns to a caller is shaped (rowToShapedInstance or shapeLineItemsForRead), then update this count.",
+    ).toBe(5);
+  });
+
+  const DESCRIPTOR_READERS: Record<string, string> = {
+    "packages/entity-engine/src/user-data-export.ts":
+      "audited: a data-subject export gives the person's own table rows back in full on purpose; the engine's __rev and the access list are removed",
+  };
+
+  it("finds every generic table descriptor that names the fields column, and each is classified", () => {
+    const found: string[] = [];
+    for (const root of ROOTS) {
+      for (const file of walk(join(REPO_ROOT, root))) {
+        const rel = relative(REPO_ROOT, file);
+        if (/keys:\s*\[[^\]]*["']fields["']/s.test(readFileSync(file, "utf8")))
+          found.push(rel);
+      }
+    }
+    expect(
+      found.sort(),
+      "A table descriptor names the fields column. Decide whether it can return a line-items table or the __rev key, and list it here with the answer.",
+    ).toEqual(Object.keys(DESCRIPTOR_READERS).sort());
   });
 });

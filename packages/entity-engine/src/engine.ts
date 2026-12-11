@@ -1471,7 +1471,8 @@ export async function setEntityInstanceSeverity(
   if (!updated) throw new EntityError("ENTITY_NOT_FOUND", { instanceId });
 
   return {
-    instance: rowToInstance(updated),
+    // Shaped like every other return path: the record may hold a line-items table (#1259).
+    instance: await rowToShapedInstance(db, tenantId, updated, true),
     previousSeverity: (existing.severity as TicketSeverity | null) ?? null,
   };
 }
@@ -1997,6 +1998,34 @@ export async function loadEntityFields(
     fieldType: r.fieldType as EntityField["fieldType"],
     sensitivity: r.sensitivity as EntityField["sensitivity"],
   }));
+}
+
+/**
+ * For a route or a worker that selects records itself and returns their fields (#1259): the shape the
+ * engine's own list gives. A line-items table becomes its row count and totals, never its rows, and the
+ * revision key is removed. One field-list query per distinct entity type, however many records there are.
+ * Anything that returns a record's `fields` without going through getEntity or listEntities has to use it.
+ */
+export async function shapeFieldsForList(
+  db: DbOrTx,
+  tenantId: string,
+  records: ReadonlyArray<{
+    entityTypeId: string;
+    fields: Record<string, unknown>;
+  }>,
+): Promise<Array<Record<string, unknown>>> {
+  const byType = new Map<string, EntityField[]>();
+  for (const { entityTypeId } of records) {
+    if (!byType.has(entityTypeId)) {
+      byType.set(
+        entityTypeId,
+        await loadEntityFields(db, entityTypeId, tenantId),
+      );
+    }
+  }
+  return records.map((r) =>
+    shapeLineItemsForRead(byType.get(r.entityTypeId) ?? [], r.fields, "list"),
+  );
 }
 
 async function resolveInitialState(
