@@ -75,6 +75,11 @@ function scopeCte(tenantId: string, workflowId: string | undefined): SQL {
  * Open records past their state's SLA (docs/specs/metric-definitions.md). Hours in the state run from the
  * latest transition into the current state, or from creation when there has been none; only states with a
  * positive `sla_hours` count. Not the same as overdue, which is the due date.
+ *
+ * A transition is an event whose `from_state` differs from its `to_state` (a creation event has none, so it
+ * counts). Comments, tags, severity changes, attachments, file downloads and field edits are stored in the
+ * same table with both states equal to the current one: they must not restart the clock, or a breached
+ * ticket would drop out of the figures the moment someone comments on it.
  */
 function pastSlaCte(tenantId: string, nowTs: SQL): SQL {
   return sql`past_sla AS (
@@ -83,7 +88,8 @@ function pastSlaCte(tenantId: string, nowTs: SQL): SQL {
              (SELECT max(we.created_at) FROM workflow_events we
                WHERE we.tenant_id = ${tenantId}
                  AND we.instance_id = s.id
-                 AND we.to_state = s.current_state),
+                 AND we.to_state = s.current_state
+                 AND we.from_state IS DISTINCT FROM we.to_state),
              s.created_at))) / 3600 AS hours_in_state
       FROM scope s
      WHERE NOT s.is_terminal AND s.sla_hours IS NOT NULL AND s.sla_hours > 0
@@ -138,7 +144,10 @@ export interface OverviewData {
     name: string | null;
     count: number;
   }>;
-  /** One row per workflow with records in scope, by name. */
+  /**
+   * One row per workflow of the tenant, by name (a workflow with no records has zeros), at most 200: past
+   * that, the rows no longer add up to the headline figures. `kpis.pastSla` always counts every record.
+   */
   byWorkflow: Array<{
     workflowId: string;
     name: string;
@@ -293,10 +302,9 @@ export async function buildOverview(
        ORDER BY w.name LIMIT 50`);
 
     const slaTs = pastSlaCte(tenantId, nowTs);
-    const [slaTotal] = await rows<{ past_sla: string }>(
-      sql`WITH ${scope}, ${slaTs} SELECT count(*) AS past_sla FROM breached`,
-    );
 
+    // The headline past-SLA figure comes from this same statement (the breached set is computed once for
+    // it and for the rows), and it counts every breached record, not only those of the first 200 workflows.
     const byWorkflow = await rows<{
       workflow_id: string;
       name: string;
@@ -306,6 +314,7 @@ export async function buildOverview(
       closed: string;
       overdue: string;
       past_sla: string | null;
+      past_sla_total: string;
     }>(sql`WITH ${scope}, ${slaTs},
       breach_counts AS (SELECT workflow_id, count(*) AS n FROM breached GROUP BY workflow_id)
       SELECT w.id AS workflow_id, w.name, w.is_active,
@@ -313,7 +322,8 @@ export async function buildOverview(
              count(s.id) FILTER (WHERE NOT s.is_terminal) AS open,
              count(s.id) FILTER (WHERE s.is_terminal) AS closed,
              count(s.id) FILTER (WHERE NOT s.is_terminal AND s.due_date < ${nowTs}) AS overdue,
-             max(b.n) AS past_sla
+             max(b.n) AS past_sla,
+             (SELECT count(*) FROM breached) AS past_sla_total
         FROM workflows w
         LEFT JOIN scope s ON s.workflow_id = w.id
         LEFT JOIN breach_counts b ON b.workflow_id = w.id
@@ -354,7 +364,7 @@ export async function buildOverview(
       kpis: {
         open: n(kpi?.open),
         overdue: n(kpi?.overdue),
-        pastSla: n(slaTotal?.past_sla),
+        pastSla: n(byWorkflow[0]?.past_sla_total),
         created: {
           current: n(kpi?.created_now),
           previous: n(kpi?.created_prev),

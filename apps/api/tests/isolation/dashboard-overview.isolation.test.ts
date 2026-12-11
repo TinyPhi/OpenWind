@@ -29,12 +29,14 @@ import {
 
 const TENANT_A = "aaaaaaaa-0000-4000-a000-000000000081";
 const TENANT_B = "bbbbbbbb-0000-4000-b000-000000000082";
+const TENANT_C = "cccccccc-0000-4000-c000-000000000083";
 const NOW = new Date("2026-12-10T12:00:00Z");
 const U1 = "ovw-user-1";
 
 let entityTypeId: string;
 let workflowA: string;
 let workflowB: string;
+let workflowC: string;
 
 function at(iso: string): Date {
   return new Date(`${iso}Z`);
@@ -147,6 +149,7 @@ beforeAll(async () => {
   await db.insert(tenants).values([
     { id: TENANT_A, name: "OVW A", slug: `ovw-a-${Date.now()}` },
     { id: TENANT_B, name: "OVW B", slug: `ovw-b-${Date.now()}` },
+    { id: TENANT_C, name: "OVW C", slug: `ovw-c-${Date.now()}` },
   ]);
   const [et] = await db
     .insert(entityTypes)
@@ -161,6 +164,48 @@ beforeAll(async () => {
   entityTypeId = et.id;
   workflowA = await addWorkflow(TENANT_A);
   workflowB = await addWorkflow(TENANT_B);
+
+  // Tenant C: three open states, one with no SLA, one with a zero SLA and one with a real SLA, and an old
+  // open record in each. Only the last may count as past SLA.
+  const [wfC] = await db
+    .insert(workflows)
+    .values({
+      tenantId: TENANT_C,
+      entityTypeId,
+      name: "Overview C",
+      initialState: "waiting",
+    })
+    .returning({ id: workflows.id });
+  if (!wfC) throw new Error("workflow insert failed");
+  workflowC = wfC.id;
+  await db.insert(workflowStates).values([
+    {
+      tenantId: TENANT_C,
+      workflowId: workflowC,
+      name: "waiting",
+      label: "Waiting",
+      sortOrder: 0,
+    },
+    {
+      tenantId: TENANT_C,
+      workflowId: workflowC,
+      name: "paused",
+      label: "Paused",
+      slaHours: 0,
+      sortOrder: 1,
+    },
+    {
+      tenantId: TENANT_C,
+      workflowId: workflowC,
+      name: "doing",
+      label: "Doing",
+      slaHours: 24,
+      sortOrder: 2,
+    },
+  ]);
+  for (const state of ["waiting", "paused", "doing"]) {
+    await ticket(TENANT_C, workflowC, state, "2026-11-30T10:00:00");
+  }
 
   await db.insert(tenantUsers).values([
     { tenantId: TENANT_A, userId: U1, displayName: "Asha from A" },
@@ -201,6 +246,34 @@ beforeAll(async () => {
     actorId: U1,
     createdAt: at("2026-12-08T12:00:00"),
   });
+  // Events that are not transitions, stored with the current state on both sides: a comment on the
+  // in-progress record 4 hours ago, a severity change on the open one 1 hour ago. They must not restart
+  // the past-SLA clock (#1352 review): both records stay in every figure with the same hours.
+  await db.insert(workflowEvents).values([
+    {
+      tenantId: TENANT_A,
+      instanceId: created[1] as string,
+      workflowId: workflowA,
+      fromState: "in_progress",
+      toState: "in_progress",
+      triggeredBy: "user",
+      actorId: U1,
+      comment: "a comment on a breached ticket",
+      metadata: { type: "comment" },
+      createdAt: at("2026-12-10T08:00:00"),
+    },
+    {
+      tenantId: TENANT_A,
+      instanceId: created[0] as string,
+      workflowId: workflowA,
+      fromState: "open",
+      toState: "open",
+      triggeredBy: "user",
+      actorId: U1,
+      metadata: { type: "severity_change" },
+      createdAt: at("2026-12-10T11:00:00"),
+    },
+  ]);
   const resolvedNow = await ticket(
     TENANT_A,
     workflowA,
@@ -238,22 +311,15 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await db
-    .delete(workflowEvents)
-    .where(inArray(workflowEvents.tenantId, [TENANT_A, TENANT_B]));
+  const all = [TENANT_A, TENANT_B, TENANT_C];
+  await db.delete(workflowEvents).where(inArray(workflowEvents.tenantId, all));
   await db
     .delete(entityInstances)
-    .where(inArray(entityInstances.tenantId, [TENANT_A, TENANT_B]));
-  await db
-    .delete(workflowStates)
-    .where(inArray(workflowStates.tenantId, [TENANT_A, TENANT_B]));
-  await db
-    .delete(workflows)
-    .where(inArray(workflows.tenantId, [TENANT_A, TENANT_B]));
-  await db
-    .delete(tenantUsers)
-    .where(inArray(tenantUsers.tenantId, [TENANT_A, TENANT_B]));
-  await db.delete(tenants).where(inArray(tenants.id, [TENANT_A, TENANT_B]));
+    .where(inArray(entityInstances.tenantId, all));
+  await db.delete(workflowStates).where(inArray(workflowStates.tenantId, all));
+  await db.delete(workflows).where(inArray(workflows.tenantId, all));
+  await db.delete(tenantUsers).where(inArray(tenantUsers.tenantId, all));
+  await db.delete(tenants).where(inArray(tenants.id, all));
   await db.delete(entityTypes).where(eq(entityTypes.id, entityTypeId));
 });
 
@@ -315,6 +381,27 @@ describe("buildOverview numbers (tenant A, 7 days, fixed clock)", () => {
       { userId: U1, name: "Asha from A", count: 2 },
       { userId: null, name: null, count: 1 },
     ]);
+  });
+
+  it("keeps a breached record in every figure when a comment or another event that is not a transition follows (#1352)", async () => {
+    // The in-progress record had a comment 4 hours ago and the open one a severity change 1 hour ago. Counted
+    // from those events they would be 4 h and 1 h in their state, inside the SLA, and would drop out.
+    const o = await buildOverview(TENANT_A, 7, undefined, NOW);
+    expect(o.kpis.pastSla).toBe(3);
+    expect(o.byWorkflow[0]?.pastSla).toBe(3);
+    expect(o.needsAttention.map((r) => [r.id, r.hoursPastSla])).toEqual([
+      [created[1], 50],
+      [created[2], 36],
+      [created[0], 6],
+    ]);
+  });
+
+  it("never counts an open state with no SLA, or with an SLA of zero hours, as past SLA (#1352)", async () => {
+    const o = await buildOverview(TENANT_C, 30, undefined, NOW);
+    expect(o.kpis.open).toBe(3);
+    expect(o.kpis.pastSla).toBe(1);
+    expect(o.needsAttention.map((r) => r.stateLabel)).toEqual(["Doing"]);
+    expect(o.byWorkflow.map((w) => [w.open, w.pastSla])).toEqual([[3, 1]]);
   });
 
   it("leaves out a deleted ticket and a record with no workflow", async () => {

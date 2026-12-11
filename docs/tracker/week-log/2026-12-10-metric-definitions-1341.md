@@ -7,3 +7,11 @@ Owner decision A′ on #1341: the Overview endpoint's queries are the single def
 - **Defined:** `docs/specs/metric-definitions.md`.
 - **Not yet:** T2 (Analytics reads the endpoint and stops counting; the page is 1,638 lines, and its recent records, daily sparklines and state donut also use the loaded records, so this is its own PR) and T3 (the consistency test against the analytics views; Superset is off for current prospects).
 - **Cost to measure (#1341 G1):** three more queries per view, and one latest-transition lookup per open record in an SLA state.
+
+## Review round (PrabhuVijit, #1352)
+
+- **M1, a real bug of mine:** the past-SLA clock restarted on any event whose to-state equalled the current state. Comments, tags, severity changes, attachments, file downloads and field edits are all stored that way, so a ticket breached for five days dropped out of every figure the moment someone commented on it, and the tickets being worked hardest were the ones most likely to vanish. The fix is the filter `resolutionsCte` already uses, `from_state IS DISTINCT FROM to_state`. My first test data had one event, a real transition, so it could not show this. Now a comment on one breached record and a severity change on another are in the seed; without the filter four tests fail.
+- **G1:** the total came from its own query, computing the breached set a third time; it is now a column of the per-workflow statement, so it is also the full count when there are more than 200 workflows.
+- **S1, S2:** the 200-row limit is in the spec and the comment on `byWorkflow` says what the rows are (every workflow, zeros included).
+- **S3:** the "state with no SLA" test passed only because a resolved record is closed. A third tenant now has open records in a state with no SLA, one with `sla_hours = 0` and one with a real SLA: only the last counts.
+- **What I should have done at the start:** counted what else writes to `workflow_events` before treating "an event into the current state" as "the record entered the state".
