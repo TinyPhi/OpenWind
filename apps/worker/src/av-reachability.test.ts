@@ -66,9 +66,11 @@ describe("warnIfClamavUnreachable (#1340)", () => {
     expect(warn.mock.calls[0]?.[0]).toEqual({});
     expect(String(warn.mock.calls[0]?.[1])).toContain("CLAMAV_HOST");
     expect(String(warn.mock.calls[0]?.[1])).not.toContain(String(port));
-    expect(String(warn.mock.calls[0]?.[1])).toContain(
-      "uploads will stay pending",
-    );
+    const message = String(warn.mock.calls[0]?.[1]);
+    expect(message).toContain("fail their scan");
+    expect(message).toContain("uploaded again");
+    // What an upload really does with ClamAV down: not pending, not deleted after a day.
+    expect(message).not.toMatch(/stay pending|deleted after/);
   });
 
   it("warns when something listens but does not answer within the timeout", async () => {
@@ -105,7 +107,10 @@ describe("warnIfClamavUnreachable (#1340)", () => {
   });
 
   it("reads host, port and the setting from the config by default", async () => {
-    // The mocked config points at 127.0.0.1:3310, where nothing listens in the test environment.
+    // Point the mocked config at a port nothing listens on, so a developer running the av profile (ClamAV
+    // on 3310) gets the same result.
+    const { env } = await import("@platform/config");
+    env.CLAMAV_PORT = await closedPort();
     await warnIfClamavUnreachable(undefined, 300);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0]?.[0]).toEqual({});

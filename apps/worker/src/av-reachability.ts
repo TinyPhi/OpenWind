@@ -35,9 +35,11 @@ function clamdAnswers(
 }
 
 /**
- * Called once at worker start-up. With scanning on and ClamAV not answering, every upload stays `pending`
- * (and the hourly cleanup deletes it after 24 hours), which is easy to miss in a local `.env.local` that
- * predates the `av` profile (#1340). Says so once. It never throws and is not awaited by start-up.
+ * Called once at worker start-up. With scanning on and ClamAV not answering, every upload fails its scan:
+ * the job tries 5 times (1, 2, 4 and 8 seconds apart), then the file is set to `scan_failed`, about 15
+ * seconds in. Nothing scans it again, so starting ClamAV later does not help: the file must be uploaded
+ * again. Easy to miss in a local `.env.local` that predates the `av` profile (#1340). Says so once. It
+ * never throws and is not awaited by start-up.
  */
 export async function warnIfClamavUnreachable(
   target: AvTarget = {
@@ -57,6 +59,6 @@ export async function warnIfClamavUnreachable(
   // what CodeQL's clear-text-logging rule flags. The operator knows which settings to look at.
   logger.warn(
     {},
-    "ClamAV did not answer at start-up (CLAMAV_HOST and CLAMAV_PORT) and SKIP_AV_SCAN is not set: uploads will stay pending (and are deleted after 24 hours) until it does. Start it with `docker compose --profile av up -d`, or set SKIP_AV_SCAN=true for a laptop demo",
+    "ClamAV did not answer at start-up (CLAMAV_HOST and CLAMAV_PORT) and SKIP_AV_SCAN is not set: uploads will fail their scan within a minute or so and must be uploaded again once ClamAV is running. Start it with `docker compose --profile av up -d`, or set SKIP_AV_SCAN=true for a laptop demo",
   );
 }
