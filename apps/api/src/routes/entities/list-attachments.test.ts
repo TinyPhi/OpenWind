@@ -126,7 +126,7 @@ describe("GET /entities/:id/attachments", () => {
     expect(json.data).toHaveLength(1);
   });
 
-  it("filters to clean/pending files only — infected files must never be listed (M-5)", async () => {
+  it("filters to clean, pending and unscanned files only — infected files must never be listed (M-5)", async () => {
     mockInstanceResult.push({
       id: INST_ID,
       createdBy: null,
@@ -140,6 +140,7 @@ describe("GET /entities/:id/attachments", () => {
     expect(mockInArray).toHaveBeenCalledWith("files.scan_status", [
       "clean",
       "pending",
+      "unscanned",
     ]);
   });
 

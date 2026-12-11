@@ -29,9 +29,11 @@ import { files, tenants } from "@platform/db";
 import { env } from "@platform/config";
 import { logger } from "@platform/logger";
 import { FileError } from "./errors.js";
+import { isServableScanStatus } from "./scan-status.js";
 
 export { FileError } from "./errors.js";
 export type { FileErrorCode } from "./errors.js";
+export { isServableScanStatus } from "./scan-status.js";
 export { logAvScanSkipWarning } from "./av-warning.js";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -234,7 +236,8 @@ export async function saveUpload(
   // (no download is ever served for a non-"clean" file).
   await writeFileAtomic(resolveStoragePath(storageKey), bytes);
 
-  // 5. Enqueue the AV scan job (dev shortcut: SKIP_AV_SCAN marks clean immediately).
+  // 5. Enqueue the AV scan job (dev shortcut: SKIP_AV_SCAN stores the file as `unscanned`, which is served
+  // only while the setting stays true: it never looks like a file that passed a scan, #1340).
   if (env.SKIP_AV_SCAN) {
     await db.transaction(async (tx) => {
       await tx.execute(
@@ -242,14 +245,14 @@ export async function saveUpload(
       );
       await tx
         .update(files)
-        .set({ scanStatus: "clean", updatedAt: new Date() })
+        .set({ scanStatus: "unscanned", updatedAt: new Date() })
         .where(and(eq(files.id, fileId), eq(files.tenantId, tenantId)));
     });
     logger.info(
       { tenantId, fileId },
-      "files: SKIP_AV_SCAN=true — marked clean without scanning",
+      "files: SKIP_AV_SCAN=true — stored as unscanned, without scanning",
     );
-    return { fileId, scanStatus: "clean" };
+    return { fileId, scanStatus: "unscanned" };
   }
 
   const queue = new Queue<{
@@ -444,7 +447,14 @@ export async function getFileStream(
       throw new FileError("FILE_NOT_FOUND", { fileId });
   }
 
-  // scanStatus === "clean"
+  // `clean`, or `unscanned` while SKIP_AV_SCAN is still true. Anything else (an `unscanned` file on a
+  // server that scans, or a status added later) is refused rather than served.
+  if (!isServableScanStatus(file.scanStatus)) {
+    throw new FileError("FILE_NOT_SCANNED", {
+      fileId,
+      scanStatus: file.scanStatus,
+    });
+  }
   const absPath = resolveStoragePath(file.storageKey);
   // fs.createReadStream never throws synchronously for a missing/unreadable
   // path — it opens the fd lazily and reports failure via the stream's async

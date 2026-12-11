@@ -9,6 +9,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - **Engine paths for the line-items field (not reachable yet).** Create, update, get and list handle a table of rows inside a record: rows are validated and given server ids, an empty table is stored as absent, an update that sets a table needs the revision it was read at (`expectedRevs`; missing is `422 EXPECTED_REV_REQUIRED`, stale is `409 STALE_WRITE` with the current revision) and takes the record's row lock, a get returns the rows with their computed cells and totals, a list returns only the count and totals, events, outbox rows and audit entries carry a summary and a row-level diff instead of the rows, the reserved revision key is never part of a read, and bulk operations and child records refuse tables. Every write of a record's fields now takes the record's row lock first, so an edit of one field can no longer silently undo a concurrent change to another (this affects all types, not only line items); a list filter cannot probe a table's cells. `PATCH /entities/:id` accepts `expectedRevs`. An admin still cannot create such a field: the type is switched off until every place that reads a record's fields is reviewed, and a test lists them.
 
+## [Unreleased — the line-items editor keeps a new row's focus and its errors when rows move or go (#1338)]
+
+### Fixed
+
+- **A new row keeps its identity.** A row with no `id` was keyed by its position, so deleting or moving a row above it remounted the others and lost focus and the typed value's element. It now gets a client-only id that follows the row through edits and moves. Callers must give the rows back as the editor handed them (not rebuilt copies).
+- **An error stays on its row.** A server error names a row by its position in the submitted list; the editor now binds it to that row's identity when the errors arrive, so a later move or delete leaves each error on its own row and drops the error of a row that is gone.
+- **A test pins the 44px touch target in the stylesheet** (`min-height` on the inputs and buttons, `min-width` on the buttons). The admin-ui test config lets `index.css` through as text for it; other stylesheets are still stubbed.
+- Not done: formatting totals from the exact decimal string (#1338 S3). It needs an additive function in the shared `@platform/line-items` package for amounts of more than 15 significant digits.
+
 ## [Unreleased — engine-reserved field names are refused by the database too, and line-items rules are tightened before they are wired in (#1259)]
 
 ### Changed
@@ -39,6 +48,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Changed
 
 - **Analytics role guard (tests).** The grant-set test now also asks Postgres what `analytics_user` can actually do, which covers a grant to `PUBLIC`, a grant to a role it is a member of, `EXECUTE` on a `SECURITY DEFINER` function, other schemas, default privileges and the role's attributes. No behaviour change.
+
+## [Unreleased — a file stored without an antivirus scan is `unscanned`, never `clean` (#1340)]
+
+### Changed
+
+- **`SKIP_AV_SCAN=true` no longer marks uploads `clean`.** They are stored as `unscanned` (migration 0180 widens the `files.scan_status` check). An unscanned file is downloaded and attached only while the setting is still true: on a server that scans, for example when a demo database is copied onto it, it is refused (`FILE_NOT_SCANNED`, 422 on the agent download; the partner download answers 404 as for any file that is not ready) instead of being served as if it had passed. A status the code does not know is refused too.
+- **The UI says "Not scanned"** on the card and the chips for such a file (English text in all 11 locales, like the rest of that group), and no longer treats it as a failed scan. The attachment list now includes unscanned files so they can be labelled.
+- **Existing rows are not changed.** A `clean` row from a past skipped upload cannot be told apart from a scanned one. On a database that came from a demo and now sits on a server that scans, delete the files that matter or upload them again: nothing can scan an `unscanned` file later yet (an operator command is #1353). Never set them to `pending` by hand: no scan is queued, and the hourly cleanup deletes every `pending` file older than 24 hours.
+- **Partner API:** an upload answered `clean` under `SKIP_AV_SCAN=true`; it now answers `unscanned`. The status enum in the OpenAPI document includes it.
 
 ## [Unreleased — Zitadel is pinned to v4.20.6]
 

@@ -133,6 +133,15 @@ export const getDownloadUrlHandler = factory.createHandlers(
               },
               422,
             );
+          case "FILE_NOT_SCANNED":
+            return c.json(
+              {
+                error: err.code,
+                message:
+                  "File was uploaded without an antivirus scan, and this server scans uploads",
+              },
+              422,
+            );
           case "FILE_QUARANTINED":
             return c.json(
               { error: err.code, message: "File failed antivirus scan" },

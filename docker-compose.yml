@@ -222,7 +222,8 @@ services:
   # First boot downloads the virus signature database (freshclam) — can take
   # a few minutes; start_period below gives it room before healthcheck fails.
   # Optional in the local stack (profile `av`): dev, demos and presentations run with
-  # SKIP_AV_SCAN=true, which marks every upload clean. It is REQUIRED in stage and production:
+  # SKIP_AV_SCAN=true, which stores every upload as `unscanned` (served only while it stays true).
+  # It is REQUIRED in stage and production:
   # docker-compose.prod.yml takes the profile off, the worker waits for it, `pnpm --filter
   # @platform/openbao-deploy check:prod-compose` fails without it, and the API refuses to start
   # in production with SKIP_AV_SCAN=true. To scan locally: `docker compose --profile av up -d`

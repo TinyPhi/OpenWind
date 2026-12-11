@@ -35,11 +35,36 @@ export interface LineItemsEditorProps {
   idPrefix?: string;
 }
 
+/**
+ * A row's identity while it is on screen: the server's `id` for a stored row, a client-only id for a new
+ * one (kept per row object, so an edit carries it to the row's next object). The React key and the match
+ * between an error and its row use it, so a delete or a move above a new row does not lose its focus or
+ * move its error to another row (#1338). The caller must hand rows back as the editor gave them, not
+ * rebuilt copies: a rebuilt new row gets a fresh identity.
+ */
+const clientKeys = new WeakMap<object, string>();
+let nextClientKey = 0;
+
+function rowKey(row: StoredRow): string {
+  if (typeof row["id"] === "string") return row["id"];
+  let key = clientKeys.get(row);
+  if (key === undefined) {
+    key = `new-${nextClientKey++}`;
+    clientKeys.set(row, key);
+  }
+  return key;
+}
+
+function carryKey(from: StoredRow, to: StoredRow): StoredRow {
+  if (typeof from["id"] !== "string") clientKeys.set(to, rowKey(from));
+  return to;
+}
+
 function setCell(row: StoredRow, key: string, raw: string): StoredRow {
   const next: StoredRow = { ...row };
   if (raw === "") delete next[key];
   else next[key] = raw;
-  return next;
+  return carryKey(row, next);
 }
 
 export function LineItemsEditor({
@@ -56,12 +81,35 @@ export function LineItemsEditor({
   const table = computeTable(config, rows);
   const atLimit = rows.length >= limit;
 
-  const errorsAt = (row: number, column?: string): RowError[] =>
-    errors.filter((e) => e.row === row && e.column === column);
+  // An error names a row by its position in the list that was submitted. Bind it to that row's identity
+  // when the errors arrive, so moving or deleting rows afterwards leaves each error on its own row, and an
+  // error for a row that is gone is dropped. Errors recomputed on every render (validateRows) are bound
+  // afresh each time, which is the same thing.
+  const errorKeys = React.useMemo(
+    () =>
+      new Map(
+        errors.map((e) => [
+          e,
+          e.row >= 0 && rows[e.row] !== undefined
+            ? rowKey(rows[e.row] as StoredRow)
+            : undefined,
+        ]),
+      ),
+    // `rows` is read only at the moment the errors arrive, on purpose, so it is not a dependency.
+    [errors],
+  );
+  const errorsAt = (index: number, column?: string): RowError[] => {
+    const row = rows[index];
+    if (row === undefined) return [];
+    const key = rowKey(row);
+    return errors.filter(
+      (e) => e.column === column && errorKeys.get(e) === key,
+    );
+  };
   const tableErrors = errors.filter((e) => e.row === -1);
 
   const update = (index: number, row: StoredRow): void =>
-    onChange(rows.map((r, i) => (i === index ? row : r)));
+    onChange(rows.map((r, i) => (i === index ? carryKey(r, row) : r)));
   const remove = (index: number): void =>
     onChange(rows.filter((_, i) => i !== index));
   const move = (index: number, by: -1 | 1): void => {
@@ -88,7 +136,7 @@ export function LineItemsEditor({
         const n = index + 1;
         return (
           <fieldset
-            key={typeof row["id"] === "string" ? row["id"] : `new-${index}`}
+            key={rowKey(row)}
             className="line-items-row"
             disabled={disabled}
           >
