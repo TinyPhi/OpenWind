@@ -123,7 +123,9 @@ there are always correctly scoped.)
 ClamAV needs about 1.5 GB of RAM and a signature download, so the local stack does not start it:
 `SKIP_AV_SCAN=true` (from `.env.example`) stores every upload as `unscanned`, which opens only while the
 setting stays true (a database copied onto a server that scans gets those files refused). An existing `.env.local` from before
-this change lacks the line, so uploads would stay `pending`; add `SKIP_AV_SCAN=true`, or start the scanner
+this change lacks the line, so scanning is on with no scanner: every upload fails its scan (5 tries over about
+15 seconds, then `scan_failed`) and must be uploaded again once ClamAV runs, and the worker says so in its log at
+start-up. Add `SKIP_AV_SCAN=true`, or start the scanner
 with `docker compose --profile av up -d` and set `SKIP_AV_SCAN=false`. This is for your own machine only: any
 server that prospects or customers sign in to must scan, and the API and worker log a warning at startup while
 `SKIP_AV_SCAN=true`.
