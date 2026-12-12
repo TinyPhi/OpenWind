@@ -16,7 +16,7 @@
 import { Worker, Queue } from "@platform/telemetry";
 import fsp from "node:fs/promises";
 import { lt, eq, and, or } from "drizzle-orm";
-import { withTenantContext, files } from "@platform/db";
+import { withTenantContext, files, isTenantActive } from "@platform/db";
 import { logger } from "@platform/logger";
 import { resolveStoragePath } from "@platform/files";
 import { connection } from "./queues.js";
@@ -99,6 +99,24 @@ async function cleanupTenant(
   return { purged, errors };
 }
 
+// The scan worker returns without a status change for a tenant that is deactivated, trial-expired or
+// missing, so that tenant's uploads stay `pending` with nothing left to scan them. Deleting them as
+// abandoned would delete files that were never scanned, so the tenant is left alone while it is not active.
+// This defers the deletion, it does not prevent it: nothing re-queues those scans on reactivation (#1361).
+async function cleanupActiveTenant(
+  tenantId: string,
+  cutoff: Date,
+): Promise<{ purged: number; errors: number }> {
+  if (!(await isTenantActive(tenantId))) {
+    logger.info(
+      { tenantId },
+      "file-cleanup: tenant is not active — skipped, its files are left as they are",
+    );
+    return { purged: 0, errors: 0 };
+  }
+  return cleanupTenant(tenantId, cutoff);
+}
+
 // Per-tenant under withTenantContext (issue #1078): the worker runs as app_user, so a
 // context-free cross-tenant query is filtered to zero rows (or errors) by RLS.
 export async function runCleanup(): Promise<void> {
@@ -107,7 +125,7 @@ export async function runCleanup(): Promise<void> {
   const { results, failedTenantIds } = await forEachTenant(
     "file-cleanup",
     sweepTenants.map((t) => t.id),
-    (tenantId) => cleanupTenant(tenantId, cutoff),
+    (tenantId) => cleanupActiveTenant(tenantId, cutoff),
   );
 
   let purged = 0;

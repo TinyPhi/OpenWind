@@ -58,6 +58,8 @@ vi.mock("node:fs/promises", () => ({
 const TENANT_A = "ffffffff-1078-4000-a000-00000000000a";
 const TENANT_B = "ffffffff-1078-4000-a000-00000000000b";
 const TENANT_IDS = [TENANT_A, TENANT_B];
+// A suspended tenant (#1361): av-scan skips its jobs, so its stale pending upload must not be swept.
+const TENANT_OFF = "ffffffff-1078-4000-a000-0000000000f1";
 const CONNECTOR_DEF_ID = "ffffffff-1078-4000-a000-0000000000c1";
 
 const HOUR = 60 * 60 * 1000;
@@ -111,7 +113,7 @@ async function seedTenant(tenantId: string, tag: string): Promise<void> {
 }
 
 async function cleanup(): Promise<void> {
-  const ids = TENANT_IDS.map((id) => `'${id}'`).join(", ");
+  const ids = [...TENANT_IDS, TENANT_OFF].map((id) => `'${id}'`).join(", ");
   for (const table of ["attachments", "files", "connector_credentials"]) {
     await adminRows(`DELETE FROM ${table} WHERE tenant_id IN (${ids})`);
   }
@@ -127,6 +129,13 @@ beforeAll(async () => {
     VALUES ('${CONNECTOR_DEF_ID}', 'sweep-1078', 'Sweep 1078', '1.0.0', 'other', ARRAY['example.com'])`);
   await seedTenant(TENANT_A, "a");
   await seedTenant(TENANT_B, "b");
+  await adminRows(
+    `INSERT INTO tenants (id, name, slug, status) VALUES ('${TENANT_OFF}', 'sweep-1078-off', 'sweep-1078-off-${Date.now()}', 'suspended')`,
+  );
+  const old = ago(48 * HOUR).toISOString();
+  await adminRows(`INSERT INTO files (tenant_id, module_slug, original_name, storage_key,
+    mime_type, size_bytes, scan_status, uploaded_by, created_at, updated_at) VALUES
+    ('${TENANT_OFF}', 'm', 'n.txt', 'tenants/${TENANT_OFF}/files/stale-pending.txt', 'text/plain', 1, 'pending', 'u', '${old}', '${old}')`);
 
   registerConnector({
     meta: {
@@ -193,6 +202,14 @@ describe("cross-tenant sweeps as NOBYPASSRLS app_user (#1078)", () => {
 
   it("file-cleanup purges stale pending and deleted files for both tenants, keeping the rest", async () => {
     await runFileCleanup();
+
+    // A suspended tenant is left alone: its stale pending file was never scanned (#1361).
+    const offRemaining = await adminRows(
+      `SELECT storage_key FROM files WHERE tenant_id = '${TENANT_OFF}'`,
+    );
+    expect(offRemaining.map((r) => r["storage_key"])).toEqual([
+      `tenants/${TENANT_OFF}/files/stale-pending.txt`,
+    ]);
 
     for (const tenantId of TENANT_IDS) {
       const remaining = await adminRows(

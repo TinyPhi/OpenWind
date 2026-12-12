@@ -78,6 +78,10 @@ vi.mock("@platform/notifications", () => ({
   sendNotification: vi.fn().mockResolvedValue(undefined),
 }));
 
+vi.mock("./attachment-scan-failure.js", () => ({
+  handleAttachmentScanFailure: vi.fn().mockResolvedValue(undefined),
+}));
+
 vi.mock("@platform/config", () => ({
   env: {
     CLAMAV_HOST: "localhost",
@@ -166,8 +170,17 @@ function makeJob(
   };
 }
 
-/** Wires the socket + fake file stream so scanWithClamav resolves "clean". */
-function simulateCleanScan(): void {
+/** The file-row update the worker issues: `update().set().where().returning()` yields these rows. */
+function mockUpdateRows(rows: unknown[]) {
+  const where = vi.fn().mockReturnValue({
+    returning: vi.fn().mockResolvedValue(rows),
+  });
+  mockDbUpdate.mockReturnValue({ set: vi.fn().mockReturnValue({ where }) });
+  return where;
+}
+
+/** Wires the socket + fake file stream so scanWithClamav resolves "clean" (or the given reply). */
+function simulateCleanScan(reply = "stream: OK\0"): void {
   let endCallback: (() => void) | undefined;
   let dataCallback: ((chunk: Buffer) => void) | undefined;
   mockSocket.on.mockImplementation((event: string, cb: () => void) => {
@@ -182,7 +195,7 @@ function simulateCleanScan(): void {
         // Drive the fake file stream through its data/end lifecycle.
         lastFileStream?.emit("data", Buffer.from("file bytes"));
         lastFileStream?.emit("end");
-        if (dataCallback) dataCallback(Buffer.from("stream: OK\0"));
+        if (dataCallback) dataCallback(Buffer.from(reply));
         if (endCallback) endCallback();
       });
     },
@@ -199,6 +212,9 @@ beforeEach(() => {
 // ── Import worker (captures processor) ────────────────────────────────────────
 
 await import("./av-scan.js");
+const { sendNotification } = await import("@platform/notifications");
+const { handleAttachmentScanFailure } =
+  await import("./attachment-scan-failure.js");
 
 describe("av-scan worker", () => {
   it("skips file that is no longer pending (idempotent)", async () => {
@@ -222,8 +238,7 @@ describe("av-scan worker", () => {
     mockSelectReturning([{ id: "file-uuid-1", scanStatus: "pending" }]);
     simulateCleanScan();
 
-    const setChain = { where: vi.fn().mockResolvedValue(undefined) };
-    mockDbUpdate.mockReturnValue({ set: vi.fn().mockReturnValue(setChain) });
+    mockUpdateRows([{ id: "file-uuid-1" }]);
 
     await capturedProcessor!(makeJob());
 
@@ -238,11 +253,7 @@ describe("av-scan outcome metric (#1356)", () => {
     add.mockClear();
     mockSelectReturning([{ id: "file-uuid-1", scanStatus: "pending" }]);
     simulateCleanScan();
-    mockDbUpdate.mockReturnValue({
-      set: vi
-        .fn()
-        .mockReturnValue({ where: vi.fn().mockResolvedValue(undefined) }),
-    });
+    mockUpdateRows([{ id: "file-uuid-1" }]);
     await capturedProcessor!(makeJob());
     expect(add).toHaveBeenCalledWith(1, { outcome: "clean" });
   });
@@ -259,5 +270,83 @@ describe("av-scan outcome metric (#1356)", () => {
     failed(makeJob({ attemptsMade: 5 }), new Error("ClamAV refused"));
     expect(add).toHaveBeenCalledTimes(1);
     expect(add).toHaveBeenCalledWith(1, { outcome: "failed" });
+  });
+});
+
+describe("av-scan records a result only while the file is still pending (#1361)", () => {
+  const flush = (): Promise<void> =>
+    new Promise((resolve) => setImmediate(resolve));
+  const failed = (): ((job: unknown, err: Error) => void) =>
+    capturedListeners["failed"] as unknown as (
+      job: unknown,
+      err: Error,
+    ) => void;
+
+  // The condition itself is tested against a real database (av-scan-pending-guard.isolation.test.ts):
+  // a mock cannot see the SQL. This only checks the verdict is written once, as a single update.
+  it("writes a verdict as one update", async () => {
+    mockSelectReturning([{ id: "file-uuid-1", scanStatus: "pending" }]);
+    simulateCleanScan();
+    const where = mockUpdateRows([{ id: "file-uuid-1" }]);
+    await capturedProcessor!(makeJob());
+    // and(id, tenant, status): three conditions, the last on the scan status.
+    expect(where).toHaveBeenCalledTimes(1);
+    expect(mockDbUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it("records nothing and counts nothing when the file stopped being pending during a clean scan", async () => {
+    const add = vi.spyOn(avScanTotal, "add");
+    add.mockClear();
+    mockSelectReturning([{ id: "file-uuid-1", scanStatus: "pending" }]);
+    simulateCleanScan();
+    mockUpdateRows([]);
+    await capturedProcessor!(makeJob());
+    expect(add).not.toHaveBeenCalled();
+  });
+
+  it("does not notify or write an attachment note when an infected file was deleted during the scan", async () => {
+    mockSelectReturning([
+      { id: "file-uuid-1", scanStatus: "pending", uploadedBy: "u1" },
+    ]);
+    simulateCleanScan("stream: Eicar-Test FOUND\0");
+    mockUpdateRows([]);
+    await capturedProcessor!(makeJob());
+    expect(sendNotification).not.toHaveBeenCalled();
+    expect(handleAttachmentScanFailure).not.toHaveBeenCalled();
+  });
+
+  it("still notifies when the quarantine is recorded", async () => {
+    mockSelectReturning([
+      { id: "file-uuid-1", scanStatus: "pending", uploadedBy: "u1" },
+    ]);
+    simulateCleanScan("stream: Eicar-Test FOUND\0");
+    mockUpdateRows([{ id: "file-uuid-1" }]);
+    await capturedProcessor!(makeJob());
+    expect(sendNotification).toHaveBeenCalledTimes(1);
+    expect(handleAttachmentScanFailure).toHaveBeenCalledWith(
+      "tenant-1",
+      "file-uuid-1",
+      "quarantined",
+    );
+  });
+
+  it("does not raise an error event or a note when the final failure finds the file no longer pending", async () => {
+    mockUpdateRows([]);
+    failed()(makeJob({ attemptsMade: 5 }), new Error("ClamAV refused"));
+    await flush();
+    expect(mockDbInsert).not.toHaveBeenCalled();
+    expect(handleAttachmentScanFailure).not.toHaveBeenCalled();
+  });
+
+  it("writes scan_failed, the error event and the note when the file is still pending", async () => {
+    mockUpdateRows([{ id: "file-uuid-1" }]);
+    failed()(makeJob({ attemptsMade: 5 }), new Error("ClamAV refused"));
+    await flush();
+    expect(mockDbInsert).toHaveBeenCalledTimes(1);
+    expect(handleAttachmentScanFailure).toHaveBeenCalledWith(
+      "tenant-1",
+      "file-uuid-1",
+      "scan_failed",
+    );
   });
 });
