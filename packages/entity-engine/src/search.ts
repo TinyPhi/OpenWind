@@ -4,6 +4,7 @@ import { entityInstances } from "@platform/db";
 import { logger } from "@platform/logger";
 import type { EntityInstance, SearchEntitiesInput } from "./types.js";
 import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from "./pagination.js";
+import { shapeFieldsForList } from "./engine.js";
 import type { CursorPage } from "./pagination.js";
 
 type SearchCursor = { rank: number; id: string };
@@ -107,7 +108,23 @@ export async function searchEntities(
     "Entity search executed",
   );
 
-  return { data: data.map(rowToInstance), nextCursor };
+  // The result carries each record's fields, so they are shaped as the engine's own list shapes them: a
+  // line-items table as its count and totals, never its rows, and no revision key (#1259).
+  const shaped = await shapeFieldsForList(
+    db,
+    tenantId,
+    data.map((r) => ({
+      entityTypeId: r.entityTypeId,
+      fields: r.fields as Record<string, unknown>,
+    })),
+  );
+  return {
+    data: data.map((row, i) => ({
+      ...rowToInstance(row),
+      fields: shaped[i] ?? {},
+    })),
+    nextCursor,
+  };
 }
 
 function rowToInstance(
