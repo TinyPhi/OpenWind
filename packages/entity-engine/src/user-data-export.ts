@@ -229,14 +229,18 @@ function buildSectionList(): readonly SectionSpec[] {
         { key: "originPerformerUserId" },
       ],
       orderBy: "id",
-      // The access list holds other people's user ids.
+      // The access list holds other people's user ids, and `__rev` is the engine's own revision map for
+      // line-items tables (#1259): neither is the subject's data. A line-items table itself is kept in full:
+      // a data-subject export gives back what is held about the person, and it is not a screen (whether
+      // rows belong in it is the owner's call, noted in the week-log of 2026-12-11).
       transform: (row) => {
         const fields = row.fields;
         if (fields && typeof fields === "object" && !Array.isArray(fields)) {
-          const { __accessUsers: _omit, ...rest } = fields as Record<
-            string,
-            unknown
-          >;
+          const {
+            __accessUsers: _omitAccess,
+            __rev: _omitRevisions,
+            ...rest
+          } = fields as Record<string, unknown>;
           return { ...row, fields: rest };
         }
         return row;

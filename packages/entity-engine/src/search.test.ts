@@ -56,6 +56,23 @@ vi.mock("@platform/config", () => ({
   env: { REDIS_URL: "redis://localhost:6379" },
 }));
 
+// The shaping of a line-items table is tested against a real database
+// (apps/api/tests/isolation/line-items-read-sites.isolation.test.ts); here it passes the fields through.
+const mockShape = vi.fn(
+  (
+    _db: unknown,
+    _tenantId: string,
+    records: ReadonlyArray<{ fields: Record<string, unknown> }>,
+  ) => Promise.resolve(records.map((r) => r.fields)),
+);
+vi.mock("./engine.js", () => ({
+  shapeFieldsForList: (
+    db: unknown,
+    tenantId: string,
+    records: ReadonlyArray<{ fields: Record<string, unknown> }>,
+  ) => mockShape(db, tenantId, records),
+}));
+
 // ── Import after mocks ────────────────────────────────────────────────────────
 
 const { searchEntities } = await import("./search.js");

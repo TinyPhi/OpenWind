@@ -24,6 +24,18 @@ import { factory } from "./factory.js";
 export const OVERVIEW_DAYS = [7, 14, 30, 90] as const;
 const TOP_ASSIGNEES = 8;
 const NEEDS_ATTENTION = 5;
+const RECENT_RECORDS = 8;
+
+/**
+ * A record's title: `subject`, `title` or `name`, only when the stored value is text, so a line-items table
+ * that carries one of those names is never read. Needs `ei` (entity_instances) in the query. Not redacted
+ * by field sensitivity (docs/specs/metric-definitions.md).
+ */
+const TITLE_SQL = sql.raw(`COALESCE(
+  CASE WHEN jsonb_typeof(ei.fields->'subject') = 'string' THEN ei.fields->>'subject' END,
+  CASE WHEN jsonb_typeof(ei.fields->'title') = 'string' THEN ei.fields->>'title' END,
+  CASE WHEN jsonb_typeof(ei.fields->'name') = 'string' THEN ei.fields->>'name' END
+)`);
 
 const QuerySchema = z.object({
   days: z.coerce
@@ -157,6 +169,18 @@ export interface OverviewData {
     closed: number;
     overdue: number;
     pastSla: number;
+  }>;
+  /** The newest records in scope (any state), newest first. */
+  recent: Array<{
+    id: string;
+    title: string | null;
+    workflowId: string;
+    workflowName: string;
+    stateLabel: string;
+    stateColor: string | null;
+    createdAt: string;
+    assignedTo: string | null;
+    assigneeName: string | null;
   }>;
   /** The open records furthest past their state's SLA, most overdue first. */
   needsAttention: Array<{
@@ -343,11 +367,7 @@ export async function buildOverview(
       hours_past: string;
     }>(sql`WITH ${scope}, ${slaTs}
       SELECT b.id,
-             COALESCE(
-               CASE WHEN jsonb_typeof(ei.fields->'subject') = 'string' THEN ei.fields->>'subject' END,
-               CASE WHEN jsonb_typeof(ei.fields->'title') = 'string' THEN ei.fields->>'title' END,
-               CASE WHEN jsonb_typeof(ei.fields->'name') = 'string' THEN ei.fields->>'name' END
-             ) AS title,
+             ${TITLE_SQL} AS title,
              b.workflow_id, w.name AS workflow_name, b.state_label, b.state_color,
              b.hours_in_state - b.sla_hours AS hours_past
         FROM breached b
@@ -355,6 +375,30 @@ export async function buildOverview(
         JOIN workflows w ON w.id = b.workflow_id AND w.tenant_id = ${tenantId}
        ORDER BY hours_past DESC, b.id
        LIMIT ${NEEDS_ATTENTION}`);
+
+    const recent = await rows<{
+      id: string;
+      title: string | null;
+      workflow_id: string;
+      workflow_name: string;
+      state_label: string;
+      state_color: string | null;
+      created_at: string;
+      assigned_to: string | null;
+      assignee_name: string | null;
+    }>(sql`WITH ${scope}
+      SELECT s.id,
+             ${TITLE_SQL} AS title,
+             s.workflow_id, w.name AS workflow_name, s.state_label, s.state_color,
+             to_char(s.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at,
+             s.assigned_to, tu.display_name AS assignee_name
+        FROM scope s
+        JOIN entity_instances ei ON ei.id = s.id AND ei.tenant_id = ${tenantId}
+        JOIN workflows w ON w.id = s.workflow_id AND w.tenant_id = ${tenantId}
+        LEFT JOIN tenant_users tu
+          ON tu.tenant_id = ${tenantId} AND tu.user_id = s.assigned_to
+       ORDER BY s.created_at DESC, s.id
+       LIMIT ${RECENT_RECORDS}`);
 
     const avg = resolved?.avg_hours;
     return {
@@ -411,6 +455,17 @@ export async function buildOverview(
         closed: n(r.closed),
         overdue: n(r.overdue),
         pastSla: n(r.past_sla),
+      })),
+      recent: recent.map((r) => ({
+        id: r.id,
+        title: r.title,
+        workflowId: r.workflow_id,
+        workflowName: r.workflow_name,
+        stateLabel: r.state_label,
+        stateColor: r.state_color,
+        createdAt: r.created_at,
+        assignedTo: r.assigned_to,
+        assigneeName: r.assignee_name,
       })),
       needsAttention: needsAttention.map((r) => ({
         id: r.id,

@@ -25,6 +25,7 @@ import {
   buildEntityCreatedPayload,
   loadEntityFields,
   resolveAssignedBy,
+  shapeFieldsForList,
 } from "./engine.js";
 import { redactFields, buildSensitivityMap } from "./redact.js";
 import type {
@@ -811,10 +812,17 @@ export async function listChildInstances(
 
   // Preserve relation order
   const byId = new Map(instances.map((i) => [i.id, i]));
-  const ordered = childIds.flatMap((id) => {
+  const found = childIds.flatMap((id) => {
     const i = byId.get(id);
     return i ? [rowToInstance(i)] : [];
   });
+  // A child is any record put under a parent, so it can hold a line-items table: shape the fields as the
+  // engine's own list does (count and totals, no rows, no revision key; #1259).
+  const shaped = await shapeFieldsForList(db, tenantId, found);
+  const ordered = found.map((i, index) => ({
+    ...i,
+    fields: shaped[index] ?? {},
+  }));
 
   const lastRel = pageRows[pageRows.length - 1];
   const nextCursor =

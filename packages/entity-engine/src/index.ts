@@ -26,6 +26,7 @@ export {
   addEntityInstanceTag,
   removeEntityInstanceTag,
   listEntityInstanceTags,
+  shapeFieldsForList,
 } from "./engine.js";
 export {
   registerEntityAuditHook,

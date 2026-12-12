@@ -26,19 +26,45 @@ type Workflow = {
   states: WorkflowState[];
 };
 
-type EntityRecord = {
-  id: string;
-  currentState: string | null;
-  createdAt?: string;
-  updatedAt?: string;
-  assignedTo?: string | null;
-  fields?: Record<string, unknown>;
-};
-
-type OrgUser = {
-  userId: string;
-  email: string;
-  displayName: string | null;
+/**
+ * What this page reads from GET /dashboard/overview (docs/specs/metric-definitions.md): the server owns the
+ * numbers, so the page counts nothing itself. Only the fields it uses are typed.
+ */
+type OverviewData = {
+  kpis: { open: number; overdue: number; pastSla: number };
+  series: Array<{ day: string; created: number; resolved: number }>;
+  byState: Array<{
+    label: string;
+    color: string | null;
+    isTerminal: boolean;
+    count: number;
+  }>;
+  byWorkflow: Array<{
+    workflowId: string;
+    total: number;
+    open: number;
+    closed: number;
+    overdue: number;
+    pastSla: number;
+  }>;
+  recent: Array<{
+    id: string;
+    title: string | null;
+    workflowName: string;
+    stateLabel: string;
+    stateColor: string | null;
+    createdAt: string;
+    assignedTo: string | null;
+    assigneeName: string | null;
+  }>;
+  needsAttention: Array<{
+    id: string;
+    title: string | null;
+    workflowName: string;
+    stateLabel: string;
+    stateColor: string | null;
+    hoursPastSla: number;
+  }>;
 };
 
 type WorkflowStat = {
@@ -46,7 +72,6 @@ type WorkflowStat = {
   total: number;
   open: number;
   closed: number;
-  records: EntityRecord[];
 };
 
 type Module = {
@@ -87,31 +112,9 @@ function getTodayLabel(locale: string): string {
 // never render them raw in UI text.
 const KNOWN_ROLES = ["admin", "agent", "user", "customer", "superadmin"];
 
-function recordTitle(rec: EntityRecord): string {
-  const f = rec.fields ?? {};
-  const v = f.subject ?? f.title ?? f.name;
-  return v ? String(v) : `#${rec.id.slice(0, 8)}`;
-}
-
-// Daily counts for the last `days` days, oldest first, based on `createdAt`.
-function dailyCounts(records: EntityRecord[], days: number): number[] {
-  const buckets = new Array(days).fill(0) as number[];
-  const now = new Date();
-  const todayStart = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate(),
-  ).getTime();
-  const dayMs = 86_400_000;
-  for (const r of records) {
-    if (!r.createdAt) continue;
-    const t = new Date(r.createdAt).getTime();
-    const dayIndex = days - 1 - Math.floor((todayStart - t) / dayMs);
-    if (dayIndex >= 0 && dayIndex < days) {
-      buckets[dayIndex] = (buckets[dayIndex] ?? 0) + 1;
-    }
-  }
-  return buckets;
+/** A record's title from the server, or a short id when it has none. */
+function titleOf(title: string | null, id: string): string {
+  return title !== null && title !== "" ? title : `#${id.slice(0, 8)}`;
 }
 
 const WORKFLOW_COLORS = [
@@ -896,12 +899,12 @@ export function Analytics(): React.ReactElement {
 
   const [stats, setStats] = useState<WorkflowStat[]>([]);
   const [modules, setModules] = useState<Module[]>([]);
-  const [users, setUsers] = useState<OrgUser[]>([]);
+  const [overview, setOverview] = useState<OverviewData | null>(null);
   const [loading, setLoading] = useState(true);
   const [roles, setRoles] = useState<string[]>([]);
   // Gates the data-fetch effect below until the role check resolves — without
   // this, a customer navigating straight to /analytics would trigger every
-  // tenant-KPI fetch (workflows/modules/users/entities) before the redirect
+  // tenant-KPI fetch (workflows, modules, the overview) before the redirect
   // fires, since these were two independent effects racing on mount.
   const [rolesReady, setRolesReady] = useState(false);
   const [isCustomer, setIsCustomer] = useState(false);
@@ -926,55 +929,40 @@ export function Analytics(): React.ReactElement {
 
   useEffect(() => {
     if (!rolesReady || isCustomer) return;
+    // The workflows give each card its states and colours; every number comes from the overview endpoint,
+    // so this page counts nothing and the figures agree with the Overview page (metric-definitions.md).
+    // 7 days: the sparkline is the last week of creations.
     Promise.all([
       fetchWithAuth(`${API_URL}/workflows`),
       fetchWithAuth(`${API_URL}/modules`),
-      fetchWithAuth(`${API_URL}/users`).catch(() => ({ data: [] })),
+      fetchWithAuth(`${API_URL}/dashboard/overview?days=7`),
     ])
-      .then(async ([wfRes, modRes, usersRes]) => {
+      .then(([wfRes, modRes, overviewRes]) => {
         // fetchWithAuth returns Promise<unknown> — the envelope shape is a
         // contract with the API, not something TS can infer from the call site.
         const workflows = (wfRes as { data?: Workflow[] }).data ?? [];
         const mods = (modRes as { data?: Module[] }).data ?? [];
+        const data = (overviewRes as { data?: OverviewData }).data ?? null;
         setModules(mods);
-        setUsers((usersRes as { data?: OrgUser[] }).data ?? []);
-
-        const wfStats = await Promise.all(
-          workflows.map(async (wf) => {
-            try {
-              const recRes = await fetchWithAuth(
-                `${API_URL}/entities?entityTypeId=${wf.entityTypeId}`,
-              );
-              // Same fetchWithAuth-returns-unknown contract as above.
-              const records = (recRes as { data?: EntityRecord[] }).data ?? [];
-              const terminalNames = new Set(
-                wf.states.filter((s) => s.isTerminal).map((s) => s.name),
-              );
-              const open = records.filter(
-                (r) => !terminalNames.has(r.currentState ?? ""),
-              ).length;
-              const closed = records.length - open;
-              return {
-                workflow: wf,
-                total: records.length,
-                open,
-                closed,
-                records,
-              };
-            } catch {
-              return {
-                workflow: wf,
-                total: 0,
-                open: 0,
-                closed: 0,
-                records: [],
-              };
-            }
+        setOverview(data);
+        setStats(
+          workflows.map((workflow) => {
+            const row = data?.byWorkflow.find(
+              (w) => w.workflowId === workflow.id,
+            );
+            return {
+              workflow,
+              total: row?.total ?? 0,
+              open: row?.open ?? 0,
+              closed: row?.closed ?? 0,
+            };
           }),
         );
-        setStats(wfStats);
       })
-      .catch(() => setStats([]))
+      .catch(() => {
+        setStats([]);
+        setOverview(null);
+      })
       .finally(() => setLoading(false));
   }, [rolesReady, isCustomer]);
 
@@ -987,53 +975,36 @@ export function Analytics(): React.ReactElement {
     (identity?.name ?? defaultName).split(" ")[0] ?? defaultName;
   const activeWorkflows = stats.filter((s) => s.workflow.isActive).length;
 
-  // recent records across all workflows (latest 8)
-  const recentRecords: RecentRecord[] = stats
-    .flatMap((s) =>
-      s.records.map((r) => {
-        const assignee = r.assignedTo
-          ? (users.find((u) => u.userId === r.assignedTo) ?? null)
-          : null;
-        return {
-          title: recordTitle(r),
-          workflowName: s.workflow.name,
-          workflowSlug: slugify(s.workflow.name),
-          state: r.currentState,
-          color:
-            s.workflow.states.find((st) => st.name === r.currentState)?.color ??
-            null,
-          createdAt: r.createdAt,
-          assigneeLabel: r.assignedTo
-            ? (assignee?.displayName ??
-              assignee?.email ??
-              t("analytics.unknownAssignee"))
-            : null,
-        };
-      }),
-    )
-    .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""))
-    .slice(0, 8);
+  // The newest records (the server sends 8). An assignee the server could not name reads as unknown.
+  const recentRecords: RecentRecord[] = (overview?.recent ?? []).map((r) => ({
+    title: titleOf(r.title, r.id),
+    workflowName: r.workflowName,
+    workflowSlug: slugify(r.workflowName),
+    state: r.stateLabel,
+    color: r.stateColor,
+    createdAt: r.createdAt,
+    assigneeLabel:
+      r.assignedTo !== null
+        ? (r.assigneeName ?? t("analytics.unknownAssignee"))
+        : null,
+  }));
 
-  // last-7-days sparkline for total record creation
-  const allRecords = stats.flatMap((s) => s.records);
-  const sparkTotal = dailyCounts(allRecords, 7);
+  // Records created over the last 7 days, oldest first, and today's count (UTC days, as on the Overview).
+  const sparkTotal = (overview?.series ?? []).map((d) => d.created);
   const createdToday = sparkTotal[sparkTotal.length - 1] ?? 0;
 
-  // aggregate open records by state (top 5 + "Other") for the donut
+  // Open records by state (top 5 + "Other") for the donut, from the server's counts.
   const stateAgg = new Map<
     string,
     { label: string; value: number; color: string }
   >();
-  for (const s of stats) {
-    for (const r of s.records) {
-      const st = s.workflow.states.find((x) => x.name === r.currentState);
-      if (!st || st.isTerminal) continue;
-      const key = `${s.workflow.id}:${st.name}`;
-      const color = st.color ?? "var(--accent-primary)";
-      const existing = stateAgg.get(key);
-      if (existing) existing.value += 1;
-      else stateAgg.set(key, { label: st.label, value: 1, color });
-    }
+  for (const s of overview?.byState ?? []) {
+    if (s.isTerminal || s.count === 0) continue;
+    const color = s.color ?? "var(--accent-primary)";
+    const key = `${s.label}:${color}`;
+    const existing = stateAgg.get(key);
+    if (existing) existing.value += s.count;
+    else stateAgg.set(key, { label: s.label, value: s.count, color });
   }
   const sortedStates = [...stateAgg.values()].sort((a, b) => b.value - a.value);
   const donutSegments =
@@ -1048,7 +1019,9 @@ export function Analytics(): React.ReactElement {
         ]
       : sortedStates;
 
-  // records past their state's SLA — sorted by how overdue they are
+  // Records past their state's SLA, most overdue first (the server sends the five furthest past). "Past
+  // SLA" is time in the state; "overdue" is the due date, which this page does not show.
+  const pastSlaCount = overview?.kpis.pastSla ?? 0;
   type OverdueRecord = {
     id: string;
     title: string;
@@ -1057,30 +1030,16 @@ export function Analytics(): React.ReactElement {
     color: string | null;
     overdueHours: number;
   };
-  const needsAttention: OverdueRecord[] = stats
-    .flatMap((s) =>
-      s.records.flatMap((r) => {
-        const st = s.workflow.states.find((x) => x.name === r.currentState);
-        if (!st || st.isTerminal || !st.slaHours) return [];
-        const since = r.updatedAt ?? r.createdAt;
-        if (!since) return [];
-        const hoursIn = (Date.now() - new Date(since).getTime()) / 3_600_000;
-        const overdueHours = hoursIn - st.slaHours;
-        if (overdueHours <= 0) return [];
-        return [
-          {
-            id: r.id,
-            title: recordTitle(r),
-            workflowSlug: slugify(s.workflow.name),
-            stateLabel: st.label,
-            color: st.color,
-            overdueHours,
-          },
-        ];
-      }),
-    )
-    .sort((a, b) => b.overdueHours - a.overdueHours)
-    .slice(0, 5);
+  const needsAttention: OverdueRecord[] = (overview?.needsAttention ?? []).map(
+    (r) => ({
+      id: r.id,
+      title: titleOf(r.title, r.id),
+      workflowSlug: slugify(r.workflowName),
+      stateLabel: r.stateLabel,
+      color: r.stateColor,
+      overdueHours: r.hoursPastSla,
+    }),
+  );
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "0" }}>
@@ -1190,16 +1149,14 @@ export function Analytics(): React.ReactElement {
           label={t("analytics.kpiOpen")}
           value={loading ? "—" : totalOpen}
           sub={
-            needsAttention.length > 0
-              ? t("analytics.kpiOverdue", { count: needsAttention.length })
+            pastSlaCount > 0
+              ? t("analytics.kpiPastSla", { count: pastSlaCount })
               : totalClosed > 0
                 ? t("analytics.kpiResolved", { count: totalClosed })
                 : t("analytics.kpiNoneResolved")
           }
           icon="🔄"
-          color={
-            needsAttention.length > 0 ? "hsl(350,80%,60%)" : "hsl(35,90%,50%)"
-          }
+          color={pastSlaCount > 0 ? "hsl(350,80%,60%)" : "hsl(35,90%,50%)"}
           onClick={() => void navigate("/records")}
         />
         <KpiCard
@@ -1534,7 +1491,7 @@ export function Analytics(): React.ReactElement {
             <SectionHeader
               title={t("analytics.needsAttention")}
               action={
-                needsAttention.length > 0 ? (
+                pastSlaCount > 0 ? (
                   <span
                     style={{
                       fontSize: "10px",
@@ -1546,9 +1503,7 @@ export function Analytics(): React.ReactElement {
                       border: "1px solid hsla(350,80%,60%,.25)",
                     }}
                   >
-                    {t("analytics.kpiOverdue", {
-                      count: needsAttention.length,
-                    })}
+                    {t("analytics.kpiPastSla", { count: pastSlaCount })}
                   </span>
                 ) : undefined
               }

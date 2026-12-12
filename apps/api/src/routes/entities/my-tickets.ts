@@ -16,6 +16,7 @@ import {
   normalizeTagText,
   escapeLikePattern,
   TAG_TEXT_MAX_LENGTH,
+  shapeFieldsForList,
 } from "@platform/entity-engine";
 import { factory } from "./factory.js";
 import { handleEntityError } from "../../lib/handle-entity-error.js";
@@ -142,6 +143,7 @@ export const myTicketsHandler = factory.createHandlers(
         tx
           .select({
             id: entityInstances.id,
+            entityTypeId: entityInstances.entityTypeId,
             workflowId: entityInstances.workflowId,
             currentState: entityInstances.currentState,
             fields: entityInstances.fields,
@@ -322,9 +324,23 @@ export const myTicketsHandler = factory.createHandlers(
       const childTickets = [];
       const workflowCounts = new Map<string, number>();
 
-      for (const row of accessibleRows) {
-        const rawFields = row.fields as Record<string, unknown>;
-        const accessMap = parseAccessMap(rawFields.__accessUsers);
+      // The tickets' fields are returned, so a line-items table is shaped as the engine's list shapes it
+      // (its count and totals, not its rows). The access map is read from the stored fields below.
+      const shapedFields = await withTenantContext(tenantId, (tx) =>
+        shapeFieldsForList(
+          tx,
+          tenantId,
+          accessibleRows.map((r) => ({
+            entityTypeId: r.entityTypeId,
+            fields: r.fields as Record<string, unknown>,
+          })),
+        ),
+      );
+
+      for (const [index, row] of accessibleRows.entries()) {
+        const storedFields = row.fields as Record<string, unknown>;
+        const rawFields = shapedFields[index] ?? {};
+        const accessMap = parseAccessMap(storedFields.__accessUsers);
         const reason = deriveAccessReason(
           userId,
           row.createdBy,

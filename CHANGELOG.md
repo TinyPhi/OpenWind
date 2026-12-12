@@ -18,6 +18,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **A test pins the 44px touch target in the stylesheet** (`min-height` on the inputs and buttons, `min-width` on the buttons). The admin-ui test config lets `index.css` through as text for it; other stylesheets are still stubbed.
 - Not done: formatting totals from the exact decimal string (#1338 S3). It needs an additive function in the shared `@platform/line-items` package for amounts of more than 15 significant digits.
 
+## [Unreleased — three places that return a record's fields now shape a line-items table, and every read site is reviewed (#1259)]
+
+### Fixed
+
+- **Search results, "my tickets" and a parent's child list returned a table's rows.** They select records themselves and returned `fields` as stored, so once the line-items type is on, a table would have gone out in full, with its revision key, past the size bound and the privacy rules. They now use `shapeFieldsForList`, which gives what the engine's own list gives: the table as its row count and totals, no rows, no revision key. One field-list query per entity type, however many records. Not reachable yet (the type is off).
+- **`PATCH /entities/:id/severity` returned the stored record.** `setEntityInstanceSeverity` returned the raw row, so a record with a table came back with its rows unshaped and the engine's `__rev` map. It now returns the record shaped like a get (the table with its computed cells and revision, no `__rev`). Found by an independent review of the audit, not by the guard: the engine's own file is exempt from the scan.
+- **The data-subject export carried `__rev`.** The export of a person's records listed `fields` as a column and removed only the access list; it now also removes the engine's revision map. A line-items table in a record the person created is still exported in full, on purpose (it is held about them; whether it belongs there is the owner's call).
+
+### Changed
+
+- **The read-site guard has no `todo` left.** All 34 sites that were unreviewed are classified `audited` with a reason: three are shaped; 21 read only the access list (`__accessUsers`) to decide who may see a record; the rest read one key, a title that is text, or evaluate conditions without returning the fields. Two new checks cover what the scan cannot see: the number of `rowToInstance(` calls in `engine.ts` (a new return path must be looked at) and any table descriptor that names the `fields` column. The type stays off: the guard fails if it is switched on with any `todo`, and the surfaces in the week-log still have to be made to shape a table first.
+
 ## [Unreleased — engine-reserved field names are refused by the database too, and line-items rules are tightened before they are wired in (#1259)]
 
 ### Changed
@@ -46,6 +58,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **`openwind_av_scan_total{outcome}`.** The av-scan worker counts every finished scan: `clean`, `quarantined`, or `failed` (counted once, when a job's fifth try is spent and the file is set to `scan_failed`). Each series exists from start-up at 0, so Prometheus sees the first failure as an increase. Not labelled by tenant (the tenant stays in the log line).
 - **`AvScanFailing` alert** (`docker/observability/alert.rules.yml`, warning): fires when any scan ends `failed` in 10 minutes. The usual cause is ClamAV being down or unreachable; each failed file is refused and must be uploaded again once it runs. Covered by promtool tests (a failure raises it and it clears; clean and quarantined scans never do); run `pnpm test:alerts` after changing the rules (CI does not run it).
 - Not added: a gauge that pings ClamAV on a timer. The counter catches an outage at the first failed upload, and the start-up check (#1355) catches one that is already there when the worker starts; a proactive ping would run in every process that serves metrics.
+
+## [Unreleased — the Analytics page takes its numbers from the Overview endpoint, and says past SLA where it meant it (#1341)]
+
+### Changed
+
+- **Analytics no longer counts in the browser.** It used to fetch every workflow's records (`/entities`, one page each, so exact only as far as the page it got) and the user list, and count them itself. It now reads `GET /dashboard/overview?days=7` for the KPIs, the per-workflow table, the state donut, today's creations and the last-week sparkline, the recent records and the needs-attention list, so its figures agree with the Overview page. It still reads `/workflows` (the cards' states and colours) and `/modules`.
+- **"Overdue" on this page was past SLA.** The page's "N overdue" counted records in a state longer than the state's SLA (from `updatedAt`), and showed the length of a five-row list (so never more than 5). It now says **N past SLA**, from the endpoint's full count, with the time in state counted from the real entry into it. New label `analytics.kpiPastSla` (English text in all 11 locales).
+- **The endpoint returns `recent`:** the 8 newest records in scope (id, title, workflow, state, UTC creation time, assignee and name), so the page needs no records or users fetch. A recent record now shows its state's label rather than the raw state name.
 
 ## [Unreleased — the record page forgets referenced titles at sign-out, and the analytics role guard sees every route a privilege can take (#1311)]
 
