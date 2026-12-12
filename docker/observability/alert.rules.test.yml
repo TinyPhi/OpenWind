@@ -1391,3 +1391,44 @@ tests:
             exp_annotations:
               summary: "Abnormal data export volume detected (entity, PII=true)"
               description: "Platform-wide export volume spiked (>5x 7d baseline with >=25 exports, or >=200,000 PII rows in 15m) for entity (includes_pii=true). Review export audit logs and follow docs/runbooks/breach-notification.md if exfiltration is suspected."
+
+  - name: a scan that ends failed raises AvScanFailing, and clean or quarantined scans do not (#1356)
+    interval: 1m
+    input_series:
+      # clean scans keep counting and must not alert; the failed series starts at 0 and steps to 1.
+      - series: 'openwind_av_scan_total{outcome="clean"}'
+        values: "0+3x30"
+      - series: 'openwind_av_scan_total{outcome="quarantined"}'
+        values: "0+1x30"
+      - series: 'openwind_av_scan_total{outcome="failed"}'
+        values: "0x8 1x22"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: AvScanFailing
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: AvScanFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              team: platform
+            exp_annotations:
+              summary: "Uploads are failing their antivirus scan"
+              description: "Antivirus scans ended failed 1 time(s) in the last 10 minutes. ClamAV is probably down or unreachable. Each failed file is refused and must be uploaded again once ClamAV runs; see docs/local-setup.md (Antivirus scanning)."
+      - eval_time: 25m
+        alertname: AvScanFailing
+        exp_alerts: []
+
+  - name: only clean and quarantined scans never raise AvScanFailing (#1356)
+    interval: 1m
+    input_series:
+      - series: 'openwind_av_scan_total{outcome="clean"}'
+        values: "0+5x30"
+      - series: 'openwind_av_scan_total{outcome="quarantined"}'
+        values: "0+2x30"
+      - series: 'openwind_av_scan_total{outcome="failed"}'
+        values: "0x30"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: AvScanFailing
+        exp_alerts: []

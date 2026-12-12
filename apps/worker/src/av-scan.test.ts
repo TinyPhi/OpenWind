@@ -7,6 +7,7 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { EventEmitter } from "node:events";
+import { avScanTotal } from "@platform/telemetry";
 
 // ── Mocks ──────────────────────────────────────────────────────────────────────
 
@@ -20,6 +21,9 @@ let capturedProcessor:
     }) => Promise<void>)
   | undefined;
 
+// The listeners the worker registers (completed, failed, ...), by event, captured at construction.
+const capturedListeners: Record<string, (...args: never[]) => unknown> = {};
+
 vi.mock("bullmq", () => ({
   Worker: vi.fn().mockImplementation(function (
     _queue: string,
@@ -27,7 +31,9 @@ vi.mock("bullmq", () => ({
   ) {
     capturedProcessor = processor as typeof capturedProcessor;
     return {
-      on: vi.fn(),
+      on: (event: string, listener: (...args: never[]) => unknown) => {
+        capturedListeners[event] = listener;
+      },
       close: vi.fn().mockResolvedValue(undefined),
     };
   }),
@@ -222,5 +228,36 @@ describe("av-scan worker", () => {
     await capturedProcessor!(makeJob());
 
     expect(mockDbUpdate).toHaveBeenCalled();
+  });
+});
+
+describe("av-scan outcome metric (#1356)", () => {
+  const add = vi.spyOn(avScanTotal, "add");
+
+  it("counts a clean scan", async () => {
+    add.mockClear();
+    mockSelectReturning([{ id: "file-uuid-1", scanStatus: "pending" }]);
+    simulateCleanScan();
+    mockDbUpdate.mockReturnValue({
+      set: vi
+        .fn()
+        .mockReturnValue({ where: vi.fn().mockResolvedValue(undefined) }),
+    });
+    await capturedProcessor!(makeJob());
+    expect(add).toHaveBeenCalledWith(1, { outcome: "clean" });
+  });
+
+  it("counts a scan as failed once, when the last try is spent, and not on an earlier try", async () => {
+    add.mockClear();
+    const failed = capturedListeners["failed"] as unknown as (
+      job: unknown,
+      err: Error,
+    ) => void;
+    expect(failed).toBeDefined();
+    failed(makeJob({ attemptsMade: 3 }), new Error("ClamAV refused"));
+    expect(add).not.toHaveBeenCalledWith(1, { outcome: "failed" });
+    failed(makeJob({ attemptsMade: 5 }), new Error("ClamAV refused"));
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(add).toHaveBeenCalledWith(1, { outcome: "failed" });
   });
 });

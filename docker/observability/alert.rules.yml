@@ -397,3 +397,14 @@ groups:
         annotations:
           summary: "Abnormal data export volume detected ({{ $labels.export_kind }}, PII={{ $labels.includes_pii }})"
           description: "Platform-wide export volume spiked (>5x 7d baseline with >=25 exports, or >=200,000 PII rows in 15m) for {{ $labels.export_kind }} (includes_pii={{ $labels.includes_pii }}). Review export audit logs and follow docs/runbooks/breach-notification.md if exfiltration is suspected."
+
+      # #1356: a scan ends `failed` after its fifth try (about 15 seconds), the file is set to scan_failed,
+      # and nothing scans it again. The usual cause is ClamAV being down or unreachable.
+      - alert: AvScanFailing
+        expr: sum(increase(openwind_av_scan_total{outcome="failed"}[10m])) > 0
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Uploads are failing their antivirus scan"
+          description: 'Antivirus scans ended failed {{ $value | printf "%.0f" }} time(s) in the last 10 minutes. ClamAV is probably down or unreachable. Each failed file is refused and must be uploaded again once ClamAV runs; see docs/local-setup.md (Antivirus scanning).'

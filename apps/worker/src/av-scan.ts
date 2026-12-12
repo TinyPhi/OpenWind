@@ -16,7 +16,7 @@
 
 import fsp, { type FileHandle } from "node:fs/promises";
 import net from "node:net";
-import { Worker } from "@platform/telemetry";
+import { Worker, avScanTotal } from "@platform/telemetry";
 import { eq, and } from "drizzle-orm";
 import { files, outboxEvents, withTenantContext } from "@platform/db";
 import { env } from "@platform/config";
@@ -34,6 +34,12 @@ type AvScanJob = {
   tenantId: string;
   storageKey: string;
 };
+
+// Every outcome series exists from start-up (at 0), so Prometheus sees the first failure as an increase
+// rather than as a series that appeared with a value (`increase` misses that first step; #1356).
+for (const outcome of ["clean", "quarantined", "failed"] as const) {
+  avScanTotal.add(0, { outcome });
+}
 
 // ── ClamAV INSTREAM protocol ──────────────────────────────────────────────────
 
@@ -177,6 +183,7 @@ export const avScanWorker = new Worker<AvScanJob>(
           .where(and(eq(files.id, fileId), eq(files.tenantId, tenantId))),
       );
 
+      avScanTotal.add(1, { outcome: "clean" });
       logger.info({ tenantId, fileId }, "av-scan: file is clean");
       return;
     }
@@ -189,6 +196,7 @@ export const avScanWorker = new Worker<AvScanJob>(
         .where(and(eq(files.id, fileId), eq(files.tenantId, tenantId))),
     );
 
+    avScanTotal.add(1, { outcome: "quarantined" });
     logger.warn(
       { tenantId, fileId, storageKey },
       "av-scan: file quarantined — virus detected",
@@ -248,6 +256,7 @@ avScanWorker.on("failed", (job, err) => {
   );
 
   if (isFinalAttempt) {
+    avScanTotal.add(1, { outcome: "failed" });
     // Write scan_failed status and emit system.error outbox event
     void (async () => {
       try {

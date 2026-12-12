@@ -539,6 +539,15 @@ export const mentionRecordFailureTotal = meter.createCounter(
   },
 );
 
+// #1356: how every antivirus scan ended (apps/worker/src/av-scan.ts). "failed" is counted once, when the
+// last of a job's 5 tries is spent: the file is set to `scan_failed`, nothing scans it again, and the usual
+// cause is ClamAV being down, so the AvScanFailing alert watches it. Deliberately unlabelled by tenant:
+// the tenantId stays in the log line.
+export const avScanTotal = meter.createCounter("openwind_av_scan_total", {
+  description:
+    "Antivirus scans by outcome (clean, quarantined, or failed after the last retry)",
+});
+
 // docs/specs/superset-gdpr-erasure.md (#728) — the outcome of a Superset erasure job. "failed" is
 // counted once, when the last retry is spent: that erasure never completed and needs an operator
 // (docs/runbooks/superset-erasure.md). Deliberately unlabelled by tenant: the tenantId stays in the log.
