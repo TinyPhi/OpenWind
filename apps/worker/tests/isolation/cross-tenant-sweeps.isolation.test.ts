@@ -96,13 +96,19 @@ async function seedTenant(tenantId: string, tag: string): Promise<void> {
     ${slot("old-expired", "expired", ago(5 * HOUR), ago(3 * HOUR))},
     ${slot("fresh", "pending", new Date(Date.now() + HOUR), new Date())}`);
 
-  const file = (suffix: string, scan: string, createdAt: Date): string =>
-    `('${tenantId}', 'm', 'n.txt', 'tenants/${tenantId}/files/${suffix}.txt', 'text/plain', 1, '${scan}', 'u', '${createdAt.toISOString()}')`;
+  const file = (
+    suffix: string,
+    scan: string,
+    createdAt: Date,
+    updatedAt: Date = createdAt,
+  ): string =>
+    `('${tenantId}', 'm', 'n.txt', 'tenants/${tenantId}/files/${suffix}.txt', 'text/plain', 1, '${scan}', 'u', '${createdAt.toISOString()}', '${updatedAt.toISOString()}')`;
   await adminRows(`INSERT INTO files (tenant_id, module_slug, original_name, storage_key,
-    mime_type, size_bytes, scan_status, uploaded_by, created_at) VALUES
+    mime_type, size_bytes, scan_status, uploaded_by, created_at, updated_at) VALUES
     ${file("stale-pending", "pending", ago(48 * HOUR))},
     ${file("soft-deleted", "deleted", ago(HOUR))},
     ${file("fresh-pending", "pending", new Date())},
+    ${file("rescanned-pending", "pending", ago(48 * HOUR), new Date())},
     ${file("clean", "clean", ago(72 * HOUR))}`);
 
   await adminRows(
@@ -201,6 +207,8 @@ describe("cross-tenant sweeps as NOBYPASSRLS app_user (#1078)", () => {
       expect(remaining.map((r) => r["storage_key"])).toEqual([
         `tenants/${tenantId}/files/clean.txt`,
         `tenants/${tenantId}/files/fresh-pending.txt`,
+        // Uploaded 48 hours ago, made pending just now by files:rescan (#1359): the clock is updated_at.
+        `tenants/${tenantId}/files/rescanned-pending.txt`,
       ]);
     }
   });

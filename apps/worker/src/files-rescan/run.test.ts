@@ -59,6 +59,22 @@ describe("runFilesRescan exit codes (#1353)", () => {
     expect(c.err.join("\n")).toContain("SKIP_AV_SCAN is true");
   });
 
+  it("exits 1 with its own message for a tenant that is not active", async () => {
+    const c = io();
+    const rescan = vi.fn().mockRejectedValue(new FileError("TENANT_INACTIVE"));
+    expect(await runFilesRescan(["--tenant", TENANT], c.io, rescan)).toBe(1);
+    expect(c.err.join("\n")).toContain("deactivated, trial-expired or missing");
+  });
+
+  it("says where the results show up once files are queued", async () => {
+    const c = io();
+    const rescan = vi
+      .fn()
+      .mockResolvedValue({ queued: 1, failed: 0, remaining: 0 });
+    await runFilesRescan(["--tenant", TENANT], c.io, rescan);
+    expect(c.out.join("\n")).toContain("openwind_av_scan_total");
+  });
+
   it("exits 1 on any other failure", async () => {
     const c = io();
     const rescan = vi.fn().mockRejectedValue(new Error("redis is down"));

@@ -8,6 +8,7 @@ export type FileErrorCode =
   | "FILE_NOT_FOUND"
   | "SCAN_FAILED"
   | "SCAN_DISABLED"
+  | "TENANT_INACTIVE"
   | "PROVIDER_ERROR"
   | "STORAGE_WRITE_FAILED"
   | "STORAGE_READ_FAILED"

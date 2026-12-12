@@ -59,8 +59,19 @@ export async function runFilesRescan(
         "Run it again to queue the next batch (or raise --limit). Files are scanned by the worker; watch its log.",
       );
     }
+    if (result.queued > 0) {
+      io.out(
+        "The worker scans them now: results are in its log and in the openwind_av_scan_total metric.",
+      );
+    }
     return 0;
   } catch (err: unknown) {
+    if (err instanceof FileError && err.code === "TENANT_INACTIVE") {
+      io.err(
+        "This tenant is deactivated, trial-expired or missing: the worker skips its scan jobs, so nothing would be scanned. Reactivate the tenant first.",
+      );
+      return 1;
+    }
     if (err instanceof FileError && err.code === "SCAN_DISABLED") {
       io.err(
         "SKIP_AV_SCAN is true: unscanned files are served as they are, and nothing would scan them. Turn scanning on (SKIP_AV_SCAN=false, ClamAV running) first.",
