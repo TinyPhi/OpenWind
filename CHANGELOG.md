@@ -39,6 +39,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - **Start-up check.** With `SKIP_AV_SCAN` not set, the worker sends ClamAV one `PING` (3 s timeout) when it starts and logs a warning (naming `CLAMAV_HOST` and `CLAMAV_PORT`, not their values) if it does not answer `PONG`: every upload would fail its scan (5 tries over about 15 seconds, then `scan_failed`), and nothing scans it again, so it must be uploaded again once ClamAV is running. An existing `.env.local` from before the `av` profile hits exactly this. The check is not awaited and never throws, so it cannot hold up or break start-up; it does not run when scanning is skipped.
 
+## [Unreleased — the Analytics page takes its numbers from the Overview endpoint, and says past SLA where it meant it (#1341)]
+
+### Changed
+
+- **Analytics no longer counts in the browser.** It used to fetch every workflow's records (`/entities`, one page each, so exact only as far as the page it got) and the user list, and count them itself. It now reads `GET /dashboard/overview?days=7` for the KPIs, the per-workflow table, the state donut, today's creations and the last-week sparkline, the recent records and the needs-attention list, so its figures agree with the Overview page. It still reads `/workflows` (the cards' states and colours) and `/modules`.
+- **"Overdue" on this page was past SLA.** The page's "N overdue" counted records in a state longer than the state's SLA (from `updatedAt`), and showed the length of a five-row list (so never more than 5). It now says **N past SLA**, from the endpoint's full count, with the time in state counted from the real entry into it. New label `analytics.kpiPastSla` (English text in all 11 locales).
+- **The endpoint returns `recent`:** the 8 newest records in scope (id, title, workflow, state, UTC creation time, assignee and name), so the page needs no records or users fetch. A recent record now shows its state's label rather than the raw state name.
+
 ## [Unreleased — the record page forgets referenced titles at sign-out, and the analytics role guard sees every route a privilege can take (#1311)]
 
 ### Fixed

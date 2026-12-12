@@ -36,7 +36,7 @@ All counts are per tenant, over **records in scope**: records with a workflow, n
 | Surface                                   | Source                                                                     | Status                                                                                                                                                 |
 | ----------------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Overview page (`GET /dashboard/overview`) | The definition itself, in SQL: `apps/api/src/routes/dashboard/overview.ts` | Done. Also returns `kpis.pastSla`, `byWorkflow` and `needsAttention` (#1341).                                                                          |
-| Analytics page                            | Counts in the browser from the records it loads                            | To be moved onto the Overview endpoint (owner decision A′). Until then its numbers can differ.                                                         |
+| Analytics page                            | `GET /dashboard/overview?days=7`; it counts nothing itself                 | Done (#1341 step 2). Its "needs attention" figure is **past SLA**, labelled as such; it shows no overdue (due date) figure.                            |
 | Reporting (embedded Superset)             | Superset datasets over the analytics views                                 | Off for current prospects. When on, its "open", "overdue" and "past SLA" datasets must match this page; the consistency test below is not written yet. |
 
 ## §T Tasks
@@ -44,7 +44,7 @@ All counts are per tenant, over **records in scope**: records with a workflow, n
 | id  | task                                                                                                         | status |
 | --- | ------------------------------------------------------------------------------------------------------------ | ------ |
 | T1  | Overview endpoint returns past SLA, per-workflow counts and the needs-attention list, with a test            | done   |
-| T2  | Analytics takes its KPIs, workflow table and needs-attention list from the endpoint; drop browser counting   | todo   |
+| T2  | Analytics takes its KPIs, workflow table and needs-attention list from the endpoint; drop browser counting   | done   |
 | T3  | Consistency test: one seeded dataset through the endpoint and the analytics-view SQL; fail on any difference | todo   |
 
 ## §B Notes and limits

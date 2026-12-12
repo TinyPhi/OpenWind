@@ -465,6 +465,28 @@ describe("buildOverview numbers (tenant A, 7 days, fixed clock)", () => {
     const o = await buildOverview(TENANT_A, 7, undefined, NOW);
     expect(o.needsAttention.map((r) => r.stateLabel)).not.toContain("Resolved");
   });
+
+  it("lists the newest records first, any state, with title, assignee name and UTC creation time (#1341 step 2)", async () => {
+    const o = await buildOverview(TENANT_A, 7, undefined, NOW);
+    // Five records in scope (the deleted one and the one with no workflow are left out), newest first.
+    expect(
+      o.recent.map((r) => [r.title, r.stateLabel, r.assigneeName, r.createdAt]),
+    ).toEqual([
+      ["Reset password", "Open", "Asha from A", "2026-12-09T18:00:00Z"],
+      ["Printer jam", "In progress", "Asha from A", "2026-12-05T10:00:00Z"],
+      [null, "Resolved", null, "2026-12-04T08:00:00Z"],
+      [null, "Resolved", null, "2026-11-28T08:00:00Z"],
+      [null, "Open", null, "2026-11-20T10:00:00Z"],
+    ]);
+    expect(o.recent.map((r) => r.assignedTo)).toEqual([
+      U1,
+      U1,
+      null,
+      null,
+      null,
+    ]);
+    expect(o.recent.every((r) => r.workflowId === workflowA)).toBe(true);
+  });
 });
 
 describe("tenant isolation", () => {
@@ -482,6 +504,11 @@ describe("tenant isolation", () => {
     expect(o.needsAttention.map((r) => r.workflowId)).toEqual([
       workflowB,
       workflowB,
+    ]);
+    // Recent: only B's records, and B's own name for the shared user id.
+    expect(o.recent.map((r) => [r.workflowId, r.assigneeName])).toEqual([
+      [workflowB, "Someone Else in B"],
+      [workflowB, "Someone Else in B"],
     ]);
   });
 
