@@ -42,6 +42,7 @@ vi.mock("@platform/files", () => ({
 }));
 
 const mockTenantRows = vi.fn();
+const mockIsTenantActive = vi.fn();
 const mockWithTenantContext = vi.fn();
 const mockTxSelect = vi.fn();
 const mockTxDelete = vi.fn();
@@ -55,6 +56,7 @@ vi.mock("@platform/db", () => ({
     select: () => ({ from: () => ({ where: () => mockTenantRows() }) }),
   },
   withTenantContext: (...args: unknown[]) => mockWithTenantContext(...args),
+  isTenantActive: (...args: unknown[]) => mockIsTenantActive(...args),
   tenants: { id: "id", trialEndsAt: "trialEndsAt", status: "status" },
   files: {
     id: "id",
@@ -92,6 +94,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockUnlink.mockResolvedValue(undefined);
   mockTenantRows.mockResolvedValue([{ id: "tenant-1", trialEndsAt: null }]);
+  mockIsTenantActive.mockResolvedValue(true);
   mockWithTenantContext.mockImplementation(
     (_tenantId: string, fn: (tx: typeof fakeTx) => Promise<unknown>) =>
       fn(fakeTx),
@@ -159,6 +162,30 @@ describe("file-cleanup worker", () => {
     await capturedProcessor!();
 
     expect(mockTxDelete).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves a tenant that is not active alone, and still sweeps the next one (#1361)", async () => {
+    mockTenantRows.mockResolvedValue([
+      { id: "tenant-off", trialEndsAt: null },
+      { id: "tenant-on", trialEndsAt: null },
+    ]);
+    mockIsTenantActive.mockImplementation(
+      async (id: string) => id !== "tenant-off",
+    );
+    mockSelect([
+      { id: "file-1", storageKey: "k/file-1.pdf", scanStatus: "pending" },
+    ]);
+    mockDelete();
+
+    await capturedProcessor!();
+
+    // Only the active tenant's work ran: its query, its unlink, its delete.
+    expect(mockWithTenantContext.mock.calls.map((c) => c[0])).toEqual([
+      "tenant-on",
+      "tenant-on",
+    ]);
+    expect(mockUnlink).toHaveBeenCalledTimes(1);
+    expect(mockTxDelete).toHaveBeenCalledTimes(1);
   });
 
   it("isolates a failing tenant: logs it and still sweeps the next tenant", async () => {
