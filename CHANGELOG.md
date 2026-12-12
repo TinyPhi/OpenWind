@@ -25,6 +25,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Reserved field names (database).** `entity_fields.name` cannot start with `__` or be `constructor` or `prototype` (migration 0177). The engine already refused them; module seed SQL and direct inserts did not go through the engine. `__rev`, the per-table revision of the coming line-items field, shares the namespace with `__accessUsers`.
 - **Line-items rules, not yet reachable.** Cells are read from the row itself, never inherited (a column called `constructor` satisfied "required" with `Object.prototype.constructor`; `constructor` and `prototype` are no longer valid column keys); the audit size cap counts bytes, so Hindi or Tamil text cannot pass a character count and exceed it; a column change that makes a stored row invalid no longer locks the record, only new and changed rows are checked.
 
+## [Unreleased — an operator command scans the files a skipped scan left as unscanned (#1353)]
+
+### Added
+
+- **`pnpm files:rescan --tenant <uuid> [--limit <n>]`.** A file stored while `SKIP_AV_SCAN` was true is `unscanned`, and a server that scans refuses it; a scan is queued only at upload, so nothing could scan it later. The command moves up to `--limit` (default 500, at most 5000) of the tenant's `unscanned` files to `pending` and queues a scan job for each; the worker does the scanning, and each ends `clean` or `quarantined`. It refuses while `SKIP_AV_SCAN` is true (the files are served anyway, and a queue with no scanner would turn them into `scan_failed`). A file whose job cannot be queued goes back to `unscanned`, never left `pending` with no job: the hourly cleanup deletes a `pending` file 24 hours after it last changed (it counted from the upload before, which would have deleted every old file the command queued; it now counts from `updated_at`). It refuses a tenant that is deactivated, trial-expired or missing, because the worker skips that tenant's scan jobs. It prints how many were queued and how many are left, and exits 1 if any could not be queued. The exit code comes from a function that returns it, with a test.
+
 ## [Unreleased — granting a demo persona a role is limited to sandbox users, and the identity cleanup records who did it (#1339)]
 
 ### Changed
@@ -55,7 +61,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - **`SKIP_AV_SCAN=true` no longer marks uploads `clean`.** They are stored as `unscanned` (migration 0180 widens the `files.scan_status` check). An unscanned file is downloaded and attached only while the setting is still true: on a server that scans, for example when a demo database is copied onto it, it is refused (`FILE_NOT_SCANNED`, 422 on the agent download; the partner download answers 404 as for any file that is not ready) instead of being served as if it had passed. A status the code does not know is refused too.
 - **The UI says "Not scanned"** on the card and the chips for such a file (English text in all 11 locales, like the rest of that group), and no longer treats it as a failed scan. The attachment list now includes unscanned files so they can be labelled.
-- **Existing rows are not changed.** A `clean` row from a past skipped upload cannot be told apart from a scanned one. On a database that came from a demo and now sits on a server that scans, delete the files that matter or upload them again: nothing can scan an `unscanned` file later yet (an operator command is #1353). Never set them to `pending` by hand: no scan is queued, and the hourly cleanup deletes every `pending` file older than 24 hours.
+- **Existing rows are not changed.** A `clean` row from a past skipped upload cannot be told apart from a scanned one. On a database that came from a demo and now sits on a server that scans, scan them with `pnpm files:rescan --tenant <uuid>` (#1353), or delete them or upload them again. Never set them to `pending` by hand: no scan is queued, and the hourly cleanup deletes every `pending` file older than 24 hours.
 - **Partner API:** an upload answered `clean` under `SKIP_AV_SCAN=true`; it now answers `unscanned`. The status enum in the OpenAPI document includes it.
 
 ## [Unreleased — Zitadel is pinned to v4.20.6]

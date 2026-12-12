@@ -130,6 +130,16 @@ with `docker compose --profile av up -d` and set `SKIP_AV_SCAN=false`. This is f
 server that prospects or customers sign in to must scan, and the API and worker log a warning at startup while
 `SKIP_AV_SCAN=true`.
 
+A database copied from a demo onto a server that scans carries files stored as `unscanned`, which that server
+refuses. With ClamAV running and `SKIP_AV_SCAN=false`, queue a scan for a tenant's files with
+`pnpm files:rescan --tenant <uuid> [--limit <n>]` (500 at a time by default; run it again until it says none
+are left, and watch the worker's log: a file ends `clean` or `quarantined`). Never set those files to
+`pending` by hand: no scan is queued, and the hourly cleanup deletes a `pending` file 24 hours after it last
+changed. The command refuses a tenant that is deactivated, trial-expired or missing, because the worker skips
+that tenant's scan jobs and the files would be deleted unscanned: reactivate it first. Stop it with Ctrl-C (it
+finishes the file in hand), never `kill -9`: a file killed between its move to `pending` and its job is
+deleted 24 hours later.
+
 Stage and production always scan. Stage is run exactly like production (`docker-compose.prod.yml`,
 `NODE_ENV=production`), so the guards below cover it too: the production compose file takes ClamAV off
 the profile, `pnpm --filter @platform/openbao-deploy check:prod-compose` fails if it is not in the stack, and the
