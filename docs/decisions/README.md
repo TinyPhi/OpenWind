@@ -51,7 +51,7 @@ status and what amends it. Update it, including the routing table below, in the 
 | [023](ADR-023-openbao-secrets-manager.md)                        | OpenBao as the secrets manager             | Accepted (2026-12-09)     | —                               | Ops           |
 | [024](ADR-024-multi-lingual-ui.md)                               | Multi-lingual UI                           | Accepted                  | —                               | UI            |
 | [025](ADR-025-whatsapp-ticket-alerts.md)                         | WhatsApp ticket alerts                     | Accepted (2026-12-08)     | —                               | 3E            |
-| [026](ADR-026-line-items-field.md)                               | Line-items field type                      | Accepted (2026-12-08)     | —                               | Entity engine |
+| [026](ADR-026-line-items-field.md)                               | Line-items field type                      | Accepted (2026-12-08)     | Amendment 1 (Proposed)          | Entity engine |
 | [027](ADR-027-line-items-reporting-projection.md)                | Reporting over line items                  | Proposed                  | —                               | 3G            |
 | [028](ADR-028-workflow-and-entity-type-versioning.md)            | Workflow and entity-type versioning        | Accepted (2026-12-08)     | —                               | Core          |
 | [029](ADR-029-org-directory.md)                                  | Org directory                              | Proposed                  | —                               | Platform      |
