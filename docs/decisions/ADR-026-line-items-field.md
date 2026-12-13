@@ -11,7 +11,7 @@ item lines), `docs/specs/line-items-field.md` and
 `docs/specs/demo-packs.md` (N21–N23; both land with the demo-packs pull request and are not yet on `main`), `docs/specs/module-upgrade-workflow.md`
 **Supersedes:** —
 **Superseded by:** —
-**Amended by:** Amendment 1 (2026-12-13, Proposed), at the end of this document
+**Amended by:** Amendment 1 (2026-12-13, accepted 2026-12-14), at the end of this document
 
 ---
 
@@ -268,7 +268,7 @@ modules (Invoice, Purchase Order) adopt the field.
 
 ## Amendment 1 (2026-12-13): a column may carry its own sensitivity
 
-**Status:** Proposed (drafted 2026-12-13 at the owner's choice of option B; accepted when the owner records it).
+**Status:** Accepted (owner, 2026-12-14, as written: [owner decision on #1364](https://github.com/TinyPhi/OpenWind/pull/1364#issuecomment-7679652709)). Drafted 2026-12-13 at the owner's choice of option B. The one open question, whether the total of a redacted column stays visible, was answered **keep**, as Decision 8 already keeps `rowCount` and `totals` for a tagged table.
 
 **Amends:** Decision 2 (column definition), Decision 8 (audit redaction), Decision 9 (column changes after data exists) and Decision 10 (privacy posture). Specified in `docs/specs/line-items-column-sensitivity.md`.
 

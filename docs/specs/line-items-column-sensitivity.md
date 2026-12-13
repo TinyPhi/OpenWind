@@ -1,14 +1,14 @@
 # Line-items column sensitivity
 
-> Each column of a line-items table may carry its own sensitivity, so audit and partner reads redact only the sensitive cells instead of the whole table. Draft of an ADR-026 amendment, for the owner to accept.
+> Each column of a line-items table may carry its own sensitivity, so audit and partner reads redact only the sensitive cells instead of the whole table. The requirements for ADR-026 Amendment 1, accepted by the owner on 2026-12-14.
 
-status: draft
+status: approved
 created: 2026-12-13
-updated: 2026-12-13
+updated: 2026-12-14
 
 Related: [ADR-026](../decisions/ADR-026-line-items-field.md) (Decisions 2, 8, 9, 10), [line-items-field](line-items-field.md) (O11), #1259, #1338
 
-The owner chose this design (option B, "per-column sensitivity") on 2026-12-13 and told the agent to put it into the ADR. The decision text is **ADR-026 Amendment 1, marked Proposed**: this spec holds the requirements and tasks, and the ADR holds the decisions, so the wording lives in one place. Accepting the amendment is the owner's.
+The owner chose this design (option B, "per-column sensitivity") on 2026-12-13 and told the agent to put it into the ADR. The decision text is **ADR-026 Amendment 1, accepted by the owner on 2026-12-14** ([comment on #1364](https://github.com/TinyPhi/OpenWind/pull/1364#issuecomment-7679652709)): this spec holds the requirements and tasks, and the ADR holds the decisions, so the wording lives in one place.
 
 ---
 
@@ -66,23 +66,23 @@ R6: the field builder says what the level does and does not do, where it is chos
 
 Not started. They begin when the owner has accepted the amendment.
 
-| id  | task                                                                                                    | phase | status | depends |
-| --- | ------------------------------------------------------------------------------------------------------- | ----- | ------ | ------- |
-| T0  | owner accepts ADR-026 Amendment 1 (now in the ADR as Proposed) and answers Q1                           | 0     | todo   | —       |
-| T1  | `sensitivity` on the column schema; `redactedColumnKeys` with the compute rule; unit and fuzz tests     | 1     | todo   | T0      |
-| T2  | audit diff: redact cells of redacted columns; isolation test with a financial column and a computed one | 1     | todo   | T1      |
-| T3  | third-party read: redact the same cells; test through the real route                                    | 2     | todo   | T1      |
-| T4  | definition edit: allow and audit a column's sensitivity change                                          | 2     | todo   | T1      |
-| T5  | admin-ui builder control and hint (R6), phone width                                                     | 3     | todo   | T4      |
+| id  | task                                                                                                    | phase | status          | depends |
+| --- | ------------------------------------------------------------------------------------------------------- | ----- | --------------- | ------- |
+| T0  | owner accepts ADR-026 Amendment 1 and answers Q1                                                        | 0     | done 2026-12-14 | —       |
+| T1  | `sensitivity` on the column schema; `redactedColumnKeys` with the compute rule; unit and fuzz tests     | 1     | todo            | T0      |
+| T2  | audit diff: redact cells of redacted columns; isolation test with a financial column and a computed one | 1     | todo            | T1      |
+| T3  | third-party read: redact the same cells; test through the real route                                    | 2     | todo            | T1      |
+| T4  | definition edit: allow and audit a column's sensitivity change                                          | 2     | todo            | T1      |
+| T5  | admin-ui builder control and hint (R6), phone width                                                     | 3     | todo            | T4      |
 
 phase gate: tests of the phase pass before the next; `/security-review` before T2 and T3 merge, because they decide what leaves the system.
 
 ## §B Open questions
 
-- **Q1. Totals of a redacted column.** Decision 8 keeps `rowCount` and `totals` visible for a tagged table. This spec keeps that for a redacted column too (so a financial column's total still shows in the audit and in partner list reads). Recommended: keep, for one rule everywhere. The alternative, redacting a redacted column's total as well, makes the summary of an invoice table useless to a partner. Owner to confirm.
+- **Q1. Totals of a redacted column.** Decision 8 keeps `rowCount` and `totals` visible for a tagged table. This spec keeps that for a redacted column too (so a financial column's total still shows in the audit and in partner list reads). The alternative, redacting a redacted column's total as well, would make the summary of an invoice table useless to a partner. **Decided (owner, 2026-12-14): keep totals visible**, for one rule everywhere.
 
 ---
 
 ## The decision text
 
-ADR-026 **Amendment 1 (2026-12-13, Proposed)**, at the end of [`docs/decisions/ADR-026-line-items-field.md`](../decisions/ADR-026-line-items-field.md): Decisions A1 (a column may carry a sensitivity; it never weakens its table; a computed column inherits), A2 (redaction per cell), A3 (changing a column's sensitivity after data exists) and A4 (what stays as it is).
+ADR-026 **Amendment 1 (2026-12-13, accepted 2026-12-14)**, at the end of [`docs/decisions/ADR-026-line-items-field.md`](../decisions/ADR-026-line-items-field.md): Decisions A1 (a column may carry a sensitivity; it never weakens its table; a computed column inherits), A2 (redaction per cell), A3 (changing a column's sensitivity after data exists) and A4 (what stays as it is).
