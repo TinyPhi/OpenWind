@@ -135,6 +135,9 @@ below:
      scope: one user's rows across every table with a user reference (`created_by`, `assigned_to`,
      etc.), not every row for a tenant — requires enumerating those FKs, which `tenant-purge.ts`
      doesn't currently need to do since it deletes by `tenant_id`.
+
+     Erasure covers OpenWind's own data. The identity provider keeps a deleted user's name, e-mail and phone in its event history (confirmed on Zitadel v4.20.6), and that cannot be removed from OpenWind's side; the certificate of deletion, the privacy notice and the data processing agreement must say so.
+
    - **IP allowlisting** (`ip_allowlist[]`) becomes a field on the existing `tenants.config` jsonb
      (or a typed column if the auth-middleware query pattern needs indexing), not new
      infrastructure, per Decision #3's table-shape reasoning about not inventing a `tenant_config`
