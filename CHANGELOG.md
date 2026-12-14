@@ -3,6 +3,13 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — the scan worker no longer overwrites a file that changed during the scan, and the cleanup leaves inactive tenants alone (#1361)]
+
+### Fixed
+
+- **The scan worker records its verdict only while the file is still `pending`.** It read the status once, scanned, and then wrote `clean`, `quarantined` or `scan_failed` unconditionally. A scan takes seconds to hours, and in that time the owner can delete the file or the hourly cleanup can claim it, so the write brought back a row whose bytes were being removed, or overwrote a `clean` file with `scan_failed` on a late failure. Each write now has a `scan_status = 'pending'` condition. When it matches no row nothing follows from it: no quarantine notice, no attachment note, no `system.error` event, no outcome count, and a warning is logged. Tested against a real database by changing the file's status mid-scan; removing the condition makes five of those tests fail.
+- **The hourly file cleanup skips a tenant that is deactivated, trial-expired or missing.** The scan worker returns without a status change for such a tenant, so its uploads stay `pending` with nothing left to scan them, and the cleanup deleted them as abandoned 24 hours later: files that were never scanned. The cleanup now leaves the tenant alone while it is not active (its soft-deleted files are not purged either until it is). This defers the loss, it does not remove it: nothing re-queues those scans when the tenant is reactivated, so an old upload that is still `pending` then is deleted by the next run (tracked in #1361). A suspended tenant's stale pending file is kept in the real-database sweep test.
+
 ## [Unreleased — the engine can store, revise and read a line-items table (not yet available to admins) (#1259)]
 
 ### Added

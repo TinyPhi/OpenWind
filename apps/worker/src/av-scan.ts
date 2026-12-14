@@ -175,13 +175,33 @@ export const avScanWorker = new Worker<AvScanJob>(
     const handle = await fsp.open(resolveStoragePath(storageKey), "r");
     const verdict = await scanWithClamav(handle).finally(() => handle.close());
 
-    if (verdict === "clean") {
-      await withTenantContext(tenantId, (tx) =>
-        tx
+    // The verdict is recorded only while the file is still `pending`: a scan takes seconds to hours, and
+    // in that time the file can be deleted by its owner or claimed by the hourly cleanup. An unconditional
+    // write would bring back a row whose bytes are being, or have been, removed.
+    const record = (scanStatus: "clean" | "quarantined"): Promise<number> =>
+      withTenantContext(tenantId, async (tx) => {
+        const rows = await tx
           .update(files)
-          .set({ scanStatus: "clean", updatedAt: new Date() })
-          .where(and(eq(files.id, fileId), eq(files.tenantId, tenantId))),
-      );
+          .set({ scanStatus, updatedAt: new Date() })
+          .where(
+            and(
+              eq(files.id, fileId),
+              eq(files.tenantId, tenantId),
+              eq(files.scanStatus, "pending"),
+            ),
+          )
+          .returning({ id: files.id });
+        return rows.length;
+      });
+
+    if (verdict === "clean") {
+      if ((await record("clean")) === 0) {
+        logger.warn(
+          { tenantId, fileId },
+          "av-scan: the file changed while it was scanned; the result was not recorded",
+        );
+        return;
+      }
 
       avScanTotal.add(1, { outcome: "clean" });
       logger.info({ tenantId, fileId }, "av-scan: file is clean");
@@ -189,12 +209,13 @@ export const avScanWorker = new Worker<AvScanJob>(
     }
 
     // Infected → quarantine
-    await withTenantContext(tenantId, (tx) =>
-      tx
-        .update(files)
-        .set({ scanStatus: "quarantined", updatedAt: new Date() })
-        .where(and(eq(files.id, fileId), eq(files.tenantId, tenantId))),
-    );
+    if ((await record("quarantined")) === 0) {
+      logger.warn(
+        { tenantId, fileId },
+        "av-scan: the file changed while it was scanned; the result was not recorded",
+      );
+      return;
+    }
 
     avScanTotal.add(1, { outcome: "quarantined" });
     logger.warn(
@@ -259,12 +280,23 @@ avScanWorker.on("failed", (job, err) => {
     avScanTotal.add(1, { outcome: "failed" });
     // Write scan_failed status and emit system.error outbox event
     void (async () => {
+      // False only when the file is no longer pending (clean, deleted, gone): then nothing is recorded or
+      // reported, because the scan did not fail the file.
+      let recorded = true;
       try {
-        await withTenantContext(tenantId, async (tx) => {
-          await tx
+        recorded = await withTenantContext(tenantId, async (tx) => {
+          const rows = await tx
             .update(files)
             .set({ scanStatus: "scan_failed", updatedAt: new Date() })
-            .where(and(eq(files.id, fileId), eq(files.tenantId, tenantId)));
+            .where(
+              and(
+                eq(files.id, fileId),
+                eq(files.tenantId, tenantId),
+                eq(files.scanStatus, "pending"),
+              ),
+            )
+            .returning({ id: files.id });
+          if (rows.length === 0) return false;
 
           await tx.insert(outboxEvents).values({
             tenantId,
@@ -288,12 +320,21 @@ avScanWorker.on("failed", (job, err) => {
             // (which would make it look like an undelivered row nothing ever picks up).
             deliveredAt: new Date(),
           });
+          return true;
         });
       } catch (writeErr) {
         logger.error(
           { tenantId, fileId, writeErr: String(writeErr) },
           "av-scan: failed to write scan_failed status",
         );
+      }
+
+      if (!recorded) {
+        logger.warn(
+          { tenantId, fileId },
+          "av-scan: the scan failed but the file is no longer pending; nothing recorded",
+        );
+        return;
       }
 
       try {
