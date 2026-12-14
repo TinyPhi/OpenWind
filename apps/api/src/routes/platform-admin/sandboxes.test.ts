@@ -169,9 +169,57 @@ describe("POST /platform-admin/sandboxes", () => {
     );
     expect(mockQueueAdd).toHaveBeenCalledWith(
       "provision",
-      { orgName: "Acme Sandbox", trialDays: 14, requestedBy: "pa-1" },
+      {
+        orgName: "Acme Sandbox",
+        trialDays: 14,
+        installCoreModules: true,
+        requestedBy: "pa-1",
+      },
       { jobId: body.data.jobId },
     );
+  });
+
+  it("installs the core modules by default, and passes installCoreModules=false through (#1365)", async () => {
+    await makeApp().request("/sandboxes", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ orgName: "Acme Sandbox" }),
+    });
+    expect(mockQueueAdd).toHaveBeenLastCalledWith(
+      "provision",
+      expect.objectContaining({ installCoreModules: true }),
+      expect.anything(),
+    );
+
+    await makeApp().request("/sandboxes", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        orgName: "Acme Sandbox",
+        installCoreModules: false,
+      }),
+    });
+    expect(mockQueueAdd).toHaveBeenLastCalledWith(
+      "provision",
+      expect.objectContaining({ installCoreModules: false }),
+      expect.anything(),
+    );
+  });
+
+  it("returns 400 for a non-boolean installCoreModules, so the string 'false' is never read as true (#1365)", async () => {
+    mockQueueAdd.mockClear();
+    for (const bad of ["false", 0, null]) {
+      const res = await makeApp().request("/sandboxes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          orgName: "Acme Sandbox",
+          installCoreModules: bad,
+        }),
+      });
+      expect(res.status).toBe(400);
+    }
+    expect(mockQueueAdd).not.toHaveBeenCalled();
   });
 
   it("defaults trialDays to 14 when omitted", async () => {

@@ -9,6 +9,8 @@ import { connection } from "./redis.js";
 export interface SandboxProvisioningJobPayload {
   orgName: string;
   trialDays: number;
+  /** false starts the sandbox without the core modules (#1365); the worker's copy of this type documents it. */
+  installCoreModules: boolean;
   requestedBy: string;
 }
 

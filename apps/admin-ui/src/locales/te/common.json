@@ -1424,6 +1424,8 @@
     "newSandbox": "New sandbox",
     "orgName": "Organization name",
     "trialLengthDays": "Trial length (days)",
+    "installCoreModules": "Include the standard business modules",
+    "installCoreModulesHint": "Helpdesk, CRM, HR, reimbursements, projects, invoicing and procurement, with sample records. Untick to start empty, for example to load a demo pack.",
     "couldNotLoadSandboxes": "Could not load sandboxes",
     "logoutFailed": "Logout failed. Please try again.",
     "sandboxes": "Sandboxes",

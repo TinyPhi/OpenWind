@@ -88,6 +88,11 @@ const MAX_ACCOUNT_CONFLICT_ATTEMPTS = 5;
 export interface SandboxProvisioningJobPayload {
   orgName: string;
   trialDays: number;
+  /**
+   * false starts the sandbox with no core modules and no sample records (#1365). Optional so a job
+   * queued before this field existed still runs as it always did (true).
+   */
+  installCoreModules?: boolean;
   /** Zitadel user id of the platform_admin who requested this sandbox. */
   requestedBy: string;
 }
@@ -261,6 +266,8 @@ export async function processSandboxProvisioningJob(
   job: SandboxProvisioningJob,
 ): Promise<SandboxProvisioningJobResult> {
   const { orgName, trialDays, requestedBy } = job.data;
+  // Only a literal false skips. A missing field (a job queued before #1365) or anything else installs.
+  const installCoreModules = job.data.installCoreModules !== false;
   const jobId = job.id;
   if (!jobId) {
     throw new Error("SANDBOX_PROVISIONING_JOB_MISSING_ID");
@@ -468,15 +475,24 @@ export async function processSandboxProvisioningJob(
     // sandbox with some modules only partially seeded is still useful; a partially
     // created ORG/tenant/accounts is not, which is what T11's rollback guards against.
     // The sandbox's admin owns the seeded workflows (docs/specs/mandatory-ticket-fields.md R7).
-    const coreModuleInstall = await installCoreModulesForSandbox(
-      tenantId,
-      admin.userId,
-    );
-    await seedAllModulesData(
-      tenantId,
-      coreModuleInstall.succeeded,
-      members.map((m) => m.userId),
-    );
+    // Skipped when the platform admin asked for an empty sandbox (#1365), e.g. to load a demo pack:
+    // no `installed_modules` entry is written, and reset reads an absent list as empty.
+    if (installCoreModules) {
+      const coreModuleInstall = await installCoreModulesForSandbox(
+        tenantId,
+        admin.userId,
+      );
+      await seedAllModulesData(
+        tenantId,
+        coreModuleInstall.succeeded,
+        members.map((m) => m.userId),
+      );
+    } else {
+      logger.info(
+        { tenantId, jobId },
+        "sandbox provisioning: core modules skipped as requested",
+      );
+    }
 
     await updateJobProgress(jobId, {
       currentStep: "syncing_directory",
@@ -541,6 +557,7 @@ export async function processSandboxProvisioningJob(
       zitadelOrgId: org.orgId,
       seededAccountCount,
       failedAccountCount,
+      installCoreModules,
     });
     // T16 (ADR-022 Decision 7): platform-admin-level record, alongside admin_audit_log's
     // tenant-scoped entry above -- see @platform/db's recordPlatformAdminAction doc comment.
@@ -635,6 +652,7 @@ export async function processSandboxProvisioningJob(
       zitadelOrgId: zitadelOrgId ?? null,
       error: message,
       rolledBack,
+      installCoreModules,
     }).catch((auditErr: unknown) => {
       logger.error(
         { err: auditErr, tenantId, jobId: jobId },

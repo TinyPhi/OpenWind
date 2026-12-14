@@ -337,6 +337,109 @@ describe("processSandboxProvisioningJob", () => {
     );
   });
 
+  describe("installCoreModules (#1365)", () => {
+    const run = async (
+      installCoreModules?: boolean,
+    ): Promise<{ tenantId: string }> => {
+      mockGenerateSandboxOrgTemplate.mockReturnValue(makeTemplate(2));
+      mockCreateHumanUser.mockResolvedValue({ ok: true, userId: "user-x" });
+      return processSandboxProvisioningJob({
+        id: "job-1",
+        data: {
+          orgName: "Acme Sandbox",
+          trialDays: 14,
+          requestedBy: "admin-1",
+          ...(installCoreModules === undefined ? {} : { installCoreModules }),
+        },
+      });
+    };
+
+    it("skips the module install and the sample-record seed when false, and still completes the sandbox", async () => {
+      mockInstallCoreModulesForSandbox.mockClear();
+      mockSeedAllModulesData.mockClear();
+      const result = await run(false);
+      expect(mockInstallCoreModulesForSandbox).not.toHaveBeenCalled();
+      expect(mockSeedAllModulesData).not.toHaveBeenCalled();
+      expect(mockCreateHumanUser).toHaveBeenCalledTimes(3);
+      expect(mockRunOrgDirectorySync).toHaveBeenCalledWith(
+        result.tenantId,
+        expect.anything(),
+        "admin-1",
+      );
+    });
+
+    it.each([true, undefined])(
+      "installs and seeds as before when it is %s (a job queued before the option existed has none)",
+      async (value) => {
+        mockInstallCoreModulesForSandbox.mockClear();
+        mockSeedAllModulesData.mockClear();
+        await run(value);
+        expect(mockInstallCoreModulesForSandbox).toHaveBeenCalledTimes(1);
+        expect(mockSeedAllModulesData).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it.each([true, false])(
+      "records the choice (%s) on the completed audit entry",
+      async (value) => {
+        mockWriteAuditEntry.mockClear();
+        const result = await run(value);
+        expect(mockWriteAuditEntry).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({
+            tenantId: result.tenantId,
+            action: "sandbox.provisioning_completed",
+            metadata: expect.objectContaining({ installCoreModules: value }),
+          }),
+        );
+      },
+    );
+
+    it.each([0, "", "false", null])(
+      "skips only for a literal false: %j installs",
+      async (garbled) => {
+        mockInstallCoreModulesForSandbox.mockClear();
+        mockGenerateSandboxOrgTemplate.mockReturnValue(makeTemplate(1));
+        mockCreateHumanUser.mockResolvedValue({ ok: true, userId: "user-x" });
+        await processSandboxProvisioningJob({
+          id: "job-1",
+          data: {
+            orgName: "Acme Sandbox",
+            trialDays: 14,
+            requestedBy: "admin-1",
+            // A payload the typed producer can never send; the worker must still fail safe.
+            installCoreModules: garbled as unknown as boolean,
+          },
+        });
+        expect(mockInstallCoreModulesForSandbox).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it("records the choice on a failed job's audit entry too", async () => {
+      mockGenerateSandboxOrgTemplate.mockReturnValue(makeTemplate(0));
+      mockReturning.mockRejectedValueOnce(new Error("duplicate key value"));
+      mockWriteAuditEntry.mockClear();
+      await expect(
+        processSandboxProvisioningJob({
+          id: "job-6",
+          data: {
+            orgName: "Acme Sandbox",
+            trialDays: 14,
+            installCoreModules: false,
+            requestedBy: "admin-1",
+          },
+        }),
+      ).rejects.toThrow("duplicate key value");
+      expect(mockWriteAuditEntry).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          action: "sandbox.provisioning_failed",
+          metadata: expect.objectContaining({ installCoreModules: false }),
+        }),
+      );
+    });
+  });
+
   it("gives each new sandbox its own random 16-hex login key, unrelated to its name (R13)", async () => {
     mockGenerateSandboxOrgTemplate.mockReturnValue(makeTemplate(1));
     mockCreateHumanUser.mockResolvedValue({ ok: true, userId: "user-x" });

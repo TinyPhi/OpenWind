@@ -3,6 +3,15 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — a sandbox can be created without the core modules (#1365)]
+
+### Added
+
+- **`installCoreModules` on sandbox creation.** `POST /platform-admin/sandboxes` takes an optional boolean `installCoreModules`, default `true`. `false` skips the install of the seven core modules and the 34 sample records, so the sandbox starts with no core entity types, workflows or records: the right start for one that will receive a demo pack, whose dashboard counts and "recent" list were otherwise mixed with unrelated invoices and requests. A value that is not a boolean (`"false"`, `0`, `null`) is a 400, never read as true. The platform-admin create dialog has a checkbox, "Include the standard business modules", ticked by default, with a hint. The choice is written to the tenant's `sandbox.provisioning_completed` and `sandbox.provisioning_failed` audit entries (the platform-admin audit log has no metadata column, so it is not recorded there). Only a literal `false` skips the install in the worker; anything else installs. Reset needs no change: it already reads a missing installed-modules list as empty, and a test pins that. A job queued before the upgrade has no such field and installs the modules as it always did. No migration.
+- **Deploy order:** upgrade the worker before the API when they roll separately. A new API in front of an old worker would ignore an unticked box and install the modules.
+- **Not built:** choosing a subset of the seven modules; pack selection on create and reset (#1261).
+- **Docs corrected:** `docs/local-setup.md` told operators to create a pack sandbox "with no modules selected", which no version of the create form could do; it now names the checkbox.
+
 ## [Unreleased — the scan worker no longer overwrites a file that changed during the scan, and the cleanup leaves inactive tenants alone (#1361)]
 
 ### Fixed
