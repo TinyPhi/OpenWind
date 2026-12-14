@@ -61,6 +61,7 @@ vi.mock("@platform/db", () => ({
     tenantId: "tenantId",
     scanStatus: "scanStatus",
     createdAt: "createdAt",
+    updatedAt: "updatedAt",
   },
 }));
 

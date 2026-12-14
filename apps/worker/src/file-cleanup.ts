@@ -2,7 +2,7 @@
  * file-cleanup.ts
  *
  * Recurring BullMQ job (every hour) that purges stale pending files:
- *  - Files with scan_status = 'pending' and created_at < now() - 24h
+ *  - Files with scan_status = 'pending' and updated_at < now() - 24h
  *  - Deletes the on-disk file
  *  - Deletes the row from the files table
  *
@@ -34,8 +34,10 @@ async function cleanupTenant(
   cutoff: Date,
 ): Promise<{ purged: number; errors: number }> {
   // Two categories of files to clean up in one query:
-  //  1. scan_status = 'pending' AND created_at < cutoff
+  //  1. scan_status = 'pending' AND updated_at < cutoff
   //     → abandoned uploads (client never called confirmUpload)
+  //     updated_at, not created_at: files:rescan moves an old `unscanned` file to `pending`
+  //     and stamps updated_at, and its upload time says nothing about when the scan was queued.
   //  2. scan_status = 'deleted'
   //     → soft-deleted files whose on-disk deletion failed at delete-time;
   //        deleteFile() logged and deferred them here.
@@ -51,7 +53,7 @@ async function cleanupTenant(
         and(
           eq(files.tenantId, tenantId),
           or(
-            and(eq(files.scanStatus, "pending"), lt(files.createdAt, cutoff)),
+            and(eq(files.scanStatus, "pending"), lt(files.updatedAt, cutoff)),
             eq(files.scanStatus, "deleted"),
           ),
         ),

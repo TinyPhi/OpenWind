@@ -41,6 +41,7 @@
     "demo:verify": "dotenv -e .env.local -- tsx apps/worker/src/demo-pack/cli.ts verify",
     "identity:outstanding": "dotenv -e .env.local -- tsx apps/worker/src/identity-cleanup/cli.ts outstanding",
     "identity:delete-org": "dotenv -e .env.local -- tsx apps/worker/src/identity-cleanup/cli.ts delete-org",
+    "files:rescan": "dotenv -e .env.local -- tsx apps/worker/src/files-rescan/cli.ts",
     "seed:reporting": "dotenv -e .env.local -- tsx scripts/seed-reporting-demo.ts",
     "sync:users": "dotenv -e .env.local -- tsx scripts/sync-tenant-users.ts",
     "setup:superset-oauth": "dotenv -e .env.local -- tsx scripts/setup-superset-oauth.ts",
