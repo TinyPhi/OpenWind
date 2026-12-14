@@ -47,6 +47,9 @@ const CreateSandboxSchema = z.object({
     .max(255)
     .regex(/[a-zA-Z0-9]/, "must contain at least one letter or digit"),
   trialDays: z.number().int().positive().max(365).default(14),
+  // false starts the sandbox with no core modules and no sample records, for one that will get a
+  // demo pack (#1365). Strictly a boolean: a string such as "false" is a 400, not a truthy value.
+  installCoreModules: z.boolean().default(true),
 });
 
 export const createSandboxHandler = platformAdminFactory.createHandlers(
@@ -54,7 +57,7 @@ export const createSandboxHandler = platformAdminFactory.createHandlers(
   zValidator("json", CreateSandboxSchema),
   async (c) => {
     const { userId } = c.get("platformAdmin");
-    const { orgName, trialDays } = c.req.valid("json");
+    const { orgName, trialDays, installCoreModules } = c.req.valid("json");
 
     const rateLimit = await enforceSandboxProvisioningRateLimit(userId);
     if (!rateLimit.allowed) {
@@ -103,7 +106,7 @@ export const createSandboxHandler = platformAdminFactory.createHandlers(
     try {
       await sandboxProvisioningQueue.add(
         "provision",
-        { orgName, trialDays, requestedBy: userId },
+        { orgName, trialDays, installCoreModules, requestedBy: userId },
         { jobId },
       );
     } catch (err) {
