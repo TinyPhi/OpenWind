@@ -80,41 +80,116 @@ export function parseEnvFile(text: string): Record<string, string> {
  */
 export function assertStackIsLocal(
   issuerFlag: string,
-  envFile: string | null,
+  envFiles: { dotEnv: string | null; dotEnvLocal: string | null },
   shellEnv: Record<string, string | undefined>,
 ): void {
-  if (envFile === null) {
+  if (envFiles.dotEnvLocal === null) {
     throw new Error(
       "No .env.local: run ./setup.sh first. Without it there is no way to check which Zitadel the stack uses.",
     );
   }
-  const fromFile = parseEnvFile(envFile);
+  // Compose fills `${ZITADEL_URL}` in the backend's settings from the shell and from `.env`, not from `.env.local`, so
+  // both files and the shell are read. assertComposeIsLocal then checks the result Compose actually produces.
+  const sources: Array<[string, Record<string, string | undefined>]> = [
+    [".env", parseEnvFile(envFiles.dotEnv ?? "")],
+    [".env.local", parseEnvFile(envFiles.dotEnvLocal)],
+    ["the shell", shellEnv],
+  ];
   for (const name of ZITADEL_SETTINGS) {
-    for (const [source, value] of [
-      [".env.local", fromFile[name]],
-      ["the shell", shellEnv[name]],
-    ] as const) {
-      if (value === undefined || value === "") continue;
-      let host: string;
-      try {
-        host = new URL(value).hostname;
-      } catch {
-        throw new Error(`${name} in ${source} is not a URL.`);
-      }
-      if (!LOCAL_STACK_HOSTS.has(host)) {
-        throw new Error(
-          `Refusing to run: ${name} in ${source} points at "${host}", which is not this machine or its Docker network. ` +
-            "This stack uses a real Zitadel, and this script would enable the platform-admin MFA bypass on it.",
+    for (const [source, values] of sources) {
+      assertUrlIsLocal(name, source, values[name]);
+    }
+  }
+  // The issuer that takes effect is the shell's, then the files': compare that one with --issuer.
+  const effective = [...sources]
+    .reverse()
+    .map(([, values]) => values.ZITADEL_ISSUER)
+    .find((v) => v !== undefined && v !== "");
+  assertSameOrigin(issuerFlag, effective);
+}
+
+function assertUrlIsLocal(
+  name: string,
+  source: string,
+  value: string | undefined,
+): void {
+  if (value === undefined || value === "") return;
+  let host: string;
+  try {
+    host = new URL(value).hostname;
+  } catch {
+    throw new Error(`${name} in ${source} is not a URL.`);
+  }
+  if (!LOCAL_STACK_HOSTS.has(host)) {
+    throw new Error(
+      `Refusing to run: ${name} in ${source} points at "${host}", which is not this machine or its Docker network. ` +
+        "This stack uses a real Zitadel, and this script would enable the platform-admin MFA bypass on it.",
+    );
+  }
+}
+
+function assertSameOrigin(
+  issuerFlag: string,
+  effective: string | undefined,
+): void {
+  if (!effective) return;
+  if (new URL(effective).origin !== new URL(issuerFlag).origin) {
+    throw new Error(
+      `--issuer (${new URL(issuerFlag).origin}) is not the stack's ZITADEL_ISSUER (${new URL(effective).origin}). Pass the same one.`,
+    );
+  }
+}
+
+type ComposeConfig = {
+  services?: Record<string, { environment?: Record<string, unknown> }>;
+};
+
+const ZITADEL_ENV_NAME = /ZITADEL|JWKS|INTROSPECT|_ISSUER$/;
+
+/**
+ * The authoritative check: what Docker Compose itself resolves for the services that talk to Zitadel, from the shell, `.env`,
+ * `.env.local` and the compose file together (`docker compose config --format json`). Every URL-valued Zitadel setting
+ * there must be local, `NODE_ENV` must not be production, and the issuer must be the same origin as `--issuer`. Fails closed:
+ * a configuration without the backend in it is refused, not trusted.
+ */
+export function assertComposeIsLocal(
+  config: unknown,
+  issuerFlag: string,
+): void {
+  const services = (config as ComposeConfig | null)?.services;
+  const backend = services?.["ow-backend"]?.environment;
+  if (!services || !backend) {
+    throw new Error(
+      "Refusing to run: the effective compose configuration has no ow-backend, so there is no way to tell which Zitadel it uses.",
+    );
+  }
+  for (const [service, def] of Object.entries(services)) {
+    const env = def.environment ?? {};
+    if (env.NODE_ENV === "production") {
+      throw new Error(
+        `Refusing to run: Compose sets NODE_ENV=production for ${service}. This script is for a local demo instance only.`,
+      );
+    }
+    for (const [name, value] of Object.entries(env)) {
+      if (!ZITADEL_ENV_NAME.test(name) || typeof value !== "string") continue;
+      if (/EXTERNAL_DOMAIN$/.test(name)) {
+        const host = value.replace(/:\d+$/, "");
+        if (host !== "" && !LOCAL_STACK_HOSTS.has(host)) {
+          throw new Error(
+            `Refusing to run: ${name} for ${service} is "${host}", which is not this machine or its Docker network.`,
+          );
+        }
+      } else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) {
+        assertUrlIsLocal(
+          name,
+          `the compose configuration of ${service}`,
+          value,
         );
       }
     }
   }
-  const declared = fromFile.ZITADEL_ISSUER;
-  if (declared && new URL(declared).origin !== new URL(issuerFlag).origin) {
-    throw new Error(
-      `--issuer (${new URL(issuerFlag).origin}) is not the stack's ZITADEL_ISSUER (${new URL(declared).origin}). Pass the same one.`,
-    );
-  }
+  const issuer = backend.ZITADEL_ISSUER;
+  assertSameOrigin(issuerFlag, typeof issuer === "string" ? issuer : undefined);
 }
 
 /** The Docker the script drives must be on this machine: a remote context would run the helper container elsewhere. */
@@ -439,6 +514,12 @@ async function listKeyIds(
       method: "POST",
       body: {},
     },
-  )) as { result?: Array<{ id?: string }> };
-  return (res.result ?? []).flatMap((k) => (k.id ? [k.id] : []));
+  )) as { result?: Array<{ id?: string; expirationDate?: string }> };
+  const now = Date.now();
+  // A key whose expiry has passed is no use to the worker, so it must not count as "still there".
+  return (res.result ?? []).flatMap((k) =>
+    k.id && !(k.expirationDate && Date.parse(k.expirationDate) <= now)
+      ? [k.id]
+      : [],
+  );
 }

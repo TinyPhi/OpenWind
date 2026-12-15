@@ -564,11 +564,15 @@ It is idempotent and local only. It:
 It **refuses**, before it touches Docker, the network or a file, so it can never switch the MFA bypass on for a real
 server (the config refuses that flag in production as well):
 
-- unless **every Zitadel setting the stack uses** (`ZITADEL_URL`, `ZITADEL_ISSUER`, `ZITADEL_INTROSPECTION_URL`,
-  `VITE_ZITADEL_ISSUER`), in `.env.local` and in the shell, is on this machine or its Docker network (`localhost`,
-  `127.0.0.1`, `::1`, the `zitadel` service name, `host.docker.internal`), and `--issuer` is the same origin as the
-  stack's `ZITADEL_ISSUER`. The flag alone is not enough: a server can publish a Zitadel on `localhost` while `.env.local`
-  points the backend at a real one. With no `.env.local` there is nothing to check, so it refuses;
+- unless **every Zitadel setting the stack uses** is on this machine or its Docker network (`localhost`, `127.0.0.1`,
+  `::1`, the `zitadel` service name, `host.docker.internal`), and `--issuer` is the same origin as the stack's
+  `ZITADEL_ISSUER`. The flag alone is not enough: a server can publish a Zitadel on `localhost` while its settings point
+  the backend at a real one. It checks three ways: `.env.local`, `.env` and the shell (Compose fills `${ZITADEL_URL}`
+  for the backend from the shell and `.env`, not from `.env.local`); and, as the authority, what **Compose itself
+  resolves** (`docker compose config --format json`, so Docker Compose v2.23 or newer), including `NODE_ENV` and every
+  Zitadel URL of every service. If that cannot be read, or has no `ow-backend`, it refuses rather than trusts. With no
+  `.env.local` there is nothing to check, so it refuses too. `host.docker.internal` counts as local because on Docker
+  Desktop and OrbStack, and on Linux with the `host-gateway` mapping, it is this machine as the containers see it;
 - when `NODE_ENV=production` is set in the shell or in `.env.local`, or `COMPOSE_FILE` names a production compose file;
 - when `DOCKER_HOST` or the current Docker context is not on this machine (the helper container would run elsewhere).
 

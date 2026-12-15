@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  assertComposeIsLocal,
   assertLocalDocker,
   assertLocalIssuer,
   assertOperatorName,
@@ -128,6 +129,10 @@ describe("the compose override", () => {
 describe("parseEnvFile and assertStackIsLocal", () => {
   const LOCAL =
     "ZITADEL_URL=http://zitadel:8080\nZITADEL_ISSUER=http://localhost:8080\n";
+  const files = (dotEnvLocal: string | null, dotEnv: string | null = null) => ({
+    dotEnv,
+    dotEnvLocal,
+  });
 
   it("reads KEY=value lines, strips quotes, skips comments and blanks", () => {
     assert.deepEqual(
@@ -148,29 +153,39 @@ describe("parseEnvFile and assertStackIsLocal", () => {
       assert.doesNotThrow(() =>
         assertStackIsLocal(
           "http://localhost:8080",
-          `ZITADEL_URL=${url}\nZITADEL_ISSUER=http://localhost:8080\n`,
+          files(`ZITADEL_URL=${url}\nZITADEL_ISSUER=http://localhost:8080\n`),
           {},
         ),
       );
     }
     assert.doesNotThrow(() =>
-      assertStackIsLocal("http://localhost:8080", LOCAL, {}),
+      assertStackIsLocal("http://localhost:8080", files(LOCAL), {}),
     );
   });
 
-  it("refuses any Zitadel setting that is elsewhere, from the file or from the shell", () => {
+  it("refuses any Zitadel setting that is elsewhere, in .env.local, in .env or in the shell", () => {
     assert.throws(
       () =>
         assertStackIsLocal(
           "http://localhost:8080",
-          "ZITADEL_URL=https://id.example.com\n",
+          files("ZITADEL_URL=https://id.example.com\n"),
           {},
         ),
       /ZITADEL_URL in \.env\.local points at "id\.example\.com"/,
     );
+    // The reviewer's second route: Compose fills ${ZITADEL_URL} for the backend from .env, not .env.local.
     assert.throws(
       () =>
-        assertStackIsLocal("http://localhost:8080", LOCAL, {
+        assertStackIsLocal(
+          "http://localhost:8080",
+          files(LOCAL, "ZITADEL_URL=https://id.example.com\n"),
+          {},
+        ),
+      /ZITADEL_URL in \.env points at "id\.example\.com"/,
+    );
+    assert.throws(
+      () =>
+        assertStackIsLocal("http://localhost:8080", files(LOCAL), {
           ZITADEL_ISSUER: "https://id.example.com",
         }),
       /ZITADEL_ISSUER in the shell/,
@@ -179,20 +194,132 @@ describe("parseEnvFile and assertStackIsLocal", () => {
       () =>
         assertStackIsLocal(
           "http://localhost:8080",
-          "ZITADEL_URL=not a url\n",
+          files("ZITADEL_URL=not a url\n"),
           {},
         ),
       /not a URL/,
     );
   });
 
-  it("refuses when there is no env file, and when --issuer is not the stack's own issuer", () => {
+  it("refuses when there is no .env.local, and when --issuer is not the stack's own issuer", () => {
     assert.throws(
-      () => assertStackIsLocal("http://localhost:8080", null, {}),
+      () => assertStackIsLocal("http://localhost:8080", files(null), {}),
       /No \.env\.local/,
     );
     assert.throws(
-      () => assertStackIsLocal("http://127.0.0.1:8080", LOCAL, {}),
+      () => assertStackIsLocal("http://127.0.0.1:8080", files(LOCAL), {}),
+      /not the stack's ZITADEL_ISSUER/,
+    );
+  });
+
+  it("compares --issuer with the issuer that takes effect: the shell's first, then the files' (G4)", () => {
+    // The file says localhost:8080, but the shell value is what Compose uses, so --issuer must match the shell's.
+    assert.throws(
+      () =>
+        assertStackIsLocal("http://localhost:8080", files(LOCAL), {
+          ZITADEL_ISSUER: "http://localhost:9999",
+        }),
+      /not the stack's ZITADEL_ISSUER \(http:\/\/localhost:9999\)/,
+    );
+    assert.doesNotThrow(() =>
+      assertStackIsLocal("http://localhost:9999", files(LOCAL), {
+        ZITADEL_ISSUER: "http://localhost:9999",
+      }),
+    );
+  });
+});
+
+describe("assertComposeIsLocal: what Compose actually resolves", () => {
+  const compose = (env: Record<string, unknown>, extra = {}) => ({
+    services: { "ow-backend": { environment: env }, ...extra },
+  });
+  const LOCAL_ENV = {
+    ZITADEL_ISSUER: "http://localhost:8080",
+    ZITADEL_JWKS_URL: "http://host.docker.internal:8080/oauth/v2/keys",
+    ZITADEL_INTROSPECTION_URL:
+      "http://host.docker.internal:8080/oauth/v2/introspect",
+    NODE_ENV: "local",
+  };
+
+  it("accepts the settings of a laptop stack", () => {
+    assert.doesNotThrow(() =>
+      assertComposeIsLocal(compose(LOCAL_ENV), "http://localhost:8080"),
+    );
+  });
+
+  it("refuses a real Zitadel that reached the backend by any route, such as the JWKS URL built from .env", () => {
+    assert.throws(
+      () =>
+        assertComposeIsLocal(
+          compose({
+            ...LOCAL_ENV,
+            ZITADEL_JWKS_URL: "https://id.example.com/oauth/v2/keys",
+          }),
+          "http://localhost:8080",
+        ),
+      /ZITADEL_JWKS_URL .* "id\.example\.com"/,
+    );
+    assert.throws(
+      () =>
+        assertComposeIsLocal(
+          compose(LOCAL_ENV, {
+            "ow-worker": {
+              environment: {
+                ZITADEL_INTROSPECTION_URL: "https://id.example.com/x",
+              },
+            },
+          }),
+          "http://localhost:8080",
+        ),
+      /ow-worker/,
+    );
+  });
+
+  it("refuses NODE_ENV=production resolved for any service, and a non-local external domain", () => {
+    assert.throws(
+      () =>
+        assertComposeIsLocal(
+          compose({ ...LOCAL_ENV, NODE_ENV: "production" }),
+          "http://localhost:8080",
+        ),
+      /NODE_ENV=production/,
+    );
+    assert.throws(
+      () =>
+        assertComposeIsLocal(
+          compose({
+            ...LOCAL_ENV,
+            ZITADEL_EXTERNAL_DOMAIN: "id.example.com:443",
+          }),
+          "http://localhost:8080",
+        ),
+      /ZITADEL_EXTERNAL_DOMAIN/,
+    );
+    assert.doesNotThrow(() =>
+      assertComposeIsLocal(
+        compose({ ...LOCAL_ENV, ZITADEL_EXTERNAL_DOMAIN: "localhost" }),
+        "http://localhost:8080",
+      ),
+    );
+  });
+
+  it("fails closed: no configuration, or one without the backend, is refused, not trusted", () => {
+    for (const bad of [
+      null,
+      {},
+      { services: {} },
+      { services: { "ow-worker": { environment: {} } } },
+    ]) {
+      assert.throws(
+        () => assertComposeIsLocal(bad, "http://localhost:8080"),
+        /no ow-backend/,
+      );
+    }
+  });
+
+  it("refuses when the issuer Compose resolves is not --issuer's origin", () => {
+    assert.throws(
+      () => assertComposeIsLocal(compose(LOCAL_ENV), "http://localhost:9999"),
       /not the stack's ZITADEL_ISSUER/,
     );
   });
@@ -440,6 +567,31 @@ describe("ensureProvisioningAccount", () => {
     );
     const r = await ensureProvisioningAccount(f.call, TOKEN, KEY);
     assert.equal(r.keyCreated, true);
+  });
+
+  it("does not keep a key that Zitadel still lists but whose expiry has passed (S6)", async () => {
+    const f = fake(
+      {
+        "/management/v1/users/_search": { result: [{ id: "svc-1" }] },
+        "/admin/v1/members/_search": {
+          result: [{ userId: "svc-1", roles: ["IAM_ORG_MANAGER"] }],
+        },
+        "/management/v1/users/svc-1/keys/_search": {
+          result: [{ id: "k1", expirationDate: "2020-01-01T00:00:00Z" }],
+        },
+        "/management/v1/users/svc-1/keys": {
+          keyDetails: Buffer.from(JSON.stringify(KEY)).toString("base64"),
+        },
+      },
+      { "/admin/v1/members": "HTTP 409 /admin/v1/members: already exists" },
+    );
+    const r = await ensureProvisioningAccount(f.call, TOKEN, KEY);
+    assert.equal(r.keyCreated, true);
+    assert.deepEqual(
+      r.otherKeyIds,
+      [],
+      "an expired key is not reported as another valid key",
+    );
   });
 
   it("reports other valid keys the account has and removes none (G3)", async () => {

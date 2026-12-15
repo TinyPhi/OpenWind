@@ -35,6 +35,7 @@ import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
+  assertComposeIsLocal,
   assertLocalDocker,
   assertLocalIssuer,
   assertOperatorName,
@@ -77,6 +78,11 @@ export interface Deps {
   makeCall: (issuer: string) => ZitadelCall;
   /** The endpoint of the current docker context, or "" when it cannot be read. */
   dockerEndpoint: () => string;
+  /**
+   * What Docker Compose resolves for this checkout (`docker compose config --format json`): the shell, `.env`, `.env.local`
+   * and the compose file together. Throws when it cannot be read; the caller then refuses rather than trusts.
+   */
+  composeConfig: (cwd: string) => unknown;
   out: (line: string) => void;
   err: (line: string) => void;
 }
@@ -158,10 +164,32 @@ function currentDockerEndpoint(): string {
   return r.status === 0 ? r.stdout.trim() : "";
 }
 
+/** The output holds every resolved setting, secrets included: it is parsed in memory and never printed. */
+function currentComposeConfig(cwd: string): unknown {
+  const r = spawnSync("docker", ["compose", "config", "--format", "json"], {
+    cwd,
+    encoding: "utf8",
+    maxBuffer: 32 * 1024 * 1024,
+  });
+  if (r.status !== 0) {
+    throw new Error(
+      `Could not read the effective compose configuration, so there is no way to tell which Zitadel the stack uses:\n${r.stderr.slice(-300)}`,
+    );
+  }
+  try {
+    return JSON.parse(r.stdout) as unknown;
+  } catch {
+    throw new Error(
+      "Could not read the effective compose configuration (its output was not JSON). Docker Compose v2.23 or newer is needed.",
+    );
+  }
+}
+
 const defaultDeps: Deps = {
   mintToken,
   makeCall: (issuer) => makeFetchCall(issuer),
   dockerEndpoint: currentDockerEndpoint,
+  composeConfig: currentComposeConfig,
   out: (line) => process.stdout.write(`${line}\n`),
   err: (line) => process.stderr.write(`${line}\n`),
 };
@@ -192,11 +220,21 @@ export async function run(
       );
     }
     const envLocal = readTextIfPresent(resolve(cwd, ".env.local"));
-    assertStackIsLocal(args.issuer, envLocal, process.env);
-    if (envLocal !== null && envFileSaysProduction(envLocal)) {
-      throw new Error(
-        ".env.local sets NODE_ENV=production: this script is for a local demo instance only.",
-      );
+    const dotEnv = readTextIfPresent(resolve(cwd, ".env"));
+    assertStackIsLocal(
+      args.issuer,
+      { dotEnv, dotEnvLocal: envLocal },
+      process.env,
+    );
+    for (const [name, text] of [
+      [".env", dotEnv],
+      [".env.local", envLocal],
+    ] as const) {
+      if (text !== null && envFileSaysProduction(text)) {
+        throw new Error(
+          `${name} sets NODE_ENV=production: this script is for a local demo instance only.`,
+        );
+      }
     }
     if (/prod/i.test(process.env.COMPOSE_FILE ?? "")) {
       throw new Error(
@@ -204,6 +242,8 @@ export async function run(
       );
     }
     assertLocalDocker(process.env.DOCKER_HOST, deps.dockerEndpoint());
+    // The authoritative check, last of the guards because it runs Docker: what Compose really resolves.
+    assertComposeIsLocal(deps.composeConfig(cwd), args.issuer);
 
     const overridePath = resolve(cwd, "docker-compose.override.yml");
     const existing = readTextIfPresent(overridePath, true);

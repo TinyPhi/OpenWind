@@ -93,6 +93,7 @@ function harness(
     },
     makeCall: () => call,
     dockerEndpoint: () => "unix:///var/run/docker.sock",
+    composeConfig: () => LOCAL_COMPOSE,
     out: (l) => h.out.push(l),
     err: (l) => h.err.push(l),
   };
@@ -117,6 +118,21 @@ function textOrNull(path: string): string | null {
     throw error;
   }
 }
+
+/** What `docker compose config` resolves on a laptop stack (only the parts the guard reads). */
+const LOCAL_COMPOSE = {
+  services: {
+    "ow-backend": {
+      environment: {
+        NODE_ENV: "local",
+        ZITADEL_ISSUER: "http://localhost:8080",
+        ZITADEL_JWKS_URL: "http://host.docker.internal:8080/oauth/v2/keys",
+        ZITADEL_INTROSPECTION_URL:
+          "http://host.docker.internal:8080/oauth/v2/introspect",
+      },
+    },
+  },
+};
 
 let dir: string;
 const savedEnv = { ...process.env };
@@ -203,6 +219,51 @@ describe("run: every guard fires before the token is minted or anything is writt
   it("no .env.local at all, because then nothing can be verified", async () => {
     rmSync(join(dir, ".env.local"));
     await refused([], /No \.env\.local/);
+  });
+
+  it("a real Zitadel that only Compose knows about: the files say local, the resolved configuration does not (#1370 M1, .env)", async () => {
+    const h = harness();
+    h.deps.composeConfig = () => ({
+      services: {
+        "ow-backend": {
+          environment: {
+            ZITADEL_ISSUER: "http://localhost:8080",
+            ZITADEL_JWKS_URL: "https://id.example.com/oauth/v2/keys",
+          },
+        },
+      },
+    });
+    await refused([], /ZITADEL_JWKS_URL .* "id\.example\.com"/, h);
+  });
+
+  it("a Compose configuration that cannot be read, or has no backend: refused, not trusted", async () => {
+    const unreadable = harness();
+    unreadable.deps.composeConfig = () => {
+      throw new Error("Could not read the effective compose configuration");
+    };
+    await refused(
+      [],
+      /Could not read the effective compose configuration/,
+      unreadable,
+    );
+    const noBackend = harness();
+    noBackend.deps.composeConfig = () => ({ services: {} });
+    await refused([], /no ow-backend/, noBackend);
+  });
+
+  it("a real Zitadel set in .env, which is where Compose reads ${ZITADEL_URL} from", async () => {
+    writeFileSync(join(dir, ".env"), "ZITADEL_URL=https://id.example.com\n");
+    await refused([], /ZITADEL_URL in \.env points at "id\.example\.com"/);
+  });
+
+  it("NODE_ENV=production in .env", async () => {
+    writeFileSync(join(dir, ".env"), "NODE_ENV=production\n");
+    await refused([], /\.env sets NODE_ENV=production/);
+  });
+
+  it("a shell ZITADEL_ISSUER that is not --issuer's origin, even when the file agrees with it (G4)", async () => {
+    process.env.ZITADEL_ISSUER = "http://localhost:9999";
+    await refused([], /not the stack's ZITADEL_ISSUER/);
   });
 
   it("an --issuer that is not the stack's own ZITADEL_ISSUER", async () => {
