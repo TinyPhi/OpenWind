@@ -2,9 +2,11 @@
 
 > Declarative, re-appliable vertical packs for sandbox tenants — config + realistic data + personas + demo script. For platform admin running prospect demos.
 
-status: draft
+status: in-progress
 created: 2026-12-08
-updated: 2026-12-08
+updated: 2026-12-15
+
+Status and run order: [demo-packs-tasks](demo-packs-tasks.md) ("Where this stands" and "Documents and run order"). The §T table below is the source of truth for task status.
 
 Related: [multi-org-sandbox](multi-org-sandbox.md), ADR-003 (field validation), ADR-004 (config-first), ADR-005 (core/optional), ADR-006 (workflow guards), ADR-016 (on-call), ADR-017 (scheduler), ADR-020 (module ownership, Proposed), ADR-022 (sandboxing).
 
