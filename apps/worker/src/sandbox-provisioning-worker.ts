@@ -286,12 +286,12 @@ export async function processSandboxProvisioningJob(
   let zitadelOrgId: string | undefined;
   let tenantInserted = false;
 
-  // Generated upfront so totalSteps (org + tenant + 1-per-account + sync) is known before
-  // the first progress write -- the wait-screen (R5) needs a real denominator from the
+  // Generated upfront so totalSteps (org + tenant + 1-per-account + [modules +] sync) is known
+  // before the first progress write -- the wait-screen (R5) needs a real denominator from the
   // start, not one that grows mid-poll as accounts are discovered.
   const template = generateSandboxOrgTemplate();
   const domain = sandboxEmailDomain();
-  const totalSteps = template.members.length + 5; // org, tenant, admin, members..., modules, sync
+  const totalSteps = template.members.length + (installCoreModules ? 5 : 4); // org, tenant, admin, members..., [modules,] sync
 
   try {
     await updateJobProgress(jobId, {
@@ -463,11 +463,6 @@ export async function processSandboxProvisioningJob(
       }
     }
 
-    await updateJobProgress(jobId, {
-      currentStep: "seeding_modules",
-      completedSteps: totalSteps - 2,
-    });
-
     // T9/T10 -- install every core module's schema/workflow/automation-rule seed SQL,
     // then seed a small set of real records across each module's workflow states. A
     // module install or data-seed failure here is caught per-module inside each
@@ -476,8 +471,13 @@ export async function processSandboxProvisioningJob(
     // created ORG/tenant/accounts is not, which is what T11's rollback guards against.
     // The sandbox's admin owns the seeded workflows (docs/specs/mandatory-ticket-fields.md R7).
     // Skipped when the platform admin asked for an empty sandbox (#1365), e.g. to load a demo pack:
-    // no `installed_modules` entry is written, and reset reads an absent list as empty.
+    // no `installed_modules` entry is written, reset reads an absent list as empty, and the
+    // seeding_modules step is left out of progress/totalSteps (#1367 S1).
     if (installCoreModules) {
+      await updateJobProgress(jobId, {
+        currentStep: "seeding_modules",
+        completedSteps: totalSteps - 2,
+      });
       const coreModuleInstall = await installCoreModulesForSandbox(
         tenantId,
         admin.userId,

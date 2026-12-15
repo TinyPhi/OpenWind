@@ -157,6 +157,11 @@ describe("CreateSandboxModal", () => {
     expect(box.getAttribute("aria-describedby")).toBe(
       "install-core-modules-hint",
     );
+    expect(
+      screen.getByText(
+        /standard business modules \(helpdesk, CRM and the rest\)/,
+      ),
+    ).toBeTruthy();
     expect(screen.getByText(/Untick to start empty/)).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText("Organization name"), {

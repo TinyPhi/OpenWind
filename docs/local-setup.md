@@ -565,9 +565,12 @@ pnpm demo:verify <pack-id> --tenant <sandbox-tenant-id>   # replays the pack's d
 
 - `apply` only ever targets a sandbox tenant. Create the sandbox in the platform-admin dashboard
   with **Include the standard business modules** unticked (`installCoreModules: false` in the API); the pack
-  brings its own config. Left ticked, the sandbox also gets the seven core modules and 34 sample records,
-  which show up in the dashboard counts. A sandbox created that way can be cleaned by uninstalling the seven
-  modules as its admin and then running `apply --wipe`.
+  brings its own config. Because a sandbox created empty has an empty `installed_modules` list, a
+  dashboard Reset puts nothing back — after resetting it, run `demo:apply` again (or use
+  `demo:apply --wipe`, which runs the reset and applies the pack in one step; #1261 will close this gap
+  once create and reset carry the pack). Left ticked, the sandbox also gets the core modules and their
+  sample records, which show up in the dashboard counts; a sandbox created that way can be cleaned by
+  uninstalling those modules as its admin and then running `apply --wipe`.
 - It refuses a tenant that already has records of the pack's types. Re-run with `--wipe` (it runs
   the same job as the dashboard's Reset, then applies), or press Reset in the dashboard first.
   `--wipe` is refused for a sandbox with core modules installed, because reset would reseed their
