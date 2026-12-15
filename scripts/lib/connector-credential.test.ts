@@ -267,10 +267,16 @@ describe("tenant binding (local provider)", () => {
     assert.ok(!ciphertext.includes(VALUE));
     assert.equal(await decryptCredentialLocal(TENANT_A, ciphertext), VALUE);
     // AES-GCM auth fails: the tenant id is the AAD. (decryptCredentialLocal
-    // throws synchronously, hence the async wrapper.)
+    // throws synchronously, hence the async wrapper.) OpenSSL error wording
+    // varies across Node/OpenSSL builds ("unable to authenticate data" vs
+    // "Provider routines::bad decrypt"), so check it rejects at crypto auth
+    // without echoing the plaintext rather than pinning exact wording.
     await assert.rejects(
       async () => decryptCredentialLocal(TENANT_B, ciphertext),
-      /unable to authenticate data/,
+      (err: unknown) =>
+        err instanceof Error &&
+        !err.message.includes("Invalid local ciphertext") &&
+        !err.message.includes(VALUE),
     );
   });
 });
