@@ -603,7 +603,10 @@ tenant into a believable, populated demo for one vertical. Packs live in the **g
 `demo-packs/` directory at the repo root (override with `DEMO_PACKS_DIR`, relative paths are
 workspace-relative) and hold synthetic data only. Packs are not part of this repository: they are sales
 material, so keep yours in a private repository of your own and clone it into that folder. Format and
-rules: [demo-packs](specs/demo-packs.md).
+rules: [demo-packs](specs/demo-packs.md). To run a demo from start to finish (stack, sandbox, pack, personas,
+rehearsal, reset between runs), follow the order in
+[demo-packs-tasks](specs/demo-packs-tasks.md#documents-and-run-order); each step there names the document that
+holds the detail.
 
 ```bash
 pnpm demo:validate <pack-id>                              # schema, refs, lint — no database
