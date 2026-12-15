@@ -542,6 +542,60 @@ pnpm seed:demo         # re-syncs the module catalog (needs MIGRATION_DATABASE_U
 Both run automatically as part of setup. Safe to re-run — all inserts use
 `ON CONFLICT DO NOTHING`.
 
+### A demo instance on a laptop
+
+After `./setup.sh` the app runs, but a platform admin still cannot create a sandbox: setup creates neither the
+`platform_admin` role nor the service account that sandbox provisioning needs, and the platform-admin login asks for an
+e-mailed one-time code, which on a laptop would need the whole notifications stack. One script covers all three:
+
+```bash
+pnpm demo:instance-standup [--zitadel ../zitadel] [--issuer http://localhost:8080] [--operator demo.operator]
+```
+
+It is idempotent and local only. It:
+
+- creates the `platform_admin` role and an operator user holding it (the password is random and printed once, when the
+  user is created);
+- creates a narrow provisioning service account (`ow-provisioning`, instance-level `IAM_ORG_MANAGER` and nothing else,
+  see [deployment-hardening](deployment-hardening.md)) and its JSON key;
+- writes a gitignored `docker-compose.override.yml` (mode 600) that gives `ow-worker` the key
+  (`ZITADEL_PROVISIONING_SERVICE_ACCOUNT_KEY`) and sets `PLATFORM_ADMIN_MFA_DEV_BYPASS=true` on `ow-backend`.
+
+It **refuses**, before it touches Docker, the network or a file, unless the Zitadel issuer is `localhost`, `127.0.0.1` or
+`::1`; and when `NODE_ENV=production` is set in the shell or in `.env.local`, or `COMPOSE_FILE` names a production
+compose file, so it can never switch the MFA bypass on for a real server (the config refuses that flag in production as
+well). Run it from the OpenWind checkout that runs the stack. It never prints the key, and it prints the operator's
+password at once, when the operator is created, because a re-run will not show it again.
+
+- **The key and the provisioning account.** If `ow-provisioning` already holds an instance role wider than
+  `IAM_ORG_MANAGER`, it stops and says so rather than minting a key for it.
+- **The management token** comes from the same `ow-zita-setup` helper container that `setup.sh` uses. Like the one
+  `setup.sh` makes, it stays valid in Zitadel (until 2030); only its file on disk is deleted, straight after use.
+- **The override file** is written through a mode-600 temporary file and a rename. It will not overwrite a
+  `docker-compose.override.yml` it did not write unless you pass `--force`, and then it keeps the old one as
+  `docker-compose.override.yml.bak`. A symbolic link there is refused.
+
+Then, in this order:
+
+1. `export COMPOSE_PROJECT_NAME=<the name setup.sh printed>` and start the services **by name**:
+   `docker compose up -d ow-backend ow-worker`. Never a bare `docker compose up -d`: `.env.local` sets
+   `COMPOSE_PROFILES=reporting`, which would also start Superset.
+2. Sign in at `<app>/platform-admin/login` as the operator and create a sandbox. For one that will receive a demo pack,
+   untick **Include the standard business modules** and choose a trial length that outlasts the pilot.
+3. Load the pack (see "Demo packs" below).
+
+Things that trip people up:
+
+- **Fixed container names.** `ow-database`, `ow-cache`, `ow-pgbouncer`, `ow-redis-cache` and `ow-secrets` are fixed, so
+  a second OpenWind stack on the same machine clashes. Stop the other stack and `docker rename` its containers
+  (`docker rename ow-database ow-database-old`); this keeps their data. Ports 5432, 6379, 8080 and 3001 must be free.
+- **The worker.** `setup.sh` starts only `ow-backend` and `ow-frontend`. Sandbox provisioning, schedules and
+  escalations need `ow-worker`.
+- **Tests on the same machine.** A running `ow-worker` shares this machine's Redis and consumes jobs that the worker
+  isolation tests queue, which breaks some of them. Stop it while running `pnpm test:isolation`.
+- **A script that signs in without a browser** must request the `urn:zitadel:iam:user:resourceowner` scope, or the API
+  cannot map the user's organisation to its tenant and shows an empty tenant.
+
 ### Demo packs (sandbox demos)
 
 A demo pack is a directory of config SQL, a JSON data plan and personas that turns a sandbox

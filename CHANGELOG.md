@@ -3,6 +3,13 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — one command makes a laptop instance ready to create sandboxes (#1369)]
+
+### Added
+
+- **`pnpm demo:instance-standup`.** After `./setup.sh` a platform admin still could not create a sandbox on a laptop: nothing created the `platform_admin` role, nothing created the service account that sandbox provisioning needs (the first step failed with `SANDBOX_ORG_CREATE_FAILED`), and the platform-admin login asked for an e-mailed code that needs the whole notifications stack. The script creates the role and an operator user who holds it (random password, printed once, only when created), creates a narrow provisioning account (`IAM_ORG_MANAGER` only) with its JSON key, and writes a gitignored `docker-compose.override.yml` (mode 600) that gives `ow-worker` the key and `ow-backend` the existing `PLATFORM_ADMIN_MFA_DEV_BYPASS`. Idempotent: a second run reuses everything and keeps the key. Before it touches Docker, the network or a file it refuses unless the Zitadel issuer is `localhost`, `127.0.0.1` or `::1`, and when `NODE_ENV=production` is set in the shell or in `.env.local` or `COMPOSE_FILE` names a production compose file. It never prints the key; prints the operator's password at once, when the operator is created; stops if `ow-provisioning` already holds an instance role wider than `IAM_ORG_MANAGER`; refuses redirects; writes the override through a mode-600 temporary file and a rename; refuses a symbolic link; and will not overwrite an override file it did not write unless `--force` is given, which keeps a `.bak` copy. The management token comes from the helper container `setup.sh` uses and, like `setup.sh`'s own, stays valid in Zitadel until 2030; only its file is deleted after use. No change to the app, the API or the database.
+- **Docs.** `docs/local-setup.md` has a new "A demo instance on a laptop" section: the three gaps, the order, and what trips people up (the fixed container names, `.env.local` setting `COMPOSE_PROFILES=reporting` so services are started by name, the worker not being started by setup, a running worker breaking the worker isolation tests, and the `resourceowner` scope for a browserless sign-in).
+
 ## [Unreleased — a sandbox can be created without the core modules (#1365)]
 
 ### Added

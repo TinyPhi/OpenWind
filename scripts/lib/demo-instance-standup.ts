@@ -1,0 +1,309 @@
+/**
+ * Pure helpers for scripts/demo-instance-standup.ts: the parts that decide things (is this issuer local, what goes in the
+ * compose override, which Zitadel objects already exist), kept apart from the file, process and network work so they can
+ * be tested with a fake Zitadel.
+ */
+import {
+  ensureUserProjectRoles,
+  type ZitadelCall,
+} from "./zitadel-user-grants.js";
+
+export type { ZitadelCall };
+
+export const PROJECT_NAME = "OpenWind";
+export const ROLE_KEY = "platform_admin";
+export const PROVISIONING_USER = "ow-provisioning";
+export const OVERRIDE_MARK = "# demo-instance-standup managed";
+
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+
+/**
+ * This script switches on the platform-admin MFA bypass and creates a service account that can create organisations, so it
+ * must only ever run against a Zitadel on this machine. Anything else is refused, not warned about.
+ */
+export function assertLocalIssuer(issuer: string, nodeEnv?: string): void {
+  if (nodeEnv === "production") {
+    throw new Error(
+      "Refusing to run with NODE_ENV=production: this script is for a local demo instance only.",
+    );
+  }
+  let host: string;
+  try {
+    host = new URL(issuer).hostname;
+  } catch {
+    throw new Error(`The Zitadel issuer "${issuer}" is not a URL.`);
+  }
+  if (!LOCAL_HOSTS.has(host)) {
+    throw new Error(
+      `Refusing to run against "${host}": the Zitadel issuer must be localhost, 127.0.0.1 or ::1. ` +
+        "This script enables the platform-admin MFA bypass and creates a service account that can create organisations.",
+    );
+  }
+}
+
+/** The shell's NODE_ENV is not the backend's: the backend reads it from .env.local, so that file is checked too. */
+export function envFileSaysProduction(envFileText: string): boolean {
+  return /^\s*NODE_ENV\s*=\s*["']?production["']?\s*$/m.test(envFileText);
+}
+
+/** The operator is a human account created here. Not the provisioning account, and no e-mail-shaped or odd names. */
+export function assertOperatorName(name: string): void {
+  if (name === PROVISIONING_USER) {
+    throw new Error(
+      `The operator cannot be ${PROVISIONING_USER}: that account's key sits in the worker's environment.`,
+    );
+  }
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{2,63}$/.test(name)) {
+    throw new Error(
+      `"${name}" is not a valid operator user name (3 to 64 letters, digits, dot, dash or underscore).`,
+    );
+  }
+}
+
+export interface ProvisioningKey {
+  type: string;
+  keyId: string;
+  key: string;
+  userId: string;
+  expirationDate?: string;
+}
+
+/** The compose override: the key for the worker, the MFA bypass for the backend. Throws on a key it cannot quote safely. */
+export function renderOverride(key: ProvisioningKey): string {
+  const oneLine = JSON.stringify(key);
+  if (oneLine.includes("'") || oneLine.includes("$")) {
+    throw new Error(
+      "The key contains a character that cannot be written to a compose file safely.",
+    );
+  }
+  return [
+    OVERRIDE_MARK,
+    "# Local demo instance only (gitignored). Holds a secret: do not copy this file anywhere.",
+    "# PLATFORM_ADMIN_MFA_DEV_BYPASS stands in for the e-mailed one-time code on the platform-admin login.",
+    "# The config refuses it when NODE_ENV=production.",
+    "services:",
+    "  ow-backend:",
+    "    environment:",
+    '      PLATFORM_ADMIN_MFA_DEV_BYPASS: "true"',
+    "  ow-worker:",
+    "    environment:",
+    `      ZITADEL_PROVISIONING_SERVICE_ACCOUNT_KEY: '${oneLine}'`,
+    "",
+  ].join("\n");
+}
+
+export function isManagedOverride(text: string): boolean {
+  return text.includes(OVERRIDE_MARK);
+}
+
+/** The key already in an override file, or null when there is none or it does not parse. */
+export function parseOverrideKey(text: string): ProvisioningKey | null {
+  const m = /ZITADEL_PROVISIONING_SERVICE_ACCOUNT_KEY: '(.*)'\n/.exec(text);
+  if (!m?.[1]) return null;
+  try {
+    const parsed = JSON.parse(m[1]) as Partial<ProvisioningKey>;
+    if (
+      typeof parsed.userId === "string" &&
+      typeof parsed.key === "string" &&
+      typeof parsed.keyId === "string"
+    ) {
+      return parsed as ProvisioningKey;
+    }
+  } catch {
+    // an unreadable key is treated as absent and replaced
+  }
+  return null;
+}
+
+/** A ZitadelCall over fetch. A non-2xx answer throws an Error that names the status and path, which ensureUserProjectRoles reads. */
+export function makeFetchCall(
+  base: string,
+  fetchImpl: typeof fetch = fetch,
+): ZitadelCall {
+  return async (path, token, options = {}) => {
+    const res = await fetchImpl(base.replace(/\/$/, "") + path, {
+      method: options.method ?? "GET",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      ...(options.body === undefined
+        ? {}
+        : { body: JSON.stringify(options.body) }),
+      // A redirect would carry a request body (the operator's password) to wherever it points.
+      redirect: "error",
+    });
+    const text = await res.text();
+    if (!res.ok)
+      throw new Error(`HTTP ${res.status} ${path}: ${text.slice(0, 300)}`);
+    return text ? (JSON.parse(text) as unknown) : {};
+  };
+}
+
+function isConflict(error: unknown): boolean {
+  const message = String(error).toLowerCase();
+  return message.includes("http 409") || message.includes("already exist");
+}
+
+export async function findProjectId(
+  call: ZitadelCall,
+  token: string,
+): Promise<string> {
+  const res = (await call("/management/v1/projects/_search", token, {
+    method: "POST",
+    body: { queries: [] },
+  })) as {
+    result?: Array<{ id: string; name: string }>;
+  };
+  const project = res.result?.find((p) => p.name === PROJECT_NAME);
+  if (!project)
+    throw new Error(
+      `No Zitadel project named "${PROJECT_NAME}": has setup.sh finished?`,
+    );
+  return project.id;
+}
+
+/** Creates the platform_admin role; true when it was created, false when it already existed. */
+export async function ensureRole(
+  call: ZitadelCall,
+  token: string,
+  projectId: string,
+): Promise<boolean> {
+  try {
+    await call(`/management/v1/projects/${projectId}/roles`, token, {
+      method: "POST",
+      body: {
+        roleKey: ROLE_KEY,
+        displayName: "Platform admin",
+        group: "platform",
+      },
+    });
+    return true;
+  } catch (error) {
+    if (isConflict(error)) return false;
+    throw error;
+  }
+}
+
+async function findUserId(
+  call: ZitadelCall,
+  token: string,
+  userName: string,
+): Promise<string | null> {
+  const res = (await call("/management/v1/users/_search", token, {
+    method: "POST",
+    body: {
+      queries: [
+        { userNameQuery: { userName, method: "TEXT_QUERY_METHOD_EQUALS" } },
+      ],
+    },
+  })) as { result?: Array<{ id: string }> };
+  return res.result?.[0]?.id ?? null;
+}
+
+export interface OperatorResult {
+  userId: string;
+  /** Set only when the user was created now; an existing user's password is never read or changed. */
+  password: string | null;
+}
+
+export async function ensureOperator(
+  call: ZitadelCall,
+  token: string,
+  userName: string,
+  projectId: string,
+  makePassword: () => string,
+): Promise<OperatorResult> {
+  let userId = await findUserId(call, token, userName);
+  let password: string | null = null;
+  if (userId === null) {
+    password = makePassword();
+    const created = (await call("/management/v1/users/human/_import", token, {
+      method: "POST",
+      body: {
+        userName,
+        profile: {
+          firstName: "Demo",
+          lastName: "Operator",
+          displayName: "Demo Operator",
+        },
+        email: { email: `${userName}@openwind.local`, isEmailVerified: true },
+        password,
+        passwordChangeRequired: false,
+      },
+    })) as { userId?: string };
+    if (!created.userId)
+      throw new Error("Zitadel did not return a user id for the operator.");
+    userId = created.userId;
+  }
+  await ensureUserProjectRoles(call, token, userId, projectId, [ROLE_KEY]);
+  return { userId, password };
+}
+
+export interface ProvisioningResult {
+  key: ProvisioningKey;
+  /** True when a new key was minted; false when the one already in the override file was kept. */
+  keyCreated: boolean;
+}
+
+export async function ensureProvisioningAccount(
+  call: ZitadelCall,
+  token: string,
+  existingKey: ProvisioningKey | null,
+): Promise<ProvisioningResult> {
+  let userId = await findUserId(call, token, PROVISIONING_USER);
+  let reuse = existingKey;
+  if (userId === null) {
+    const created = (await call("/management/v1/users/machine", token, {
+      method: "POST",
+      body: {
+        userName: PROVISIONING_USER,
+        name: "OpenWind sandbox provisioning",
+        description:
+          "Creates and deletes sandbox orgs and users (IAM_ORG_MANAGER)",
+        accessTokenType: "ACCESS_TOKEN_TYPE_JWT",
+      },
+    })) as { userId?: string };
+    if (!created.userId)
+      throw new Error(
+        "Zitadel did not return a user id for the provisioning account.",
+      );
+    userId = created.userId;
+    reuse = null;
+  }
+  try {
+    await call("/admin/v1/members", token, {
+      method: "POST",
+      body: { userId, roles: ["IAM_ORG_MANAGER"] },
+    });
+  } catch (error) {
+    if (!isConflict(error)) throw error;
+    // The account is already an instance member. A conflict says nothing about its roles, so read them: the key about
+    // to be written must not be wider than IAM_ORG_MANAGER.
+    const members = (await call("/admin/v1/members/_search", token, {
+      method: "POST",
+      body: { queries: [{ userIdQuery: { userId } }] },
+    })) as { result?: Array<{ userId?: string; roles?: string[] }> };
+    const roles = members.result?.find((m) => m.userId === userId)?.roles ?? [];
+    const wider = roles.filter((r) => r !== "IAM_ORG_MANAGER");
+    if (wider.length > 0 || roles.length === 0) {
+      throw new Error(
+        `${PROVISIONING_USER} is already an instance member with ${roles.length === 0 ? "no readable role" : `the role(s) ${wider.join(", ")}`}. ` +
+          "Its key must be IAM_ORG_MANAGER only: remove the account's instance membership in the Zitadel console and run this again.",
+      );
+    }
+  }
+  if (reuse && reuse.userId === userId)
+    return { key: reuse, keyCreated: false };
+
+  const minted = (await call(`/management/v1/users/${userId}/keys`, token, {
+    method: "POST",
+    body: { type: "KEY_TYPE_JSON", expirationDate: "2030-01-01T00:00:00Z" },
+  })) as { keyDetails?: string };
+  if (!minted.keyDetails)
+    throw new Error("Zitadel did not return key details.");
+  const key = JSON.parse(
+    Buffer.from(minted.keyDetails, "base64").toString("utf8"),
+  ) as ProvisioningKey;
+  return { key, keyCreated: true };
+}
