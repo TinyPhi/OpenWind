@@ -569,7 +569,7 @@ server (the config refuses that flag in production as well):
   `ZITADEL_ISSUER`. The flag alone is not enough: a server can publish a Zitadel on `localhost` while its settings point
   the backend at a real one. It checks three ways: `.env.local`, `.env` and the shell (Compose fills `${ZITADEL_URL}`
   for the backend from the shell and `.env`, not from `.env.local`); and, as the authority, what **Compose itself
-  resolves** (`docker compose config --format json`, so Docker Compose v2.23 or newer), including `NODE_ENV` and every
+  resolves** (`docker compose config --format json`, which needs a Docker Compose that supports that flag; tested with v5.5.0), including `NODE_ENV` and every
   Zitadel URL of every service. If that cannot be read, or has no `ow-backend`, it refuses rather than trusts. With no
   `.env.local` there is nothing to check, so it refuses too. `host.docker.internal` counts as local because on Docker
   Desktop and OrbStack, and on Linux with the `host-gateway` mapping, it is this machine as the containers see it;

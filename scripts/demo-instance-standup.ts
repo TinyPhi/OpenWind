@@ -180,7 +180,7 @@ function currentComposeConfig(cwd: string): unknown {
     return JSON.parse(r.stdout) as unknown;
   } catch {
     throw new Error(
-      "Could not read the effective compose configuration (its output was not JSON). Docker Compose v2.23 or newer is needed.",
+      "Could not read the effective compose configuration (its output was not JSON). It needs a Docker Compose that supports `docker compose config --format json` (tested with v5.5.0).",
     );
   }
 }
