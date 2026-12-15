@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import {
+  closeSync,
+  fstatSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   rmSync,
-  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -279,9 +281,18 @@ describe("run: a first run, then a second", () => {
     const h = harness();
     assert.equal(await run([], dir, h.deps), 0);
     const file = join(dir, "docker-compose.override.yml");
-    assert.equal(statSync(file).mode & 0o777, 0o600);
     assert.equal(textOrNull(`${file}.tmp`), null);
-    const text = readFileSync(file, "utf8");
+    // One open for both the mode and the text, so the file cannot change between looking at it and reading it.
+    const fd = openSync(file, "r");
+    let mode: number;
+    let text: string;
+    try {
+      mode = fstatSync(fd).mode & 0o777;
+      text = readFileSync(fd, "utf8");
+    } finally {
+      closeSync(fd);
+    }
+    assert.equal(mode, 0o600);
     assert.match(text, /PLATFORM_ADMIN_MFA_DEV_BYPASS: "true"/);
     assert.match(text, /ZITADEL_PROVISIONING_SERVICE_ACCOUNT_KEY: '/);
     const printed = h.out.join("\n");
