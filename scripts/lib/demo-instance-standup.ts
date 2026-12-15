@@ -144,7 +144,11 @@ type ComposeConfig = {
   services?: Record<string, { environment?: Record<string, unknown> }>;
 };
 
-const ZITADEL_ENV_NAME = /ZITADEL|JWKS|INTROSPECT|_ISSUER$/;
+const ZITADEL_NAME_PART = /ZITADEL|JWKS|INTROSPECT/;
+
+function isZitadelEnvName(name: string): boolean {
+  return ZITADEL_NAME_PART.test(name) || name.endsWith("_ISSUER");
+}
 
 /**
  * The authoritative check: what Docker Compose itself resolves for the services that talk to Zitadel, from the shell, `.env`,
@@ -171,7 +175,7 @@ export function assertComposeIsLocal(
       );
     }
     for (const [name, value] of Object.entries(env)) {
-      if (!ZITADEL_ENV_NAME.test(name) || typeof value !== "string") continue;
+      if (!isZitadelEnvName(name) || typeof value !== "string") continue;
       if (/EXTERNAL_DOMAIN$/.test(name)) {
         const host = value.replace(/:\d+$/, "");
         if (host !== "" && !LOCAL_STACK_HOSTS.has(host)) {
