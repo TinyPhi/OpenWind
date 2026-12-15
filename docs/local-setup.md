@@ -561,19 +561,35 @@ It is idempotent and local only. It:
 - writes a gitignored `docker-compose.override.yml` (mode 600) that gives `ow-worker` the key
   (`ZITADEL_PROVISIONING_SERVICE_ACCOUNT_KEY`) and sets `PLATFORM_ADMIN_MFA_DEV_BYPASS=true` on `ow-backend`.
 
-It **refuses**, before it touches Docker, the network or a file, unless the Zitadel issuer is `localhost`, `127.0.0.1` or
-`::1`; and when `NODE_ENV=production` is set in the shell or in `.env.local`, or `COMPOSE_FILE` names a production
-compose file, so it can never switch the MFA bypass on for a real server (the config refuses that flag in production as
-well). Run it from the OpenWind checkout that runs the stack. It never prints the key, and it prints the operator's
-password at once, when the operator is created, because a re-run will not show it again.
+It **refuses**, before it touches Docker, the network or a file, so it can never switch the MFA bypass on for a real
+server (the config refuses that flag in production as well):
+
+- unless **every Zitadel setting the stack uses** (`ZITADEL_URL`, `ZITADEL_ISSUER`, `ZITADEL_INTROSPECTION_URL`,
+  `VITE_ZITADEL_ISSUER`), in `.env.local` and in the shell, is on this machine or its Docker network (`localhost`,
+  `127.0.0.1`, `::1`, the `zitadel` service name, `host.docker.internal`), and `--issuer` is the same origin as the
+  stack's `ZITADEL_ISSUER`. The flag alone is not enough: a server can publish a Zitadel on `localhost` while `.env.local`
+  points the backend at a real one. With no `.env.local` there is nothing to check, so it refuses;
+- when `NODE_ENV=production` is set in the shell or in `.env.local`, or `COMPOSE_FILE` names a production compose file;
+- when `DOCKER_HOST` or the current Docker context is not on this machine (the helper container would run elsewhere).
+
+Run it from the OpenWind checkout that runs the stack. If you have pointed `ZITADEL_ISSUER` at a LAN address so a phone
+can sign in, run the script first with the local values, then change it. It never prints the key, and it prints the
+operator's password at once, when the operator is created, because a re-run will not show it again.
 
 - **The key and the provisioning account.** If `ow-provisioning` already holds an instance role wider than
-  `IAM_ORG_MANAGER`, it stops and says so rather than minting a key for it.
+  `IAM_ORG_MANAGER`, it stops and says so rather than minting a key for it. A key already in the override file is kept
+  only while Zitadel still has it; otherwise a new one is minted. Other valid keys the account has are listed but never
+  removed (the script cannot know whether another instance uses one); delete the ones you do not use in the Zitadel
+  console, because they stay valid until 2030.
+- **The operator** is looked up in the token's default organisation only. A user with the same name in another
+  organisation is not seen, and a second one would be created.
 - **The management token** comes from the same `ow-zita-setup` helper container that `setup.sh` uses. Like the one
   `setup.sh` makes, it stays valid in Zitadel (until 2030); only its file on disk is deleted, straight after use.
 - **The override file** is written through a mode-600 temporary file and a rename. It will not overwrite a
   `docker-compose.override.yml` it did not write unless you pass `--force`, and then it keeps the old one as
-  `docker-compose.override.yml.bak`. A symbolic link there is refused.
+  `docker-compose.override.yml.bak`. A symbolic link there is refused. `.gitignore` covers
+  `docker-compose.override.yml*`, so the `.bak` and a leftover `.tmp` (both may hold a key) cannot be committed by a
+  stray `git add -A`.
 
 Then, in this order:
 

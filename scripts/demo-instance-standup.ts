@@ -8,9 +8,10 @@
  * PLATFORM_ADMIN_MFA_DEV_BYPASS=true on ow-backend (the config refuses that flag in production), so the platform-admin
  * login needs no e-mailed code and the notifications stack is not needed.
  *
- * Local only: it refuses unless the Zitadel issuer is localhost, and when NODE_ENV is production in the shell or in
- * .env.local. Safe to run again: it reuses what exists. The key is never printed; the operator's password is printed once,
- * as soon as the operator is created.
+ * Local only. Before it touches Docker, the network or a file it refuses unless every Zitadel setting the stack uses (in
+ * .env.local and in the shell) is on this machine or its Docker network, and when NODE_ENV is production there, in the
+ * shell, or in a production COMPOSE_FILE, or when Docker is not on this machine. Safe to run again: it reuses what exists.
+ * The key is never printed; the operator's password is printed once, as soon as the operator is created.
  *
  *   pnpm demo:instance-standup [--zitadel ../zitadel] [--issuer http://localhost:8080] [--operator demo.operator] [--force]
  *
@@ -21,9 +22,10 @@
 import { randomBytes } from "node:crypto";
 import {
   chmodSync,
+  closeSync,
+  constants,
   copyFileSync,
-  existsSync,
-  lstatSync,
+  openSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -33,8 +35,10 @@ import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
+  assertLocalDocker,
   assertLocalIssuer,
   assertOperatorName,
+  assertStackIsLocal,
   ensureOperator,
   ensureProvisioningAccount,
   ensureRole,
@@ -71,19 +75,50 @@ function parseArgs(argv: string[]): Args {
 export interface Deps {
   mintToken: (zitadelDir: string) => string;
   makeCall: (issuer: string) => ZitadelCall;
+  /** The endpoint of the current docker context, or "" when it cannot be read. */
+  dockerEndpoint: () => string;
   out: (line: string) => void;
   err: (line: string) => void;
+}
+
+/**
+ * Reads a file as text, or null when it does not exist. One open, no separate existence check, so nothing can change
+ * between the check and the read. `noFollow` refuses a symbolic link instead of following it.
+ */
+function readTextIfPresent(path: string, noFollow = false): string | null {
+  let fd: number;
+  try {
+    fd = openSync(
+      path,
+      constants.O_RDONLY | (noFollow ? constants.O_NOFOLLOW : 0),
+    );
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return null;
+    if (code === "ELOOP") {
+      throw new Error(
+        `${path} is a symbolic link: replace it with a plain file first.`,
+      );
+    }
+    throw error;
+  }
+  try {
+    return readFileSync(fd, "utf8");
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** Mints a management token with the helper container setup.sh uses, reads it, and deletes the file. */
 function mintToken(zitadelDir: string): string {
   const compose = resolve(zitadelDir, "docker-compose.yml");
-  if (!existsSync(compose)) {
+  const composeText = readTextIfPresent(compose);
+  if (composeText === null) {
     throw new Error(
       `${compose} not found: run ./setup.sh first, it creates the Zitadel project.`,
     );
   }
-  const name = /^name:\s*(\S+)/m.exec(readFileSync(compose, "utf8"))?.[1];
+  const name = /^name:\s*(\S+)/m.exec(composeText)?.[1];
   const env: NodeJS.ProcessEnv = { ...process.env };
   delete env.COMPOSE_FILE;
   if (name) env.COMPOSE_PROJECT_NAME = name;
@@ -95,12 +130,13 @@ function mintToken(zitadelDir: string): string {
     { cwd: zitadelDir, env, encoding: "utf8" },
   );
   try {
-    if (run.status !== 0 || !existsSync(patFile)) {
+    const pat = run.status === 0 ? readTextIfPresent(patFile) : null;
+    if (pat === null) {
       throw new Error(
         `Could not mint a management token (is Zitadel running?):\n${(run.stdout + run.stderr).slice(-600)}`,
       );
     }
-    return readFileSync(patFile, "utf8").trim();
+    return pat.trim();
   } finally {
     try {
       rmSync(patFile, { force: true });
@@ -113,9 +149,19 @@ function mintToken(zitadelDir: string): string {
   }
 }
 
+function currentDockerEndpoint(): string {
+  const r = spawnSync(
+    "docker",
+    ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
+    { encoding: "utf8" },
+  );
+  return r.status === 0 ? r.stdout.trim() : "";
+}
+
 const defaultDeps: Deps = {
   mintToken,
   makeCall: (issuer) => makeFetchCall(issuer),
+  dockerEndpoint: currentDockerEndpoint,
   out: (line) => process.stdout.write(`${line}\n`),
   err: (line) => process.stderr.write(`${line}\n`),
 };
@@ -140,16 +186,14 @@ export async function run(
     // Every guard first: nothing below this block touches Docker, the network or a file until all of them pass.
     assertLocalIssuer(args.issuer, process.env.NODE_ENV);
     assertOperatorName(args.operator);
-    if (!existsSync(resolve(cwd, "docker-compose.yml"))) {
+    if (readTextIfPresent(resolve(cwd, "docker-compose.yml")) === null) {
       throw new Error(
         `${cwd} has no docker-compose.yml: run this from the OpenWind checkout that runs the stack.`,
       );
     }
-    const envLocal = resolve(cwd, ".env.local");
-    if (
-      existsSync(envLocal) &&
-      envFileSaysProduction(readFileSync(envLocal, "utf8"))
-    ) {
+    const envLocal = readTextIfPresent(resolve(cwd, ".env.local"));
+    assertStackIsLocal(args.issuer, envLocal, process.env);
+    if (envLocal !== null && envFileSaysProduction(envLocal)) {
       throw new Error(
         ".env.local sets NODE_ENV=production: this script is for a local demo instance only.",
       );
@@ -159,20 +203,14 @@ export async function run(
         "COMPOSE_FILE names a production compose file: this script is for a local demo instance only.",
       );
     }
+    assertLocalDocker(process.env.DOCKER_HOST, deps.dockerEndpoint());
+
     const overridePath = resolve(cwd, "docker-compose.override.yml");
-    let existing: string | null = null;
-    if (existsSync(overridePath)) {
-      if (lstatSync(overridePath).isSymbolicLink()) {
-        throw new Error(
-          `${overridePath} is a symbolic link: replace it with a plain file first.`,
-        );
-      }
-      existing = readFileSync(overridePath, "utf8");
-      if (!isManagedOverride(existing) && !args.force) {
-        throw new Error(
-          `${overridePath} exists and was not written by this script. Merge it by hand, or pass --force to replace it (a .bak copy is kept).`,
-        );
-      }
+    const existing = readTextIfPresent(overridePath, true);
+    if (existing !== null && !isManagedOverride(existing) && !args.force) {
+      throw new Error(
+        `${overridePath} exists and was not written by this script. Merge it by hand, or pass --force to replace it (a .bak copy is kept).`,
+      );
     }
 
     const token = deps.mintToken(args.zitadel);
@@ -205,7 +243,7 @@ export async function run(
       existing === null ? null : parseOverrideKey(existing),
     );
     deps.out(
-      `  ok ow-provisioning holds IAM_ORG_MANAGER only; key ${provisioning.keyCreated ? "created" : "kept"}`,
+      `  ok ow-provisioning holds IAM_ORG_MANAGER only; key ${provisioning.keyCreated ? "created" : "kept (Zitadel still has it)"}`,
     );
 
     if (existing !== null && !isManagedOverride(existing)) {
@@ -215,6 +253,12 @@ export async function run(
     }
     writeOverride(overridePath, renderOverride(provisioning.key));
     deps.out(`  ok wrote ${overridePath} (mode 600, gitignored)`);
+    if (provisioning.otherKeyIds.length > 0) {
+      deps.out(
+        `  !  ow-provisioning has ${provisioning.otherKeyIds.length} other valid key(s) (${provisioning.otherKeyIds.join(", ")}). ` +
+          "Delete the ones you do not use in the Zitadel console; they stay valid until 2030.",
+      );
+    }
 
     deps.out("");
     deps.out("Next:");

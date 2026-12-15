@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  assertLocalDocker,
   assertLocalIssuer,
   assertOperatorName,
+  assertStackIsLocal,
+  parseEnvFile,
   envFileSaysProduction,
   ensureOperator,
   ensureProvisioningAccount,
@@ -119,6 +122,135 @@ describe("the compose override", () => {
       ),
       null,
     );
+  });
+});
+
+describe("parseEnvFile and assertStackIsLocal", () => {
+  const LOCAL =
+    "ZITADEL_URL=http://zitadel:8080\nZITADEL_ISSUER=http://localhost:8080\n";
+
+  it("reads KEY=value lines, strips quotes, skips comments and blanks", () => {
+    assert.deepEqual(
+      parseEnvFile(
+        "# c\n\nA=1\nB = \"two\"\nC='three'\n  D=four  \nnot a line\n",
+      ),
+      { A: "1", B: "two", C: "three", D: "four" },
+    );
+  });
+
+  it("accepts a laptop stack: localhost, the zitadel service name and host.docker.internal", () => {
+    for (const url of [
+      "http://localhost:8080",
+      "http://zitadel:8080",
+      "http://host.docker.internal:8080",
+      "http://127.0.0.1:8080",
+    ]) {
+      assert.doesNotThrow(() =>
+        assertStackIsLocal(
+          "http://localhost:8080",
+          `ZITADEL_URL=${url}\nZITADEL_ISSUER=http://localhost:8080\n`,
+          {},
+        ),
+      );
+    }
+    assert.doesNotThrow(() =>
+      assertStackIsLocal("http://localhost:8080", LOCAL, {}),
+    );
+  });
+
+  it("refuses any Zitadel setting that is elsewhere, from the file or from the shell", () => {
+    assert.throws(
+      () =>
+        assertStackIsLocal(
+          "http://localhost:8080",
+          "ZITADEL_URL=https://id.example.com\n",
+          {},
+        ),
+      /ZITADEL_URL in \.env\.local points at "id\.example\.com"/,
+    );
+    assert.throws(
+      () =>
+        assertStackIsLocal("http://localhost:8080", LOCAL, {
+          ZITADEL_ISSUER: "https://id.example.com",
+        }),
+      /ZITADEL_ISSUER in the shell/,
+    );
+    assert.throws(
+      () =>
+        assertStackIsLocal(
+          "http://localhost:8080",
+          "ZITADEL_URL=not a url\n",
+          {},
+        ),
+      /not a URL/,
+    );
+  });
+
+  it("refuses when there is no env file, and when --issuer is not the stack's own issuer", () => {
+    assert.throws(
+      () => assertStackIsLocal("http://localhost:8080", null, {}),
+      /No \.env\.local/,
+    );
+    assert.throws(
+      () => assertStackIsLocal("http://127.0.0.1:8080", LOCAL, {}),
+      /not the stack's ZITADEL_ISSUER/,
+    );
+  });
+});
+
+describe("assertLocalDocker", () => {
+  it("accepts a socket or a local tcp endpoint, and an unset value", () => {
+    assert.doesNotThrow(() => assertLocalDocker(undefined, ""));
+    assert.doesNotThrow(() =>
+      assertLocalDocker(
+        "unix:///var/run/docker.sock",
+        "unix:///Users/a/.orbstack/run/docker.sock",
+      ),
+    );
+    assert.doesNotThrow(() =>
+      assertLocalDocker(
+        "tcp://localhost:2375",
+        "npipe:////./pipe/docker_engine",
+      ),
+    );
+  });
+
+  it("refuses a remote DOCKER_HOST or context", () => {
+    assert.throws(
+      () => assertLocalDocker("tcp://10.0.0.5:2375", ""),
+      /DOCKER_HOST/,
+    );
+    assert.throws(
+      () => assertLocalDocker(undefined, "ssh://deploy@build.example.com"),
+      /docker context/,
+    );
+    assert.throws(() => assertLocalDocker("garbage", ""), /DOCKER_HOST/);
+  });
+});
+
+describe("a conflict is an HTTP 409 or Zitadel's own code 6, not free text (S3)", () => {
+  it("treats a 409 and a code-6 body as an existing role, and plain text as an error", async () => {
+    const a = fake(
+      {},
+      { "/management/v1/projects/p1/roles": "HTTP 409 /x: {}" },
+    );
+    assert.equal(await ensureRole(a.call, TOKEN, "p1"), false);
+    const b = fake(
+      {},
+      {
+        "/management/v1/projects/p1/roles":
+          'HTTP 400 /x: {"code":6,"message":"x"}',
+      },
+    );
+    assert.equal(await ensureRole(b.call, TOKEN, "p1"), false);
+    const c = fake(
+      {},
+      {
+        "/management/v1/projects/p1/roles":
+          "HTTP 500 /x: the thing already exists somewhere",
+      },
+    );
+    await assert.rejects(() => ensureRole(c.call, TOKEN, "p1"), /500/);
   });
 });
 
@@ -281,14 +413,51 @@ describe("ensureProvisioningAccount", () => {
         "/admin/v1/members/_search": {
           result: [{ userId: "svc-1", roles: ["IAM_ORG_MANAGER"] }],
         },
+        "/management/v1/users/svc-1/keys/_search": { result: [{ id: "k1" }] },
       },
       {
         "/admin/v1/members": "HTTP 409 /admin/v1/members: already exists",
       },
     );
     const r = await ensureProvisioningAccount(f.call, TOKEN, KEY);
-    assert.deepEqual(r, { key: KEY, keyCreated: false });
+    assert.deepEqual(r, { key: KEY, keyCreated: false, otherKeyIds: [] });
     assert.ok(!f.calls.some((c) => c.path.endsWith("/keys")));
+  });
+
+  it("mints a new key when Zitadel no longer has the one on file, instead of reporting it kept (G2)", async () => {
+    const f = fake(
+      {
+        "/management/v1/users/_search": { result: [{ id: "svc-1" }] },
+        "/admin/v1/members/_search": {
+          result: [{ userId: "svc-1", roles: ["IAM_ORG_MANAGER"] }],
+        },
+        "/management/v1/users/svc-1/keys/_search": { result: [] },
+        "/management/v1/users/svc-1/keys": {
+          keyDetails: Buffer.from(JSON.stringify(KEY)).toString("base64"),
+        },
+      },
+      { "/admin/v1/members": "HTTP 409 /admin/v1/members: already exists" },
+    );
+    const r = await ensureProvisioningAccount(f.call, TOKEN, KEY);
+    assert.equal(r.keyCreated, true);
+  });
+
+  it("reports other valid keys the account has and removes none (G3)", async () => {
+    const f = fake(
+      {
+        "/management/v1/users/_search": { result: [{ id: "svc-1" }] },
+        "/admin/v1/members/_search": {
+          result: [{ userId: "svc-1", roles: ["IAM_ORG_MANAGER"] }],
+        },
+        "/management/v1/users/svc-1/keys/_search": {
+          result: [{ id: "k1" }, { id: "old" }],
+        },
+      },
+      { "/admin/v1/members": "HTTP 409 /admin/v1/members: already exists" },
+    );
+    const r = await ensureProvisioningAccount(f.call, TOKEN, KEY);
+    assert.deepEqual(r.otherKeyIds, ["old"]);
+    assert.ok(!f.calls.some((c) => c.method === "DELETE"));
   });
 
   it("refuses to write a key for an account that already holds a wider instance role", async () => {

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import {
-  existsSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -33,7 +32,14 @@ interface Harness {
 
 /** A fake Zitadel with an OpenWind project, no operator and no provisioning account yet (unless told otherwise). */
 function harness(
-  opts: { operatorExists?: boolean; provisioningExists?: boolean } = {},
+  opts: {
+    operatorExists?: boolean;
+    provisioningExists?: boolean;
+    /** Whether Zitadel still has key k1 (the one the override file carries). Default true. */
+    keyOnZitadel?: boolean;
+    /** Ids of other valid keys the provisioning account has. */
+    otherKeys?: string[];
+  } = {},
 ): Harness {
   const h: Harness = {
     out: [],
@@ -65,6 +71,15 @@ function harness(
       return Promise.resolve({ userId: "u1" });
     if (path === "/management/v1/users/machine")
       return Promise.resolve({ userId: "svc-1" });
+    if (path.endsWith("/keys/_search")) {
+      const ids = [
+        ...(opts.provisioningExists && opts.keyOnZitadel !== false
+          ? ["k1"]
+          : []),
+        ...(opts.otherKeys ?? []),
+      ];
+      return Promise.resolve({ result: ids.map((id) => ({ id })) });
+    }
     if (path.endsWith("/keys"))
       return Promise.resolve({ keyDetails: KEY_DETAILS });
     return Promise.resolve({});
@@ -75,10 +90,30 @@ function harness(
       return "pat";
     },
     makeCall: () => call,
+    dockerEndpoint: () => "unix:///var/run/docker.sock",
     out: (l) => h.out.push(l),
     err: (l) => h.err.push(l),
   };
   return h;
+}
+
+/** What a laptop stack's .env.local says about Zitadel. */
+const LOCAL_ENV = [
+  "NODE_ENV=local",
+  "ZITADEL_URL=http://zitadel:8080",
+  "ZITADEL_ISSUER=http://localhost:8080",
+  "VITE_ZITADEL_ISSUER=http://localhost:8080",
+  "",
+].join("\n");
+
+/** The file's text, or null when it is not there: one read, no separate existence check to race with. */
+function textOrNull(path: string): string | null {
+  try {
+    return readFileSync(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
 }
 
 let dir: string;
@@ -87,8 +122,18 @@ const savedEnv = { ...process.env };
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "standup-"));
   writeFileSync(join(dir, "docker-compose.yml"), "services: {}\n");
-  delete process.env.COMPOSE_FILE;
-  delete process.env.NODE_ENV;
+  writeFileSync(join(dir, ".env.local"), LOCAL_ENV);
+  for (const name of [
+    "COMPOSE_FILE",
+    "NODE_ENV",
+    "DOCKER_HOST",
+    "ZITADEL_URL",
+    "ZITADEL_ISSUER",
+    "ZITADEL_INTROSPECTION_URL",
+    "VITE_ZITADEL_ISSUER",
+  ]) {
+    delete process.env[name];
+  }
 });
 
 afterEach(() => {
@@ -107,7 +152,7 @@ describe("run: every guard fires before the token is minted or anything is writt
     assert.match(h.err.join("\n"), pattern);
     assert.equal(h.minted, 0, "the token must not be minted");
     assert.equal(h.calls.length, 0, "nothing may be sent to Zitadel");
-    assert.equal(existsSync(join(dir, "docker-compose.override.yml")), false);
+    assert.equal(textOrNull(join(dir, "docker-compose.override.yml")), null);
   };
 
   it("a non-local issuer, including URL tricks that look local", async () => {
@@ -125,6 +170,53 @@ describe("run: every guard fires before the token is minted or anything is writt
     ]) {
       await refused(["--issuer", issuer], /Refusing to run against/);
     }
+  });
+
+  it("the reviewer's scenario: a local --issuer but a real Zitadel in .env.local, with NODE_ENV not production (#1370 M1)", async () => {
+    writeFileSync(
+      join(dir, ".env.local"),
+      "NODE_ENV=development\nZITADEL_URL=https://id.example.com\nZITADEL_ISSUER=http://localhost:8080\n",
+    );
+    await refused(
+      [],
+      /ZITADEL_URL in \.env\.local points at "id\.example\.com"/,
+    );
+  });
+
+  it("any Zitadel setting in .env.local or the shell that is not on this machine or its Docker network", async () => {
+    for (const line of [
+      "ZITADEL_ISSUER=https://id.example.com",
+      "ZITADEL_INTROSPECTION_URL=https://id.example.com/oauth/v2/introspect",
+      "VITE_ZITADEL_ISSUER=https://id.example.com",
+      "ZITADEL_URL=http://10.0.0.5:8080",
+    ]) {
+      writeFileSync(join(dir, ".env.local"), `${LOCAL_ENV}${line}\n`);
+      await refused([], /Refusing to run: .* points at/);
+    }
+    writeFileSync(join(dir, ".env.local"), LOCAL_ENV);
+    process.env.ZITADEL_URL = "https://id.example.com";
+    await refused([], /ZITADEL_URL in the shell points at/);
+  });
+
+  it("no .env.local at all, because then nothing can be verified", async () => {
+    rmSync(join(dir, ".env.local"));
+    await refused([], /No \.env\.local/);
+  });
+
+  it("an --issuer that is not the stack's own ZITADEL_ISSUER", async () => {
+    await refused(
+      ["--issuer", "http://localhost:9999"],
+      /not the stack's ZITADEL_ISSUER/,
+    );
+  });
+
+  it("a Docker that is not on this machine: DOCKER_HOST or the current context", async () => {
+    process.env.DOCKER_HOST = "tcp://10.0.0.5:2375";
+    await refused([], /DOCKER_HOST is "tcp:\/\/10\.0\.0\.5:2375"/);
+    delete process.env.DOCKER_HOST;
+    const h = harness();
+    h.deps.dockerEndpoint = () => "ssh://deploy@build.example.com";
+    await refused([], /docker context is "ssh:\/\//, h);
   });
 
   it("NODE_ENV=production in the shell", async () => {
@@ -188,7 +280,7 @@ describe("run: a first run, then a second", () => {
     assert.equal(await run([], dir, h.deps), 0);
     const file = join(dir, "docker-compose.override.yml");
     assert.equal(statSync(file).mode & 0o777, 0o600);
-    assert.equal(existsSync(`${file}.tmp`), false);
+    assert.equal(textOrNull(`${file}.tmp`), null);
     const text = readFileSync(file, "utf8");
     assert.match(text, /PLATFORM_ADMIN_MFA_DEV_BYPASS: "true"/);
     assert.match(text, /ZITADEL_PROVISIONING_SERVICE_ACCOUNT_KEY: '/);
@@ -219,6 +311,48 @@ describe("run: a first run, then a second", () => {
         : original(path, token, options);
     assert.equal(await run([], dir, h.deps), 1);
     assert.match(h.out.join("\n"), /operator password \(shown once\)/);
+  });
+
+  it("accepts the Docker-network and host-alias names a laptop stack really uses", async () => {
+    for (const url of [
+      "http://zitadel:8080",
+      "http://host.docker.internal:8080",
+      "http://localhost:8080",
+    ]) {
+      writeFileSync(
+        join(dir, ".env.local"),
+        `ZITADEL_URL=${url}\nZITADEL_ISSUER=http://localhost:8080\n`,
+      );
+      rmSync(join(dir, "docker-compose.override.yml"), { force: true });
+      assert.equal(await run([], dir, harness().deps), 0, url);
+    }
+  });
+
+  it("replaces a kept key that Zitadel no longer has, and says so (#1370 G2)", async () => {
+    await run([], dir, harness().deps);
+    const again = harness({
+      operatorExists: true,
+      provisioningExists: true,
+      keyOnZitadel: false,
+    });
+    assert.equal(await run([], dir, again.deps), 0);
+    assert.match(again.out.join("\n"), /key created/);
+    assert.ok(again.calls.some((c) => c.path.endsWith("/keys")));
+  });
+
+  it("names other valid keys the provisioning account has, and removes none (#1370 G3)", async () => {
+    await run([], dir, harness().deps);
+    const again = harness({
+      operatorExists: true,
+      provisioningExists: true,
+      otherKeys: ["old-1", "old-2"],
+    });
+    assert.equal(await run([], dir, again.deps), 0);
+    assert.match(
+      again.out.join("\n"),
+      /2 other valid key\(s\) \(old-1, old-2\)/,
+    );
+    assert.ok(!again.calls.some((c) => c.path.includes("/keys/old-")));
   });
 
   it("a second run reuses everything, keeps the key and prints no password", async () => {

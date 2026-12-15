@@ -41,6 +41,107 @@ export function assertLocalIssuer(issuer: string, nodeEnv?: string): void {
   }
 }
 
+/**
+ * Hosts a Zitadel can have on a laptop stack: this machine, or another container on the same Docker network
+ * (`zitadel`, the compose service name) or the host as the containers see it.
+ */
+const LOCAL_STACK_HOSTS = new Set([
+  ...LOCAL_HOSTS,
+  "zitadel",
+  "host.docker.internal",
+]);
+
+/** The settings that say which Zitadel the stack really uses. APP_URL is left out: a phone on the LAN may reach the app. */
+export const ZITADEL_SETTINGS = [
+  "ZITADEL_URL",
+  "ZITADEL_ISSUER",
+  "ZITADEL_INTROSPECTION_URL",
+  "VITE_ZITADEL_ISSUER",
+] as const;
+
+/** KEY=value lines of an env file, with surrounding quotes removed. Comments and blank lines are skipped. */
+export function parseEnvFile(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/.exec(line);
+    if (m?.[1] !== undefined && m[2] !== undefined) {
+      out[m[1]] = m[2].replace(/^(['"])(.*)\1$/, "$2");
+    }
+  }
+  return out;
+}
+
+/**
+ * The guard that matters. `--issuer` only says where THIS script talks; the stack's own settings say which Zitadel the
+ * backend trusts. A server can publish a Zitadel on localhost while `.env.local` points the backend at a real one, and
+ * a check of the flag alone would pass there. So every Zitadel setting the stack uses, in the env file and in the
+ * shell, must be on this machine or on its Docker network, and `--issuer` must be the same origin as ZITADEL_ISSUER.
+ * With no env file there is nothing to verify, which is refused too.
+ */
+export function assertStackIsLocal(
+  issuerFlag: string,
+  envFile: string | null,
+  shellEnv: Record<string, string | undefined>,
+): void {
+  if (envFile === null) {
+    throw new Error(
+      "No .env.local: run ./setup.sh first. Without it there is no way to check which Zitadel the stack uses.",
+    );
+  }
+  const fromFile = parseEnvFile(envFile);
+  for (const name of ZITADEL_SETTINGS) {
+    for (const [source, value] of [
+      [".env.local", fromFile[name]],
+      ["the shell", shellEnv[name]],
+    ] as const) {
+      if (value === undefined || value === "") continue;
+      let host: string;
+      try {
+        host = new URL(value).hostname;
+      } catch {
+        throw new Error(`${name} in ${source} is not a URL.`);
+      }
+      if (!LOCAL_STACK_HOSTS.has(host)) {
+        throw new Error(
+          `Refusing to run: ${name} in ${source} points at "${host}", which is not this machine or its Docker network. ` +
+            "This stack uses a real Zitadel, and this script would enable the platform-admin MFA bypass on it.",
+        );
+      }
+    }
+  }
+  const declared = fromFile.ZITADEL_ISSUER;
+  if (declared && new URL(declared).origin !== new URL(issuerFlag).origin) {
+    throw new Error(
+      `--issuer (${new URL(issuerFlag).origin}) is not the stack's ZITADEL_ISSUER (${new URL(declared).origin}). Pass the same one.`,
+    );
+  }
+}
+
+/** The Docker the script drives must be on this machine: a remote context would run the helper container elsewhere. */
+export function assertLocalDocker(
+  dockerHost: string | undefined,
+  contextEndpoint: string,
+): void {
+  for (const [source, value] of [
+    ["DOCKER_HOST", dockerHost],
+    ["the current docker context", contextEndpoint],
+  ] as const) {
+    if (value === undefined || value === "") continue;
+    if (/^(unix|npipe):\/\//.test(value)) continue;
+    let host = "";
+    try {
+      host = new URL(value).hostname;
+    } catch {
+      // not a URL: refused below
+    }
+    if (!LOCAL_HOSTS.has(host)) {
+      throw new Error(
+        `Refusing to run: ${source} is "${value}", not a Docker on this machine.`,
+      );
+    }
+  }
+}
+
 /** The shell's NODE_ENV is not the backend's: the backend reads it from .env.local, so that file is checked too. */
 export function envFileSaysProduction(envFileText: string): boolean {
   return /^\s*NODE_ENV\s*=\s*["']?production["']?\s*$/m.test(envFileText);
@@ -140,9 +241,10 @@ export function makeFetchCall(
   };
 }
 
+/** An HTTP 409, or Zitadel's own "already exists" code (6) in the body. Free text that merely says so does not count. */
 function isConflict(error: unknown): boolean {
   const message = String(error).toLowerCase();
-  return message.includes("http 409") || message.includes("already exist");
+  return message.includes("http 409") || /"code"\s*:\s*6\b/.test(message);
 }
 
 export async function findProjectId(
@@ -244,6 +346,11 @@ export interface ProvisioningResult {
   key: ProvisioningKey;
   /** True when a new key was minted; false when the one already in the override file was kept. */
   keyCreated: boolean;
+  /**
+   * Other keys the account has that are still valid (a key replaced earlier, a console-made one). They are not removed:
+   * the script cannot know whether another instance uses one. The caller says so, so the operator can.
+   */
+  otherKeyIds: string[];
 }
 
 export async function ensureProvisioningAccount(
@@ -293,8 +400,20 @@ export async function ensureProvisioningAccount(
       );
     }
   }
-  if (reuse && reuse.userId === userId)
-    return { key: reuse, keyCreated: false };
+  // A key on file is kept only while Zitadel still has it: one removed in the console, or expired, would otherwise be
+  // reported as "kept" and the first sandbox would fail with the error this script exists to remove.
+  const existingKeyIds = await listKeyIds(call, token, userId);
+  if (
+    reuse &&
+    reuse.userId === userId &&
+    existingKeyIds.includes(reuse.keyId)
+  ) {
+    return {
+      key: reuse,
+      keyCreated: false,
+      otherKeyIds: existingKeyIds.filter((id) => id !== reuse.keyId),
+    };
+  }
 
   const minted = (await call(`/management/v1/users/${userId}/keys`, token, {
     method: "POST",
@@ -305,5 +424,21 @@ export async function ensureProvisioningAccount(
   const key = JSON.parse(
     Buffer.from(minted.keyDetails, "base64").toString("utf8"),
   ) as ProvisioningKey;
-  return { key, keyCreated: true };
+  return { key, keyCreated: true, otherKeyIds: existingKeyIds };
+}
+
+async function listKeyIds(
+  call: ZitadelCall,
+  token: string,
+  userId: string,
+): Promise<string[]> {
+  const res = (await call(
+    `/management/v1/users/${userId}/keys/_search`,
+    token,
+    {
+      method: "POST",
+      body: {},
+    },
+  )) as { result?: Array<{ id?: string }> };
+  return (res.result ?? []).flatMap((k) => (k.id ? [k.id] : []));
 }
