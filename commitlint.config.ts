@@ -38,6 +38,7 @@ const config: UserConfig = {
         "procurement",
         // Cross-cutting
         "deps",
+        "deps-dev", // the scope Dependabot gives devDependency updates; a person would use "deps"
         "ci",
         "docs",
         "dx",

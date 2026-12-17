@@ -1,0 +1,6 @@
+# 2026-12-17 — tutorials for the people who run and present a demo
+
+- **Added `docs/tutorials/`:** an index, "Prepare a demo machine" (for the technical person: prerequisites, `setup.sh`, the stand-up, sandbox, pack, checks, a troubleshooting table, update and teardown), "Present a demo" (for any presenter: what to have handy, 24-hour, 30-minute and 10-minute checklists, the reset and check commands, recovery, what not to show, after the meeting) and a presenter-card template. They are generic: no pack content and no customer names. A private card for each pack lives with the packs.
+- **Why now:** presenters are a mix of deeply technical and non-technical people, and each will reset the demo before a meeting. The reset is one pasted command plus a check, and the guide says exactly what a good result and a bad one look like.
+- **Checked against the repo, not remembered:** `setup.sh` creates `../zitadel` itself and prints the project name, `owAdmin` and `owUser`; the stand-up writes two lines to `.env.local` and the services must be recreated (#1380); `--grant-roles` now exits non-zero with "N of M role grants did not happen"; sandbox credentials are shown once, not for seven days.
+- **Not done:** nobody has followed the setup guide on a clean machine yet, and the 20-minute path timings on the private card are estimates until a rehearsal.

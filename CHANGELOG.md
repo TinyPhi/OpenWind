@@ -19,6 +19,40 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Erasing a user removes their WhatsApp consent and summary entries; the tenant purge strips them from the tombstone's `tenants.config`. Migration 0181 adds `tenant_messaging_credentials`; migration 0182 lets `tenant_lifecycle_role` update `tenants.config` for that.
 - A ticket link from a WhatsApp alert now opens that ticket after login, not the dashboard (same-origin paths only).
 
+## [Unreleased — commit-message lint accepts the scope Dependabot uses for devDependency updates (#1379)]
+
+### Fixed
+
+- **`deps-dev` is an allowed commit scope.** Dependabot titles a devDependency bump `chore(deps-dev): …`, and `commitlint.config.ts` only knew `deps`, so every such PR (for example the vite 6.4.6 bump, #1379) failed "Validate commit messages" and with it `CI complete`, however green the rest was. A person still writes `deps`. A test runs the real commitlint on `deps-dev`, `deps` and an unknown scope.
+
+## [Unreleased — the demo stand-up writes its settings to .env.local, and a failed role grant is no longer silent (#1369)]
+
+### Changed
+
+- **`pnpm demo:instance-standup` writes `ZITADEL_PROVISIONING_KEY_JSON` (base64) and `PLATFORM_ADMIN_MFA_DEV_BYPASS=true` into `.env.local`, not into a `docker-compose.override.yml`.** The containers already load `.env.local` (`env_file`) and so do the host `pnpm demo:*` commands, which a compose override never reached: `demo:apply --grant-roles` on the host had no provisioning key and granted nothing. Only those two lines change, any earlier line for them is replaced rather than repeated, a raw-JSON `ZITADEL_PROVISIONING_SERVICE_ACCOUNT_KEY` line is removed (the config reads it first and would shadow the new key), and the file is replaced atomically, keeping the mode it had. A failed run leaves it as it was; a symbolic link is refused; and a file that changed while the script ran is not overwritten. All the guards are unchanged and still run first. The provisioning key and the bypass flag now reach every service that loads `.env.local` (including the Superset containers while the reporting profile is on), which the docs say.
+- **An override file written by an earlier run is migrated.** If it begins with the script's marker line, its key is read (so a key Zitadel still has is kept), `.env.local` is written, then the override is deleted. One the script did not write is left alone, with a warning when it sets either of the two names (a compose override beats `env_file`). `--force` is gone, since nothing is overwritten any more. Recreate the services after a run: `docker compose up -d --force-recreate ow-backend ow-worker`.
+- `.gitignore` covers `.env.local.*`, so a leftover temporary copy cannot be committed.
+
+### Fixed
+
+- **`pnpm demo:apply --grant-roles` exits non-zero when a grant does not happen.** It printed a line per refused persona and then exited 0, so a missing provisioning key looked like success and a persona could sign in but not do their steps. It now counts the failures, prints a summary naming the likely cause and the way out, and exits 1. A tenant with no Zitadel organisation counts as failed too (it used to print a warning and skip).
+- The `--wipe` refusal named a form option that does not exist ("no modules selected"); it now names the checkbox.
+
+## [Unreleased — the setup token now expires after four hours instead of 2030 (#1371)]
+
+### Security
+
+- **The IAM_OWNER personal access token that `setup.sh` and `pnpm demo:instance-standup` mint through `scripts/gen-pat.mjs` expires four hours after it is made.** It used to expire on 2030-01-01, and every run left another owner-level token valid for years even though only its file on disk was deleted. Nothing needs it to last: `setup.sh` keeps it in memory and bootstrap turns it into a key file within the same run, and the stand-up uses it straight away. Four hours covers a slow first image build and a person pasting the token into `setup.sh --pat` later.
+- **Tokens made by earlier runs keep their 2030 expiry.** On a machine that has run the scripts several times (one local Zitadel held 14), delete the ones you do not need in the Zitadel console: Users, the setup machine user, Personal Access Tokens. A new run does not touch them.
+- Not the same credential: the provisioning service account's key (`ow-provisioning`) still expires in 2030, and the stand-up still lists any extra valid ones.
+
+## [Unreleased — one command makes a laptop instance ready to create sandboxes (#1369)]
+
+### Added
+
+- **`pnpm demo:instance-standup`.** After `./setup.sh` a platform admin still could not create a sandbox on a laptop: nothing created the `platform_admin` role, nothing created the service account that sandbox provisioning needs (the first step failed with `SANDBOX_ORG_CREATE_FAILED`), and the platform-admin login asked for an e-mailed code that needs the whole notifications stack. The script creates the role and an operator user who holds it (random password, printed once, only when created), creates a narrow provisioning account (`IAM_ORG_MANAGER` only) with its JSON key, and writes a gitignored `docker-compose.override.yml` (mode 600) that gives `ow-worker` the key and `ow-backend` the existing `PLATFORM_ADMIN_MFA_DEV_BYPASS`. Idempotent: a second run reuses everything and keeps the key. Before it touches Docker, the network or a file it refuses unless every Zitadel setting the stack uses is on this machine or its Docker network, checked in `.env.local`, `.env` and the shell and, as the authority, in what Docker Compose itself resolves (`docker compose config --format json`; refused if that cannot be read), and `--issuer` is the origin of the issuer that takes effect, when `NODE_ENV=production` is set in the shell or in `.env.local` or `COMPOSE_FILE` names a production compose file, and when Docker is not on this machine. With no `.env.local` it refuses. It never prints the key; prints the operator's password at once, when the operator is created; stops if `ow-provisioning` already holds an instance role wider than `IAM_ORG_MANAGER`; keeps a key on file only while Zitadel still lists it and it has not expired and lists (never removes) the account's other valid keys; refuses redirects; writes the override through a mode-600 temporary file and a rename; refuses a symbolic link; and will not overwrite an override file it did not write unless `--force` is given, which keeps a `.bak` copy. `.gitignore` now covers `docker-compose.override.yml*`, so the `.bak` and a leftover `.tmp` cannot be committed. The management token comes from the helper container `setup.sh` uses and, like `setup.sh`'s own, stays valid in Zitadel until 2030; only its file is deleted after use. No change to the app, the API or the database.
+- **Docs.** `docs/local-setup.md` has a new "A demo instance on a laptop" section: the three gaps, the order, and what trips people up (the fixed container names, `.env.local` setting `COMPOSE_PROFILES=reporting` so services are started by name, the worker not being started by setup, a running worker breaking the worker isolation tests, and the `resourceowner` scope for a browserless sign-in).
+
 ## [Unreleased — a sandbox can be created without the core modules (#1365)]
 
 ### Added

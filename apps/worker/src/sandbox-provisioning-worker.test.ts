@@ -354,7 +354,7 @@ describe("processSandboxProvisioningJob", () => {
       });
     };
 
-    it("skips the module install and the sample-record seed when false, and still completes the sandbox", async () => {
+    it("skips the module install, the sample-record seed, and the seeding_modules progress step when false (#1367 S1)", async () => {
       mockInstallCoreModulesForSandbox.mockClear();
       mockSeedAllModulesData.mockClear();
       const result = await run(false);
@@ -366,18 +366,49 @@ describe("processSandboxProvisioningJob", () => {
         expect.anything(),
         "admin-1",
       );
+      const progressPatches = mockSet.mock.calls.map(
+        ([patch]) => patch as Record<string, unknown>,
+      );
+      expect(
+        progressPatches.some((p) => p.currentStep === "seeding_modules"),
+      ).toBe(false);
+      expect(progressPatches.find((p) => "totalSteps" in p)?.totalSteps).toBe(
+        6,
+      );
+      expect(lastProgressUpdate().completedSteps).toBe(6);
     });
 
-    it.each([true, undefined])(
-      "installs and seeds as before when it is %s (a job queued before the option existed has none)",
-      async (value) => {
-        mockInstallCoreModulesForSandbox.mockClear();
-        mockSeedAllModulesData.mockClear();
-        await run(value);
-        expect(mockInstallCoreModulesForSandbox).toHaveBeenCalledTimes(1);
-        expect(mockSeedAllModulesData).toHaveBeenCalledTimes(1);
-      },
-    );
+    it("installs the core modules, seeds data, and reports seeding_modules when true", async () => {
+      mockInstallCoreModulesForSandbox.mockClear();
+      mockSeedAllModulesData.mockClear();
+      await run(true);
+      expect(mockInstallCoreModulesForSandbox).toHaveBeenCalledTimes(1);
+      expect(mockSeedAllModulesData).toHaveBeenCalledTimes(1);
+      const progressPatches = mockSet.mock.calls.map(
+        ([patch]) => patch as Record<string, unknown>,
+      );
+      expect(
+        progressPatches.some((p) => p.currentStep === "seeding_modules"),
+      ).toBe(true);
+      expect(progressPatches.find((p) => "totalSteps" in p)?.totalSteps).toBe(
+        7,
+      );
+      expect(lastProgressUpdate().completedSteps).toBe(7);
+    });
+
+    it("installs the core modules when installCoreModules is omitted (queued before the option existed) (#1367 S5)", async () => {
+      mockInstallCoreModulesForSandbox.mockClear();
+      mockSeedAllModulesData.mockClear();
+      await run(undefined);
+      expect(mockInstallCoreModulesForSandbox).toHaveBeenCalledTimes(1);
+      expect(mockSeedAllModulesData).toHaveBeenCalledTimes(1);
+      const progressPatches = mockSet.mock.calls.map(
+        ([patch]) => patch as Record<string, unknown>,
+      );
+      expect(
+        progressPatches.some((p) => p.currentStep === "seeding_modules"),
+      ).toBe(true);
+    });
 
     it.each([true, false])(
       "records the choice (%s) on the completed audit entry",
