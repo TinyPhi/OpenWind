@@ -17,6 +17,11 @@ import { eq } from "drizzle-orm";
 import { env } from "@platform/config";
 import { sandboxProvisioningQueue } from "../../lib/sandbox-provisioning-queue.js";
 import { enforceSandboxProvisioningRateLimit } from "../../lib/rate-limit-tiers.js";
+import {
+  findDemoPack,
+  PACK_ID_PATTERN,
+  packCoreModulesConflict,
+} from "../../lib/demo-packs.js";
 import { logger } from "@platform/logger";
 import { platformAdminFactory } from "./factory.js";
 
@@ -50,6 +55,9 @@ const CreateSandboxSchema = z.object({
   // false starts the sandbox with no core modules and no sample records, for one that will get a
   // demo pack (#1365). Strictly a boolean: a string such as "false" is a 400, not a truthy value.
   installCoreModules: z.boolean().default(true),
+  // A demo pack from the packs installed on this host (ADR-022 Amendment 1, #1261). Only its shape is checked
+  // here; whether it exists, and fits the module choice, is decided against the host's list below.
+  pack: z.string().regex(PACK_ID_PATTERN).optional(),
 });
 
 export const createSandboxHandler = platformAdminFactory.createHandlers(
@@ -57,7 +65,8 @@ export const createSandboxHandler = platformAdminFactory.createHandlers(
   zValidator("json", CreateSandboxSchema),
   async (c) => {
     const { userId } = c.get("platformAdmin");
-    const { orgName, trialDays, installCoreModules } = c.req.valid("json");
+    const { orgName, trialDays, installCoreModules, pack } =
+      c.req.valid("json");
 
     const rateLimit = await enforceSandboxProvisioningRateLimit(userId);
     if (!rateLimit.allowed) {
@@ -68,6 +77,28 @@ export const createSandboxHandler = platformAdminFactory.createHandlers(
         },
         429,
       );
+    }
+
+    // Refused before anything is created: an unknown pack, or one that does not fit the module choice, would only
+    // fail later in the worker and roll a half-built sandbox back.
+    if (pack !== undefined) {
+      const found = await findDemoPack(pack);
+      if (!found) {
+        return c.json(
+          {
+            error: "UNKNOWN_PACK",
+            message: "That demo pack is not installed on this server",
+          },
+          400,
+        );
+      }
+      const conflict = packCoreModulesConflict(found, installCoreModules);
+      if (conflict) {
+        return c.json(
+          { error: "PACK_MODULES_CONFLICT", message: conflict },
+          400,
+        );
+      }
     }
 
     const quota = await withPlatformAdminContext((tx) =>
@@ -106,7 +137,13 @@ export const createSandboxHandler = platformAdminFactory.createHandlers(
     try {
       await sandboxProvisioningQueue.add(
         "provision",
-        { orgName, trialDays, installCoreModules, requestedBy: userId },
+        {
+          orgName,
+          trialDays,
+          installCoreModules,
+          ...(pack !== undefined ? { pack } : {}),
+          requestedBy: userId,
+        },
         { jobId },
       );
     } catch (err) {

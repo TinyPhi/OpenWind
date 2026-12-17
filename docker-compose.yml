@@ -431,6 +431,7 @@ services:
       - path: .env.local
         required: false
     environment:
+      DEMO_PACKS_DIR: /app/demo-packs
       DATABASE_URL: postgres://app_user:app_user_dev_password@pgbouncer:5432/platform
       # Session advisory locks (org-directory sync, sandbox reset) must pin one Postgres
       # backend; PgBouncer transaction pooling cannot, so locks go straight to Postgres (#752).
@@ -500,6 +501,8 @@ services:
         condition: service_healthy
     volumes:
       - "${FILES_STORAGE_PATH_HOST:-../openwind-files}:/data/files"
+      # Demo packs (ADR-022 Amendment 1): read-only, the private pack folder on the host. docker-compose.prod.yml drops it.
+      - "${DEMO_PACKS_HOST_DIR:-./demo-packs}:/app/demo-packs:ro"
 
   # ── Worker (BullMQ background jobs — outbox poller, automation, SLA,
   # notifications, file cleanup, AV scan) ─────────────────────────────────────
@@ -522,6 +525,7 @@ services:
       - path: .env.local
         required: false
     environment:
+      DEMO_PACKS_DIR: /app/demo-packs
       DATABASE_URL: postgres://app_user:app_user_dev_password@pgbouncer:5432/platform
       # Session advisory locks (org-directory sync, sandbox reset) must pin one Postgres
       # backend; PgBouncer transaction pooling cannot, so locks go straight to Postgres (#752).
@@ -570,6 +574,7 @@ services:
         required: false
     volumes:
       - "${FILES_STORAGE_PATH_HOST:-../openwind-files}:/data/files"
+      - "${DEMO_PACKS_HOST_DIR:-./demo-packs}:/app/demo-packs:ro"
 
   # ── Admin UI (React + Refine) ──────────────────────────────────────────────
   # Dev mode: Vite dev server with HMR. Source files are mounted as volumes so

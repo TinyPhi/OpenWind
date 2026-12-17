@@ -28,10 +28,19 @@ const mockDelete = vi.fn(() => ({ where: mockDeleteWhere }));
 // tenants writes must run inside tenant_lifecycle_role (app_user can't, #405/#408). The
 // lifecycle tx reuses the builder spies so existing assertions hold; plain `db` no longer
 // has them, so a tenants write on the plain connection throws here.
+// What the rollback's hand-off to the purge writes to `tenants`, and what that guarded update reports matching.
+const handOffSets: Record<string, unknown>[] = [];
+let handOffMatches: { id: string }[] = [{ id: "t" }];
 const mockWithTenantLifecycleContext = vi.fn((fn: (tx: unknown) => unknown) =>
   fn({
     insert: (...args: unknown[]) => mockInsert(...args),
     delete: (...args: unknown[]) => mockDelete(...args),
+    update: () => ({
+      set: (values: Record<string, unknown>) => {
+        handOffSets.push(values);
+        return { where: () => ({ returning: () => handOffMatches }) };
+      },
+    }),
   }),
 );
 const mockRecordPlatformAdminAction = vi.fn().mockResolvedValue(undefined);
@@ -81,7 +90,13 @@ const mockGenerateSandboxOrgTemplate = vi.fn();
 const mockStoreSandboxHandoverCredentials = vi
   .fn()
   .mockResolvedValue(undefined);
+const mockEnsureSandboxUserRoles = vi.fn();
+const mockInvalidateTenantStatusCache = vi.fn();
 vi.mock("@platform/auth", () => ({
+  ensureSandboxUserRoles: (...args: unknown[]) =>
+    mockEnsureSandboxUserRoles(...args),
+  invalidateTenantStatusCache: (...args: unknown[]) =>
+    mockInvalidateTenantStatusCache(...args),
   createOrg: (...args: unknown[]) => mockCreateOrg(...args),
   deleteOrg: (...args: unknown[]) => mockDeleteOrg(...args),
   createHumanUser: (...args: unknown[]) => mockCreateHumanUser(...args),
@@ -113,10 +128,38 @@ vi.mock("@platform/logger", () => ({
 }));
 
 vi.mock("@platform/config", () => ({
-  env: { ZITADEL_ISSUER: "http://localhost:8080" },
+  env: { ZITADEL_ISSUER: "http://localhost:8080", DEMO_PACKS_DIR: "/packs" },
 }));
 
-vi.mock("./queues.js", () => ({ connection: {} }));
+// The demo-pack engine has its own tests; here it is a stand-in so these tests cover only when it is called.
+const mockLoadPack = vi.fn();
+const mockApplyPack = vi.fn();
+const mockAssertApplicableTenant = vi.fn();
+vi.mock("./demo-pack/loader.js", () => {
+  class PackLoadError extends Error {
+    constructor(readonly issues: { file: string; message: string }[]) {
+      super("pack failed validation");
+    }
+  }
+  return {
+    PackLoadError,
+    formatIssues: (issues: { file: string; message: string }[]) =>
+      issues.map((i) => `${i.file}: ${i.message}`).join("\n"),
+    resolvePackDir: (dir: string, id: string) => `${dir}/${id}`,
+    loadPack: (...args: unknown[]) => mockLoadPack(...args),
+  };
+});
+vi.mock("./demo-pack/apply.js", () => ({
+  applyPack: (...args: unknown[]) => mockApplyPack(...args),
+  assertApplicableTenant: (...args: unknown[]) =>
+    mockAssertApplicableTenant(...args),
+}));
+
+const mockPurgeAdd = vi.fn();
+vi.mock("./queues.js", () => ({
+  connection: {},
+  tenantPurgeQueue: { add: (...args: unknown[]) => mockPurgeAdd(...args) },
+}));
 
 const mockInstallCoreModulesForSandbox = vi
   .fn()
@@ -133,6 +176,7 @@ vi.mock("./sandbox-module-data-seed.js", () => ({
 
 const { processSandboxProvisioningJob } =
   await import("./sandbox-provisioning-worker.js");
+const { PackLoadError } = await import("./demo-pack/loader.js");
 
 function makeTemplate(memberCount: number) {
   return {
@@ -181,6 +225,11 @@ beforeEach(() => {
     failed: [],
   });
   mockSeedAllModulesData.mockResolvedValue(undefined);
+  mockEnsureSandboxUserRoles.mockResolvedValue(true);
+  mockAssertApplicableTenant.mockResolvedValue(undefined);
+  handOffSets.length = 0;
+  handOffMatches = [{ id: "t" }];
+  mockPurgeAdd.mockResolvedValue(undefined);
   mockRunOrgDirectorySync.mockResolvedValue({
     status: "ok",
     syncedAt: new Date(),
@@ -335,6 +384,301 @@ describe("processSandboxProvisioningJob", () => {
       ],
       ["user-x", "user-x", "user-x"],
     );
+  });
+
+  describe("demo pack (ADR-022 Amendment 1, #1261)", () => {
+    const PACK = {
+      manifest: {
+        id: "own-config-pack",
+        version: 3,
+        title: "Own config",
+        requiresModules: [] as string[],
+      },
+    };
+    const APPLIED = {
+      entities: 12,
+      personas: [
+        { userId: "u-boss", role: "admin", email: "boss@x.test" },
+        { userId: "u-sup", role: "agent", email: "sup@x.test" },
+        { userId: "u-res", role: "user", email: "res@x.test" },
+      ],
+    };
+
+    // null, not undefined, means "no pack": an undefined argument would take the default.
+    const run = (pack: string | null = "own-config-pack") => {
+      mockGenerateSandboxOrgTemplate.mockReturnValue(makeTemplate(2));
+      mockCreateHumanUser.mockResolvedValue({ ok: true, userId: "user-x" });
+      mockLoadPack.mockResolvedValue(PACK);
+      mockApplyPack.mockResolvedValue(APPLIED);
+      return processSandboxProvisioningJob({
+        id: "job-1",
+        data: {
+          orgName: "Acme Sandbox",
+          trialDays: 14,
+          installCoreModules: false,
+          requestedBy: "admin-1",
+          ...(pack === null ? {} : { pack }),
+        },
+      });
+    };
+    const order = (fn: { mock: { invocationCallOrder: number[] } }) =>
+      fn.mock.invocationCallOrder[0] as number;
+
+    it("loads and validates the pack before any organisation exists, so a bad pack leaves nothing behind", async () => {
+      await run();
+
+      expect(mockLoadPack).toHaveBeenCalledWith("/packs/own-config-pack");
+      expect(order(mockLoadPack)).toBeLessThan(order(mockCreateOrg));
+    });
+
+    it("records the pack and its version on the new tenant row", async () => {
+      await run();
+
+      expect(mockValues).toHaveBeenCalledWith(
+        expect.objectContaining({
+          demoPack: "own-config-pack",
+          demoPackVersion: "3",
+        }),
+      );
+    });
+
+    it("applies the pack after every account exists and before the directory sync, as the tenant", async () => {
+      const result = await run();
+
+      expect(mockAssertApplicableTenant).toHaveBeenCalledWith(
+        result.tenantId,
+        [],
+      );
+      expect(mockApplyPack).toHaveBeenCalledWith(PACK, {
+        tenantId: result.tenantId,
+      });
+      const lastAccount =
+        mockCreateHumanUser.mock.invocationCallOrder.at(-1) ?? 0;
+      expect(order(mockApplyPack)).toBeGreaterThan(lastAccount);
+      expect(order(mockApplyPack)).toBeLessThan(order(mockRunOrgDirectorySync));
+    });
+
+    it("gives the admin and agent personas their role in the organisation and leaves plain users alone", async () => {
+      await run();
+
+      expect(mockEnsureSandboxUserRoles).toHaveBeenCalledTimes(2);
+      expect(mockEnsureSandboxUserRoles).toHaveBeenCalledWith(
+        "u-boss",
+        "org-1",
+        ["admin"],
+      );
+      expect(mockEnsureSandboxUserRoles).toHaveBeenCalledWith(
+        "u-sup",
+        "org-1",
+        ["agent"],
+      );
+    });
+
+    it("reports an applying_pack step and ends at the full step count", async () => {
+      await run();
+
+      const patches = mockSet.mock.calls.map(
+        ([patch]) => patch as Record<string, unknown>,
+      );
+      expect(patches.some((p) => p.currentStep === "applying_pack")).toBe(true);
+      // 2 members + admin + org + tenant + sync + pack, no modules.
+      expect(patches.find((p) => "totalSteps" in p)?.totalSteps).toBe(7);
+      expect(lastProgressUpdate()).toMatchObject({
+        status: "completed",
+        completedSteps: 7,
+      });
+    });
+
+    it("records the pack and its version on the completed audit entry", async () => {
+      mockWriteAuditEntry.mockClear();
+      const result = await run();
+
+      expect(mockWriteAuditEntry).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          tenantId: result.tenantId,
+          action: "sandbox.provisioning_completed",
+          metadata: expect.objectContaining({
+            pack: "own-config-pack",
+            packVersion: "3",
+          }),
+        }),
+      );
+    });
+
+    it("does nothing pack-related when no pack was asked for", async () => {
+      await run(null);
+
+      expect(mockLoadPack).not.toHaveBeenCalled();
+      expect(mockApplyPack).not.toHaveBeenCalled();
+      expect(mockEnsureSandboxUserRoles).not.toHaveBeenCalled();
+      const inserted = mockValues.mock.calls[0]?.[0] as Record<string, unknown>;
+      expect("demoPack" in inserted).toBe(false);
+    });
+
+    it("fails the job with the first validation problem, before creating any organisation, when the pack does not validate", async () => {
+      mockGenerateSandboxOrgTemplate.mockReturnValue(makeTemplate(2));
+      mockLoadPack.mockRejectedValue(
+        new PackLoadError([
+          { file: "pack.json", message: "version: required" },
+        ]),
+      );
+
+      await expect(
+        processSandboxProvisioningJob({
+          id: "job-1",
+          data: {
+            orgName: "Acme Sandbox",
+            trialDays: 14,
+            installCoreModules: false,
+            requestedBy: "admin-1",
+            pack: "own-config-pack",
+          },
+        }),
+      ).rejects.toThrow("SANDBOX_PACK_INVALID: pack.json: version: required");
+
+      expect(mockCreateOrg).not.toHaveBeenCalled();
+      expect(mockDeleteOrg).not.toHaveBeenCalled();
+      expect(lastProgressUpdate()).toMatchObject({
+        status: "failed",
+        error: expect.stringContaining("SANDBOX_PACK_INVALID"),
+      });
+    });
+
+    it("rolls the sandbox back, and names the pack on the failure audit, when the pack apply fails", async () => {
+      mockWriteAuditEntry.mockClear();
+      mockGenerateSandboxOrgTemplate.mockReturnValue(makeTemplate(2));
+      mockCreateHumanUser.mockResolvedValue({ ok: true, userId: "user-x" });
+      mockLoadPack.mockResolvedValue(PACK);
+      mockApplyPack.mockRejectedValue(
+        new Error("pack apply failed: no such state"),
+      );
+
+      await expect(
+        processSandboxProvisioningJob({
+          id: "job-1",
+          data: {
+            orgName: "Acme Sandbox",
+            trialDays: 14,
+            installCoreModules: false,
+            requestedBy: "admin-1",
+            pack: "own-config-pack",
+          },
+        }),
+      ).rejects.toThrow(
+        'SANDBOX_PACK_APPLY_FAILED: "own-config-pack" did not apply',
+      );
+
+      expect(mockDeleteOrg).toHaveBeenCalledWith("org-1");
+      expect(mockRunOrgDirectorySync).not.toHaveBeenCalled();
+      // The engine's own text (a database message, a slice of pack content) goes to the log, not the progress screen.
+      const shown = lastProgressUpdate();
+      expect(shown).toMatchObject({ status: "failed" });
+      expect(String(shown.error)).not.toContain("no such state");
+      expect(mockWriteAuditEntry).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          action: "sandbox.provisioning_failed",
+          metadata: expect.objectContaining({
+            pack: "own-config-pack",
+            rolledBack: true,
+          }),
+        }),
+      );
+    });
+
+    describe("when the tenant row cannot be deleted because the pack's rows block it", () => {
+      const failAfterApply = async () => {
+        mockGenerateSandboxOrgTemplate.mockReturnValue(makeTemplate(2));
+        mockCreateHumanUser.mockResolvedValue({ ok: true, userId: "user-x" });
+        mockLoadPack.mockResolvedValue(PACK);
+        mockApplyPack.mockRejectedValue(new Error("engine failed"));
+        // Teams, services and the like hold foreign keys to tenants that do not cascade.
+        mockDeleteWhere.mockRejectedValueOnce(
+          new Error("violates foreign key constraint teams_tenant_id_fkey"),
+        );
+        await processSandboxProvisioningJob({
+          id: "job-1",
+          data: {
+            orgName: "Acme Sandbox",
+            trialDays: 14,
+            installCoreModules: false,
+            requestedBy: "admin-1",
+            pack: "own-config-pack",
+          },
+        }).catch(() => undefined);
+      };
+      const rolledBackFlag = () =>
+        mockSet.mock.calls
+          .map(([patch]) => patch as Record<string, unknown>)
+          .find((p) => "rolledBack" in p)?.rolledBack;
+
+      it("hands the sandbox to the tenant purge, marks the organisation as gone, and still reports a clean rollback", async () => {
+        await failAfterApply();
+
+        expect(mockDeleteOrg).toHaveBeenCalledWith("org-1");
+        expect(handOffSets).toEqual([
+          expect.objectContaining({
+            status: "deleted",
+            deletionScheduledAt: expect.any(Date),
+            identityCleanupAt: expect.any(Date),
+          }),
+        ]);
+        expect(mockInvalidateTenantStatusCache).toHaveBeenCalledWith(
+          expect.any(String),
+        );
+        expect(mockPurgeAdd).toHaveBeenCalledWith(
+          "purge",
+          { tenantId: expect.any(String) },
+          expect.objectContaining({
+            delay: 0,
+            jobId: expect.stringMatching(/^tenant-purge-/),
+          }),
+        );
+        expect(rolledBackFlag()).toBe(true);
+      });
+
+      it("reports the rollback as not done, leaving the breadcrumb, when the hand-off fails too", async () => {
+        mockPurgeAdd.mockRejectedValue(new Error("redis down"));
+
+        await failAfterApply();
+
+        expect(rolledBackFlag()).toBe(false);
+      });
+
+      it("reports it as not done when the tenant is no longer active, so the hand-off matches nothing", async () => {
+        handOffMatches = [];
+
+        await failAfterApply();
+
+        expect(mockPurgeAdd).not.toHaveBeenCalled();
+        expect(rolledBackFlag()).toBe(false);
+      });
+    });
+
+    it("rolls the sandbox back when a persona cannot be given its role, rather than reporting it ready", async () => {
+      mockGenerateSandboxOrgTemplate.mockReturnValue(makeTemplate(2));
+      mockCreateHumanUser.mockResolvedValue({ ok: true, userId: "user-x" });
+      mockLoadPack.mockResolvedValue(PACK);
+      mockApplyPack.mockResolvedValue(APPLIED);
+      mockEnsureSandboxUserRoles.mockResolvedValue(false);
+
+      await expect(
+        processSandboxProvisioningJob({
+          id: "job-1",
+          data: {
+            orgName: "Acme Sandbox",
+            trialDays: 14,
+            installCoreModules: false,
+            requestedBy: "admin-1",
+            pack: "own-config-pack",
+          },
+        }),
+      ).rejects.toThrow("SANDBOX_PACK_ROLE_GRANT_FAILED: 2 of the pack's");
+
+      expect(mockDeleteOrg).toHaveBeenCalledWith("org-1");
+      expect(lastProgressUpdate()).toMatchObject({ status: "failed" });
+    });
   });
 
   describe("installCoreModules (#1365)", () => {

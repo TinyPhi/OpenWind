@@ -17,6 +17,7 @@ import { sandboxResetHandler } from "./sandbox-reset.js";
 import { sandboxDeleteHandler } from "./sandbox-delete.js";
 import { sandboxOrgTreeHandler } from "./sandbox-org-tree.js";
 import { auditLogHandler } from "./audit-log.js";
+import { demoPacksHandler } from "./demo-packs.js";
 
 const router = new Hono<{
   Variables: { platformAdmin: PlatformAdminAuthContext };
@@ -26,6 +27,7 @@ router.get("/session", ...sessionHandler);
 router.post("/mfa/request", ...mfaRequestHandler);
 router.post("/mfa/verify", ...mfaVerifyHandler);
 router.post("/mfa/end", ...mfaEndHandler);
+router.get("/demo-packs", ...demoPacksHandler);
 router.post("/sandboxes", ...createSandboxHandler);
 router.get("/sandboxes", ...sandboxListHandler);
 router.get("/sandboxes/:tenantId", ...sandboxDetailHandler);
