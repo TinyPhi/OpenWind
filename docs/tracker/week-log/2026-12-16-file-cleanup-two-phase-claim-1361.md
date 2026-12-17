@@ -1,0 +1,8 @@
+# 2026-12-16 — file cleanup: claim before delete (#1361 item 1)
+
+- **Problem:** the hourly cleanup selected stale `pending` files, unlinked their bytes, then deleted their rows with no re-check, so a file whose scan finished in between lost both; and a failed unlink still deleted the row.
+- **Change (option D from the #1361 discussion):** claim the row with one conditional update (`pending` to `deleted`, only while still `pending` and stale), delete the bytes (missing counts as success), delete the row only if the bytes are gone and the row is still `deleted`. A failed unlink leaves a `deleted` row that the next run retries.
+- **Tests:** unit tests for the order (claim, unlink, delete), a claim that matches nothing, an already-deleted row, a kept row on a disk error, and a missing file. Isolation tests on the real database for the stuck-then-retried row and for a scan that finishes after the cleanup selected the file.
+- **Test fixture fix:** the isolation test's mocked unlink rejected with a plain `Error("ENOENT")`; it now carries `code: "ENOENT"`, as a real missing-file error does.
+- **Verified (2026-12-17):** the isolation tests ran against a throwaway Postgres 16 and Redis started for the purpose (same image and init script as the stack, own ports; the live stack was not touched): `cross-tenant-sweeps` and the cleanup unit tests, 16 of 16, on a base that includes the latest main. Typecheck and lint clean for the touched files. Two other `files-rescan` isolation tests fail identically on main in this environment and are unrelated.
+- **Still open on #1361:** re-queue scans for a reactivated tenant (item 5), the tenant-inactive soft-delete purge (item 6, low), and the `files:rescan` kill-window adoption (item 4).
