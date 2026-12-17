@@ -667,7 +667,11 @@ pnpm demo:verify <pack-id> --tenant <sandbox-tenant-id>   # replays the pack's d
   file) and set `DEMO_PACKS_DIR` to match, so the platform-admin API can list packs (`GET /platform-admin/demo-packs`)
   and the worker can apply one. Creating a sandbox with a pack id applies it after the accounts exist, gives the
   pack's admin and agent people their roles, and records the pack and its version on the sandbox; a Reset then
-  wipes the data and applies the same pack again (a reset body of `{"pack": "<id>"}` switches to another). A pack
+  wipes the data and applies the same pack again. **A sandbox cannot be switched to a different pack**: a reset keeps
+  its teams and settings, which the first pack's people are bound to, so the second pack would be refused after the
+  wipe; the API and the worker refuse it first, with the data intact. Create a new sandbox with the other pack. A
+  reset body of `{"pack": null}` forgets the recorded pack and resets without one (the way out when the pack is no
+  longer installed), and a pack id can be given to a sandbox that has no pack and no teams. A pack
   that needs no standard modules requires the box to be unticked, and one that lists required modules requires it
   ticked: the API refuses the other combination. A pack that fails to validate, to apply, or to give a person their
   role fails the create (the sandbox is rolled back, nothing is left) or the reset (checked **before** anything is

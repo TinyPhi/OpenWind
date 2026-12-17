@@ -237,6 +237,34 @@ describe("POST /sandboxes/:tenantId/reset", () => {
       expect(wait).toHaveBeenCalledWith(expect.anything(), 60_000);
     });
 
+    it("refuses to switch a sandbox that has a pack to another, before taking the lock or queueing", async () => {
+      mockFindDemoPack.mockResolvedValue({ id: "other-pack" });
+      mockSelectRows.mockResolvedValue([
+        { id: TENANT_ID, isSandbox: true, demoPack: "housekeeping" },
+      ]);
+
+      const res = await post({ pack: "other-pack" });
+
+      expect(res.status).toBe(400);
+      const body = (await res.json()) as { error: string; message: string };
+      expect(body.error).toBe("PACK_SWITCH_UNSUPPORTED");
+      expect(body.message).toContain("create a new sandbox");
+      expect(mockAcquireTenantAdvisoryLock).not.toHaveBeenCalled();
+      expect(mockQueueAdd).not.toHaveBeenCalled();
+    });
+
+    it("accepts the pack the sandbox already has", async () => {
+      readyToEnqueue();
+      mockFindDemoPack.mockResolvedValue({ id: "housekeeping" });
+      mockSelectRows.mockResolvedValue([
+        { id: TENANT_ID, isSandbox: true, demoPack: "housekeeping" },
+      ]);
+
+      const res = await post({ pack: "housekeeping" });
+
+      expect(res.status).toBe(200);
+    });
+
     it("refuses a pack that is not installed on this host before taking the lock or queueing", async () => {
       mockFindDemoPack.mockResolvedValue(null);
 

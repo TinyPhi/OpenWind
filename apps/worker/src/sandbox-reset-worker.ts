@@ -54,6 +54,7 @@ import {
   recordPlatformAdminAction,
 } from "@platform/db";
 import {
+  teams,
   entityInstances,
   entityRelations,
   workflowEvents,
@@ -209,6 +210,17 @@ async function auditOutcome(
   );
 }
 
+async function tenantHasTeams(tenantId: string): Promise<boolean> {
+  const rows = await withTenantContext(tenantId, (tx) =>
+    tx
+      .select({ id: teams.id })
+      .from(teams)
+      .where(eq(teams.tenantId, tenantId))
+      .limit(1),
+  );
+  return rows.length > 0;
+}
+
 /**
  * Loads and checks the pack a reset will re-apply, BEFORE anything is wiped: a pack that is missing, does not
  * validate, or does not fit the sandbox's modules must fail the reset with the data still there, not after it is gone.
@@ -218,7 +230,22 @@ async function loadPackForReset(
   tenantId: string,
   packId: string,
   installedModules: readonly string[],
+  recordedPack: string | null,
 ): Promise<LoadedPack> {
+  // A reset keeps a sandbox's teams, services, on-call and schedule rules (they are configuration, not business
+  // data), and a pack's people are bound to those teams. So a second pack cannot be put on a sandbox that already
+  // carries one: its apply is refused ("a member is already on a team the pack does not manage"), and by then the
+  // wipe is done (found on the real stack). Both cases are refused here, before anything is deleted.
+  if (recordedPack !== null && packId !== recordedPack) {
+    throw new Error(
+      `SANDBOX_RESET_PACK_SWITCH_UNSUPPORTED: this sandbox was built from "${recordedPack}" and a reset keeps that pack's teams and settings, so it cannot be switched to "${packId}"; create a new sandbox with that pack instead`,
+    );
+  }
+  if (recordedPack === null && (await tenantHasTeams(tenantId))) {
+    throw new Error(
+      "SANDBOX_RESET_PACK_SANDBOX_NOT_EMPTY: this sandbox already has teams (from an earlier pack, or made by hand), which a reset keeps, so a pack cannot be added to it; create a new sandbox with the pack instead",
+    );
+  }
   let pack: LoadedPack;
   try {
     pack = await loadPack(resolvePackDir(env.DEMO_PACKS_DIR, packId));
@@ -290,7 +317,12 @@ export async function processSandboxResetJob(job: JobLike): Promise<void> {
     const loadedPack =
       packId === undefined
         ? undefined
-        : await loadPackForReset(tenantId, packId, modulesBefore);
+        : await loadPackForReset(
+            tenantId,
+            packId,
+            modulesBefore,
+            tenant.demoPack,
+          );
 
     const lock = await acquireTenantAdvisoryLock(tenantId, "sandbox-lifecycle");
     if (!lock.acquired) {

@@ -22,10 +22,21 @@ const mockDeleteWhere = vi.fn().mockResolvedValue(undefined);
 const mockDelete = vi.fn(() => ({ where: mockDeleteWhere }));
 // The sandbox's people, read from the org chart to assign reseeded records.
 let orgEmployeeRows: { userId: string | null }[] = [];
+// Whether the sandbox already has teams (the reset's "can this sandbox take a pack" check reads one row).
+let teamRows: { id: string }[] = [];
 const mockTx = {
   delete: mockDelete,
   select: () => ({
-    from: () => ({ where: () => Promise.resolve(orgEmployeeRows) }),
+    from: (table: { table?: string }) => {
+      const rows = table?.table === "teams" ? teamRows : orgEmployeeRows;
+      return {
+        // The org-chart read awaits the where(); the teams check adds a limit().
+        where: () =>
+          Object.assign(Promise.resolve(rows), {
+            limit: () => Promise.resolve(rows.slice(0, 1)),
+          }),
+      };
+    },
   }),
 };
 const mockWithTenantContext = vi.fn(
@@ -86,6 +97,7 @@ vi.mock("@platform/db", () => ({
     mockAcquireTenantAdvisoryLock(...args),
   recordPlatformAdminAction: (...args: unknown[]) =>
     mockRecordPlatformAdminAction(...args),
+  teams: { table: "teams", id: "id", tenantId: "tenantId" },
   tenants: {
     id: "id",
     isSandbox: "isSandbox",
@@ -228,6 +240,7 @@ beforeEach(() => {
   dueDateApproachingJobs = [];
   purgeDeletes.length = 0;
   lifecycleUpdates.length = 0;
+  teamRows = [];
   mockEnsureSandboxUserRoles.mockResolvedValue(true);
   mockAssertApplicableTenant.mockResolvedValue(undefined);
   orgEmployeeRows = [{ userId: "u-admin" }, { userId: "u-2" }];
@@ -314,7 +327,32 @@ describe("processSandboxResetJob with a demo pack (ADR-022 Amendment 1, #1261)",
     );
   });
 
-  it("applies the pack the platform admin picked instead of the recorded one, and records the change", async () => {
+  it("refuses, before wiping anything, to switch a sandbox that has a pack to a different one", async () => {
+    // Found on the real stack: a reset keeps the first pack's teams, so the second pack's apply is refused after the
+    // wipe, leaving the sandbox empty. It must fail while the data is still there.
+    await expect(
+      processSandboxResetJob(
+        makeJob(TENANT_ID, { requestedBy: "a-1", pack: "other-pack" }),
+      ),
+    ).rejects.toThrow("SANDBOX_RESET_PACK_SWITCH_UNSUPPORTED");
+
+    expect(mockLoadPack).not.toHaveBeenCalled();
+    expect(mockDelete).not.toHaveBeenCalled();
+    expect(mockAcquireTenantAdvisoryLock).not.toHaveBeenCalled();
+    expect(lifecycleUpdates).toEqual([]);
+  });
+
+  it("accepts a pack that is the recorded one, and re-applies it", async () => {
+    await processSandboxResetJob(
+      makeJob(TENANT_ID, { requestedBy: "a-1", pack: "own-config-pack" }),
+    );
+
+    expect(mockApplyPack).toHaveBeenCalledTimes(1);
+  });
+
+  it("adds a pack to a sandbox that has none and has no teams, and records it", async () => {
+    mockSelectLimit.mockResolvedValue(row({ demoPack: null }));
+    teamRows = [];
     mockLoadPack.mockResolvedValue({
       manifest: { ...PACK.manifest, id: "other-pack", version: 1 },
     });
@@ -327,6 +365,20 @@ describe("processSandboxResetJob with a demo pack (ADR-022 Amendment 1, #1261)",
     expect(lifecycleUpdates).toEqual([
       { demoPack: "other-pack", demoPackVersion: "1" },
     ]);
+  });
+
+  it("refuses, before wiping, to add a pack to a sandbox that already has teams but no recorded pack", async () => {
+    mockSelectLimit.mockResolvedValue(row({ demoPack: null }));
+    teamRows = [{ id: "team-1" }];
+
+    await expect(
+      processSandboxResetJob(
+        makeJob(TENANT_ID, { requestedBy: "a-1", pack: "other-pack" }),
+      ),
+    ).rejects.toThrow("SANDBOX_RESET_PACK_SANDBOX_NOT_EMPTY");
+
+    expect(mockDelete).not.toHaveBeenCalled();
+    expect(mockApplyPack).not.toHaveBeenCalled();
   });
 
   it("resets exactly as before when the sandbox has no pack and none is asked for", async () => {

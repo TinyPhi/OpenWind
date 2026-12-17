@@ -111,6 +111,22 @@ export const sandboxResetHandler = platformAdminFactory.createHandlers(
         400,
       );
     }
+    // A reset keeps a sandbox's teams and settings, and a pack's people are bound to them, so a sandbox that already
+    // carries a pack cannot be switched to another: the apply would be refused after the wipe. Say so now, before
+    // anything is queued. (The worker re-checks, and also refuses a sandbox that has teams but no recorded pack.)
+    if (
+      typeof requestedPack === "string" &&
+      tenant.demoPack &&
+      requestedPack !== tenant.demoPack
+    ) {
+      return c.json(
+        {
+          error: "PACK_SWITCH_UNSUPPORTED",
+          message: `This sandbox was built from "${tenant.demoPack}". A reset keeps that pack's teams and settings, so it cannot be switched to another pack: create a new sandbox with the pack you want.`,
+        },
+        400,
+      );
+    }
     const willApplyPack =
       requestedPack === null
         ? false
