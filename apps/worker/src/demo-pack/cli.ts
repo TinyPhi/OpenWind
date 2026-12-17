@@ -18,6 +18,7 @@ import {
   assertApplicableTenant,
   type ApplyResult,
 } from "./apply.js";
+import { grantPersonaRoles, type GrantOutcome } from "./grant-roles.js";
 import { verifyPack } from "./verify.js";
 import { PackApplyError } from "./apply-config.js";
 import {
@@ -98,7 +99,7 @@ async function wipeTenant(tenantId: string): Promise<void> {
     : [];
   if (installed.length > 0) {
     throw new PackApplyError([
-      `--wipe refused: this sandbox has core modules installed (${installed.join(", ")}) and reset would reseed their sample data. Create the sandbox with no modules selected.`,
+      `--wipe refused: this sandbox has core modules installed (${installed.join(", ")}) and reset would reseed their sample data. Create the sandbox with "Include the standard business modules" unticked.`,
     ]);
   }
   // Imported on demand: the module starts a BullMQ worker when loaded, which only a wipe needs.
@@ -115,25 +116,18 @@ async function wipeTenant(tenantId: string): Promise<void> {
 async function grantRoles(
   tenantId: string,
   result: ApplyResult,
-): Promise<void> {
+): Promise<GrantOutcome> {
   const [tenant] = await db
     .select({ orgId: tenants.zitadelOrgId })
     .from(tenants)
     .where(eq(tenants.id, tenantId))
     .limit(1);
-  if (!tenant?.orgId) {
-    console.warn("  --grant-roles: tenant has no Zitadel org, skipping");
-    return;
-  }
-  for (const p of result.personas) {
-    if (p.role === "user") continue; // sandbox accounts already carry the user role
-    const ok = await ensureSandboxUserRoles(p.userId, tenant.orgId, [p.role]);
-    out(
-      ok
-        ? `  granted ${p.role} to ${p.email ?? p.userId}`
-        : `  did not grant ${p.role} to ${p.email ?? p.userId}: see the log for the reason. If it says the tenant is not a sandbox or the user belongs to another organisation, do not grant it by hand; otherwise set the role in the Zitadel console`,
-    );
-  }
+  return grantPersonaRoles(
+    tenant?.orgId ?? null,
+    result.personas,
+    ensureSandboxUserRoles,
+    out,
+  );
 }
 
 function printResult(result: ApplyResult): void {
@@ -194,8 +188,12 @@ async function main(): Promise<void> {
     tenantId,
     personaUsers: args.personas,
   });
-  if (args.grantRoles) await grantRoles(tenantId, result);
+  const grants = args.grantRoles ? await grantRoles(tenantId, result) : null;
   printResult(result);
+  if (grants?.summary) {
+    console.error(grants.summary);
+    process.exitCode = 1;
+  }
 }
 
 main()
