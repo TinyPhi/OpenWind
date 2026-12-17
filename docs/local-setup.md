@@ -542,6 +542,80 @@ pnpm seed:demo         # re-syncs the module catalog (needs MIGRATION_DATABASE_U
 Both run automatically as part of setup. Safe to re-run — all inserts use
 `ON CONFLICT DO NOTHING`.
 
+### A demo instance on a laptop
+
+After `./setup.sh` the app runs, but a platform admin still cannot create a sandbox: setup creates neither the
+`platform_admin` role nor the service account that sandbox provisioning needs, and the platform-admin login asks for an
+e-mailed one-time code, which on a laptop would need the whole notifications stack. One script covers all three:
+
+```bash
+pnpm demo:instance-standup [--zitadel ../zitadel] [--issuer http://localhost:8080] [--operator demo.operator]
+```
+
+It is idempotent and local only. It:
+
+- creates the `platform_admin` role and an operator user holding it (the password is random and printed once, when the
+  user is created);
+- creates a narrow provisioning service account (`ow-provisioning`, instance-level `IAM_ORG_MANAGER` and nothing else,
+  see [deployment-hardening](deployment-hardening.md)) and its JSON key;
+- writes a gitignored `docker-compose.override.yml` (mode 600) that gives `ow-worker` the key
+  (`ZITADEL_PROVISIONING_SERVICE_ACCOUNT_KEY`) and sets `PLATFORM_ADMIN_MFA_DEV_BYPASS=true` on `ow-backend`.
+
+It **refuses**, before it touches Docker, the network or a file, so it can never switch the MFA bypass on for a real
+server (the config refuses that flag in production as well):
+
+- unless **every Zitadel setting the stack uses** is on this machine or its Docker network (`localhost`, `127.0.0.1`,
+  `::1`, the `zitadel` service name, `host.docker.internal`), and `--issuer` is the same origin as the stack's
+  `ZITADEL_ISSUER`. The flag alone is not enough: a server can publish a Zitadel on `localhost` while its settings point
+  the backend at a real one. It checks three ways: `.env.local`, `.env` and the shell (Compose fills `${ZITADEL_URL}`
+  for the backend from the shell and `.env`, not from `.env.local`); and, as the authority, what **Compose itself
+  resolves** (`docker compose config --format json`, which needs a Docker Compose that supports that flag; tested with v5.5.0), including `NODE_ENV` and every
+  Zitadel URL of every service. If that cannot be read, or has no `ow-backend`, it refuses rather than trusts. With no
+  `.env.local` there is nothing to check, so it refuses too. `host.docker.internal` counts as local because on Docker
+  Desktop and OrbStack, and on Linux with the `host-gateway` mapping, it is this machine as the containers see it;
+- when `NODE_ENV=production` is set in the shell or in `.env.local`, or `COMPOSE_FILE` names a production compose file;
+- when `DOCKER_HOST` or the current Docker context is not on this machine (the helper container would run elsewhere).
+
+Run it from the OpenWind checkout that runs the stack. If you have pointed `ZITADEL_ISSUER` at a LAN address so a phone
+can sign in, run the script first with the local values, then change it. It never prints the key, and it prints the
+operator's password at once, when the operator is created, because a re-run will not show it again.
+
+- **The key and the provisioning account.** If `ow-provisioning` already holds an instance role wider than
+  `IAM_ORG_MANAGER`, it stops and says so rather than minting a key for it. A key already in the override file is kept
+  only while Zitadel still has it; otherwise a new one is minted. Other valid keys the account has are listed but never
+  removed (the script cannot know whether another instance uses one); delete the ones you do not use in the Zitadel
+  console, because they stay valid until 2030.
+- **The operator** is looked up in the token's default organisation only. A user with the same name in another
+  organisation is not seen, and a second one would be created.
+- **The management token** comes from the same `ow-zita-setup` helper container that `setup.sh` uses. Like the one
+  `setup.sh` makes, it stays valid in Zitadel (until 2030); only its file on disk is deleted, straight after use.
+- **The override file** is written through a mode-600 temporary file and a rename. It will not overwrite a
+  `docker-compose.override.yml` it did not write unless you pass `--force`, and then it keeps the old one as
+  `docker-compose.override.yml.bak`. A symbolic link there is refused. `.gitignore` covers
+  `docker-compose.override.yml*`, so the `.bak` and a leftover `.tmp` (both may hold a key) cannot be committed by a
+  stray `git add -A`.
+
+Then, in this order:
+
+1. `export COMPOSE_PROJECT_NAME=<the name setup.sh printed>` and start the services **by name**:
+   `docker compose up -d ow-backend ow-worker`. Never a bare `docker compose up -d`: `.env.local` sets
+   `COMPOSE_PROFILES=reporting`, which would also start Superset.
+2. Sign in at `<app>/platform-admin/login` as the operator and create a sandbox. For one that will receive a demo pack,
+   untick **Include the standard business modules** and choose a trial length that outlasts the pilot.
+3. Load the pack (see "Demo packs" below).
+
+Things that trip people up:
+
+- **Fixed container names.** `ow-database`, `ow-cache`, `ow-pgbouncer`, `ow-redis-cache` and `ow-secrets` are fixed, so
+  a second OpenWind stack on the same machine clashes. Stop the other stack and `docker rename` its containers
+  (`docker rename ow-database ow-database-old`); this keeps their data. Ports 5432, 6379, 8080 and 3001 must be free.
+- **The worker.** `setup.sh` starts only `ow-backend` and `ow-frontend`. Sandbox provisioning, schedules and
+  escalations need `ow-worker`.
+- **Tests on the same machine.** A running `ow-worker` shares this machine's Redis and consumes jobs that the worker
+  isolation tests queue, which breaks some of them. Stop it while running `pnpm test:isolation`.
+- **A script that signs in without a browser** must request the `urn:zitadel:iam:user:resourceowner` scope, or the API
+  cannot map the user's organisation to its tenant and shows an empty tenant.
+
 ### Demo packs (sandbox demos)
 
 A demo pack is a directory of config SQL, a JSON data plan and personas that turns a sandbox
