@@ -5312,3 +5312,107 @@ select.form-input {
     align-items: center;
   }
 }
+
+/* ─── Line-items field (ADR-026): row editor and read-only table ───────────── */
+.line-items {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.line-items-row {
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+  margin: 0;
+  min-width: 0;
+  background: var(--bg-secondary);
+}
+.line-items-row-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding: 0 4px;
+  margin: 0 0 8px;
+}
+.line-items-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+/* Wraps to the width available: a card of stacked fields on a phone, several per line on a desktop. */
+.line-items-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: 12px;
+  margin: 0;
+}
+.line-items-field {
+  min-width: 0;
+}
+.line-items-field dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.line-items-input,
+.line-items-computed {
+  min-height: 44px;
+}
+.line-items-computed {
+  display: flex;
+  align-items: center;
+  padding: 8px 12px;
+  color: var(--text-secondary);
+  border: 1px dashed var(--border-color);
+  border-radius: var(--radius-sm);
+  font-variant-numeric: tabular-nums;
+}
+.line-items-row-actions,
+.line-items-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+.line-items-button {
+  min-height: 44px;
+  min-width: 44px;
+}
+.line-items-error {
+  color: var(--danger, hsl(0, 84%, 60%));
+  font-size: 12px;
+  margin: 4px 0 0;
+}
+.line-items-empty,
+.line-items-hint {
+  color: var(--text-secondary);
+  font-size: 13px;
+  margin: 0;
+}
+.line-items-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  margin: 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-color);
+}
+.line-items-total {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+.line-items-total dt {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.line-items-total dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}

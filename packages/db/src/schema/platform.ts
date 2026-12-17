@@ -25,6 +25,11 @@ export const tenants = pgTable("tenants", {
   // Maps this tenant to a Zitadel org (see docs/specs/tenant-org-id-mapping.md).
   // Nullable — demo/dev tenants may have no real org yet.
   zitadelOrgId: text("zitadel_org_id").unique(),
+  /**
+   * When the Zitadel organisation was deleted (sandbox delete, or an operator for a real tenant,
+   * #1265). NULL with a purged tenant and a zitadel_org_id means the cleanup is outstanding.
+   */
+  identityCleanupAt: timestamp("identity_cleanup_at", { withTimezone: true }),
   // Lifecycle: provisioning → active → suspended → deleted → purged
   // text + CHECK (see migration 0001) so new states don't require ALTER TYPE
   status: text("status").default("active").notNull(),
@@ -253,7 +258,7 @@ export const files = pgTable(
     storageKey: text("storage_key").notNull(),
     mimeType: text("mime_type").notNull(),
     sizeBytes: bigint("size_bytes", { mode: "number" }).notNull(),
-    /** pending | clean | quarantined | scan_failed | deleted */
+    /** pending | clean | quarantined | scan_failed | deleted | unscanned (stored while SKIP_AV_SCAN was true) */
     scanStatus: text("scan_status").default("pending").notNull(),
     uploadedBy: text("uploaded_by").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
@@ -493,7 +498,7 @@ export const tenantSettings = pgTable("tenant_settings", {
 
 /**
  * tenantMessagingCredentials — each organisation's messaging-provider credentials for
- * WhatsApp ticket alerts (ADR-025 Decision 6, migration 0178). One row per tenant and
+ * WhatsApp ticket alerts (ADR-025 Decision 6, migration 0181). One row per tenant and
  * provider; no row means WhatsApp is unavailable for that organisation.
  *
  * RLS is enabled and forced. app_user has no SELECT on api_key_ciphertext, so never

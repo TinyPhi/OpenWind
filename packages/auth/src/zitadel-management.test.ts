@@ -24,6 +24,29 @@ vi.mock("@platform/logger", () => ({
 const mockHttpRequest = vi.fn();
 vi.mock("node:http", () => ({ request: mockHttpRequest }));
 
+// What the tenants lookup in ensureSandboxUserRoles returns: [] = no tenant owns the organisation.
+const { tenantRows } = vi.hoisted(() => ({
+  tenantRows: {
+    value: [] as Array<{ isSandbox: boolean }>,
+    fail: false,
+  },
+}));
+vi.mock("@platform/db", () => ({
+  tenants: { isSandbox: "is_sandbox", zitadelOrgId: "zitadel_org_id" },
+  db: {
+    select: () => ({
+      from: () => ({
+        where: () => ({
+          limit: () =>
+            tenantRows.fail
+              ? Promise.reject(new Error("database unavailable"))
+              : Promise.resolve(tenantRows.value),
+        }),
+      }),
+    }),
+  },
+}));
+
 vi.mock("jose", () => ({
   importPKCS8: vi.fn().mockResolvedValue({}),
   SignJWT: class {
@@ -62,6 +85,7 @@ const {
   grantProjectToOrg,
   setUserOrgMetadata,
   authorizeUser,
+  ensureSandboxUserRoles,
   listUserRolesByUserId,
   getUserById,
   deleteUser,
@@ -859,6 +883,201 @@ describe("authorizeUser", () => {
       false,
     );
   });
+});
+
+describe("ensureSandboxUserRoles", () => {
+  const SERVICE = "/zitadel.authorization.v2.AuthorizationService";
+  const requestedPaths = (): string[] =>
+    mockHttpRequest.mock.calls.map(
+      (c) => (c[0] as { path?: string }).path ?? "",
+    );
+  const conflict = {
+    code: "already_exists",
+    message: "User grant already exists",
+  };
+  const authorization = (roles: string[], extra: object = {}) => ({
+    id: "authz-1",
+    project: { id: "project-777" },
+    organization: { id: "org-sbx" },
+    roles: roles.map((key) => ({ key })),
+    ...extra,
+  });
+
+  // A sandbox organisation whose user is in it: the two checks the grant makes before it writes anything.
+  function start(
+    owner: string | null = "org-sbx",
+    tenant: Array<{ isSandbox: boolean }> = [{ isSandbox: true }],
+  ): void {
+    tenantRows.value = tenant;
+    setProvisioningKey();
+    queueFailedIssuerDiscovery();
+    queueJsonResponse(200, { access_token: "ptoken", expires_in: 0 });
+    queueJsonResponse(
+      owner === null ? 404 : 200,
+      owner === null
+        ? { message: "not found" }
+        : { user: { userId: "user-1", details: { resourceOwner: owner } } },
+    );
+  }
+
+  it("refuses an organisation that is not a sandbox, without calling Zitadel", async () => {
+    for (const tenant of [[], [{ isSandbox: false }]]) {
+      mockHttpRequest.mockClear();
+      tenantRows.value = tenant;
+      setProvisioningKey();
+      await expect(
+        ensureSandboxUserRoles("user-1", "org-real", ["admin"]),
+      ).resolves.toBe(false);
+      expect(mockHttpRequest).not.toHaveBeenCalled();
+    }
+  });
+
+  it("returns false, not a throw, when the tenant lookup fails, without calling Zitadel", async () => {
+    mockHttpRequest.mockClear();
+    tenantRows.fail = true;
+    try {
+      setProvisioningKey();
+      await expect(
+        ensureSandboxUserRoles("user-1", "org-sbx", ["admin"]),
+      ).resolves.toBe(false);
+      expect(mockHttpRequest).not.toHaveBeenCalled();
+    } finally {
+      tenantRows.fail = false;
+    }
+  });
+
+  it("refuses a user who belongs to another organisation, and never creates an authorization", async () => {
+    start("org-other");
+    await expect(
+      ensureSandboxUserRoles("user-1", "org-sbx", ["admin"]),
+    ).resolves.toBe(false);
+    expect(requestedPaths()).not.toContain(`${SERVICE}/CreateAuthorization`);
+  });
+
+  it("refuses a user it cannot read, and never creates an authorization", async () => {
+    start(null);
+    await expect(
+      ensureSandboxUserRoles("user-1", "org-sbx", ["admin"]),
+    ).resolves.toBe(false);
+    expect(requestedPaths()).not.toContain(`${SERVICE}/CreateAuthorization`);
+  });
+
+  it("creates the authorization for a user who has none", async () => {
+    start();
+    const sent = queueCapturedJsonResponse(200, { id: "authz-1" });
+
+    await expect(
+      ensureSandboxUserRoles("user-1", "org-sbx", ["agent"]),
+    ).resolves.toBe(true);
+    expect(sent.path).toBe(
+      "/zitadel.authorization.v2.AuthorizationService/CreateAuthorization",
+    );
+  });
+
+  // Live on v4.20.6 (#1301): a second CreateAuthorization on the same user, project and org is a
+  // 409 even for a different role, and adds nothing. A sandbox persona already holds `user`.
+  it("adds the role to an authorization the user already holds, keeping the roles they have", async () => {
+    start();
+    queueJsonResponse(409, conflict);
+    queueJsonResponse(200, { authorizations: [authorization(["user"])] });
+    const sent = queueCapturedJsonResponse(200, { changeDate: "2026-12-09" });
+
+    await expect(
+      ensureSandboxUserRoles("user-1", "org-sbx", ["agent"]),
+    ).resolves.toBe(true);
+    expect(sent.path).toBe(
+      "/zitadel.authorization.v2.AuthorizationService/UpdateAuthorization",
+    );
+    expect(sent.body).toEqual({
+      id: "authz-1",
+      roleKeys: ["user", "agent"],
+    });
+  });
+
+  it("does not touch an authorization that already holds the role", async () => {
+    start();
+    queueJsonResponse(409, conflict);
+    queueJsonResponse(200, {
+      authorizations: [authorization(["user", "agent"])],
+    });
+    mockHttpRequest.mockClear();
+
+    await expect(
+      ensureSandboxUserRoles("user-1", "org-sbx", ["agent"]),
+    ).resolves.toBe(true);
+    expect(requestedPaths()).toContain(`${SERVICE}/ListAuthorizations`);
+    expect(requestedPaths()).not.toContain(`${SERVICE}/UpdateAuthorization`);
+  });
+
+  it("picks the authorization for this project and org, not another one the user holds", async () => {
+    start();
+    queueJsonResponse(409, conflict);
+    queueJsonResponse(200, {
+      authorizations: [
+        authorization(["admin"], {
+          id: "other",
+          organization: { id: "org-x" },
+        }),
+        authorization(["user"]),
+      ],
+    });
+    const sent = queueCapturedJsonResponse(200, {});
+
+    await ensureSandboxUserRoles("user-1", "org-sbx", ["agent"]);
+    expect(sent.body).toEqual({
+      id: "authz-1",
+      roleKeys: ["user", "agent"],
+    });
+  });
+
+  it("returns false when Zitadel says one exists but none matches this project and org", async () => {
+    start();
+    queueJsonResponse(409, conflict);
+    queueJsonResponse(200, { authorizations: [] });
+
+    await expect(
+      ensureSandboxUserRoles("user-1", "org-sbx", ["agent"]),
+    ).resolves.toBe(false);
+  });
+
+  it("returns false when the role cannot be added", async () => {
+    start();
+    queueJsonResponse(409, conflict);
+    queueJsonResponse(200, { authorizations: [authorization(["user"])] });
+    queueJsonResponse(403, { message: "denied" });
+
+    await expect(
+      ensureSandboxUserRoles("user-1", "org-sbx", ["agent"]),
+    ).resolves.toBe(false);
+  });
+
+  it("returns false on a failure that is not a conflict, without listing", async () => {
+    start();
+    queueJsonResponse(500, { message: "boom" });
+    mockHttpRequest.mockClear();
+
+    await expect(
+      ensureSandboxUserRoles("user-1", "org-sbx", ["agent"]),
+    ).resolves.toBe(false);
+    expect(requestedPaths()).not.toContain(`${SERVICE}/ListAuthorizations`);
+  });
+
+  it.each([["superadmin"], ["platform_admin"], []])(
+    "refuses role keys %j without calling Zitadel",
+    async (...roleKeys: string[]) => {
+      mockHttpRequest.mockClear();
+      setProvisioningKey();
+
+      await expect(
+        ensureSandboxUserRoles(
+          "user-1",
+          "org-sbx",
+          roleKeys as unknown as ("admin" | "agent" | "user")[],
+        ),
+      ).resolves.toBe(false);
+      expect(mockHttpRequest).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("listUserRolesByUserId", () => {

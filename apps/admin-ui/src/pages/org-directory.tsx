@@ -26,6 +26,7 @@ import {
   type SyncStatus,
 } from "../lib/org-directory-client.js";
 import { relativeTime } from "../lib/format.js";
+import { rolesFromProfile } from "../lib/identity-claims.js";
 
 // docs/specs/org-directory.md T7 — the org chart page. Visible to every
 // authenticated tenant user (R7); only the manual t("orgDirectory.syncNow") button is
@@ -41,10 +42,7 @@ import { relativeTime } from "../lib/format.js";
 function getRolesFromProfile(
   profile: Record<string, unknown> | undefined,
 ): string[] {
-  if (!profile) return [];
-  const rolesMap = (profile["urn:zitadel:iam:org:project:roles"] ??
-    {}) as Record<string, unknown>;
-  return Object.keys(rolesMap);
+  return rolesFromProfile(profile);
 }
 
 const DEFAULT_EXPAND_DEPTH = 3;

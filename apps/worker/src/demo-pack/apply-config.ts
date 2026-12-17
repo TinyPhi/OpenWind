@@ -3,9 +3,12 @@
  * windows, schedule rules and automation rules. Sandbox reset does not wipe these tables, so every
  * write matches an existing row by name and updates it, which keeps a second apply from
  * duplicating them (spec N15). The route handlers in apps/api own the same inserts; the worker
- * cannot import apps/api, so the logic is mirrored here with the shared validators.
+ * cannot import apps/api, so the logic is mirrored here and every value goes through the schemas the
+ * routes use (TeamFieldsSchema, ServiceFieldsSchema, OnCallLabelSchema, ScheduleRuleFieldsSchema,
+ * TemplateSchema) and the shared checks (assertMinFireInterval, validateScheduleRuleRefs) (#1300).
  */
 import { and, eq, isNull } from "drizzle-orm";
+import type { z } from "zod";
 import { env } from "@platform/config";
 import {
   automationRules,
@@ -18,11 +21,17 @@ import {
 import {
   assertMinFireInterval,
   computeNextFireAt,
+  ScheduleRuleFieldsSchema,
   TemplateSchema,
   validateScheduleRuleRefs,
   type Template,
 } from "@platform/scheduler";
-import { replaceTeamMembers } from "@platform/teams";
+import {
+  OnCallLabelSchema,
+  replaceTeamMembers,
+  ServiceFieldsSchema,
+  TeamFieldsSchema,
+} from "@platform/teams";
 import { applyOffset } from "./offsets.js";
 import type { DataPlan } from "./schema.js";
 
@@ -57,6 +66,23 @@ export interface ConfigApplyResult {
   automationRules: number;
 }
 
+/** Validates a value with the schema the matching API route uses, so a pack row is never one the route would refuse. */
+export function checkedWithRouteSchema<S extends z.ZodType>(
+  schema: S,
+  value: unknown,
+  what: string,
+): z.output<S> {
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) {
+    throw new PackApplyError(
+      parsed.error.issues.map(
+        (i) => `${what}: ${i.path.join(".") || "value"} ${i.message}`,
+      ),
+    );
+  }
+  return parsed.data;
+}
+
 function userId(ctx: ConfigApplyContext, persona: string): string {
   const id = ctx.userOf.get(persona);
   if (!id)
@@ -74,13 +100,18 @@ export async function applyTeamsAndServices(
   const { tenantId } = ctx;
   const teamIds = new Map<string, string>();
   for (const t of plan.teams) {
+    const fields = checkedWithRouteSchema(
+      TeamFieldsSchema,
+      { name: t.name, description: t.description },
+      `team "${t.name}"`,
+    );
     const [existing] = await tx
       .select({ id: teams.id })
       .from(teams)
       .where(
         and(
           eq(teams.tenantId, tenantId),
-          eq(teams.name, t.name),
+          eq(teams.name, fields.name),
           isNull(teams.deletedAt),
         ),
       )
@@ -89,15 +120,15 @@ export async function applyTeamsAndServices(
     if (id) {
       await tx
         .update(teams)
-        .set({ description: t.description ?? null, updatedAt: ctx.now })
+        .set({ description: fields.description ?? null, updatedAt: ctx.now })
         .where(and(eq(teams.tenantId, tenantId), eq(teams.id, id)));
     } else {
       const [row] = await tx
         .insert(teams)
         .values({
           tenantId,
-          name: t.name,
-          description: t.description ?? null,
+          name: fields.name,
+          description: fields.description ?? null,
           createdBy: ctx.actorUserId,
         })
         .returning({ id: teams.id });
@@ -137,13 +168,18 @@ export async function applyTeamsAndServices(
   const serviceIds = new Map<string, string>();
   for (const s of plan.services) {
     const teamId = s.team ? teamIds.get(s.team) : undefined;
+    const fields = checkedWithRouteSchema(
+      ServiceFieldsSchema,
+      { name: s.name, description: s.description, teamId },
+      `service "${s.name}"`,
+    );
     const [existing] = await tx
       .select({ id: services.id })
       .from(services)
       .where(
         and(
           eq(services.tenantId, tenantId),
-          eq(services.name, s.name),
+          eq(services.name, fields.name),
           isNull(services.deletedAt),
         ),
       )
@@ -153,8 +189,8 @@ export async function applyTeamsAndServices(
       await tx
         .update(services)
         .set({
-          description: s.description ?? null,
-          teamId: teamId ?? null,
+          description: fields.description ?? null,
+          teamId: fields.teamId ?? null,
           updatedAt: ctx.now,
         })
         .where(and(eq(services.tenantId, tenantId), eq(services.id, id)));
@@ -163,9 +199,9 @@ export async function applyTeamsAndServices(
         .insert(services)
         .values({
           tenantId,
-          name: s.name,
-          description: s.description ?? null,
-          teamId: teamId ?? null,
+          name: fields.name,
+          description: fields.description ?? null,
+          teamId: fields.teamId ?? null,
           createdBy: ctx.actorUserId,
         })
         .returning({ id: services.id });
@@ -192,6 +228,11 @@ export async function applyOnCall(
       throw new PackApplyError([
         `on-call window "${o.label}": unknown team "${o.team}"`,
       ]);
+    const label = checkedWithRouteSchema(
+      OnCallLabelSchema,
+      o.label,
+      `on-call window "${o.label}"`,
+    );
     const values = {
       startsAt: applyOffset(ctx.now, o.starts),
       endsAt: applyOffset(ctx.now, o.ends),
@@ -211,7 +252,7 @@ export async function applyOnCall(
         and(
           eq(onCallSchedules.tenantId, tenantId),
           eq(onCallSchedules.teamId, teamId),
-          eq(onCallSchedules.label, o.label),
+          eq(onCallSchedules.label, label),
           isNull(onCallSchedules.deletedAt),
         ),
       )
@@ -230,7 +271,7 @@ export async function applyOnCall(
       await tx.insert(onCallSchedules).values({
         tenantId,
         teamId,
-        label: o.label,
+        label,
         ...values,
         createdBy: ctx.actorUserId,
       });
@@ -254,6 +295,22 @@ export async function applyScheduleRules(
     const type = ctx.typeIds.get(r.type);
     if (!type?.workflowId) {
       problems.push(`schedule rule "${r.name}": "${r.type}" has no workflow`);
+      continue;
+    }
+    const ruleFields = ScheduleRuleFieldsSchema.safeParse({
+      name: r.name,
+      description: r.description,
+      cronExpr: r.cron,
+      timezone: r.timezone,
+      catchUp: r.catchUp,
+    });
+    if (!ruleFields.success) {
+      problems.push(
+        ...ruleFields.error.issues.map(
+          (i) =>
+            `schedule rule "${r.name}": ${i.path.join(".") || "value"} ${i.message}`,
+        ),
+      );
       continue;
     }
     const t = r.template;
@@ -303,15 +360,15 @@ export async function applyScheduleRules(
     }
 
     const values = {
-      description: r.description ?? null,
-      cronExpr: r.cron,
-      timezone: r.timezone,
+      description: ruleFields.data.description ?? null,
+      cronExpr: ruleFields.data.cronExpr,
+      timezone: ruleFields.data.timezone,
       entityTypeId: type.entityTypeId,
       workflowId: type.workflowId,
       template,
       status: "active",
       nextFireAt,
-      catchUp: r.catchUp,
+      catchUp: ruleFields.data.catchUp,
       updatedAt: ctx.now,
     };
     const [existing] = await tx

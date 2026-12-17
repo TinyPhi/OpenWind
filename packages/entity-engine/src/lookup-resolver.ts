@@ -43,6 +43,28 @@ function parseLookupFields(fields: FieldSpec[]): ParsedLookup[] {
  * Max depth: 1 — lookup chains are not followed.
  * Tenant boundary enforced: cross-tenant targets resolve to null.
  */
+/**
+ * What a lookup copies from the target record. Never an engine key (a name starting with two
+ * underscores, such as the revision map) and never a line-items table, which would carry its rows
+ * into the referencing record's get and list: a table is recognised by having a revision entry,
+ * which only a table written through the engine has (#1259).
+ */
+function lookupValue(
+  targetFields: Record<string, unknown>,
+  targetField: string,
+): unknown {
+  if (targetField.startsWith("__")) return null;
+  const revisions = targetFields["__rev"];
+  if (
+    typeof revisions === "object" &&
+    revisions !== null &&
+    Object.hasOwn(revisions, targetField)
+  ) {
+    return null;
+  }
+  return targetFields[targetField] ?? null;
+}
+
 export async function resolveLookupFields(
   db: DbOrTx,
   tenantId: string,
@@ -90,7 +112,7 @@ export async function resolveLookupFields(
 
     for (const lookup of lookups) {
       if (lookup.relationType !== relationType) continue;
-      result[lookup.fieldName] = targetFields[lookup.targetField] ?? null;
+      result[lookup.fieldName] = lookupValue(targetFields, lookup.targetField);
     }
   }
 
@@ -173,8 +195,10 @@ export async function resolveLookupFieldsBatch(
       if (!instanceValues) continue;
 
       for (const lookup of lookupsForType) {
-        instanceValues[lookup.fieldName] =
-          targetFields[lookup.targetField] ?? null;
+        instanceValues[lookup.fieldName] = lookupValue(
+          targetFields,
+          lookup.targetField,
+        );
       }
     }
   }

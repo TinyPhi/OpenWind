@@ -45,7 +45,6 @@ const DOCUMENTED: Readonly<Record<string, "*" | readonly string[]>> = {
   tenant_users: ["display_name", "tenant_id", "user_id"],
   workflow_events: [
     "actor_id",
-    "comment",
     "created_at",
     "event_type",
     "from_state",

@@ -97,7 +97,16 @@ def _logo_right_text() -> str:
     from flask_login import current_user
 
     if current_user and current_user.is_authenticated:
-        return f"User: {current_user.username}"
+        # Not the username: it is the opaque Zitadel subject (#1303).
+        name = " ".join(
+            part
+            for part in (
+                getattr(current_user, "first_name", "") or "",
+                getattr(current_user, "last_name", "") or "",
+            )
+            if part
+        )
+        return f"User: {name or current_user.username}"
     return ""
 
 
@@ -628,7 +637,7 @@ class _ScrubFabSecurityLogs(logging.Filter):
     "OAUTH userinfo does not have username or email %s", "Error creating a new OAuth user %s",
     "Multiple results found for user with email %s"), and the exception from a failed `add_user`, whose
     text includes the bound username, email and names. `SILENCE_FAB` only raises the level to ERROR,
-    so these still reach stderr, and in Stage 2 the username is the Zitadel `preferred_username`. Each
+    so these still reach stderr, and in Stage 2 the username is the Zitadel subject. Each
     placeholder becomes `[REDACTED]` and any traceback is dropped, so an operator still sees which
     step failed (#1140).
     """
@@ -1355,7 +1364,7 @@ if _OAUTH_CLIENT_ID:
     #
     # The embedded path carries the tenant in the guest token's username, which
     # the connection mutator stamps onto the connection. A Stage 2 user has a
-    # real Superset account instead, whose username is their login name — so
+    # real Superset account instead, whose username is their Zitadel subject — so
     # without this the mutator finds no tenant, leaves app.tenant_id unset, and
     # every query returns nothing. Fail-closed, but also unusable.
     #
@@ -1424,7 +1433,14 @@ if _OAUTH_CLIENT_ID:
                 # `created_by`/`assigned_to` as the Zitadel subject, so that is
                 # what any per-user comparison has to be made against.
                 "subject_id": data.get("sub") or "",
-                "username": data.get("preferred_username") or data.get("sub"),
+                # The subject, not `preferred_username` (#1303): a login name is unique per
+                # Zitadel organisation, not across them, and keying the account on it handed one
+                # organisation's account to another's namesake. The subject is unique everywhere,
+                # and Superset no longer holds a login name or an email address as an identifier.
+                # An existing account named after a login name is renamed at its next login, found
+                # by its `owsub:` marker (_lookup_for_subject). No subject means no username, which
+                # Flask-AppBuilder refuses.
+                "username": data.get("sub") or "",
                 "email": email,
                 "first_name": data.get("given_name", ""),
                 "last_name": data.get("family_name", ""),

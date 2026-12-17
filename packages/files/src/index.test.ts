@@ -338,7 +338,7 @@ describe("saveUpload", () => {
     ).rejects.toMatchObject({ code: "QUOTA_EXCEEDED" });
   });
 
-  it("marks clean immediately and skips the queue when SKIP_AV_SCAN is true", async () => {
+  it("stores the file as unscanned, never clean, and skips the queue when SKIP_AV_SCAN is true", async () => {
     vi.doMock("@platform/config", () => ({
       env: { FILES_STORAGE_PATH: STORAGE_ROOT, SKIP_AV_SCAN: true },
     }));
@@ -358,7 +358,7 @@ describe("saveUpload", () => {
       Buffer.from("data"),
     );
 
-    expect(result.scanStatus).toBe("clean");
+    expect(result.scanStatus).toBe("unscanned");
     expect(mockQueueAdd).not.toHaveBeenCalled();
 
     vi.doUnmock("@platform/config");
@@ -440,6 +440,43 @@ describe("getFileStream", () => {
     await expect(
       getFileStream(db as never, TENANT_ID, FILE_ID),
     ).rejects.toMatchObject({ code: "FILE_QUARANTINED" });
+  });
+
+  it("refuses an unscanned file while scanning is on (a demo database copied to a server that scans)", async () => {
+    const db = makeDbWithStatus("unscanned", "key");
+    await expect(
+      getFileStream(db as never, TENANT_ID, FILE_ID),
+    ).rejects.toMatchObject({ code: "FILE_NOT_SCANNED" });
+  });
+
+  it("refuses a status it does not know, rather than serving it", async () => {
+    const db = makeDbWithStatus("something_new", "key");
+    await expect(
+      getFileStream(db as never, TENANT_ID, FILE_ID),
+    ).rejects.toMatchObject({ code: "FILE_NOT_SCANNED" });
+  });
+
+  it("serves an unscanned file while SKIP_AV_SCAN is true", async () => {
+    vi.doMock("@platform/config", () => ({
+      env: { FILES_STORAGE_PATH: STORAGE_ROOT, SKIP_AV_SCAN: true },
+    }));
+    vi.resetModules();
+    const { getFileStream: getFileStreamSkip } = await import("./index.js");
+    try {
+      const storageKey = `${TENANT_ID}/helpdesk/unattached/${FILE_ID}-skip.pdf`;
+      const absPath = path.join(STORAGE_ROOT, storageKey);
+      await fsp.mkdir(path.dirname(absPath), { recursive: true });
+      await fsp.writeFile(absPath, "demo bytes");
+
+      const db = makeDbWithStatus("unscanned", storageKey);
+      const result = await getFileStreamSkip(db as never, TENANT_ID, FILE_ID);
+      expect((await readStreamToBuffer(result.stream)).toString()).toBe(
+        "demo bytes",
+      );
+    } finally {
+      vi.doUnmock("@platform/config");
+      vi.resetModules();
+    }
   });
 
   it("throws FILE_NOT_FOUND for deleted files", async () => {

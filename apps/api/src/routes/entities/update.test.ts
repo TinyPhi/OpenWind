@@ -176,6 +176,24 @@ describe("PATCH /entities/:id", () => {
     expect(res.status).toBe(200);
   });
 
+  it("refuses more than 50 expectedRevs keys before the engine is called, and accepts 50 (#1338)", async () => {
+    mockUpdateEntity.mockResolvedValue(makeInstance());
+    const revs = (n: number): Record<string, number> =>
+      Object.fromEntries(Array.from({ length: n }, (_, i) => [`t${i}`, 0]));
+    const send = (n: number): Promise<Response> =>
+      makeApp().request(`/${INST_ID}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expectedRevs: revs(n) }),
+      });
+
+    expect((await send(50)).status).toBe(200);
+    mockUpdateEntity.mockClear();
+    const res = await send(51);
+    expect(res.status).toBe(400);
+    expect(mockUpdateEntity).not.toHaveBeenCalled();
+  });
+
   it("returns 422 when the engine throws a ValidationError", async () => {
     const { ValidationError } = await import("@platform/entity-engine");
     mockUpdateEntity.mockRejectedValue(

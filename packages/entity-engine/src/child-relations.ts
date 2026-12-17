@@ -18,12 +18,14 @@ import { EntityError, ValidationError } from "./errors.js";
 import { validateReservedFieldNames } from "./validation/index.js";
 import { DEFAULT_TICKET_SEVERITY } from "./severity-and-tags.js";
 import { checkMandatoryFields } from "./mandatory-fields.js";
+import { bulkLineItemErrors } from "./line-items-wiring.js";
 import { assertTeamInTenant } from "./mandatory-refs.js";
 import {
   buildEntityAssignedPayload,
   buildEntityCreatedPayload,
   loadEntityFields,
   resolveAssignedBy,
+  shapeFieldsForList,
 } from "./engine.js";
 import { redactFields, buildSensitivityMap } from "./redact.js";
 import type {
@@ -305,6 +307,15 @@ export async function createChildRelation(
     });
   }
 
+  // A child is inserted below without the type's field validation, so a line-items table cannot be
+  // written here: it would be stored without row checks, ids, a revision or a size bound, and its rows
+  // would go out in the created event (#1259). Checked by field name, not by the shape of the value:
+  // an object or a string under a table's name would otherwise skip the check. The same field list
+  // serves the created event below.
+  const allFields = await loadEntityFields(db, entityTypeId, tenantId);
+  const tableErrors = bulkLineItemErrors(allFields, childFields, "update");
+  if (tableErrors.length > 0) throw new ValidationError(tableErrors);
+
   // Seed the child's access list with the UNION of the parent's own
   // __accessUsers grants and the new assignee — previously this only ever
   // seeded from assignedTo, so a person with mention-grant access on the
@@ -417,7 +428,6 @@ export async function createChildRelation(
   // own emission. Without the entity.assigned row, an assignee set at
   // sub-task creation never gets the notify-action email/in-app notification
   // that top-level ticket creation already fires.
-  const allFields = await loadEntityFields(db, entityTypeId, tenantId);
   const redactedFieldsForEvents = redactFields(
     childInstance.fields as Record<string, unknown>,
     buildSensitivityMap(allFields),
@@ -802,10 +812,17 @@ export async function listChildInstances(
 
   // Preserve relation order
   const byId = new Map(instances.map((i) => [i.id, i]));
-  const ordered = childIds.flatMap((id) => {
+  const found = childIds.flatMap((id) => {
     const i = byId.get(id);
     return i ? [rowToInstance(i)] : [];
   });
+  // A child is any record put under a parent, so it can hold a line-items table: shape the fields as the
+  // engine's own list does (count and totals, no rows, no revision key; #1259).
+  const shaped = await shapeFieldsForList(db, tenantId, found);
+  const ordered = found.map((i, index) => ({
+    ...i,
+    fields: shaped[index] ?? {},
+  }));
 
   const lastRel = pageRows[pageRows.length - 1];
   const nextCursor =

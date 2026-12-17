@@ -57,6 +57,20 @@ $DC exec ow-worker printenv NODE_ENV
 Both commands must print `production`. A missing value or `development` means the production safety
 checks are not active; correct the deployment before exposing it.
 
+## Antivirus scanning
+
+Stage and production scan every upload with ClamAV; a file is only served once it is `clean`. Run them
+exactly as production is run (`docker-compose.prod.yml` with `NODE_ENV=production`): that file starts
+ClamAV, the production compose check fails without it, and the application refuses to start with
+`SKIP_AV_SCAN=true`. Local development and a presenter-only or laptop demo skip the scan (`SKIP_AV_SCAN=true`,
+ClamAV not started); never copy that setting to a shared environment. **A demo server that prospects or customers
+sign in to must scan**: the production guard does not fire for a server run from the development compose file, so
+the only protection is to run `docker compose --profile av up -d` with `SKIP_AV_SCAN=false` (about 1.5 GB more RAM).
+The API and the worker log a warning at startup whenever `SKIP_AV_SCAN=true`. With scanning on, the worker also
+warns at startup if ClamAV does not answer, counts every finished scan in `openwind_av_scan_total` (`outcome`
+`clean`, `quarantined` or `failed`), and the observability profile's `AvScanFailing` alert fires when any scan
+ends `failed` in 10 minutes: ClamAV is probably down, and each failed file must be uploaded again once it runs.
+
 ## TLS termination and HSTS
 
 Terminate TLS at a reverse proxy or load balancer. Do not expose the backend,

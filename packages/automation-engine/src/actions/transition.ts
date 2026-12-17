@@ -4,11 +4,54 @@ import type { DbOrTx } from "@platform/db";
 import { entityInstances } from "@platform/db";
 import { logger } from "@platform/logger";
 import { executeTransition } from "@platform/workflow-engine";
+import type {
+  TransitionRequest,
+  WorkflowEvent,
+} from "@platform/workflow-engine";
 import type { TriggerEvent } from "../event-schemas.js";
 import { executeAutomationRules } from "../executor.js";
+import {
+  isTransitionLocked,
+  TRANSITION_LOCK_RETRY_DELAYS_MS,
+} from "../lock-contention.js";
 import type { TransitionConfig } from "../types.js";
 
 export type { TransitionConfig };
+
+/**
+ * Runs the transition, retrying a `TRANSITION_LOCKED` a few times (#1347). Each attempt runs in its own
+ * savepoint: Postgres marks the enclosing transaction aborted once the `NOWAIT` lock fails, so without
+ * one every retry would fail with "current transaction is aborted". The pauses hold the rule's
+ * transaction open for at most their sum (1.4 s by default). If the lock is still held after the last
+ * retry the error is thrown as before and the rule run is recorded as failed.
+ */
+export async function transitionWithLockRetry(
+  db: DbOrTx,
+  tenantId: string,
+  request: TransitionRequest,
+  delaysMs: readonly number[] = TRANSITION_LOCK_RETRY_DELAYS_MS,
+): Promise<WorkflowEvent> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await db.transaction((savepoint) =>
+        executeTransition(savepoint, tenantId, request),
+      );
+    } catch (err) {
+      const delayMs = delaysMs[attempt];
+      if (!isTransitionLocked(err) || delayMs === undefined) throw err;
+      logger.warn(
+        {
+          tenantId,
+          instanceId: request.instanceId,
+          retry: attempt + 1,
+          delayMs,
+        },
+        "Automation: transition hit a row lock; retrying",
+      );
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+}
 
 export async function executeTransitionAction(
   db: DbOrTx,
@@ -23,7 +66,7 @@ export async function executeTransitionAction(
     config.instanceId ?? ("instanceId" in event ? event.instanceId : undefined);
   if (!instanceId) return;
 
-  const workflowEvent = await executeTransition(db, tenantId, {
+  const workflowEvent = await transitionWithLockRetry(db, tenantId, {
     instanceId,
     transitionId: config.transitionId,
     triggeredBy: "automation",

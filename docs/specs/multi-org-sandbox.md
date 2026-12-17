@@ -180,6 +180,9 @@ R4: The platform admin chooses which modules arrive pre-populated.
 `reimbursements`) are visible in a sandbox's Modules catalog, same as any normal tenant.
 ✓ At creation time, the admin selects (checkbox/toggle) which of those 7 get auto-forked into a
 live, seeded workflow; unselected ones remain visible/forkable by the prospect but start empty.
+✓ **(partly built, #1365)** The create request takes `installCoreModules` (default `true`); `false` skips all
+seven and their sample records, and the create dialog has a checkbox for it. Choosing a subset of the seven is
+still not built: provisioning installs all of them or none.
 ✓ Selected modules are seeded with a realistic amount of ticket data across workflow states, not
 just one or two records.
 ✓ Selected modules' automation rules (SLA escalation, notification triggers) are also seeded —

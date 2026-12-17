@@ -78,7 +78,14 @@ export const openApiSpec = {
           sizeBytes: { type: "integer" },
           scanStatus: {
             type: "string",
-            enum: ["pending", "clean", "quarantined", "scan_failed", "deleted"],
+            enum: [
+              "pending",
+              "clean",
+              "quarantined",
+              "scan_failed",
+              "deleted",
+              "unscanned",
+            ],
           },
           uploadedBy: { type: "string" },
           createdAt: { type: "string", format: "date-time" },

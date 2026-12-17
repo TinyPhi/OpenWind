@@ -3,7 +3,7 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
-## [Unreleased — WhatsApp ticket alerts (#368)]
+## [Unreleased — WhatsApp ticket alerts (#1228)]
 
 ### Added
 
@@ -16,8 +16,51 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The ticket name in alerts is a per-organisation option, off by default (`/admin/whatsapp-settings/ticket-name`); a template that needs it is skipped while it is off.
 - Queues hold user ids only; the send job re-reads consent, the organisation switch and the tenant's status when it sends.
 - Alerts and summaries go only to people still in the organisation (active in its Zitadel org, with a role). Someone removed gets nothing until they are added back; their consent is kept for then. If Zitadel cannot be read, nothing is sent and the job is retried.
-- Erasing a user removes their WhatsApp consent and summary entries; the tenant purge strips them from the tombstone's `tenants.config`. Migration 0178 adds `tenant_messaging_credentials`; migration 0179 lets `tenant_lifecycle_role` update `tenants.config` for that.
+- Erasing a user removes their WhatsApp consent and summary entries; the tenant purge strips them from the tombstone's `tenants.config`. Migration 0181 adds `tenant_messaging_credentials`; migration 0182 lets `tenant_lifecycle_role` update `tenants.config` for that.
 - A ticket link from a WhatsApp alert now opens that ticket after login, not the dashboard (same-origin paths only).
+
+## [Unreleased — a sandbox can be created without the core modules (#1365)]
+
+### Added
+
+- **`installCoreModules` on sandbox creation.** `POST /platform-admin/sandboxes` takes an optional boolean `installCoreModules`, default `true`. `false` skips the install of the seven core modules and the 34 sample records, so the sandbox starts with no core entity types, workflows or records: the right start for one that will receive a demo pack, whose dashboard counts and "recent" list were otherwise mixed with unrelated invoices and requests. A value that is not a boolean (`"false"`, `0`, `null`) is a 400, never read as true. The platform-admin create dialog has a checkbox, "Include the standard business modules", ticked by default, with a hint. The choice is written to the tenant's `sandbox.provisioning_completed` and `sandbox.provisioning_failed` audit entries (the platform-admin audit log has no metadata column, so it is not recorded there). Only a literal `false` skips the install in the worker; anything else installs. Reset needs no change: it already reads a missing installed-modules list as empty, and a test pins that. A job queued before the upgrade has no such field and installs the modules as it always did. No migration.
+- **Deploy order:** upgrade the worker before the API when they roll separately. A new API in front of an old worker would ignore an unticked box and install the modules.
+- **Not built:** choosing a subset of the seven modules; pack selection on create and reset (#1261).
+- **Docs corrected:** `docs/local-setup.md` told operators to create a pack sandbox "with no modules selected", which no version of the create form could do; it now names the checkbox.
+
+## [Unreleased — the scan worker no longer overwrites a file that changed during the scan, and the cleanup leaves inactive tenants alone (#1361)]
+
+### Fixed
+
+- **The scan worker records its verdict only while the file is still `pending`.** It read the status once, scanned, and then wrote `clean`, `quarantined` or `scan_failed` unconditionally. A scan takes seconds to hours, and in that time the owner can delete the file or the hourly cleanup can claim it, so the write brought back a row whose bytes were being removed, or overwrote a `clean` file with `scan_failed` on a late failure. Each write now has a `scan_status = 'pending'` condition. When it matches no row nothing follows from it: no quarantine notice, no attachment note, no `system.error` event, no outcome count, and a warning is logged. Tested against a real database by changing the file's status mid-scan; removing the condition makes five of those tests fail.
+- **The hourly file cleanup skips a tenant that is deactivated, trial-expired or missing.** The scan worker returns without a status change for such a tenant, so its uploads stay `pending` with nothing left to scan them, and the cleanup deleted them as abandoned 24 hours later: files that were never scanned. The cleanup now leaves the tenant alone while it is not active (its soft-deleted files are not purged either until it is). This defers the loss, it does not remove it: nothing re-queues those scans when the tenant is reactivated, so an old upload that is still `pending` then is deleted by the next run (tracked in #1361). A suspended tenant's stale pending file is kept in the real-database sweep test.
+
+## [Unreleased — the engine can store, revise and read a line-items table (not yet available to admins) (#1259)]
+
+### Added
+
+- **Engine paths for the line-items field (not reachable yet).** Create, update, get and list handle a table of rows inside a record: rows are validated and given server ids, an empty table is stored as absent, an update that sets a table needs the revision it was read at (`expectedRevs`; missing is `422 EXPECTED_REV_REQUIRED`, stale is `409 STALE_WRITE` with the current revision) and takes the record's row lock, a get returns the rows with their computed cells and totals, a list returns only the count and totals, events, outbox rows and audit entries carry a summary and a row-level diff instead of the rows, the reserved revision key is never part of a read, and bulk operations and child records refuse tables. Every write of a record's fields now takes the record's row lock first, so an edit of one field can no longer silently undo a concurrent change to another (this affects all types, not only line items); a list filter cannot probe a table's cells. `PATCH /entities/:id` accepts `expectedRevs`. An admin still cannot create such a field: the type is switched off until every place that reads a record's fields is reviewed, and a test lists them.
+
+## [Unreleased — the line-items editor keeps a new row's focus and its errors when rows move or go (#1338)]
+
+### Fixed
+
+- **A new row keeps its identity.** A row with no `id` was keyed by its position, so deleting or moving a row above it remounted the others and lost focus and the typed value's element. It now gets a client-only id that follows the row through edits and moves. Callers must give the rows back as the editor handed them (not rebuilt copies).
+- **An error stays on its row.** A server error names a row by its position in the submitted list; the editor now binds it to that row's identity when the errors arrive, so a later move or delete leaves each error on its own row and drops the error of a row that is gone.
+- **A test pins the 44px touch target in the stylesheet** (`min-height` on the inputs and buttons, `min-width` on the buttons). The admin-ui test config lets `index.css` through as text for it; other stylesheets are still stubbed.
+- Not done: formatting totals from the exact decimal string (#1338 S3). It needs an additive function in the shared `@platform/line-items` package for amounts of more than 15 significant digits.
+
+## [Unreleased — three places that return a record's fields now shape a line-items table, and every read site is reviewed (#1259)]
+
+### Fixed
+
+- **Search results, "my tickets" and a parent's child list returned a table's rows.** They select records themselves and returned `fields` as stored, so once the line-items type is on, a table would have gone out in full, with its revision key, past the size bound and the privacy rules. They now use `shapeFieldsForList`, which gives what the engine's own list gives: the table as its row count and totals, no rows, no revision key. One field-list query per entity type, however many records. Not reachable yet (the type is off).
+- **`PATCH /entities/:id/severity` returned the stored record.** `setEntityInstanceSeverity` returned the raw row, so a record with a table came back with its rows unshaped and the engine's `__rev` map. It now returns the record shaped like a get (the table with its computed cells and revision, no `__rev`). Found by an independent review of the audit, not by the guard: the engine's own file is exempt from the scan.
+- **The data-subject export carried `__rev`.** The export of a person's records listed `fields` as a column and removed only the access list; it now also removes the engine's revision map. A line-items table in a record the person created is still exported in full, on purpose (it is held about them; whether it belongs there is the owner's call).
+
+### Changed
+
+- **The read-site guard has no `todo` left.** All 34 sites that were unreviewed are classified `audited` with a reason: three are shaped; 21 read only the access list (`__accessUsers`) to decide who may see a record; the rest read one key, a title that is text, or evaluate conditions without returning the fields. Two new checks cover what the scan cannot see: the number of `rowToInstance(` calls in `engine.ts` (a new return path must be looked at) and any table descriptor that names the `fields` column. The type stays off: the guard fails if it is switched on with any `todo`, and the surfaces in the week-log still have to be made to shape a table first.
 
 ## [Unreleased — engine-reserved field names are refused by the database too, and line-items rules are tightened before they are wired in (#1259)]
 
@@ -25,6 +68,42 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - **Reserved field names (database).** `entity_fields.name` cannot start with `__` or be `constructor` or `prototype` (migration 0177). The engine already refused them; module seed SQL and direct inserts did not go through the engine. `__rev`, the per-table revision of the coming line-items field, shares the namespace with `__accessUsers`.
 - **Line-items rules, not yet reachable.** Cells are read from the row itself, never inherited (a column called `constructor` satisfied "required" with `Object.prototype.constructor`; `constructor` and `prototype` are no longer valid column keys); the audit size cap counts bytes, so Hindi or Tamil text cannot pass a character count and exceed it; a column change that makes a stored row invalid no longer locks the record, only new and changed rows are checked.
+
+## [Unreleased — an operator command scans the files a skipped scan left as unscanned (#1353)]
+
+### Added
+
+- **`pnpm files:rescan --tenant <uuid> [--limit <n>]`.** A file stored while `SKIP_AV_SCAN` was true is `unscanned`, and a server that scans refuses it; a scan is queued only at upload, so nothing could scan it later. The command moves up to `--limit` (default 500, at most 5000) of the tenant's `unscanned` files to `pending` and queues a scan job for each; the worker does the scanning, and each ends `clean` or `quarantined`. It refuses while `SKIP_AV_SCAN` is true (the files are served anyway, and a queue with no scanner would turn them into `scan_failed`). A file whose job cannot be queued goes back to `unscanned`, never left `pending` with no job: the hourly cleanup deletes a `pending` file 24 hours after it last changed (it counted from the upload before, which would have deleted every old file the command queued; it now counts from `updated_at`). It refuses a tenant that is deactivated, trial-expired or missing, because the worker skips that tenant's scan jobs. It prints how many were queued and how many are left, and exits 1 if any could not be queued. The exit code comes from a function that returns it, with a test.
+
+## [Unreleased — granting a demo persona a role is limited to sandbox users, and the identity cleanup records who did it (#1339)]
+
+### Changed
+
+- **`demo:apply --grant-roles` (a rename and three checks).** The function is now `ensureSandboxUserRoles`. Before it asks Zitadel for anything it checks the tenant is a sandbox, and that the user belongs to that tenant's organisation; otherwise it grants nothing and says so. A user it cannot read counts as not belonging.
+- **`pnpm identity:delete-org` needs `--operator <e-mail or handle>`.** The audit row used the operating-system user name, which says nothing on a shared host (`root`, `node`). A blank or over-long value is refused before Zitadel is called. If the organisation is deleted but its audit row cannot be written, the command prints the details to record by hand and exits 1; before, it logged and exited 0. The exit code comes from `run.ts`, which returns it, and a test pins it (a first version set `process.exitCode` and then called `process.exit(0)`, which overrides it). The operator is written to the audit row and the terminal, not to the application log. For organisations deleted before this change, check each one in Zitadel (`docs/client-onboarding.md` 10.6).
+- **A refused grant no longer suggests the console.** `demo:apply --grant-roles` tells the operator to read the log, and not to grant by hand when the refusal was "not a sandbox" or "another organisation's user". A database error while reading the tenant now returns `false` like every other refusal instead of throwing.
+
+## [Unreleased — the worker says at start-up when ClamAV does not answer (#1340)]
+
+### Changed
+
+- **Start-up check.** With `SKIP_AV_SCAN` not set, the worker sends ClamAV one `PING` (3 s timeout) when it starts and logs a warning (naming `CLAMAV_HOST` and `CLAMAV_PORT`, not their values) if it does not answer `PONG`: every upload would fail its scan (5 tries over about 15 seconds, then `scan_failed`), and nothing scans it again, so it must be uploaded again once ClamAV is running. An existing `.env.local` from before the `av` profile hits exactly this. The check is not awaited and never throws, so it cannot hold up or break start-up; it does not run when scanning is skipped.
+
+## [Unreleased — a metric and an alert say when ClamAV goes down after start-up (#1356)]
+
+### Added
+
+- **`openwind_av_scan_total{outcome}`.** The av-scan worker counts every finished scan: `clean`, `quarantined`, or `failed` (counted once, when a job's fifth try is spent and the file is set to `scan_failed`). Each series exists from start-up at 0, so Prometheus sees the first failure as an increase. Not labelled by tenant (the tenant stays in the log line).
+- **`AvScanFailing` alert** (`docker/observability/alert.rules.yml`, warning): fires when any scan ends `failed` in 10 minutes. The usual cause is ClamAV being down or unreachable; each failed file is refused and must be uploaded again once it runs. Covered by promtool tests (a failure raises it and it clears; clean and quarantined scans never do); run `pnpm test:alerts` after changing the rules (CI does not run it).
+- Not added: a gauge that pings ClamAV on a timer. The counter catches an outage at the first failed upload, and the start-up check (#1355) catches one that is already there when the worker starts; a proactive ping would run in every process that serves metrics.
+
+## [Unreleased — the Analytics page takes its numbers from the Overview endpoint, and says past SLA where it meant it (#1341)]
+
+### Changed
+
+- **Analytics no longer counts in the browser.** It used to fetch every workflow's records (`/entities`, one page each, so exact only as far as the page it got) and the user list, and count them itself. It now reads `GET /dashboard/overview?days=7` for the KPIs, the per-workflow table, the state donut, today's creations and the last-week sparkline, the recent records and the needs-attention list, so its figures agree with the Overview page. It still reads `/workflows` (the cards' states and colours) and `/modules`.
+- **"Overdue" on this page was past SLA.** The page's "N overdue" counted records in a state longer than the state's SLA (from `updatedAt`), and showed the length of a five-row list (so never more than 5). It now says **N past SLA**, from the endpoint's full count, with the time in state counted from the real entry into it. New label `analytics.kpiPastSla` (English text in all 11 locales).
+- **The endpoint returns `recent`:** the 8 newest records in scope (id, title, workflow, state, UTC creation time, assignee and name), so the page needs no records or users fetch. A recent record now shows its state's label rather than the raw state name.
 
 ## [Unreleased — the record page forgets referenced titles at sign-out, and the analytics role guard sees every route a privilege can take (#1311)]
 
@@ -36,12 +115,42 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - **Analytics role guard (tests).** The grant-set test now also asks Postgres what `analytics_user` can actually do, which covers a grant to `PUBLIC`, a grant to a role it is a member of, `EXECUTE` on a `SECURITY DEFINER` function, other schemas, default privileges and the role's attributes. No behaviour change.
 
+## [Unreleased — a file stored without an antivirus scan is `unscanned`, never `clean` (#1340)]
+
+### Changed
+
+- **`SKIP_AV_SCAN=true` no longer marks uploads `clean`.** They are stored as `unscanned` (migration 0180 widens the `files.scan_status` check). An unscanned file is downloaded and attached only while the setting is still true: on a server that scans, for example when a demo database is copied onto it, it is refused (`FILE_NOT_SCANNED`, 422 on the agent download; the partner download answers 404 as for any file that is not ready) instead of being served as if it had passed. A status the code does not know is refused too.
+- **The UI says "Not scanned"** on the card and the chips for such a file (English text in all 11 locales, like the rest of that group), and no longer treats it as a failed scan. The attachment list now includes unscanned files so they can be labelled.
+- **Existing rows are not changed.** A `clean` row from a past skipped upload cannot be told apart from a scanned one. On a database that came from a demo and now sits on a server that scans, scan them with `pnpm files:rescan --tenant <uuid>` (#1353), or delete them or upload them again. Never set them to `pending` by hand: no scan is queued, and the hourly cleanup deletes every `pending` file older than 24 hours.
+- **Partner API:** an upload answered `clean` under `SKIP_AV_SCAN=true`; it now answers `unscanned`. The status enum in the OpenAPI document includes it.
+
+## [Unreleased — Zitadel is pinned to v4.20.6]
+
+### Changed
+
+- **Zitadel v4.15.1 to v4.20.6.** New installs use it. An existing install keeps its generated compose file and upgrades by changing the image tag (see `docs/local-setup.md`, "Upgrading Zitadel"); take a database backup first. Do not use v4.18.0. From v4.20.0, outbound TLS to a mail, identity-provider or webhook endpoint refuses certificate chains through the compromised eMudhra intermediate CAs.
+
+## [Unreleased — a child ticket cannot carry a line-items table under any value shape, and expectedRevs is capped (#1338)]
+
+### Changed
+
+- **Child create refuses a line-items table by field name.** `createChildRelation` checked the shape of each value (a list or null), so an object, string or number under a table's field name skipped the check. It now looks at the name, with one field-list query that also serves the created event (no extra query). The type's table is still not available to admins.
+- **`expectedRevs` carries at most 50 fields.** `PATCH /entities/:id` answers 400 for more (the shared validator's answer for a schema failure), and the engine refuses it too (`TOO_MANY`, 422 for a direct caller), so a caller cannot send an unbounded map to be walked. One exported constant, `MAX_EXPECTED_REVS`, sets both.
+- **Docs.** `.claude/context/workflow-engine.md` now says a field edit takes the same row lock as a transition, lists how each transition caller meets `TRANSITION_LOCKED`, and corrects the status (409 with `Retry-After: 5`, not 423). **Known gap, filed as #1347:** an automation's transition action that meets an open field edit is lost (the executor records it as a failed run and does not retry).
+
 ## [Unreleased — adding fields to a platform entity type cannot exceed the limit, and platform fields say they cannot be changed (#1311)]
 
 ### Fixed
 
 - **200-field limit on a platform entity type.** Two requests adding a field at the same moment to a platform type (one defined by a module) could both pass the check and take the type over 200. The check now serialises per tenant and type with an advisory lock, because a row lock on a platform type took nothing for a tenant.
 - **Deleting or editing a platform field.** A tenant cannot change a field defined by a module (the row security policy has always blocked it), but the delete answered success while deleting nothing and the edit answered "not found". Both now answer `422 SYSTEM_FIELD_IMMUTABLE` with a message that says it is a platform field.
+
+## [Unreleased — an automation's transition is retried when a field edit holds the record, instead of being lost (#1347)]
+
+### Fixed
+
+- **A locked transition in an automation is retried.** Saving a record's fields locks its row for the length of the save, and a transition on the same record fails at once (`TRANSITION_LOCKED`) if it meets that lock. For an API caller that is a 409 with `Retry-After`, but an automation's `transition` action had no retry: the executor recorded the run as failed and the transition was lost. The action now retries up to 3 times, 0.2, 0.4 and 0.8 s apart, each try in its own savepoint (the failed lock would otherwise abort the rule's transaction). The pauses keep the rule's transaction open for at most 1.4 s.
+- **A lock collision is not a circuit-breaker failure.** If the lock is still held after the last retry the run is recorded as failed, as before, but it is no longer counted: five of them used to pause the tenant's transition actions for up to 5 minutes. Every other failure is counted as before.
 
 ## [Unreleased — two migration runs at once no longer collide, and new migrations must declare their locks (#1311)]
 
@@ -52,6 +161,27 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Changed
 
 - **Migration rule (developers).** A migration that takes a strong lock on a large table (a constraint or column-type change, an index, a `DROP INDEX`) must set `lock_timeout` and say in a `-- Locking:` comment what is locked and for how long. A test enforces it for every migration after 0176 and is shown to flag the two that caused trouble (0172, 0173).
+
+## [Unreleased — the Overview endpoint is the one definition of open, overdue and past SLA (#1341)]
+
+### Added
+
+- **`GET /dashboard/overview` returns three more things.** `kpis.pastSla`: open records whose time in their state exceeds the state's `sla_hours`. `byWorkflow`: total, open, closed, overdue and past-SLA counts for every workflow of the tenant, active or not. `needsAttention`: the five open records furthest past their state's SLA, with title, workflow, state and hours past. Past SLA counts the hours from the latest transition into the current state, not from `updatedAt` or creation, and is a separate metric from overdue (the due date). Only a real transition (from-state different from to-state) restarts the clock: a comment, tag, severity change, attachment, file download or field edit does not, so a breached ticket does not drop out of the figures when someone comments on it. `byWorkflow` holds at most 200 workflows; the headline `kpis.pastSla` always counts every record.
+- **`docs/specs/metric-definitions.md`** defines open, closed, overdue, past SLA, created, resolved and the rest once, and names the surfaces that must agree. The Analytics page, which still counts in the browser, moves onto this endpoint next (owner decision on #1341).
+- Note: the needs-attention titles are read straight from `subject`, `title` or `name` in SQL, so they are not redacted by field sensitivity; the endpoint is for admins and agents, who can read these records anyway.
+
+## [Unreleased — reporting can no longer read the free text of workflow comments (#1311)]
+
+### Changed
+
+- **`workflow_events.comment` withdrawn from the reporting role (migration 0178).** The text a person types on a transition or a ticket can name people or hold anything, and it cannot be masked the way a field tagged `pii` is. Migration 0118 kept it granted because the Superset datasets read it; none does now, so the only effect of the grant was that anyone with SQL access in Superset could read every comment in their tenant. Dashboards are unaffected (they read `event_type`). A report on comment text needs a deliberate grant.
+
+## [Unreleased — a skipped antivirus scan is announced at startup, and a prospect-facing demo server is told to scan (#1340)]
+
+### Changed
+
+- **Startup warning.** The API and the worker log a warning when `SKIP_AV_SCAN=true`: every upload is marked clean without being scanned, which is right for a laptop or a presenter-only demo and wrong for a server that prospects or customers sign in to. The production guard does not cover a demo server run from the development compose file, so this was silent before.
+- **Docs.** `docs/identity-options.md`, `docs/deployment-hardening.md` and `docs/local-setup.md` now say a demo server open to prospects runs ClamAV (`--profile av`, `SKIP_AV_SCAN=false`, about 1.5 GB more RAM) and only a laptop or presenter-only demo skips it. Not in this change: a distinct stored status for a skipped scan (`unscanned`), tracked on #1340.
 
 ## [Unreleased — API key expiry notices reach someone who can act, and the banner sees every expiring key (#1311)]
 
@@ -67,6 +197,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Superset: a person whose login name changes in Zitadel keeps their account.** The account is now found by the Zitadel subject it already carries, and its username follows the new login name, instead of a second account being created and the first left with the old name, email and saved work. A login name held by an account that belongs to a different subject is refused rather than handed that person's account; the same login name in two organisations is the usual cause (#1303 tracks making usernames unique). An account duplicated before this fix is not merged: sign-in picks the account named like the login, else the latest, and logs the ids; the runbook says how to remove the old one. An account that has not signed in since #799 is adopted by a login with the same name only when every role on it is one the sign-in hands out, so the bootstrap `admin` is never taken over.
 - **Superset: an unverified email is not applied.** The email claim is used, at account creation and at the sign-in refresh, only when Zitadel reports it verified. Otherwise a new account gets Flask-AppBuilder's placeholder address and an existing account keeps the email it has.
 
+## [Unreleased — notes and checks from the reviews of the Zitadel, retention and Superset changes (#1342)]
+
+### Changed
+
+- **Tested versions.** The sandbox role grant (#1327) and the identity cleanup after a purge (#1328) were tested against Zitadel **v4.20.6 only**. On another version, check the v2 user and authorization calls first.
+- **Superset saved queries (after #1325).** Reporting can no longer read `workflow_events.comment`. A saved Superset query that selects it will now fail. To find them, run in Superset's metadata database: `SELECT id, label FROM saved_query WHERE sql ILIKE '%comment%';` (the table name is Flask-AppBuilder's; check it on your version).
+- **Docs.** Backup and restore commands for Zitadel's database and a one-line eMudhra chain check (`docs/local-setup.md`); a query listing Superset accounts that have no `owsub:` role (`docs/runbooks/superset-erasure.md`); the breach runbook names the incident commander by role, with the name and number kept in a private contact sheet; the authNexus token-verification finding is marked as inferred.
+- **Code.** A comment at the automation-executions retention sweep says when to revisit it (a replay path that does not go through `dead_letter_events`); the claims type in `@platform/auth` is keyed by the claim-name constants so they cannot drift; a test fails if the UI's `ROLES_CLAIM` differs from the auth package's.
+
+## [Unreleased — a demo pack and the admin routes bound teams, services and schedule rules by the same schemas (#1300)]
+
+### Changed
+
+- **Shared field schemas.** The limits on a team, a service, an on-call window's label and a schedule rule's name, description, cron and timezone now live in `@platform/teams` and `@platform/scheduler`, and the admin routes and the demo-pack apply both use them. Before, the worker kept its own copy: a pack could carry a name with surrounding spaces that the route would have trimmed. No change for API callers.
+- **Contract test.** `apps/worker/src/demo-pack/route-contract.test.ts` pins that a value the pack loader accepts is the value the route schema accepts, and comes out the same, over the edge cases (padded, empty, 200 and 201 characters, descriptions).
+
 ## [Unreleased — partner responses state when the API key expires (X-API-Key-Expires-At, ADR-012 OQ-1)]
 
 ### Added
@@ -80,6 +226,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `pnpm demo:validate`, `demo:apply` and `demo:verify` (`apps/worker/src/demo-pack/`). A demo pack is a directory of config SQL, a JSON data plan and personas that turns a **sandbox** tenant into a populated demo for one vertical, dated into the past so dashboards read as lived-in. `validate` checks schema, references and content with no database; `apply` creates the pack's records through the engine in one tenant transaction (idempotent for teams, services, on-call windows, schedule rules and automation rules, which are matched by name; refuses a tenant that already holds the pack's records unless run with `--wipe`); `verify` replays the pack's demo path as each persona's role and rolls it back.
 - Guardrails: only a sandbox tenant is accepted; the loader refuses symbolic links, oversized files and path traversal; a content lint refuses e-mail addresses, phone-looking numbers and hard-coded UUIDs in config SQL; pack config SQL is trusted code, and the lint that refuses role or session changes, schema changes, grants and file copies is a mistake-catcher; apply also rolls the config SQL back if it left the tenant setting or the role changed, and re-checks inside the write transaction that the tenant is still a sandbox; a `webhook` action is refused.
 - `DEMO_PACKS_DIR` (default `demo-packs`, gitignored). Packs themselves are not in this repository.
+
+## [Unreleased — `demo:apply --grant-roles` actually grants the role to a sandbox account (#1301)]
+
+### Fixed
+
+- **`--grant-roles` reported success without granting.** A sandbox account already holds the `user` role, and Zitadel answers a second authorization for the same user, project and organisation with 409 `already_exists` and adds nothing, even for a different role. The command treated that as done and printed "granted agent", so a persona never became an agent. A new `ensureUserRoles` reads the account's existing authorization and adds the missing role to it, keeping the roles it holds; running it twice changes nothing. Provisioning of fresh sandbox accounts is unchanged.
 
 ## [Unreleased — record detail shows names, line breaks and money properly, and phone touch targets are 44px]
 
@@ -95,6 +247,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Adding a field to an entity type that already has 200 fields is refused with `409 FIELD_LIMIT_EXCEEDED` and a message naming the limit. Every field adds validation work to every write and read of the type's records; a measurement found the cost linear at about 0.01 ms per field, and the most any shipped module type has is about 7. A type that already has more keeps working and can still delete fields, and two adds at the same moment cannot both pass the count (ADR-003 EV-04).
 
+## [Unreleased — a tenant purge says its Zitadel organisation is still there, and an operator command deletes it (#1265)]
+
+### Added
+
+- **Migration 0179: `tenants.identity_cleanup_at`.** The purged tombstone keeps `zitadel_org_id`, so the id alone could not say whether the organisation was still there. The column records when it was deleted; only `tenant_lifecycle_role` can write it.
+- **Purge result.** The `purge.completed` audit row now carries `identityCleanup`: `{ outstanding: true, zitadelOrgId, actionBy: "operator" }`, or `{ outstanding: false }`. The worker logs a warning with the organisation id. The purge itself still does not call Zitadel (owner decision on #1265: an operator deletes it, no automatic deletion).
+- **`pnpm identity:outstanding`** lists purged tenants whose organisation is still there. **`pnpm identity:delete-org --tenant <uuid> --org <org id>`** deletes it: refused unless the tenant is purged, has an organisation not yet deleted, and the typed organisation id equals the stored one; Zitadel must accept the delete before anything is recorded; an audit row names the operator.
+
+### Changed
+
+- The sandbox delete worker records `identity_cleanup_at` when it deletes the sandbox's organisation, so a deleted sandbox with its organisation gone is not listed as outstanding.
+
 ## [Unreleased — an API key's creator is told before it expires (#1254)]
 
 ### Added
@@ -106,6 +270,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Added
 
 - Adding, changing, renaming and removing a workflow state, changing a state's SLA hours, adding and removing a transition, and adding, changing and removing an entity field now each write an entry to the admin audit log (`workflow.state_added`, `workflow.state_updated`, `workflow.state_removed`, `workflow.sla_hours_updated`, `workflow.transition_added`, `workflow.transition_removed`, `entity_field.added`, `entity_field.updated`, `entity_field.removed`). Each entry has who did it, the object, and the old and new definition values, never record data; one canvas save writes one entry per kind of change, and an edit that changes nothing writes none. With definitions edited in place and not versioned, this is how to answer "which rules were in force on a given date" (ADR-028 Decision 3). Migration 0175 extends the audit action check.
+
+## [Unreleased — a Superset account is named after the Zitadel subject, so the same login name in two organisations cannot collide (#1303)]
+
+### Changed
+
+- **Superset username = Zitadel subject (Stage 2).** A login name is unique per Zitadel organisation, not across them; keying the Superset account on it meant a person in organisation B called `admin` was refused (#1222) while organisation A's `admin` held the name. The username is now the opaque subject, so two such people have different accounts. Superset no longer holds a login name as an identifier; a new account's placeholder email is `<subject>@email.notfound`. Superset's user list shows opaque ids next to the real first and last names, and the top-right label shows the name.
+- **Existing accounts** are found by their `owsub:` marker and renamed to the subject at their next sign-in; nothing is lost. An account with no marker (not signed in since #799) is no longer matched to its owner: a new account is created and the old one is left to delete by hand. Stage 2 has not been on for any organisation, so none is expected. See `docs/runbooks/superset-erasure.md`.
+- **Doc correction.** The client onboarding page said the Superset audit actor is the login name; it is the subject (`audit_actor`), as before.
 
 ## [Unreleased — the bootstrap image's tooling is pinned (#1279, ADR-023 OQ-8)]
 
@@ -119,6 +291,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - `DELETE /entity-types/:id/fields/:fieldId` now answers `409 FIELD_IN_USE` while an automation rule (condition or action), a workflow transition (condition or required field) or a formula field names the field. The message and a `references` list name what to fix. Before, the field was deleted and the rule, step or formula silently stopped working. A rule or workflow that belongs to a different entity type does not block the delete. Fields nothing uses delete as before (ADR-028 Decision 2, ADR-003 EV-02).
 
+## [Unreleased — the line-items row editor and read-only table exist as components, not yet in any form (#1259)]
+
+### Added
+
+- **`LineItemsEditor` and `LineItemsView` (admin UI).** The editor adds, edits, deletes and reorders rows; computed columns are shown, never typed, and a retired column is hidden; totals come from the same `@platform/line-items` code the API uses, so what is shown while editing is what the server returns after saving; errors point at the row and column. Rows are cards of labelled inputs that wrap to the width available (no sideways scroll, 44px controls). The read-only view shows the computed cells and totals, and a plain hint when a stored amount differs from the total it was filled from. All strings are in the 11 locales. Nothing renders them yet: the forms, the record page and the field builder come with the server side (#1321), and the type is still switched off.
+
 ## [Unreleased — Superset account name and email follow Zitadel at login (#1075, #728 T15)]
 
 ### Fixed
@@ -130,6 +308,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Changed
 
 - `docs/deployment-hardening.md` says `SUPERSET_INTERNAL_URL` (plain http by default) carries the Superset service-account password and the answers the erasure sweep relies on, so it must stay on a private network or be https, and the go-live checklist has a line for it.
+
+## [Unreleased — ClamAV is optional for local dev and demos, and required for stage and production]
+
+### Changed
+
+- **ClamAV is off in the local stack.** It moves behind the `av` Compose profile and `.env.example` sets `SKIP_AV_SCAN=true`, so dev, demos and presentations do not start the scanner (about 1.5 GB of RAM) and uploads are marked clean. `docker compose --profile av up -d` with `SKIP_AV_SCAN=false` scans locally. **An existing `.env.local` needs `SKIP_AV_SCAN=true`** (or the `av` profile), otherwise uploads stay `pending`.
+- **Stage and production still scan, with a check for it.** `docker-compose.prod.yml` takes ClamAV off the profile, `pnpm --filter @platform/openbao-deploy check:prod-compose` now fails if ClamAV is not part of the production stack, and the application already refuses to start in production with `SKIP_AV_SCAN=true`. Stage is run like production (`NODE_ENV=production`), so it is covered.
 
 ## [Unreleased — next-fires `local` is in the rule's timezone, and the preview shows it there (#1227)]
 
@@ -143,6 +328,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Changed
 
 - `rules:below-floor` is now a root script (`pnpm rules:below-floor [--floor N]`) running `scripts/list-rules-below-floor.ts`. It no longer lives in `@platform/scheduler`, which drops its direct `postgres` dependency and no longer carries a cross-tenant read path (`SET LOCAL ROLE schedule_sweeper`) that goes around `@platform/db`. Behaviour and output are unchanged, except that the query now runs in a read-only transaction, so the borrowed `schedule_sweeper` role (which can UPDATE `schedule_rules`) cannot write through it. The scheduler needs a build first (`pnpm --filter @platform/scheduler build`), and the runbook says so.
+
+## [Unreleased — one place reads the identity provider's roles and organisation claims]
+
+### Changed
+
+- **Claim reads centralised.** The API's token code (`packages/auth`) and the admin UI each had the Zitadel role claim parsed by hand, 3 times in the API and 14 in the UI, and the organisation claim read in three. They now go through `roleKeysFromClaims` and `orgIdFromClaims` (`packages/auth/src/claims.ts`) and `rolesFromProfile` (`apps/admin-ui/src/lib/identity-claims.ts`), which hold the claim names. No behaviour change for a well-formed token; a roles claim that is not an object now reads as no roles, where a string or array used to yield its keys. This is the first step toward running against another OIDC provider (`docs/specs/identity-provider-requirements.md`).
 
 ## [Unreleased — the Superset "not owed" close asks Superset itself, not Redis (#1231)]
 
@@ -164,6 +355,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Notes
 
 - `admin_audit_log_erasure_source_idx` (also from 0169) is kept on purpose. The sweep no longer reads it either, but `GET /admin/audit` does when an admin filters by `action=deleted` and `resourceType=user` or by `purge.completed`: on a 2M-row table with one 1.5M-row tenant that query takes 0.013 ms with the index and 99 ms without, while the index is 80 kB and adds about 0.5% to a 1M-row insert. Dropping it as well is a one-line follow-up if the owners prefer.
+
+## [Unreleased — a staff Overview page with tiles and charts, counted on the server]
+
+### Added
+
+- **Overview (admin UI, `/overview`).** For admins and agents: open and overdue counts, created and resolved this period against the previous one, average time to resolve, and charts of created and resolved per day, records by state, open by severity, open by age and open work by person. Period (7, 14, 30 or 90 days) and workflow filters; reflows to one column on a phone; every string in the 11 locales. It works for every module because it reads workflow states. The charts use Recharts, loaded only with this page.
+- **`GET /dashboard/overview`.** The numbers behind it, computed in SQL for the caller's tenant; a customer gets 403. The older Analytics page, which counts in the browser, is unchanged.
+
+[spec](docs/specs/overview-dashboard.md)
 
 ## [Unreleased — schedule_executions size gauges, alerts, runbook and dashboard panels (#1205)]
 

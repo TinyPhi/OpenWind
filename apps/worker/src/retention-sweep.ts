@@ -205,7 +205,9 @@ export async function sweepTenant(
   );
   // Each row keeps a copy of the triggering event, which mirrors record fields and can hold
   // personal data (ADR-001 MT-05, #1251). Nothing references these rows and a replay of an event
-  // this old is not a case the dedupe index needs to cover.
+  // this old is not a case the dedupe index needs to cover. Revisit this if a replay path appears that
+  // does not go through dead_letter_events: deleting a `success` row removes the guard, so an event
+  // replayed after this window would run its side effects again (#1283).
   result.automationExecutions = await drain(
     tenantId,
     withTenantContext,

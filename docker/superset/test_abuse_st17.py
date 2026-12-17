@@ -146,7 +146,7 @@ class LoginAndStamp(unittest.TestCase):
         }
         info = self.userinfo(200, claims)
         self.assertEqual((info["subject_id"], info["username"], info["role_keys"]),
-                         ("386221886528290819", "testUser2", ["user"]))
+                         ("386221886528290819", "386221886528290819", ["user"]))
 
     # ── T8: a username that looks like another tenant ────────────────────────
     def stamp(self, user, username=None, guest_token_tenant=None):

@@ -25,6 +25,7 @@ import {
   WhatsAppCredentialsForm,
   type OrgWhatsAppSettings,
 } from "../components/whatsapp-credentials-form.js";
+import { rolesFromProfile } from "../lib/identity-claims.js";
 
 type ModuleRow = {
   slug: string;
@@ -145,10 +146,7 @@ export function Settings(): React.ReactElement {
         setRoleLoaded(true);
         return;
       }
-      const roleClaim = u.profile["urn:zitadel:iam:org:project:roles"] as
-        | Record<string, unknown>
-        | undefined;
-      const roles = roleClaim ? Object.keys(roleClaim) : [];
+      const roles = rolesFromProfile(u.profile);
       setIsAdmin(roles.includes("admin"));
       setRoleLoaded(true);
     });

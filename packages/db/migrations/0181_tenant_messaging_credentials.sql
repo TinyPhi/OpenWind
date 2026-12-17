@@ -1,5 +1,5 @@
 -- ============================================================
--- Migration: 0178_tenant_messaging_credentials
+-- Migration: 0181_tenant_messaging_credentials
 -- #1228 -- ADR-025 Decision 6 (WhatsApp ticket alerts: each organisation's NMS credentials)
 -- ============================================================
 --
@@ -95,6 +95,8 @@ $$;
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_user') THEN
+    -- Strip default table-level grants from 001_setup.sql so column-scoped grants below actually hold.
+    EXECUTE 'REVOKE ALL ON tenant_messaging_credentials FROM app_user';
     -- No api_key_ciphertext in the SELECT list: see the header.
     EXECUTE 'GRANT SELECT (tenant_id, provider, sender_number, templates, created_at, updated_at, updated_by) ON tenant_messaging_credentials TO app_user';
     EXECUTE 'GRANT INSERT (tenant_id, provider, api_key_ciphertext, sender_number, templates, created_at, updated_at, updated_by) ON tenant_messaging_credentials TO app_user';

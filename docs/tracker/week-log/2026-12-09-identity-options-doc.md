@@ -1,0 +1,3 @@
+# 2026-12-09 — identity provider options documented for repo users
+
+Owner decisions for presentations: run on the self-hosted Zitadel (laptop, or a single server made for the demo); Zitadel Cloud stays an option to verify; a built-in demo login and prospect access with their own email are revisited when prospects need playground access. New page `docs/identity-options.md` (linked from the setup guide) sets out what is supported and tested (self-hosted Zitadel v4.20.6), what is expected to work but unverified (Zitadel Cloud, with a checklist), what is not supported yet (other OIDC providers) and what is not built (built-in demo login), and explains sign-in versus provisioning. Cloud pricing is as read from the vendor's page on 2026-12-09 and dated in the text.

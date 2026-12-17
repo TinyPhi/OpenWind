@@ -37,7 +37,9 @@ vi.mock("../../lib/ensure-user-refs.js", () => ({
   resolveTenantMembers: () => Promise.resolve(new Set<string>()),
 }));
 
-vi.mock("@platform/teams", () => ({
+vi.mock("@platform/teams", async () => ({
+  // The shared field schemas are the real ones: a route and the demo-pack apply must bound a value the same way.
+  ...(await vi.importActual<object>("@platform/teams")),
   replaceTeamMembers: (...args: unknown[]) => {
     mockReplaceMembers(...args);
     return Promise.resolve(lockedMembers ?? memberRows.map((m) => m.userId));

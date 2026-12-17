@@ -71,6 +71,7 @@ export function CreateSandboxModal({
   const { t } = useTranslation();
   const [orgName, setOrgName] = React.useState("");
   const [trialDays, setTrialDays] = React.useState("14");
+  const [installCoreModules, setInstallCoreModules] = React.useState(true);
   const [jobId, setJobId] = React.useState<string | null>(null);
   const [progress, setProgress] = React.useState<ProvisioningProgress | null>(
     null,
@@ -102,6 +103,7 @@ export function CreateSandboxModal({
   function resetForm(): void {
     setOrgName("");
     setTrialDays("14");
+    setInstallCoreModules(true);
     setJobId(null);
     setProgress(null);
     setHandover(null);
@@ -155,6 +157,7 @@ export function CreateSandboxModal({
         body: JSON.stringify({
           orgName: orgName.trim(),
           trialDays: trialDaysNumber,
+          installCoreModules,
         }),
       })) as { data: { jobId: string } };
       setJobId(res.data.jobId);
@@ -441,6 +444,27 @@ export function CreateSandboxModal({
                   value={trialDays}
                   onChange={(e) => setTrialDays(e.target.value)}
                 />
+              </div>
+              <div className="form-group">
+                <label
+                  htmlFor="install-core-modules"
+                  style={{ display: "flex", alignItems: "center", gap: 8 }}
+                >
+                  <input
+                    id="install-core-modules"
+                    type="checkbox"
+                    checked={installCoreModules}
+                    onChange={(e) => setInstallCoreModules(e.target.checked)}
+                    aria-describedby="install-core-modules-hint"
+                  />
+                  {t("platformAdmin.installCoreModules")}
+                </label>
+                <p
+                  id="install-core-modules-hint"
+                  style={{ margin: "4px 0 0", opacity: 0.75, fontSize: 13 }}
+                >
+                  {t("platformAdmin.installCoreModulesHint")}
+                </p>
               </div>
               {error && (
                 <p role="alert" style={{ color: "var(--danger, #dc2626)" }}>

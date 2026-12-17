@@ -99,6 +99,27 @@ export function handleEntityError(c: Context, err: unknown): Response {
           },
           409,
         ) as Response;
+      case "EXPECTED_REV_REQUIRED":
+        return c.json(
+          {
+            error: err.code,
+            message:
+              "A write that sets a line-items table must say which revision of it it was read at (expectedRevs).",
+            fields: err.meta?.["fields"],
+          },
+          422,
+        ) as Response;
+      case "STALE_WRITE":
+        return c.json(
+          {
+            error: err.code,
+            message:
+              "Someone else changed this table since you read it. Reload to see their changes.",
+            field: err.meta?.["field"],
+            currentRev: err.meta?.["currentRev"],
+          },
+          409,
+        ) as Response;
       case "FIELD_LIMIT_EXCEEDED":
         return c.json(
           {

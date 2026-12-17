@@ -19,6 +19,8 @@
 #   pnpm --filter @platform/openbao-deploy check:prod-compose
 #
 # Notes:
+#   - ClamAV is part of the production stack: the base file puts it behind the `av` profile for
+#     local runs, and this file takes the profile off (`clamav: profiles: !reset []`).
 #   - `!override` / `!reset` need Docker Compose 2.24.4 or newer.
 #   - A plain empty list does NOT remove a base `env_file` entry; `!reset []`
 #     does. `depends_on: !reset {}` would drop every dependency, so each
@@ -56,6 +58,10 @@ x-node-loader: &node-loader
   - /app/packages/openbao-deploy/src/bao-env-loader.mjs
 
 services:
+  # The base file puts ClamAV behind the `av` profile for local runs. Stage and production scan.
+  clamav:
+    profiles: !reset []
+
   # ── Dev OpenBao: never started, and inert if a profile ever starts it ───────
   openbao:
     profiles: [openbao-dev-disabled]

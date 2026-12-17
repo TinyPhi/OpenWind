@@ -3,6 +3,12 @@
  * Objects are strict so a typo in a pack is an error with a path, not a silently ignored key.
  */
 import { z } from "zod";
+import {
+  ConfigDescriptionSchema,
+  ConfigNameSchema,
+  OnCallLabelSchema,
+} from "@platform/teams";
+import { ScheduleRuleFieldsSchema } from "@platform/scheduler";
 
 export const PACK_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const KEY_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
@@ -82,20 +88,20 @@ export const EntityPlanSchema = z.strictObject({
 export type EntityPlan = z.infer<typeof EntityPlanSchema>;
 
 export const TeamPlanSchema = z.strictObject({
-  name: z.string().min(1).max(200),
-  description: z.string().max(2000).optional(),
+  name: ConfigNameSchema,
+  description: ConfigDescriptionSchema.optional(),
   members: z.array(z.string().min(1)).max(100).default([]),
 });
 
 export const ServicePlanSchema = z.strictObject({
-  name: z.string().min(1).max(200),
-  description: z.string().max(2000).optional(),
+  name: ConfigNameSchema,
+  description: ConfigDescriptionSchema.optional(),
   team: z.string().min(1).optional(),
 });
 
 export const OnCallPlanSchema = z.strictObject({
   team: z.string().min(1),
-  label: z.string().min(1).max(200),
+  label: OnCallLabelSchema,
   primary: z.string().min(1),
   backup: z.string().min(1).optional(),
   manager: z.string().min(1).optional(),
@@ -104,8 +110,8 @@ export const OnCallPlanSchema = z.strictObject({
 });
 
 export const ScheduleRulePlanSchema = z.strictObject({
-  name: z.string().min(1).max(200),
-  description: z.string().max(2000).optional(),
+  name: ScheduleRuleFieldsSchema.shape.name,
+  description: ScheduleRuleFieldsSchema.shape.description,
   cron: z.string().min(1),
   timezone: z.string().min(1).default("UTC"),
   type: z.string().min(1),

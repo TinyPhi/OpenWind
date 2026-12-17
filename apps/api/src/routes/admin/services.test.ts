@@ -46,7 +46,9 @@ const mockServiceRow = {
 let teamRefValid = true;
 let getReturnsRow = true;
 
-vi.mock("@platform/teams", () => ({
+vi.mock("@platform/teams", async () => ({
+  // The shared field schemas are the real ones: a route and the demo-pack apply must bound a value the same way.
+  ...(await vi.importActual<object>("@platform/teams")),
   validateCrossTenantRefs: async (
     refs: { fieldName: string; refId: string }[],
     lookup: (ids: string[]) => Promise<Set<string>>,

@@ -8,6 +8,7 @@ import { fetchWithAuth, API_URL } from "../lib/api.js";
 import { userManager } from "../authProvider.js";
 import { TOKENS } from "@platform/ui";
 import { getSavedTheme } from "../lib/theme.js";
+import { rolesFromProfile } from "../lib/identity-claims.js";
 
 /**
  * Reporting — embedded Superset dashboards (track 3G, Stage 1).
@@ -149,9 +150,7 @@ export const ReportingPage: React.FC = () => {
       // oidc-client-ts types User.profile as a generic claims bag — the
       // Zitadel-specific roles claim is not part of that type.
       const profile = u?.profile as Record<string, unknown> | undefined;
-      const rolesMap = (profile?.["urn:zitadel:iam:org:project:roles"] ??
-        {}) as Record<string, unknown>;
-      const roles = Object.keys(rolesMap);
+      const roles = rolesFromProfile(profile);
       const staff = roles.includes("admin") || roles.includes("agent");
       setIsStaff(staff);
       setRolesReady(true);

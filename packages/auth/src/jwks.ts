@@ -3,6 +3,7 @@ import type { JWTPayload, KeyLike } from "jose";
 import { z } from "zod";
 import { env } from "@platform/config";
 import { logger } from "@platform/logger";
+import { orgIdFromClaims, roleKeysFromClaims } from "./claims.js";
 import {
   assertExternalIssuerEgressAllowed,
   SsrfGuardError,
@@ -285,8 +286,7 @@ export async function verifyJwtForIssuer(
 export function isPlatformAdminToken(
   claims: JWTPayload & ZitadelClaims,
 ): boolean {
-  const rolesMap = claims["urn:zitadel:iam:org:project:roles"] ?? {};
-  return Object.keys(rolesMap).includes(PLATFORM_ADMIN_ROLE);
+  return roleKeysFromClaims(claims).includes(PLATFORM_ADMIN_ROLE);
 }
 
 export function extractAuthContext(
@@ -300,7 +300,7 @@ export function extractAuthContext(
   if (isPlatformAdminToken(claims)) return null;
 
   const userId = claims.sub;
-  const orgId = claims["urn:zitadel:iam:user:resourceowner:id"];
+  const orgId = orgIdFromClaims(claims);
 
   // In dev, always use DEV_TENANT_ID so all users (admin + org members) hit
   // the same seeded tenant. Zitadel org UUIDs in the JWT would otherwise map
@@ -310,9 +310,7 @@ export function extractAuthContext(
 
   if (!userId || !tenantId) return null;
 
-  // Flatten all role names across all projects
-  const rolesMap = claims["urn:zitadel:iam:org:project:roles"] ?? {};
-  const roles = Object.keys(rolesMap);
+  const roles = roleKeysFromClaims(claims);
 
   const displayName =
     claims.name ??
@@ -345,8 +343,7 @@ export function extractPlatformAdminContext(
   const userId = claims.sub;
   if (!userId || !isPlatformAdminToken(claims)) return null;
 
-  const rolesMap = claims["urn:zitadel:iam:org:project:roles"] ?? {};
-  const roles = Object.keys(rolesMap);
+  const roles = roleKeysFromClaims(claims);
 
   const displayName =
     claims.name ??

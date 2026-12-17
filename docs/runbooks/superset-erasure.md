@@ -457,7 +457,13 @@ function in an already-listed file.
    Superset account, and a `tenant:<uuid>` role, only if that platform tenant maps to a Zitadel organisation
    (`tenant_for_org`, migration 0114) and they sign in to Superset. No code path removes a platform admin's Superset account
    when the person is removed. To check whether any exist: list the Superset users and compare them with the platform admins.
-10. **Removal outside OpenWind (not covered).** A user deleted or deactivated directly in the Zitadel console or management
+10. **Identity cleanup after a purge (`pnpm identity:delete-org`)**, `apps/worker/src/identity-cleanup/identity-cleanup.ts`
+    (#1265).
+    - An operator deletes a **purged** tenant's Zitadel organisation (`deleteOrg`), which removes its users' sign-ins. It is
+      refused for a tenant that is not purged, so the tenant erasure of path 2 has already queued the Superset accounts'
+      removal (when Stage 2 is on) before any sign-in is removed here. It removes no `tenant_users` row (the purge did) and
+      queues nothing itself.
+11. **Removal outside OpenWind (not covered).** A user deleted or deactivated directly in the Zitadel console or management
     API is removed from the sign-in but nothing in OpenWind reacts to it (no handler for a Zitadel user-removal event was
     found), so their Superset account and queries stay until someone runs `superset openwind-erase` for them (see "When it
     did not finish", step 2). Treat a removal done outside OpenWind as needing that step.
@@ -489,7 +495,8 @@ What Superset writes to its container stdout and stderr, **from code and config*
   place. Cause a sign-in failure for a throwaway account (for example two accounts with one email) and check `docker logs`
   for `[REDACTED]` and for the absence of the email.
 - **Sign-in warnings** log the opaque Zitadel subject id, never `preferred_username` or an email address (a Stage 2
-  username is the `preferred_username`, usually a login name or an email). The per-query "no tenant" line logs no identity.
+  username is the Zitadel subject since #1303; before that it was the `preferred_username`, usually a login name or an
+  email). The per-query "no tenant" line logs no identity.
   **Residual personal data:** the subject id is pseudonymous, not anonymous, and these lines are not touched by an erasure.
   They age out only with the log rotation below.
 - **A failed audit write** logs the action and the exception type only (`log_audit_write_failure`). A SQLAlchemy error
@@ -533,27 +540,38 @@ docker exec ow-superset find / -xdev -newer /app/pythonpath/superset_config.py \
 Every sign-in copies the current first name, last name and email from Zitadel onto the Superset account (spec R9).
 
 - **Email.** Applied only when Zitadel says `email_verified` is true. An unverified address is never applied: a new
-  account gets Flask-AppBuilder's own placeholder, `<login name>@email.notfound`, and an existing account keeps the
+  account gets Flask-AppBuilder's own placeholder, `<subject>@email.notfound`, and an existing account keeps the
   email it has. The real address arrives at the first sign-in where Zitadel reports it verified. The log line carries
   the opaque subject only.
-- **Login name.** The account is found by the Zitadel subject (the `owsub:<subject>` role every sign-in sets), not by
-  the login name, so a renamed person keeps their account, charts and dashboards, and the username is renamed to the
-  new login name. If the new name is held by an account with no `owsub:` marker (one that has not signed in since
-  #799), the person keeps their old username and the log line names the two account ids.
-  The placeholder email follows the rename, so a stale `<old name>@email.notfound` cannot block whoever is given the old
-  login name next.
-- **An account with no `owsub:` marker** (one that has not signed in since #799) is adopted by a login with the same
-  name, as before, but only when every role on it is one this sign-in hands out. An account holding any other role (the
-  bootstrap `admin`, one made by hand) is not adopted: sign-in is refused and logged by account id, because its roles
-  would be replaced from the claims.
-- **A login name that belongs to someone else is refused.** If the name is held by an account that carries a
-  _different_ subject, sign-in is refused and logged by account id (`login refused: the login name is held by account
-N …`). The same login name in two Zitadel organisations is the usual cause. Fixing it for good is #1303; until then
-  that person cannot use Superset.
-  A name stays reserved by the old account until that person signs in again under their new name, so someone who never
-  returns (or who was deleted and recreated in Zitadel with the same login name) keeps the name blocked: an admin deletes
-  or renames the stale account in Settings → List Users. Two people swapping names also refuse each other; use a
-  temporary name in Zitadel in between.
+- **Login name (#1303).** The Superset username **is the Zitadel subject** (an opaque id), not the login name, so a login
+  name that is the same in two Zitadel organisations (`admin`, say) cannot reach another person's account, saved charts
+  or dashboards: the two have different usernames. Superset's user list therefore shows opaque ids next to the real first
+  and last names, and the top-right label shows the name. A renamed person keeps their account: it is found by the
+  `owsub:<subject>` role every sign-in sets, so changing the login name in Zitadel changes nothing in Superset.
+  **An account created before #1303** is named after the login name it was created with. At its next sign-in it is found
+  by its `owsub:` marker and renamed to the subject; nothing is lost. The placeholder email follows the rename, so a
+  stale `<old name>@email.notfound` cannot block anyone else.
+- **An account with no `owsub:` marker** (one that has not signed in since #799) is **not** matched to its owner any more:
+  its username is a login name, the person now signs in as their subject, and a new account is created. The old one is
+  left as it is. Delete it in Superset (Settings → List Users) after checking it owns nothing worth keeping. Stage 2 has
+  not been on for any organisation, so none is expected. To list them before Stage 2 is on anywhere, run this
+  in Superset's metadata database (Flask-AppBuilder tables; check the names on your Superset version first):
+
+  ```sql
+  SELECT u.id, u.username, u.email
+  FROM ab_user u
+  WHERE NOT EXISTS (
+    SELECT 1 FROM ab_user_role ur JOIN ab_role r ON r.id = ur.role_id
+    WHERE ur.user_id = u.id AND r.name LIKE 'owsub:%'
+  );
+  ```
+
+  The bootstrap `admin` and any account made by hand will be in the list; they are not the target. An unmarked account holding a role this sign-in does not hand
+  out (the bootstrap `admin`, one made by hand) is never touched by a login: it is refused only if a login claims its exact
+  username, which a subject cannot be.
+
+- **A name that belongs to someone else is still refused** if an account carrying a different subject somehow holds the
+  username (it cannot, short of hand editing): sign-in is refused and logged by account id (`login refused: …`).
 - **An account duplicated before this fix** (a person renamed in Zitadel, signed in, got a second account): both
   accounts carry the same subject marker. Sign-in does not fail: it uses the account named like the login, else the
   most recent sign-in, and logs `subject '…' has 2 accounts (ids …)`. Nothing is merged. To remove the old one, open

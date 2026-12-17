@@ -43,6 +43,7 @@ import {
   loadTeamMemberIds,
   ROTATION_MIN_CYCLE_DAYS,
   ROTATION_MAX_CYCLE_DAYS,
+  OnCallLabelSchema,
   type FieldError,
   type CrossTenantRefCheck,
 } from "@platform/teams";
@@ -80,7 +81,7 @@ const ListSchedulesQuerySchema = z.object({
 const CreateScheduleSchema = z
   .object({
     teamId: z.guid(),
-    label: z.string().trim().min(1).max(200),
+    label: OnCallLabelSchema,
     startsAt: z.coerce.date(),
     endsAt: z.coerce.date(),
     primaryUserId: z.string().min(1),
@@ -105,7 +106,7 @@ const CreateScheduleSchema = z
 
 const UpdateScheduleSchema = z
   .object({
-    label: z.string().trim().min(1).max(200).optional(),
+    label: OnCallLabelSchema.optional(),
     startsAt: z.coerce.date().optional(),
     endsAt: z.coerce.date().optional(),
     primaryUserId: z.string().min(1).optional(),

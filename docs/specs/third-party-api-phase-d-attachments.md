@@ -63,11 +63,13 @@ as human-UI uploads (`@platform/files`) — no parallel, weaker path.
    presign time must match the ticket it's ultimately referenced from, or the reference is
    rejected.
 4. `GET /api/v1/attachments/:id/download` — 404 unless `ready` (maps to `@platform/files`'
-   `scanStatus = 'clean'`); response carries a sanitized `Content-Disposition` filename and
-   `Content-Security-Policy: sandbox`.
+   `scanStatus = 'clean'`, or `'unscanned'` while the deployment runs with `SKIP_AV_SCAN=true`: #1340);
+   response carries a sanitized `Content-Disposition` filename and `Content-Security-Policy: sandbox`.
+   A deployment that scans answers 404 for an `unscanned` file (one stored while scanning was off).
 
 Attachment lifecycle states (mapped onto `@platform/files`' existing `files.scan_status`):
-`scanning` (`pending`) → `ready` (`clean`) | `quarantined` (`quarantined` | `scan_failed`).
+`scanning` (`pending`) → `ready` (`clean`) | `quarantined` (`quarantined` | `scan_failed`). With
+`SKIP_AV_SCAN=true` an upload is answered `unscanned` (it was `clean`) and streams only while that stays true.
 
 ---
 
@@ -120,7 +122,7 @@ R4: Uploaded files are never accessible by a scanning or quarantined status.
 "not ready" response (never streams partial/unscanned bytes).
 ✓ `GET /attachments/:id/download` on a `quarantined`/`scan_failed` attachment → same
 not-yet-available response, never streams the file.
-✓ Only `ready` (`clean`) attachments stream successfully.
+✓ Only `ready` (`clean`) attachments stream successfully, plus `unscanned` ones while `SKIP_AV_SCAN=true`.
 
 R5: A failed async scan quarantines the file and leaves a durable, visible trail — without
 notifying the API caller synchronously (its create call already returned success).

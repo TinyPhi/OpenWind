@@ -27,6 +27,11 @@ const ROUTE_MANIFEST: readonly RouteManifestEntry[] = [
     namedExport: "Analytics",
   },
   {
+    exportName: "Overview",
+    modulePath: "./pages/overview.js",
+    namedExport: "Overview",
+  },
+  {
     exportName: "ReportingPage",
     modulePath: "./pages/reporting.js",
     namedExport: "ReportingPage",
@@ -195,8 +200,8 @@ const ROUTE_MANIFEST: readonly RouteManifestEntry[] = [
 
 describe("lazy-routes completeness and integrity", () => {
   it("exports exactly 32 lazy route components", () => {
-    expect(ROUTE_MANIFEST.length).toBe(35);
-    expect(Object.keys(LazyRoutes).length).toBe(35);
+    expect(ROUTE_MANIFEST.length).toBe(36);
+    expect(Object.keys(LazyRoutes).length).toBe(36);
   });
 
   for (const entry of ROUTE_MANIFEST) {

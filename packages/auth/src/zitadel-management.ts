@@ -3,7 +3,9 @@ import { request as nodeHttpsRequest } from "node:https";
 import { createPrivateKey } from "node:crypto";
 import { importPKCS8, SignJWT } from "jose";
 import { z } from "zod";
+import { eq } from "drizzle-orm";
 import { env } from "@platform/config";
+import { db, tenants } from "@platform/db";
 import { logger } from "@platform/logger";
 
 // Moved here (from apps/api/src/lib/zitadel-management.ts) so both apps/api
@@ -782,6 +784,189 @@ export async function authorizeUser(
     { userId, orgId, projectId },
     "authorizeUser: Zitadel authorization failed",
   );
+}
+
+// GetUserByID reports the user's organisation as `resourceOwner` in `user.details` and in `details`
+// (checked live on v4.20.6, #1339).
+const UserOwnerSchema = z.object({
+  details: z.object({ resourceOwner: z.string().optional() }).optional(),
+  user: z
+    .object({
+      details: z.object({ resourceOwner: z.string().optional() }).optional(),
+    })
+    .optional(),
+});
+
+const ExistingAuthorizationsSchema = z.object({
+  authorizations: z
+    .array(
+      z.object({
+        id: z.string(),
+        project: z.object({ id: z.string() }).optional(),
+        organization: z.object({ id: z.string() }).optional(),
+        roles: z.array(z.object({ key: z.string() })).default([]),
+      }),
+    )
+    .default([]),
+});
+
+/**
+ * Makes sure a user holds the given roles on the OpenWind project in their org, whether or not they
+ * already have an authorization. `authorizeUser` treats "already exists" as done, which is right for
+ * a freshly created account but not for one that already holds another role: Zitadel answers 409
+ * `already_exists` for any second authorization on the same user, project and org, and does not add
+ * the role (checked live on v4.20.6, #1301). A sandbox persona already holds `user`, so granting it
+ * `agent` or `admin` has to add to that authorization, keeping the roles it holds.
+ *
+ * It can grant `admin` with the provisioning service account, so it checks its own target instead of
+ * trusting the caller (review of #1327): the organisation must belong to a sandbox tenant, and the user's
+ * resource owner in Zitadel must be that organisation. It cannot be pointed at a real customer's
+ * organisation or at a user of another one. The grant is read-modify-write: two runs at the same moment can
+ * each drop the role the other added, which is fine for an operator command.
+ */
+export async function ensureSandboxUserRoles(
+  userId: string,
+  orgId: string,
+  roleKeys: (typeof SANDBOX_GRANTED_ROLE_KEYS)[number][],
+): Promise<boolean> {
+  const allowed: readonly string[] = SANDBOX_GRANTED_ROLE_KEYS;
+  if (roleKeys.length === 0 || roleKeys.some((r) => !allowed.includes(r))) {
+    logger.error(
+      { userId, orgId, roleKeys },
+      "ensureSandboxUserRoles: refused a role outside the sandbox allowlist",
+    );
+    return false;
+  }
+  const projectId = sandboxProjectId();
+  if (!projectId) {
+    logger.error(
+      { userId, orgId },
+      "ensureSandboxUserRoles: ZITADEL_PROJECT_ID / ZITADEL_AUDIENCE is not set",
+    );
+    return false;
+  }
+  let tenant: { isSandbox: boolean } | undefined;
+  try {
+    [tenant] = await db
+      .select({ isSandbox: tenants.isSandbox })
+      .from(tenants)
+      .where(eq(tenants.zitadelOrgId, orgId))
+      .limit(1);
+  } catch (err) {
+    logger.error(
+      { err, userId, orgId },
+      "ensureSandboxUserRoles: could not read the tenant; nothing was granted",
+    );
+    return false;
+  }
+  if (tenant?.isSandbox !== true) {
+    logger.error(
+      { userId, orgId },
+      "ensureSandboxUserRoles: the organisation does not belong to a sandbox tenant; nothing was granted",
+    );
+    return false;
+  }
+  const token = await getProvisioningAccessToken();
+  if (!token) return false;
+  const postTo = (
+    path: string,
+    payload: unknown,
+  ): Promise<{ status: number; text: string }> =>
+    httpPost(
+      `${internalBase()}${path}`,
+      issuerHost(),
+      { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      JSON.stringify(payload),
+    );
+  const post = (
+    method: string,
+    payload: unknown,
+  ): Promise<{ status: number; text: string }> =>
+    postTo(`/zitadel.authorization.v2.AuthorizationService/${method}`, payload);
+  // The project id comes from the environment and is left out of the log (CodeQL: clear-text logging of env data).
+  const logContext = { userId, orgId };
+  try {
+    // Zitadel will create an authorization for a user of another organisation, so check whose user this is.
+    const found = await postTo("/zitadel.user.v2.UserService/GetUserByID", {
+      userId,
+    });
+    const owner =
+      found.status >= 200 && found.status < 300
+        ? UserOwnerSchema.safeParse(JSON.parse(found.text))
+        : null;
+    const resourceOwner = owner?.success
+      ? (owner.data.user?.details?.resourceOwner ??
+        owner.data.details?.resourceOwner)
+      : undefined;
+    if (resourceOwner !== orgId) {
+      logger.error(
+        { status: found.status, ...logContext },
+        "ensureSandboxUserRoles: the user is not in this organisation (or could not be read); nothing was granted",
+      );
+      return false;
+    }
+    const created = await post("CreateAuthorization", {
+      userId,
+      projectId,
+      organizationId: orgId,
+      roleKeys,
+    });
+    if (created.status >= 200 && created.status < 300) return true;
+    if (!isConflictResponse(created.status, created.text)) {
+      logger.error(
+        { status: created.status, ...logContext },
+        "ensureSandboxUserRoles: Zitadel authorization failed",
+      );
+      return false;
+    }
+
+    const listed = await post("ListAuthorizations", {
+      filters: [{ inUserIds: { ids: [userId] } }],
+    });
+    if (listed.status < 200 || listed.status >= 300) {
+      logger.error(
+        { status: listed.status, ...logContext },
+        "ensureSandboxUserRoles: could not read the existing authorization",
+      );
+      return false;
+    }
+    const parsed = ExistingAuthorizationsSchema.safeParse(
+      JSON.parse(listed.text),
+    );
+    const existing = parsed.success
+      ? parsed.data.authorizations.find(
+          (a) => a.project?.id === projectId && a.organization?.id === orgId,
+        )
+      : undefined;
+    if (!existing) {
+      logger.error(
+        logContext,
+        "ensureSandboxUserRoles: Zitadel reports an authorization but none matches this project and org",
+      );
+      return false;
+    }
+    const held = existing.roles.map((r) => r.key);
+    const missing = roleKeys.filter((r) => !held.includes(r));
+    if (missing.length === 0) return true;
+    const updated = await post("UpdateAuthorization", {
+      id: existing.id,
+      roleKeys: [...held, ...missing],
+    });
+    if (updated.status < 200 || updated.status >= 300) {
+      logger.error(
+        { status: updated.status, ...logContext },
+        "ensureSandboxUserRoles: could not add the role to the existing authorization",
+      );
+      return false;
+    }
+    return true;
+  } catch (err) {
+    logger.error(
+      { err, ...logContext },
+      "ensureSandboxUserRoles: request failed",
+    );
+    return false;
+  }
 }
 
 // ── Org-chart metadata ───────────────────────────────────────────────────────

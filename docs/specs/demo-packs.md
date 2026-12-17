@@ -2,9 +2,11 @@
 
 > Declarative, re-appliable vertical packs for sandbox tenants — config + realistic data + personas + demo script. For platform admin running prospect demos.
 
-status: draft
+status: in-progress
 created: 2026-12-08
-updated: 2026-12-08
+updated: 2026-12-15
+
+Status and run order: [demo-packs-tasks](demo-packs-tasks.md) ("Where this stands" and "Documents and run order"). The §T table below is the source of truth for task status.
 
 Related: [multi-org-sandbox](multi-org-sandbox.md), ADR-003 (field validation), ADR-004 (config-first), ADR-005 (core/optional), ADR-006 (workflow guards), ADR-016 (on-call), ADR-017 (scheduler), ADR-020 (module ownership, Proposed), ADR-022 (sandboxing).
 
@@ -261,7 +263,7 @@ R16: The demo path works on a phone (scoped to the screens each pack's DEMO.md u
 | S3  | spike: role-to-screen map for admin/agent/user                                                            | 0     | done 2026-12-08                                             | —         |
 | S4  | **human:** phone-on-laptop reachability (N11)                                                             | 0     | todo                                                        | —         |
 | T26 | `demo:apply` CLI: sandbox-only guard, `--wipe`, `--grant-roles`, persona login sheet                      | 1     | done                                                        | T2,T3     |
-| T27 | tests: apply integration, idempotency, worker-vs-API shape contract, isolation                            | 1     | partial (contract test deferred)                            | T2,T3,T26 |
+| T27 | tests: apply integration, idempotency, worker-vs-API shape contract, isolation                            | 1     | done (the shared-schema contract test, #1300)               | T2,T3,T26 |
 | T28 | `demo:verify` (R13) for the housekeeping path                                                             | 2     | done 2026-12-08                                             | T19,T26   |
 | T29 | docs: README index row, week-log, tracker, local-setup pack section                                       | 3     | done 2026-12-08                                             | T21       |
 

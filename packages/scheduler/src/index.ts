@@ -19,6 +19,7 @@ export {
   type RuleForFloorCheck,
   type RuleBelowFloor,
 } from "./rules-below-floor.js";
+export { ScheduleRuleFieldsSchema } from "./rule-fields.js";
 export { isValidTimezone } from "./timezone.js";
 export {
   TemplateSchema,

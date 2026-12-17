@@ -10,7 +10,9 @@ named this ADR's `tenant_config.plan` billing gate as a placeholder seam, Decisi
 Decisions), issue #19 (this ADR's source ticket), issue #6 (GDPR-per-user-erasure and
 IP-allowlisting items this ADR absorbs — see Decision #4), issue #18 (3C, AI layer — the future
 producer of the `ai_tokens` usage metric below, not yet started), issue #192 (backup/DR runbook —
-scope boundary discussed in Deferred Decisions).  
+scope boundary discussed in Deferred Decisions), issue #639 (the Article 33 breach-notification
+runbook, [docs/runbooks/breach-notification.md](../runbooks/breach-notification.md), which this ADR's
+audit, retention and erasure controls feed).  
 **Supersedes:** —  
 **Superseded by:** —
 
@@ -133,6 +135,9 @@ below:
      scope: one user's rows across every table with a user reference (`created_by`, `assigned_to`,
      etc.), not every row for a tenant — requires enumerating those FKs, which `tenant-purge.ts`
      doesn't currently need to do since it deletes by `tenant_id`.
+
+     Erasure covers OpenWind's own data. The identity provider keeps a deleted user's name, e-mail and phone in its event history (confirmed on Zitadel v4.20.6), and that cannot be removed from OpenWind's side; the certificate of deletion, the privacy notice and the data processing agreement must say so.
+
    - **IP allowlisting** (`ip_allowlist[]`) becomes a field on the existing `tenants.config` jsonb
      (or a typed column if the auth-middleware query pattern needs indexing), not new
      infrastructure, per Decision #3's table-shape reasoning about not inventing a `tenant_config`

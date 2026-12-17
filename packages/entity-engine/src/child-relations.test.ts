@@ -208,6 +208,40 @@ describe("createChildRelation", () => {
     expect(dbMock.insert).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["an object", { rows: [{ code: "X" }] }],
+    ["a string", "PL-1"],
+    ["a number", 3],
+    ["a list", [{ code: "X" }]],
+    ["null", null],
+  ])(
+    "refuses %s under a line-items field name, whatever its shape (#1338)",
+    async (_name, value) => {
+      mockSelectSeq.push(() => [fakeParent]);
+      mockSelectSeq.push(() => [fakeLimits]);
+      mockSelectSeq.push(() => []); // ancestorDepth = 0
+      mockSelectSeq.push(() => [{ n: 0 }]); // countActiveChildren
+      mockSelectSeq.push(() => [
+        { id: "f-1", name: "used", fieldType: "line_items", config: {} },
+      ]); // loadEntityFields
+
+      const err: unknown = await createChildRelation(dbMock as never, TENANT, {
+        parentId: PARENT_ID,
+        childFields: { title: "Sub-task", used: value },
+        entityTypeId: "et-aaa",
+      }).catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(ValidationError);
+      expect((err as ValidationError).fields).toEqual([
+        expect.objectContaining({
+          field: "used",
+          code: "NOT_SUPPORTED_IN_BULK",
+        }),
+      ]);
+      expect(dbMock.insert).not.toHaveBeenCalled();
+    },
+  );
+
   it("inherits the parent's __accessUsers grants onto the child (ADR-012 Phase C, R9 bug fix)", async () => {
     // Prior to this fix, __accessUsers was seeded from assignedTo alone —
     // a person with mention-grant access on the parent (not the creator or

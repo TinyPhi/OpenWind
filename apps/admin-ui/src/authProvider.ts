@@ -7,6 +7,7 @@ import type { User } from "oidc-client-ts";
 import type { AuthProvider } from "@refinedev/core";
 import { emitSessionEnd } from "./lib/session-events.js";
 import { clearPlatformAdminMfaSession } from "./lib/platform-admin-mfa-session.js";
+import { rolesFromProfile } from "./lib/identity-claims.js";
 
 declare const window: Window & {
   __CONFIG__?: {
@@ -194,9 +195,7 @@ export const authProvider: AuthProvider = {
   getPermissions: async () => {
     const user = await userManager.getUser();
     if (user?.profile) {
-      const rolesMap = (user.profile["urn:zitadel:iam:org:project:roles"] ??
-        {}) as Record<string, Record<string, Record<string, string>>>;
-      return Object.keys(rolesMap);
+      return rolesFromProfile(user.profile);
     }
     return [];
   },

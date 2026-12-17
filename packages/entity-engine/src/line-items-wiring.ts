@@ -1,0 +1,276 @@
+/**
+ * Where the line-items rules (`line-items-field.ts`) meet the engine's create, update, get and list
+ * paths (ADR-026, issue #1259 slice 2b). The engine calls these at fixed points and the rules stay in
+ * one place.
+ *
+ * Four jobs:
+ *   - a write: validate the rows, give new rows ids, store an empty table as absent, check that
+ *     `expectedRevs` carries the table's revision, and raise the revision by exactly one;
+ *   - what leaves the engine as an event, an outbox payload or an audit snapshot is a summary and a
+ *     row-level diff, never the table, and never the reserved revision key;
+ *   - a get returns the rows with their computed cells, a list returns only the count and totals;
+ *   - the revision key is never part of any read.
+ *
+ * Nothing here runs for an entity type without a `line_items` field, and no `line_items` field can be
+ * created yet (`LINE_ITEMS_FIELD_ENABLED`), so none of it is reachable until the last slice.
+ */
+import { logger } from "@platform/logger";
+import type { EntityField } from "./types.js";
+import { ValidationError, type FieldError } from "./errors.js";
+import {
+  REVISION_KEY,
+  assertExpectedRevs,
+  currentRev,
+  lineItemsChange,
+  parseLineItemsConfig,
+  prepareLineItemsWrite,
+  readLineItems,
+  summarizeLineItems,
+  withBumpedRevs,
+  type LineItemsConfig,
+} from "./line-items-field.js";
+
+/**
+ * The field type exists in the engine, but an admin cannot create one until every surface that reads
+ * a record's fields has been made to shape it (partner API, exports, search, dashboards): see
+ * `apps/api/src/lib/line-items-read-sites.architecture.test.ts`. The last slice of #1259 turns this on.
+ */
+export const LINE_ITEMS_FIELD_ENABLED: boolean = false;
+
+export function lineItemFields(
+  allFields: readonly EntityField[],
+): EntityField[] {
+  return allFields.filter((f) => f.fieldType === "line_items");
+}
+
+/** The stored definition, or null (and a log line) if it is no longer valid: a read must not throw on it. */
+function configOf(field: EntityField): LineItemsConfig | null {
+  try {
+    return parseLineItemsConfig(field.config);
+  } catch (err) {
+    logger.error(
+      { fieldId: field.id, entityTypeId: field.entityTypeId },
+      err instanceof ValidationError
+        ? "Line-items field has an invalid stored definition"
+        : "Line-items field definition could not be read",
+    );
+    return null;
+  }
+}
+
+function requiredError(name: string): ValidationError {
+  return new ValidationError([
+    {
+      field: name,
+      code: "REQUIRED",
+      message: "At least one row is required.",
+    },
+  ]);
+}
+
+export type PreparedLineItemWrite = {
+  /** The record's fields with each submitted table replaced by the rows to store (or null). */
+  fields: Record<string, unknown>;
+  /** The tables this write sets: each needs its revision raised. */
+  written: string[];
+  /** What changed in each, for the audit entry. */
+  changes: Map<string, ReturnType<typeof lineItemsChange>>;
+};
+
+/**
+ * A create: every line-items field present in `fields` is validated and stored; a required one that
+ * is absent or empty is refused. A new record has no revision to match, so none is asked for; each
+ * table written starts at revision 1.
+ */
+export function prepareLineItemsOnCreate(
+  allFields: readonly EntityField[],
+  fields: Record<string, unknown>,
+): PreparedLineItemWrite {
+  const out: Record<string, unknown> = { ...fields };
+  const written: string[] = [];
+  const changes = new Map<string, ReturnType<typeof lineItemsChange>>();
+  for (const field of lineItemFields(allFields)) {
+    const submitted = fields[field.name];
+    if (submitted === undefined) {
+      if (field.isRequired) throw requiredError(field.name);
+      continue;
+    }
+    // Parsed only for a table that is written: one bad stored definition must not fail the creation
+    // of records that do not use it.
+    const config = parseLineItemsConfig(field.config);
+    const rows = prepareLineItemsWrite(field.name, config, null, submitted);
+    if (rows === null && field.isRequired) throw requiredError(field.name);
+    out[field.name] = rows;
+    written.push(field.name);
+    changes.set(field.name, lineItemsChange(config, null, rows));
+  }
+  return { fields: withBumpedRevs(out, written), written, changes };
+}
+
+/**
+ * An update: only a table named in `input` is touched. Each needs the revision it was read at
+ * (`expectedRevs`): a missing one is EXPECTED_REV_REQUIRED (422), a stale one STALE_WRITE (409); the
+ * caller holds the record's row lock, so the check and the write cannot interleave with another.
+ * A write that names no table needs no revision and cannot conflict.
+ */
+export function prepareLineItemsOnUpdate(
+  allFields: readonly EntityField[],
+  existingFields: Record<string, unknown>,
+  input: Record<string, unknown>,
+  expectedRevs: unknown,
+): PreparedLineItemWrite {
+  const touched = lineItemFields(allFields).filter(
+    (f) => input[f.name] !== undefined,
+  );
+  assertExpectedRevs(
+    touched.map((f) => f.name),
+    expectedRevs,
+    existingFields,
+  );
+  const out: Record<string, unknown> = { ...input };
+  const written: string[] = [];
+  const changes = new Map<string, ReturnType<typeof lineItemsChange>>();
+  for (const field of touched) {
+    const config = parseLineItemsConfig(field.config);
+    const rows = prepareLineItemsWrite(
+      field.name,
+      config,
+      existingFields[field.name],
+      input[field.name],
+    );
+    if (rows === null && field.isRequired) throw requiredError(field.name);
+    out[field.name] = rows;
+    written.push(field.name);
+    changes.set(
+      field.name,
+      lineItemsChange(config, existingFields[field.name], rows),
+    );
+  }
+  return { fields: out, written, changes };
+}
+
+/** Applies the revision bump to the merged fields of an update. */
+export function bumpWrittenRevisions(
+  merged: Record<string, unknown>,
+  written: readonly string[],
+): Record<string, unknown> {
+  return withBumpedRevs(merged, written);
+}
+
+/**
+ * The record's fields as an event, an outbox payload or an audit snapshot may carry them: each table
+ * becomes `{ rev, rowCount, totals }` (with `diff` when `against` is the state before), and the
+ * reserved revision key is dropped. Rows never leave the engine this way (spec R15).
+ */
+export function lineItemsSummaryView(
+  allFields: readonly EntityField[],
+  fields: Record<string, unknown>,
+  against?: Record<string, unknown> | null,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const tables = new Map(lineItemFields(allFields).map((f) => [f.name, f]));
+  for (const [key, value] of Object.entries(fields)) {
+    if (key === REVISION_KEY) continue;
+    const field = tables.get(key);
+    if (field === undefined) {
+      out[key] = value;
+      continue;
+    }
+    const config = configOf(field);
+    const rev = currentRev(fields, key);
+    if (config === null) {
+      out[key] = { rev, rowCount: 0, totals: {} };
+      continue;
+    }
+    const summary = summarizeLineItems(config, value, rev);
+    out[key] =
+      against === undefined
+        ? summary
+        : {
+            ...summary,
+            diff: lineItemsChange(config, against?.[key], value).diff,
+          };
+  }
+  return out;
+}
+
+/** The before and after snapshots for the audit hook: summaries on both sides, the diff on the after side. */
+export function lineItemsAuditSnapshots(
+  allFields: readonly EntityField[],
+  before: Record<string, unknown> | null,
+  after: Record<string, unknown> | null,
+): {
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+} {
+  return {
+    before: before === null ? null : lineItemsSummaryView(allFields, before),
+    after:
+      after === null
+        ? null
+        : lineItemsSummaryView(allFields, after, before ?? {}),
+  };
+}
+
+/** What a read returns for the record's fields: `get` carries the rows, `list` only the count and totals. */
+export function shapeLineItemsForRead(
+  allFields: readonly EntityField[],
+  fields: Record<string, unknown>,
+  mode: "get" | "list",
+): Record<string, unknown> {
+  const tables = lineItemFields(allFields);
+  if (tables.length === 0 && !(REVISION_KEY in fields)) return fields;
+  const byName = new Map(tables.map((f) => [f.name, f]));
+  const shape = (field: EntityField, value: unknown): unknown => {
+    const config = configOf(field);
+    const rev = currentRev(fields, field.name);
+    if (config === null) return { rev, rows: [], rowCount: 0, totals: {} };
+    return mode === "get"
+      ? readLineItems(config, value, rev)
+      : summarizeLineItems(config, value, rev);
+  };
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(fields)) {
+    if (key === REVISION_KEY) continue;
+    const field = byName.get(key);
+    out[key] = field === undefined ? value : shape(field, value);
+  }
+  // A table that has never been written has no key: report it as empty at revision 0, so a client
+  // can send that revision with its first write.
+  for (const field of tables) {
+    if (!(field.name in out)) out[field.name] = shape(field, undefined);
+  }
+  return out;
+}
+
+/**
+ * Bulk create and bulk update write many records at once, without a per-record row lock or revision,
+ * so they do not write line-items tables: a payload that names one is refused, per record, with a
+ * message that says why. A bulk create of a type whose table is required is refused too, since the
+ * table cannot be supplied (it would otherwise skip "at least one row").
+ */
+export function bulkLineItemErrors(
+  allFields: readonly EntityField[],
+  fields: Record<string, unknown> | undefined,
+  mode: "create" | "update",
+): FieldError[] {
+  const errors: FieldError[] = [];
+  for (const field of lineItemFields(allFields)) {
+    if (fields?.[field.name] !== undefined) {
+      errors.push({
+        field: field.name,
+        code: "NOT_SUPPORTED_IN_BULK",
+        message:
+          "A line-items table cannot be written here (a bulk operation or a child record): create or edit the record on its own.",
+      });
+    } else if (mode === "create" && field.isRequired) {
+      errors.push({
+        field: field.name,
+        code: "NOT_SUPPORTED_IN_BULK",
+        message:
+          "This type has a required line-items table, which a bulk create cannot supply: create the records one at a time.",
+      });
+    }
+  }
+  return errors;
+}

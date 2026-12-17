@@ -23,6 +23,7 @@ function valid(): ComposeConfig {
     services: {
       redis: {},
       "redis-cache": {},
+      clamav: {},
       "ow-backend": {
         entrypoint: LOADER,
         environment: {
@@ -49,6 +50,20 @@ function valid(): ComposeConfig {
 describe("checkComposeConfig", () => {
   it("accepts a config that keeps to the rules", () => {
     expect(checkComposeConfig(valid(), [], FILES_OK)).toEqual([]);
+  });
+
+  it("fails when ClamAV is not part of the stack, as in the local profile setup", () => {
+    const gone = valid();
+    delete gone.services!["clamav"];
+    expect(checkComposeConfig(gone, [], FILES_OK)).toEqual([
+      expect.stringContaining("clamav: not part of the production stack"),
+    ]);
+    const gated = valid();
+    gated.services!["clamav"] = { profiles: ["av"] };
+    expect(checkComposeConfig(gated, [], FILES_OK)).toEqual([
+      expect.stringContaining("clamav: not part of the production stack"),
+    ]);
+    expect(checkComposeConfig(gated, ["av"], FILES_OK)).toEqual([]);
   });
 
   it("fails when the dev OpenBao would start", () => {

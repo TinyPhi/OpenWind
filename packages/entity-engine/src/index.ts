@@ -26,6 +26,7 @@ export {
   addEntityInstanceTag,
   removeEntityInstanceTag,
   listEntityInstanceTags,
+  shapeFieldsForList,
 } from "./engine.js";
 export {
   registerEntityAuditHook,
@@ -125,3 +126,8 @@ export {
 export { MAX_FIELDS_PER_ENTITY_TYPE } from "./field-limits.js";
 export * from "./line-items-field.js";
 export * from "./line-items-usage.js";
+export {
+  LINE_ITEMS_FIELD_ENABLED,
+  bulkLineItemErrors,
+  lineItemFields,
+} from "./line-items-wiring.js";

@@ -6,6 +6,11 @@ import type { EntityField, FieldSensitivity } from "./types.js";
 import { EntityError, ValidationError } from "./errors.js";
 import { invalidateSchemaCache, isSafeRegex } from "./validation/index.js";
 import { findFieldReferences } from "./field-references.js";
+import {
+  assertColumnChange,
+  parseLineItemsConfig,
+} from "./line-items-field.js";
+import { lineItemsFieldHasData } from "./line-items-usage.js";
 
 export type UpdateEntityFieldInput = {
   label?: string | undefined;
@@ -87,6 +92,20 @@ export async function updateEntityField(
         ]);
       }
     }
+  }
+
+  // A line-items definition is checked like a new one, and against what may change once records hold
+  // rows (ADR-026 Decision 9): a type never changes, a column with data is retired, not removed, and a
+  // column cannot become required. A definition the check would refuse is never stored, so a read
+  // never meets one (#1259).
+  if (existing.fieldType === "line_items" && input.config !== undefined) {
+    const after = parseLineItemsConfig(input.config);
+    const before = parseLineItemsConfig(existing.config);
+    assertColumnChange(
+      before,
+      after,
+      await lineItemsFieldHasData(db, tenantId, entityTypeId, existing.name),
+    );
   }
 
   const updates: Partial<typeof entityFields.$inferInsert> = {};

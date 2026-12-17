@@ -11,6 +11,7 @@ import {
 import { toTypeSlug, type EntityType } from "../entity-type-context.js";
 import type { HandoffState } from "./login.js";
 import { takeReturnPath } from "../lib/return-path.js";
+import { rolesFromProfile } from "../lib/identity-claims.js";
 
 // Both ids end up interpolated straight into a fetchWithAuth URL path
 // (entityTypeId) or router state (workflowId) -- a bare typeof "string"
@@ -88,9 +89,7 @@ export function AuthCallback(): React.ReactElement {
         const profile = user.profile as Record<string, unknown> | undefined;
         // Every custom claim is typed unknown (IdTokenClaims index signature), and the roles
         // claim is an object keyed by role name, which the type system can't know.
-        const rolesMap = (profile?.["urn:zitadel:iam:org:project:roles"] ??
-          {}) as Record<string, unknown>;
-        if (Object.keys(rolesMap).includes("platform_admin")) {
+        if (rolesFromProfile(profile).includes("platform_admin")) {
           void navigate("/platform-admin/dashboard");
           return;
         }

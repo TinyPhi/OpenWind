@@ -3,6 +3,7 @@ import type { LineItemsConfig } from "@platform/line-items";
 import { EntityError, ValidationError } from "./errors.js";
 import {
   MAX_AUDIT_BYTES,
+  MAX_EXPECTED_REVS,
   assertColumnChange,
   assertExpectedRevs,
   columnChangeProblems,
@@ -375,6 +376,19 @@ describe("the per-table revision", () => {
     }
   });
 
+  it("refuses more than MAX_EXPECTED_REVS keys, and accepts exactly that many (#1338)", () => {
+    const keys = (n: number): Record<string, number> =>
+      Object.fromEntries(Array.from({ length: n }, (_, i) => [`t${i}`, 0]));
+    expect(() =>
+      assertExpectedRevs([], keys(MAX_EXPECTED_REVS), {}),
+    ).not.toThrow();
+    for (const touched of [[], ["t0"]]) {
+      expect(() =>
+        assertExpectedRevs(touched, keys(MAX_EXPECTED_REVS + 1), {}),
+      ).toThrow(ValidationError);
+    }
+  });
+
   it("refuses a different revision as STALE_WRITE with the current one", () => {
     const err = entityError(() =>
       assertExpectedRevs(["used"], { used: 1 }, { __rev: { used: 2 } }),
@@ -452,7 +466,7 @@ describe("reads", () => {
 
   it("does not throw on a corrupted stored value", () => {
     expect(readLineItems(config, "junk", 1).rowCount).toBe(0);
-    expect(readLineItems(config, [1, null, "x"], 1).rowCount).toBe(3);
+    expect(readLineItems(config, [1, null, "x"], 1).rowCount).toBe(0);
   });
 });
 
@@ -667,5 +681,28 @@ describe("the audit cap counts bytes, not characters (#1311, #1306 G3)", () => {
       [{ id: "a", code: "ख" }],
     );
     expect(change.diff).toMatchObject({ changed: [{ id: "a" }] });
+  });
+});
+
+describe("a corrupted stored table never makes a read or an audit diff throw (#1259)", () => {
+  it("skips entries that are not objects", () => {
+    expect(
+      readLineItems(config, [null, 5, "x", { id: "ok", code: "A" }], 1)
+        .rowCount,
+    ).toBe(1);
+    expect(summarizeLineItems(config, [null, { id: "ok" }], 1).rowCount).toBe(
+      1,
+    );
+  });
+
+  it("diffs a table with a null entry without throwing", () => {
+    const change = lineItemsChange(
+      config,
+      [null, { id: "a", code: "x" }],
+      [{ id: "a", code: "y" }],
+    );
+    expect(change.diff).toMatchObject({
+      changed: [{ id: "a", code: { old: "x", new: "y" } }],
+    });
   });
 });

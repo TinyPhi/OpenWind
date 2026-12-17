@@ -3,7 +3,7 @@
  * their status (#404-#408), so the lifecycle writes (provisioning, suspend/restore/delete,
  * sandbox rollback, purge) switch to this role instead. These tests pin both halves: the
  * #404-#408 hardening on app_user still holds, and the new role can do exactly the lifecycle
- * writes -- no other column. config joined those columns in 0179 so the purge can strip the
+ * writes -- no other column. config joined those columns in 0182 so the purge can strip the
  * WhatsApp consent keys from the tombstone (ADR-025 Decision 5). Real Postgres; both helpers SET LOCAL ROLE, so grants are
  * genuinely enforced even though this suite connects as a superuser.
  */
@@ -98,6 +98,40 @@ describe("tenant_lifecycle_role (migration 0143)", () => {
     expect(remaining).toHaveLength(0);
   });
 
+  it("can record that the identity organisation was deleted (#1265), and app_user cannot", async () => {
+    await db
+      .insert(tenants)
+      .values({
+        id: TENANT_ID,
+        name: "lifecycle-role probe",
+        slug: `lifecycle-role-probe-${Date.now()}`,
+      })
+      .onConflictDoNothing();
+    const at = new Date();
+    await withTenantLifecycleContext((tx) =>
+      tx
+        .update(tenants)
+        .set({ identityCleanupAt: at })
+        .where(eq(tenants.id, TENANT_ID)),
+    );
+    const [row] = await db
+      .select({ at: tenants.identityCleanupAt })
+      .from(tenants)
+      .where(eq(tenants.id, TENANT_ID));
+    expect(row?.at?.getTime()).toBe(at.getTime());
+
+    const msg = await rejection(() =>
+      db.transaction(async (tx) => {
+        await tx.execute(sql`SET LOCAL ROLE app_user`);
+        await tx
+          .update(tenants)
+          .set({ identityCleanupAt: null })
+          .where(eq(tenants.id, TENANT_ID));
+      }),
+    );
+    expect(msg).toMatch(/permission denied/);
+  });
+
   it.each([
     ["name", { name: "renamed" }],
     ["plan", { plan: "enterprise" }],
@@ -123,7 +157,7 @@ describe("tenant_lifecycle_role (migration 0143)", () => {
     },
   );
 
-  it("can update config, so the purge can strip keys from the tombstone (0179)", async () => {
+  it("can update config, so the purge can strip keys from the tombstone (0182)", async () => {
     await db
       .insert(tenants)
       .values({

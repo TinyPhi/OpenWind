@@ -13,6 +13,9 @@ export const Dashboard = lazy(() =>
 export const Analytics = lazy(() =>
   import("./pages/analytics.js").then((m) => ({ default: m.Analytics })),
 );
+export const Overview = lazy(() =>
+  import("./pages/overview.js").then((m) => ({ default: m.Overview })),
+);
 export const ReportingPage = lazy(() =>
   import("./pages/reporting.js").then((m) => ({ default: m.ReportingPage })),
 );

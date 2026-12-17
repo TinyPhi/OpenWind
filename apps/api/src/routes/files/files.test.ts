@@ -396,6 +396,19 @@ describe("GET /files/:id", () => {
     expect(res.status).toBe(422);
   });
 
+  it("returns 422, with its own message, for an unscanned file on a server that scans (#1340)", async () => {
+    vi.mocked(getFileStream).mockRejectedValue(
+      new FileError("FILE_NOT_SCANNED", { scanStatus: "unscanned" }),
+    );
+
+    const app = buildApp();
+    const res = await app.request(`/files/${PENDING_FILE_ID}`);
+    expect(res.status).toBe(422);
+    const body = (await res.json()) as { error: string; message: string };
+    expect(body.error).toBe("FILE_NOT_SCANNED");
+    expect(body.message).toContain("without an antivirus scan");
+  });
+
   it("returns 422 for quarantined file", async () => {
     vi.mocked(getFileStream).mockRejectedValue(
       new FileError("FILE_QUARANTINED"),

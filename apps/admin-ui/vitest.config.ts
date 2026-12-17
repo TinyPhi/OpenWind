@@ -12,6 +12,9 @@ export default defineConfig({
     environment: "jsdom",
     execArgv: NODE_MAJOR >= 25 ? ["--no-webstorage"] : [],
     include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
+    // Vitest stubs every stylesheet as empty. index.css is read as text by the 44px touch-target test
+    // (line-items-editor.test.tsx), so it alone is let through as `?inline`.
+    css: { include: [/index\.css(\?inline)?$/] },
     // #873: under the full parallel `pnpm test` (about 40 packages at once) individual admin-ui
     // tests intermittently hit vitest's 5000ms default and fail with "Test timed out", then pass
     // when the suite runs alone. The slowest test takes about 0.55s unloaded, so a failure at 5s

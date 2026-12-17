@@ -18,6 +18,7 @@ function makeSelectBuilder(result: () => unknown[]) {
   q["where"] = () => q;
   q["orderBy"] = () => q;
   q["limit"] = () => q;
+  q["for"] = () => q;
   q["then"] = (resolve: (v: unknown[]) => void) =>
     Promise.resolve(result()).then(resolve);
   return q;

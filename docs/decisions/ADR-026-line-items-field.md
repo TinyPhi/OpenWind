@@ -11,6 +11,7 @@ item lines), `docs/specs/line-items-field.md` and
 `docs/specs/demo-packs.md` (N21–N23; both land with the demo-packs pull request and are not yet on `main`), `docs/specs/module-upgrade-workflow.md`
 **Supersedes:** —
 **Superseded by:** —
+**Amended by:** Amendment 1 (2026-12-13, accepted 2026-12-14), at the end of this document
 
 ---
 
@@ -262,3 +263,39 @@ modules (Invoice, Purchase Order) adopt the field.
 | 6   | Allow `entity_ref` columns in a later version?                                       | Not in v1; revisit when a second consumer asks.                                                                                               |
 | 7   | Export format.                                                                       | Totals as columns plus one text cell per record; a second sheet of rows in Excel.                                                             |
 | 8   | Accept that item-level analytics is out of scope and is designed in ADR-027?         | Yes; ADR-027 (Proposed) records the projection. State it in the module docs.                                                                  |
+
+---
+
+## Amendment 1 (2026-12-13): a column may carry its own sensitivity
+
+**Status:** Accepted (owner, 2026-12-14, as written: [owner decision on #1364](https://github.com/TinyPhi/OpenWind/pull/1364#issuecomment-7679652709)). Drafted 2026-12-13 at the owner's choice of option B. The one open question, whether the total of a redacted column stays visible, was answered **keep**, as Decision 8 already keeps `rowCount` and `totals` for a tagged table.
+
+**Amends:** Decision 2 (column definition), Decision 8 (audit redaction), Decision 9 (column changes after data exists) and Decision 10 (privacy posture). Specified in `docs/specs/line-items-column-sensitivity.md`.
+
+### Context
+
+Decision 8 redacts a tagged table as a whole, because a table is one field and a field has one sensitivity. A table that needs one personal or financial column (a person's name, a price) would have to be tagged as a whole, which hides every cell from the audit and from partner reads and makes the table useless to those who need it.
+
+### Decision A1 — a column may carry a sensitivity
+
+Decision 2's column definition gains an optional `sensitivity`, with the same four levels as a field (`public`, `internal`, `pii`, `financial`). Absent means the column follows its table. Only `pii` and `financial` redact, as for a field.
+
+A column can never weaken its table: a table tagged `pii` or `financial` is redacted as a whole, exactly as Decision 8 says. A computed column is redacted when it references a redacted column, directly or through another computed column, so a computed total of a price cannot reveal the price.
+
+### Decision A2 — redaction is per cell
+
+For a table that is not itself tagged, Decision 8's `diff` keeps row ids and every changed cell and replaces the value of a redacted column's cell with `"[REDACTED]"`; the cell's key stays. `rowCount` and `totals` stay, as Decision 8 says, including the total of a redacted column. Third-party reads redact the same cells and keep row ids and the other cells. Ordinary in-app reads are not redacted, as for ordinary fields. The rule is one pure function in the shared package, so the audit and the partner API cannot disagree.
+
+### Decision A3 — changing a column's sensitivity after data exists
+
+Decision 9 allows a column's sensitivity to change in either direction, because it does not touch stored values. The change is written to the definition-edit audit, as a field's sensitivity change is. Audit and event entries already written are not rewritten, as for a field.
+
+### Decision A4 — what stays as it is
+
+Search (Decision 10) still indexes cell text, and a `pii` or `financial` column is not hidden from it. User erasure still does not scrub free-text cells. The analytics role still has no grant on `fields`. The field builder says so where the level is chosen. A rows export is not part of this amendment.
+
+### Consequences
+
+- No migration: columns live in the field's config JSON, and a definition without the key behaves as it does today. The type is not yet enabled, so no data needs checking.
+- One new rule to keep in one place (`redactedColumnKeys`), tested for the compute chain and for a table tagged as a whole.
+- The #1338 idea of defaulting a table with any text column to `pii` is dropped: the default stays `internal` and the admin marks the sensitive columns.

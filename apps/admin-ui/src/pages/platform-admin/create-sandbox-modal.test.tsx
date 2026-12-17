@@ -124,13 +124,80 @@ describe("CreateSandboxModal", () => {
         "/api/platform-admin/sandboxes",
         {
           method: "POST",
-          body: JSON.stringify({ orgName: "Acme", trialDays: 14 }),
+          body: JSON.stringify({
+            orgName: "Acme",
+            trialDays: 14,
+            installCoreModules: true,
+          }),
         },
       );
     });
     await waitFor(() => {
       expect(screen.getByText("Creating sandbox…")).toBeTruthy();
     });
+  });
+
+  it("offers the standard modules ticked by default, with a hint, and sends false once unticked (#1365)", async () => {
+    mockFetchWithAuth.mockResolvedValueOnce({ data: { jobId: "job-2" } });
+    mockFetchWithAuth.mockResolvedValue({
+      data: {
+        status: "running",
+        currentStep: "creating_org",
+        completedSteps: 1,
+        totalSteps: 5,
+        error: null,
+      },
+    });
+    renderModal();
+
+    const box = screen.getByLabelText(
+      "Include the standard business modules",
+    ) as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    expect(box.getAttribute("aria-describedby")).toBe(
+      "install-core-modules-hint",
+    );
+    expect(screen.getByText(/Untick to start empty/)).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Organization name"), {
+      target: { value: "Acme" },
+    });
+    fireEvent.click(box);
+    fireEvent.click(screen.getByText("Create sandbox"));
+
+    await waitFor(() => {
+      expect(mockFetchWithAuth).toHaveBeenCalledWith(
+        "/api/platform-admin/sandboxes",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            orgName: "Acme",
+            trialDays: 14,
+            installCoreModules: false,
+          }),
+        },
+      );
+    });
+  });
+
+  it("ticks the standard modules again after the dialog is dismissed, so the next sandbox is not silently empty (#1365 review)", () => {
+    const { onClose } = renderModal();
+    const box = screen.getByLabelText(
+      "Include the standard business modules",
+    ) as HTMLInputElement;
+    fireEvent.click(box);
+    expect(box.checked).toBe(false);
+
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+
+    expect(onClose).toHaveBeenCalled();
+    expect(
+      (
+        screen.getByLabelText(
+          "Include the standard business modules",
+        ) as HTMLInputElement
+      ).checked,
+    ).toBe(true);
   });
 
   it("does not submit with an empty org name", () => {

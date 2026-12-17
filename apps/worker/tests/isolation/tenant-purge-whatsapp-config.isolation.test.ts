@@ -3,7 +3,7 @@
  * (status = 'purged'), so it must strip the WhatsApp consent and summary keys
  * from tenants.config -- they hold people's phone numbers -- as it clears the
  * logo. Other config keys stay. The tombstone write runs as
- * tenant_lifecycle_role, which needs UPDATE (config) from migration 0179.
+ * tenant_lifecycle_role, which needs UPDATE (config) from migration 0182.
  *
  * Real Postgres, as tenant-purge.isolation.test.ts; only BullMQ (an external
  * queue) is mocked, so the processor can be invoked with a synthetic job.

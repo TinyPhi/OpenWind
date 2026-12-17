@@ -4,6 +4,7 @@ import type { Context, Next, MiddlewareHandler } from "hono";
 import { apiKeys, withTenantContext } from "@platform/db";
 import { logger } from "@platform/logger";
 import { verifyJwtWithAudience, verifyJwtForIssuer } from "./jwks.js";
+import { ORG_ID_CLAIM } from "./claims.js";
 import type { AuthContext } from "./types.js";
 
 /**
@@ -42,10 +43,7 @@ export const ACTING_PERSON_TOKEN_MAX_AGE_MINUTES = 15;
 // a new hardcoded provider-detection branch throughout this file. Zitadel's
 // claim is checked first so the existing single-IdP path's behavior is
 // unchanged when only that claim is present.
-const ORG_CLAIM_NAMES = [
-  "urn:zitadel:iam:user:resourceowner:id",
-  "org_id",
-] as const;
+const ORG_CLAIM_NAMES = [ORG_ID_CLAIM, "org_id"] as const;
 
 function extractOrgClaim(claims: Record<string, unknown>): string | undefined {
   for (const name of ORG_CLAIM_NAMES) {

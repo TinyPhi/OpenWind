@@ -1,0 +1,8 @@
+# 2026-12-09 — #1303: the Superset username is the Zitadel subject
+
+Owner chose option A on #1303 (subject as the username).
+
+- **Change:** one line in `oauth_user_info` (`username` = `sub`, no longer `preferred_username`). The machinery #1222 built does the rest: `_lookup_for_subject` finds an existing account by its `owsub:` marker, `_follow_login_name` renames it to the subject at its next sign-in and moves the placeholder email with it. The logo text showed the username, which is now opaque, so it shows the first and last name.
+- **What I checked before changing it:** the audit actor already comes from the `owsub:` marker (`audit_actor`), not the username, so the audit trail is unchanged; the platform's own code reads the Superset service-account username only (a database-authenticated account, not an OAuth login). The onboarding page was wrong about the audit actor being the login name; corrected.
+- **Tests (Superset image, 268 pass, 41 skipped without a database):** the claims give the subject as the username even when a login name is present; two organisations with `admin` get different usernames; no subject gives an empty username, which Flask-AppBuilder refuses; an account named after a login name is renamed to the subject; an account already named after it is left alone. Putting `preferred_username` back fails five tests (two older ones that pinned the old behaviour, three new).
+- **Not run here:** the real-database Superset suites (they run in CI, advisory), and a live sign-in. An unmarked pre-#799 account is no longer adopted; that is the one behaviour loss, accepted because Stage 2 has never been on for an organisation. The runbook says what to delete by hand.

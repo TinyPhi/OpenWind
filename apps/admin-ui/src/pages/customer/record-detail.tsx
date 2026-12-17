@@ -57,6 +57,7 @@ import {
 import { formatFieldValue, initials } from "../../lib/format.js";
 import { historyStartsAfterRecord } from "../../lib/history-consistency.js";
 import { EntityRefValue } from "../../components/entity-ref-value.js";
+import { rolesFromProfile } from "../../lib/identity-claims.js";
 
 type EntityField = {
   id: string;
@@ -1152,7 +1153,12 @@ function tagColor(text: string): { bg: string; border: string; fg: string } {
   };
 }
 
-const TERMINAL_SCAN_STATUSES = new Set(["clean", "quarantined", "scan_failed"]);
+const TERMINAL_SCAN_STATUSES = new Set([
+  "clean",
+  "quarantined",
+  "scan_failed",
+  "unscanned",
+]);
 
 /**
  * Poll GET /files/:id/status until the AV scan reaches a terminal state.
@@ -1644,10 +1650,7 @@ export function CustomerRecordDetail(): React.ReactElement {
       .getUser()
       .then((u) => {
         if (!u) return;
-        const roleClaim = u.profile["urn:zitadel:iam:org:project:roles"] as
-          | Record<string, unknown>
-          | undefined;
-        setCurrentUserRoles(roleClaim ? Object.keys(roleClaim) : []);
+        setCurrentUserRoles(rolesFromProfile(u.profile));
         // Inject the current user into the users list so their name always resolves,
         // even when the /users API treats them as a ghost entry (no email/displayName in DB).
         const sub = u.profile.sub as string | undefined;
@@ -5000,7 +5003,10 @@ export function CustomerRecordDetail(): React.ReactElement {
                               const finalStatus = await pollFileScanStatus(
                                 uploadRes.data.fileId,
                               );
-                              if (finalStatus === "clean") {
+                              if (
+                                finalStatus === "clean" ||
+                                finalStatus === "unscanned"
+                              ) {
                                 await fetchWithAuth(
                                   `${API_URL}/entities/${id}/attachments`,
                                   {
