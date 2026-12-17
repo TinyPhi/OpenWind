@@ -248,51 +248,108 @@ export interface ProvisioningKey {
   expirationDate?: string;
 }
 
-/** The compose override: the key for the worker, the MFA bypass for the backend. Throws on a key it cannot quote safely. */
-export function renderOverride(key: ProvisioningKey): string {
-  const oneLine = JSON.stringify(key);
-  if (oneLine.includes("'") || oneLine.includes("$")) {
-    throw new Error(
-      "The key contains a character that cannot be written to a compose file safely.",
-    );
+/** The settings the stand-up owns in .env.local. Both the containers (env_file) and the host `demo:*` commands read that file. */
+export const ENV_KEY_NAME = "ZITADEL_PROVISIONING_KEY_JSON";
+export const ENV_BYPASS_NAME = "PLATFORM_ADMIN_MFA_DEV_BYPASS";
+/** The raw-JSON form of the same key. The config prefers it over the base64 form, so a stale one would shadow a new key. */
+export const ENV_LEGACY_KEY_NAME = "ZITADEL_PROVISIONING_SERVICE_ACCOUNT_KEY";
+
+/** The key as the config's base64 form reads it (ZITADEL_PROVISIONING_KEY_JSON), which needs no quoting in an env file. */
+export function encodeProvisioningKey(key: ProvisioningKey): string {
+  return Buffer.from(JSON.stringify(key), "utf8").toString("base64");
+}
+
+/**
+ * Sets some KEY=value lines in an env file and removes others, leaving every other line (comments, blank lines, other
+ * settings) exactly as it was. A key that is already there is replaced in place, and a repeated one is dropped, because
+ * the last value wins in some readers and the first in others. A missing key is appended. Values may not span lines.
+ */
+export function upsertEnvLines(
+  text: string,
+  set: Record<string, string>,
+  remove: readonly string[] = [],
+): string {
+  for (const [name, value] of Object.entries(set)) {
+    if (/[\r\n]/.test(value)) {
+      throw new Error(`The value for ${name} spans more than one line.`);
+    }
   }
-  return [
-    OVERRIDE_MARK,
-    "# Local demo instance only (gitignored). Holds a secret: do not copy this file anywhere.",
-    "# PLATFORM_ADMIN_MFA_DEV_BYPASS stands in for the e-mailed one-time code on the platform-admin login.",
-    "# The config refuses it when NODE_ENV=production.",
-    "services:",
-    "  ow-backend:",
-    "    environment:",
-    '      PLATFORM_ADMIN_MFA_DEV_BYPASS: "true"',
-    "  ow-worker:",
-    "    environment:",
-    `      ZITADEL_PROVISIONING_SERVICE_ACCOUNT_KEY: '${oneLine}'`,
-    "",
-  ].join("\n");
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const lines = text.split(/\r?\n/);
+  if (lines[lines.length - 1] === "") lines.pop();
+  const written = new Set<string>();
+  const out: string[] = [];
+  for (const line of lines) {
+    const name = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(
+      line,
+    )?.[1];
+    if (name !== undefined && remove.includes(name)) continue;
+    if (name !== undefined && Object.hasOwn(set, name)) {
+      if (written.has(name)) continue;
+      written.add(name);
+      out.push(`${name}=${set[name]}`);
+      continue;
+    }
+    out.push(line);
+  }
+  for (const [name, value] of Object.entries(set)) {
+    if (!written.has(name)) out.push(`${name}=${value}`);
+  }
+  return out.join(eol) + eol;
 }
 
+function asProvisioningKey(value: unknown): ProvisioningKey | null {
+  const parsed = value as Partial<ProvisioningKey> | null;
+  if (
+    parsed !== null &&
+    typeof parsed === "object" &&
+    typeof parsed.userId === "string" &&
+    typeof parsed.key === "string" &&
+    typeof parsed.keyId === "string"
+  ) {
+    return parsed as ProvisioningKey; // the three fields the script reads were checked just above
+  }
+  return null;
+}
+
+/** The provisioning key already in .env.local (base64 form, else the raw-JSON form), or null when absent or unreadable. */
+export function parseEnvKey(text: string): ProvisioningKey | null {
+  const env = parseEnvFile(text);
+  const candidates: (() => unknown)[] = [
+    () =>
+      JSON.parse(
+        Buffer.from(env[ENV_KEY_NAME] ?? "", "base64").toString("utf8"),
+      ),
+    () => JSON.parse(env[ENV_LEGACY_KEY_NAME] ?? ""),
+  ];
+  for (const read of candidates) {
+    try {
+      const key = asProvisioningKey(read());
+      if (key) return key;
+    } catch {
+      // an unreadable key is treated as absent and replaced
+    }
+  }
+  return null;
+}
+
+/**
+ * True for a compose override that an earlier version of this script wrote: it began with the marker. A file that only
+ * mentions the marker further down (a hand-written one that quotes it) is not ours to delete.
+ */
 export function isManagedOverride(text: string): boolean {
-  return text.includes(OVERRIDE_MARK);
+  return text.startsWith(`${OVERRIDE_MARK}\n`);
 }
 
-/** The key already in an override file, or null when there is none or it does not parse. */
+/** The key in an override file an earlier version of this script wrote, or null when there is none or it does not parse. */
 export function parseOverrideKey(text: string): ProvisioningKey | null {
   const m = /ZITADEL_PROVISIONING_SERVICE_ACCOUNT_KEY: '(.*)'\n/.exec(text);
   if (!m?.[1]) return null;
   try {
-    const parsed = JSON.parse(m[1]) as Partial<ProvisioningKey>;
-    if (
-      typeof parsed.userId === "string" &&
-      typeof parsed.key === "string" &&
-      typeof parsed.keyId === "string"
-    ) {
-      return parsed as ProvisioningKey;
-    }
+    return asProvisioningKey(JSON.parse(m[1]));
   } catch {
-    // an unreadable key is treated as absent and replaced
+    return null; // an unreadable key is treated as absent and replaced
   }
-  return null;
 }
 
 /** A ZitadelCall over fetch. A non-2xx answer throws an Error that names the status and path, which ensureUserProjectRoles reads. */

@@ -558,8 +558,9 @@ It is idempotent and local only. It:
   user is created);
 - creates a narrow provisioning service account (`ow-provisioning`, instance-level `IAM_ORG_MANAGER` and nothing else,
   see [deployment-hardening](deployment-hardening.md)) and its JSON key;
-- writes a gitignored `docker-compose.override.yml` (mode 600) that gives `ow-worker` the key
-  (`ZITADEL_PROVISIONING_SERVICE_ACCOUNT_KEY`) and sets `PLATFORM_ADMIN_MFA_DEV_BYPASS=true` on `ow-backend`.
+- writes the key (`ZITADEL_PROVISIONING_KEY_JSON`, base64) and `PLATFORM_ADMIN_MFA_DEV_BYPASS=true` into the gitignored
+  `.env.local`. The containers load that file (`env_file`), and so do the host `pnpm demo:*` commands, so one place
+  serves both. No other line of the file changes.
 
 It **refuses**, before it touches Docker, the network or a file, so it can never switch the MFA bypass on for a real
 server (the config refuses that flag in production as well):
@@ -581,25 +582,41 @@ can sign in, run the script first with the local values, then change it. It neve
 operator's password at once, when the operator is created, because a re-run will not show it again.
 
 - **The key and the provisioning account.** If `ow-provisioning` already holds an instance role wider than
-  `IAM_ORG_MANAGER`, it stops and says so rather than minting a key for it. A key already in the override file is kept
+  `IAM_ORG_MANAGER`, it stops and says so rather than minting a key for it. A key already in `.env.local` is kept
   only while Zitadel still has it; otherwise a new one is minted. Other valid keys the account has are listed but never
   removed (the script cannot know whether another instance uses one); delete the ones you do not use in the Zitadel
   console, because they stay valid until 2030.
 - **The operator** is looked up in the token's default organisation only. A user with the same name in another
   organisation is not seen, and a second one would be created.
 - **The management token** comes from the same `ow-zita-setup` helper container that `setup.sh` uses. Like the one
-  `setup.sh` makes, it stays valid in Zitadel (until 2030); only its file on disk is deleted, straight after use.
-- **The override file** is written through a mode-600 temporary file and a rename. It will not overwrite a
-  `docker-compose.override.yml` it did not write unless you pass `--force`, and then it keeps the old one as
-  `docker-compose.override.yml.bak`. A symbolic link there is refused. `.gitignore` covers
-  `docker-compose.override.yml*`, so the `.bak` and a leftover `.tmp` (both may hold a key) cannot be committed by a
-  stray `git add -A`.
+  `setup.sh` makes, it is an owner-level token that expires four hours after it is made (it used to last until 2030);
+  its file on disk is deleted straight after use.
+- **`.env.local`** is replaced through a temporary file (written mode 600) and a rename, so the key is never briefly
+  readable by others and a run that fails part-way leaves the file as it was. The file keeps the mode it had, so a
+  container user that reads it through a bind mount still can. A symbolic link is refused (the rename would replace the
+  link), and so is a file that changed while the script was running (it would be overwritten on the strength of a stale
+  check). `.gitignore` covers `.env.local.*`, so a leftover `.tmp` cannot be committed by a stray `git add -A`. A line
+  for the bypass or the key that was already there is replaced, not repeated, and a raw-JSON
+  `ZITADEL_PROVISIONING_SERVICE_ACCOUNT_KEY` line is removed because the config reads it before the base64 one.
+- **Who reads the key now.** Every service that loads `.env.local` through `env_file` (the backend, the worker, the
+  bootstrap container, and the Superset containers while `COMPOSE_PROFILES=reporting` is set) receives the provisioning
+  key and the bypass flag; before, only the worker had the key and only the backend the flag. On a laptop that already
+  keeps its other secrets in the same file this is a small step, but it is one: keep the reporting profile off if you do
+  not use it, and never copy this `.env.local` to a server.
+- **An override file from an earlier version.** This script used to write `docker-compose.override.yml` instead. If it
+  finds one that begins with its marker line, it reads its key (so a key Zitadel still has is kept), writes
+  `.env.local`, and then deletes it. One it did not write is left alone, but a compose override's `environment` beats
+  `env_file`, so if it sets either name the script says so: remove those lines or the platform-admin login and sandbox
+  creation will not work. A symbolic link there is refused.
+- **After a run, recreate the services** (`docker compose up -d --force-recreate ow-backend ow-worker`, as the script
+  prints): the containers read `.env.local` when they are created.
 
 Then, in this order:
 
 1. `export COMPOSE_PROJECT_NAME=<the name setup.sh printed>` and start the services **by name**:
-   `docker compose up -d ow-backend ow-worker`. Never a bare `docker compose up -d`: `.env.local` sets
-   `COMPOSE_PROFILES=reporting`, which would also start Superset.
+   `docker compose up -d --force-recreate ow-backend ow-worker` (recreate, because the containers read `.env.local`
+   when they are created and `setup.sh` has already started the backend). Never a bare `docker compose up -d`:
+   `.env.local` sets `COMPOSE_PROFILES=reporting`, which would also start Superset.
 2. Sign in at `<app>/platform-admin/login` as the operator and create a sandbox. For one that will receive a demo pack,
    untick **Include the standard business modules** and choose a trial length that outlasts the pilot.
 3. Load the pack (see "Demo packs" below).
@@ -654,7 +671,9 @@ pnpm demo:verify <pack-id> --tenant <sandbox-tenant-id>   # replays the pack's d
 - Personas are bound to the tenant's accounts in e-mail order unless `--persona` says otherwise;
   the command prints each persona's login. `--grant-roles` adds the agent or admin role to the account's
   existing authorization (sandbox accounts already hold `user`) and keeps the roles it has; running it
-  twice is harmless. If Zitadel refuses, set the role in the Zitadel console.
+  twice is harmless. If a grant does not happen, the command lists which, prints the likely cause (no provisioning key:
+  run `pnpm demo:instance-standup` and recreate the services) and **exits non-zero**. Set the role in the Zitadel console
+  if that does not help.
 - **Records are dated into the past** (created, due and updated dates) so dashboards read as overdue
   and the analytics trend has history. A seeded record's history tab still shows seed time.
 

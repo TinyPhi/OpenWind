@@ -12,10 +12,14 @@ import {
   ensureProvisioningAccount,
   ensureRole,
   findProjectId,
+  encodeProvisioningKey,
+  ENV_LEGACY_KEY_NAME,
   isManagedOverride,
   makeFetchCall,
+  OVERRIDE_MARK,
+  parseEnvKey,
   parseOverrideKey,
-  renderOverride,
+  upsertEnvLines,
   type ProvisioningKey,
   type ZitadelCall,
 } from "./demo-instance-standup.js";
@@ -78,35 +82,103 @@ describe("assertLocalIssuer", () => {
   });
 });
 
-describe("the compose override", () => {
-  it("round-trips the key and carries the MFA bypass for the backend and the key for the worker", () => {
-    const text = renderOverride(KEY);
-    assert.ok(isManagedOverride(text));
-    assert.deepEqual(parseOverrideKey(text), KEY);
-    assert.match(
-      text,
-      /ow-backend:\n {4}environment:\n {6}PLATFORM_ADMIN_MFA_DEV_BYPASS: "true"/,
+describe("the settings in .env.local", () => {
+  it("sets the two lines and keeps every other line, comment and blank line exactly", () => {
+    const before =
+      "# setup\nA=1\n\nZITADEL_ISSUER=http://localhost:8080\n# end\nB='two words'\n";
+    const after = upsertEnvLines(before, {
+      PLATFORM_ADMIN_MFA_DEV_BYPASS: "true",
+    });
+    assert.equal(after, `${before}PLATFORM_ADMIN_MFA_DEV_BYPASS=true\n`);
+  });
+
+  it("replaces a line that is already there, in place, and drops a repeated one", () => {
+    const after = upsertEnvLines(
+      "A=1\nPLATFORM_ADMIN_MFA_DEV_BYPASS=false\nB=2\nexport PLATFORM_ADMIN_MFA_DEV_BYPASS=false\n",
+      { PLATFORM_ADMIN_MFA_DEV_BYPASS: "true" },
     );
-    assert.match(
-      text,
-      /ow-worker:\n {4}environment:\n {6}ZITADEL_PROVISIONING_SERVICE_ACCOUNT_KEY: '/,
+    assert.equal(after, "A=1\nPLATFORM_ADMIN_MFA_DEV_BYPASS=true\nB=2\n");
+  });
+
+  it("removes the raw-JSON key line, which the config would read before the base64 one", () => {
+    const after = upsertEnvLines(
+      `A=1\n${ENV_LEGACY_KEY_NAME}={"old":"key"}\nB=2\n`,
+      { ZITADEL_PROVISIONING_KEY_JSON: "bmV3" },
+      [ENV_LEGACY_KEY_NAME],
+    );
+    assert.equal(after, "A=1\nB=2\nZITADEL_PROVISIONING_KEY_JSON=bmV3\n");
+  });
+
+  it("adds a final newline to a file that lacks one and keeps CRLF files CRLF", () => {
+    assert.equal(upsertEnvLines("A=1", { X: "y" }), "A=1\nX=y\n");
+    assert.equal(
+      upsertEnvLines("A=1\r\nB=2\r\n", { X: "y" }),
+      "A=1\r\nB=2\r\nX=y\r\n",
     );
   });
 
-  it("refuses a key that cannot be quoted safely in a compose file", () => {
+  it("starts a file from nothing", () => {
+    assert.equal(upsertEnvLines("", { X: "y" }), "X=y\n");
+  });
+
+  it("refuses a value that spans lines", () => {
     assert.throws(
-      () => renderOverride({ ...KEY, key: "it's" }),
-      /cannot be written/,
+      () => upsertEnvLines("", { X: "a\nb" }),
+      /more than one line/,
     );
-    assert.throws(
-      () => renderOverride({ ...KEY, key: "a$b" }),
-      /cannot be written/,
+  });
+
+  it("writes the key as base64, and reads it back from the file", () => {
+    const text = upsertEnvLines("A=1\n", {
+      ZITADEL_PROVISIONING_KEY_JSON: encodeProvisioningKey(KEY),
+    });
+    assert.match(text, /^ZITADEL_PROVISIONING_KEY_JSON=[A-Za-z0-9+/=]+$/m);
+    assert.deepEqual(parseEnvKey(text), KEY);
+  });
+
+  it("still reads a raw-JSON key an older setup wrote, and treats a damaged one as absent", () => {
+    assert.deepEqual(
+      parseEnvKey(`${ENV_LEGACY_KEY_NAME}=${JSON.stringify(KEY)}\n`),
+      KEY,
     );
+    assert.equal(parseEnvKey("ZITADEL_PROVISIONING_KEY_JSON=%%%\n"), null);
+    assert.equal(parseEnvKey("A=1\n"), null);
+    assert.equal(
+      parseEnvKey(
+        `ZITADEL_PROVISIONING_KEY_JSON=${Buffer.from('{"userId":"u"}').toString("base64")}\n`,
+      ),
+      null,
+    );
+  });
+});
+
+describe("an override file an earlier version wrote", () => {
+  const OLD_OVERRIDE = [
+    OVERRIDE_MARK,
+    "services:",
+    "  ow-backend:",
+    "    environment:",
+    '      PLATFORM_ADMIN_MFA_DEV_BYPASS: "true"',
+    "  ow-worker:",
+    "    environment:",
+    `      ZITADEL_PROVISIONING_SERVICE_ACCOUNT_KEY: '${JSON.stringify(KEY)}'`,
+    "",
+  ].join("\n");
+
+  it("is recognised and its key is read, so a key Zitadel still has can be kept", () => {
+    assert.ok(isManagedOverride(OLD_OVERRIDE));
+    assert.deepEqual(parseOverrideKey(OLD_OVERRIDE), KEY);
   });
 
   it("does not claim a file it did not write, and finds no key in one", () => {
     const other = "services:\n  ow-backend:\n    environment:\n      A: b\n";
     assert.equal(isManagedOverride(other), false);
+    // Mentioning the marker below the first line, or lacking the line break after it, does not make a file ours.
+    assert.equal(isManagedOverride(`services: {}\n${OVERRIDE_MARK}\n`), false);
+    assert.equal(
+      isManagedOverride(`${OVERRIDE_MARK} but hand-written\n`),
+      false,
+    );
     assert.equal(parseOverrideKey(other), null);
   });
 

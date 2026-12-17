@@ -34,8 +34,8 @@ messages" check). A header that fails blocks `CI complete`:
   `automation-engine`, `connector-sdk`, `plugin-sdk`, `auth`, `notifications`, `files`, `audit`,
   `ai`, `db`, `ui`, `config`, `logger`), the apps (`api`, `worker`, `admin-ui`, `portal`), the
   modules (`crm`, `helpdesk`, `hrms`, `reimbursements`, `projects`, `invoicing`, `procurement`) and
-  `deps`, `ci`, `docs`, `dx`, `security`, `perf`. There is no `adr`, `workflow`, `modules` or
-  `isolation`: an ADR change is `docs(docs)`.
+  `deps`, `deps-dev` (Dependabot's scope for devDependency updates; use `deps` yourself), `ci`, `docs`, `dx`,
+  `security`, `perf`. There is no `adr`, `workflow`, `modules` or `isolation`: an ADR change is `docs(docs)`.
 - **Type** is one of `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `chore`, `ci`, `revert`,
   `security`.
 - **Subject** is lower-case, and the whole header is at most 100 characters.

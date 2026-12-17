@@ -1,0 +1,34 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { resolve } from "node:path";
+import { describe, it } from "node:test";
+
+const ROOT = resolve(import.meta.dirname, "..", "..");
+
+/** Runs the real commitlint with the repository's config on one message, as the "Validate commit messages" job does. */
+function lint(message: string): { ok: boolean; output: string } {
+  const run = spawnSync(
+    "pnpm",
+    ["exec", "commitlint", "--config", "commitlint.config.ts"],
+    { cwd: ROOT, input: message, encoding: "utf8" },
+  );
+  return { ok: run.status === 0, output: run.stdout + run.stderr };
+}
+
+describe("commitlint.config.ts scopes", () => {
+  it("accepts the scope Dependabot gives a devDependency update", () => {
+    const result = lint("chore(deps-dev): bump vite from 6.4.5 to 6.4.6");
+    assert.equal(result.ok, true, result.output);
+  });
+
+  it("still accepts deps, which Dependabot gives a runtime dependency update", () => {
+    const result = lint("chore(deps): bump hono from 4.13.11 to 4.13.16");
+    assert.equal(result.ok, true, result.output);
+  });
+
+  it("still rejects a scope that is not in the list", () => {
+    const result = lint("chore(not-a-scope): do something");
+    assert.equal(result.ok, false);
+    assert.match(result.output, /scope must be one of/);
+  });
+});
