@@ -1268,6 +1268,20 @@
       "when": 1795046400000,
       "tag": "0180_files_scan_status_unscanned",
       "breakpoints": false
+    },
+    {
+      "idx": 181,
+      "version": "7",
+      "when": 1795132800000,
+      "tag": "0181_tenant_messaging_credentials",
+      "breakpoints": false
+    },
+    {
+      "idx": 182,
+      "version": "7",
+      "when": 1795219200000,
+      "tag": "0182_tenant_lifecycle_config_purge",
+      "breakpoints": false
     }
   ]
 }

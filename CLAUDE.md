@@ -60,7 +60,7 @@ only when a track's headline changes (started / done / blocked).
 | 3B    | Plugin system — Module Federation, slot registry                | ✅ Done (#397); 2 known gaps tracked in #644                                                             |
 | 3C    | AI layer — automation gen, workflow suggestion, RAG             | 🔴 Not started; ADR-018 Proposed — human scope call (#18, #614–618)                                      |
 | 3D    | Observability + compliance — OTel, Prometheus, GDPR             | ✅ Done (#503–507, ADR-015)                                                                              |
-| 3E    | On-call routing & severity-based notification                   | 🟡 Phases 1–4 merged (ADR-016); gap: SMS/WhatsApp/voice delivery (#570)                                  |
+| 3E    | On-call routing & severity-based notification                   | 🟡 Phases 1–4 merged (ADR-016); WhatsApp ticket alerts (ADR-025, #1220); gap: SMS/voice delivery (#570)  |
 | 3F    | Temporal scheduler — auto-create tickets on schedule            | 🟡 Phases 1–4 merged (ADR-017); schedule alert rules shipped (#867); no open gap issues                  |
 | 3G    | MIS reporting — embedded Superset + standalone/Zitadel SSO      | 🟡 Stages 1–2 merged (#663–671); ADR-019 accepted (#707); Stage 2 stays off pending review               |
 | 3H    | Cross-functional workflow visibility                            | 🟡 Phase 1 merged — vendor-approval seed module (#680); live walk-through #691; ADR-020 in review (#702) |

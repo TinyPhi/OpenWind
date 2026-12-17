@@ -82,6 +82,9 @@ BEGIN
   INSERT INTO org_employees (tenant_id, user_id, parent_id, name, title, department, email) VALUES (t, u, root, 'Org Cov', 'Engineer', 'engineering', 'org-cov@example.invalid');
   INSERT INTO org_directory_sync_runs (tenant_id, status, triggered_by) VALUES (t, 'completed', u);
   INSERT INTO tenant_settings (tenant_id, default_timezone) VALUES (t, 'UTC');
+  -- ADR-025 Decision 6: a placeholder, not real ciphertext; updated_by is the user reference erasure nulls.
+  INSERT INTO tenant_messaging_credentials (tenant_id, provider, api_key_ciphertext, sender_number, templates, updated_by)
+    VALUES (t, 'nms', 'fixture-placeholder-ciphertext', '+10000000000', '{}', u);
   -- A tenant-kind request carries no user id, so per-user erasure checks on __USER__ stay clean (#1212).
   INSERT INTO superset_erasure_requests (tenant_id, kind, requested_at) VALUES (t, 'tenant', now());
 

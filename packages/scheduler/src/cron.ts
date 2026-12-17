@@ -206,6 +206,28 @@ export function computeNextFireAt(
 }
 
 /**
+ * The last fire time at or before `from` (default: now), in the given IANA
+ * timezone -- computeNextFireAt's mirror. Same error contract.
+ */
+export function computePreviousFireAt(
+  cronExpr: string,
+  timezone: string,
+  from: Date = new Date(),
+): Date {
+  try {
+    const interval = CronExpressionParser.parse(cronExpr, {
+      // +1 s so a fire exactly at `from` counts as the previous one.
+      currentDate: new Date(from.getTime() + 1000),
+      tz: timezone,
+    });
+    return interval.prev().toDate();
+  } catch (err) {
+    if (err instanceof InvalidCronExpressionError) throw err;
+    throw new InvalidCronExpressionError(cronExpr, err);
+  }
+}
+
+/**
  * `date` as an ISO-8601 string in the IANA `timeZone`, with that zone's offset at that instant
  * (`2026-11-01T12:00:00.000-05:00`). `CronDate.toISOString()` cannot be used for this: it is the
  * UTC instant whatever timezone the parser was given.

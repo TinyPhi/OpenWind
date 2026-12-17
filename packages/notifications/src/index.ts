@@ -27,6 +27,93 @@ export type { NotificationPreferences } from "./preferences.js";
 export { fireMisuseAlert } from "./misuse-alert.js";
 export { sendDirectNotification } from "./outbound-dispatch.js";
 export type { DirectNotificationPayload } from "./outbound-dispatch.js";
+export {
+  NmsError,
+  NMS_DELIVERY_STATUSES,
+  buildNmsIdempotencyKey,
+  createNmsWhatsAppClient,
+} from "./whatsapp-nms.js";
+export {
+  WhatsAppTemplateError,
+  resolveWhatsAppTemplate,
+} from "./whatsapp-alerts.js";
+export type { ResolvedWhatsAppTemplate } from "./whatsapp-alerts.js";
+export {
+  WHATSAPP_ALERT_KEYS,
+  WHATSAPP_MAX_TEMPLATE_VARIABLES,
+  WHATSAPP_PROVIDER,
+  WHATSAPP_TEMPLATE_VARIABLES,
+  WhatsAppCredentialsError,
+  WhatsAppCredentialsInputSchema,
+  WhatsAppTemplatesSchema,
+  encryptWhatsAppApiKey,
+  getWhatsAppCredentialsMetadata,
+  hasWhatsAppCredentials,
+  isWhatsAppServerEnabled,
+  loadWhatsAppSender,
+  removeWhatsAppCredentials,
+  saveWhatsAppCredentials,
+} from "./whatsapp-credentials.js";
+export type {
+  EncryptedWhatsAppApiKey,
+  LoadWhatsAppSenderDeps,
+  SaveWhatsAppCredentials,
+  WhatsAppAlertKey,
+  WhatsAppCredentialsInput,
+  WhatsAppCredentialsMetadata,
+  WhatsAppSender,
+  WhatsAppTemplate,
+  WhatsAppTemplates,
+} from "./whatsapp-credentials.js";
+export {
+  E164_PHONE,
+  WHATSAPP_ALERTS_AUDIT_RESOURCE,
+  WHATSAPP_CONSENT_CONFIG_KEY,
+  WHATSAPP_CONSENT_OFF,
+  getWhatsAppConsent,
+  getWhatsAppRecipientIds,
+  getWhatsAppSendTarget,
+  whatsAppSendablePhone,
+  maskPhone,
+  parseWhatsAppConsent,
+  setWhatsAppConsent,
+  COMMUNICATION_POLICY_CONFIG_KEY,
+  DEFAULT_COMMUNICATION_POLICY,
+  SummaryScheduleSchema,
+  WHATSAPP_SUMMARY_CONFIG_KEY,
+  getAllWhatsAppSummaryTargets,
+  getCommunicationPolicy,
+  parseCommunicationPolicy,
+  WHATSAPP_PERSONAL_CONFIG_KEYS,
+  removeWhatsAppUserEntries,
+  getSummarySchedule,
+  parseSummarySchedule,
+  setSummarySchedule,
+  summaryScheduleToCron,
+  WHATSAPP_ENABLED_CONFIG_KEY,
+  isWhatsAppEnabledForTenant,
+  parseWhatsAppOrgEnabled,
+  setWhatsAppEnabledForTenant,
+  WHATSAPP_TICKET_NAME_CONFIG_KEY,
+  isWhatsAppTicketNameEnabled,
+  parseWhatsAppTicketNameEnabled,
+  setWhatsAppTicketNameEnabled,
+} from "./whatsapp-tenant.js";
+export type {
+  CommunicationPolicy,
+  SummarySchedule,
+  WhatsAppConsent,
+} from "./whatsapp-tenant.js";
+export type {
+  NmsDeliveryStatus,
+  NmsOptInResult,
+  NmsSendRequest,
+  NmsSendResult,
+  NmsStatusResult,
+  NmsTemplateComponent,
+  NmsWhatsAppClient,
+  NmsWhatsAppConfig,
+} from "./whatsapp-nms.js";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 

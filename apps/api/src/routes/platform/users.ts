@@ -29,6 +29,7 @@ import {
 import { resolveTenantMembers } from "../../lib/ensure-user-refs.js";
 import { enforceErasureRateLimit } from "../../lib/rate-limit-tiers.js";
 import { userExportRouter } from "./user-export.js";
+import { optOutWhatsAppNumber } from "../../lib/whatsapp-opt-out.js";
 
 type AppVars = { Variables: { auth: AuthContext } };
 
@@ -208,7 +209,8 @@ usersRouter.delete(
 
     let wasMember = false;
     let reportingAuditRowsPseudonymised = 0;
-    await withTenantContext(tenantId, async (tx) => {
+    // The transaction answers with the WhatsApp number it removed (ADR-025 Decision 5).
+    const whatsappPhone = await withTenantContext(tenantId, async (tx) => {
       const erased = await eraseUserFromTenant(tx, tenantId, targetUserId);
       const { rotatedApiKeys } = erased;
       wasMember = erased.wasMember;
@@ -269,7 +271,17 @@ usersRouter.delete(
           openedUnverified: supersetUnverified,
         });
       }
+      return erased.whatsappPhone;
     });
+
+    // ADR-025 Decision 5: the WhatsApp number is gone from tenants.config; opt it out at the
+    // organisation's NMS project too. Best effort, logged by masked number only, never thrown.
+    if (whatsappPhone !== null) {
+      await optOutWhatsAppNumber(tenantId, whatsappPhone, {
+        userId: targetUserId,
+        reason: "erased",
+      });
+    }
 
     // Zitadel account erasure (Finding 7 & Finding 9). The data above is already erased; if the
     // sign-in cannot be removed the reply says so instead of success, because the person could
