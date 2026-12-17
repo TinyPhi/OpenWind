@@ -1,0 +1,7 @@
+# 2026-12-17 — commit lint: allow Dependabot's `deps-dev` scope (#1379)
+
+- **Symptom:** Dependabot's vite 6.4.5 to 6.4.6 PR (#1379) showed `CI complete` red. Every other check passed; the single failing job was "Validate commit messages": `scope must be one of [...]` for `chore(deps-dev): bump vite from 6.4.5 to 6.4.6`.
+- **Cause:** Dependabot names the scope `deps-dev` for devDependencies and `deps` for runtime ones. The config listed only `deps`. That is why the runtime bumps (hono, ws) merged and the devDependency bump did not.
+- **Change:** one scope added to `commitlint.config.ts`, the conventions doc updated, and a `test:scripts` test that runs the real commitlint on three messages (fails without the change, checked).
+- **Not done here:** #1379 itself. Its merge ref was built before this lands, so after this merges it needs `@dependabot rebase` to re-run the job against the new config. The vite override floor (`>=6.4.5 <7`) already admits 6.4.6, so no lockfile problem like the one that closed #1113.
+- **A second trap, found by the commit hook:** lint-staged runs `eslint --max-warnings=0` on any staged `.ts` file, and `commitlint.config.ts` sits at the repository root where no tsconfig covers it, so the lint project (`project: true`) could not parse it and **any edit to that file fails the pre-commit hook**. It had not been edited since #349 (September), so nobody hit it. Fixed the way the other tooling configs are: it is added to the existing `project: false` block in `eslint.config.mjs` (next to `vitest.config.ts` and `drizzle.config.ts`).

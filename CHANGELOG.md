@@ -3,6 +3,12 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — commit-message lint accepts the scope Dependabot uses for devDependency updates (#1379)]
+
+### Fixed
+
+- **`deps-dev` is an allowed commit scope.** Dependabot titles a devDependency bump `chore(deps-dev): …`, and `commitlint.config.ts` only knew `deps`, so every such PR (for example the vite 6.4.6 bump, #1379) failed "Validate commit messages" and with it `CI complete`, however green the rest was. A person still writes `deps`. A test runs the real commitlint on `deps-dev`, `deps` and an unknown scope.
+
 ## [Unreleased — the demo stand-up writes its settings to .env.local, and a failed role grant is no longer silent (#1369)]
 
 ### Changed
