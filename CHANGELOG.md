@@ -9,6 +9,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - **`deps-dev` is an allowed commit scope.** Dependabot titles a devDependency bump `chore(deps-dev): …`, and `commitlint.config.ts` only knew `deps`, so every such PR (for example the vite 6.4.6 bump, #1379) failed "Validate commit messages" and with it `CI complete`, however green the rest was. A person still writes `deps`. A test runs the real commitlint on `deps-dev`, `deps` and an unknown scope.
 
+## [Unreleased — the demo stand-up writes its settings to .env.local, and a failed role grant is no longer silent (#1369)]
+
+### Changed
+
+- **`pnpm demo:instance-standup` writes `ZITADEL_PROVISIONING_KEY_JSON` (base64) and `PLATFORM_ADMIN_MFA_DEV_BYPASS=true` into `.env.local`, not into a `docker-compose.override.yml`.** The containers already load `.env.local` (`env_file`) and so do the host `pnpm demo:*` commands, which a compose override never reached: `demo:apply --grant-roles` on the host had no provisioning key and granted nothing. Only those two lines change, any earlier line for them is replaced rather than repeated, a raw-JSON `ZITADEL_PROVISIONING_SERVICE_ACCOUNT_KEY` line is removed (the config reads it first and would shadow the new key), and the file is replaced atomically, keeping the mode it had. A failed run leaves it as it was; a symbolic link is refused; and a file that changed while the script ran is not overwritten. All the guards are unchanged and still run first. The provisioning key and the bypass flag now reach every service that loads `.env.local` (including the Superset containers while the reporting profile is on), which the docs say.
+- **An override file written by an earlier run is migrated.** If it begins with the script's marker line, its key is read (so a key Zitadel still has is kept), `.env.local` is written, then the override is deleted. One the script did not write is left alone, with a warning when it sets either of the two names (a compose override beats `env_file`). `--force` is gone, since nothing is overwritten any more. Recreate the services after a run: `docker compose up -d --force-recreate ow-backend ow-worker`.
+- `.gitignore` covers `.env.local.*`, so a leftover temporary copy cannot be committed.
+
+### Fixed
+
+- **`pnpm demo:apply --grant-roles` exits non-zero when a grant does not happen.** It printed a line per refused persona and then exited 0, so a missing provisioning key looked like success and a persona could sign in but not do their steps. It now counts the failures, prints a summary naming the likely cause and the way out, and exits 1. A tenant with no Zitadel organisation counts as failed too (it used to print a warning and skip).
+- The `--wipe` refusal named a form option that does not exist ("no modules selected"); it now names the checkbox.
+
 ## [Unreleased — one command makes a laptop instance ready to create sandboxes (#1369)]
 
 ### Added

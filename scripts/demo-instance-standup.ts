@@ -4,16 +4,18 @@
  *   1. The `platform_admin` project role in the OpenWind Zitadel project, and an operator user who holds it.
  *   2. A narrow provisioning service account (`ow-provisioning`, instance-level IAM_ORG_MANAGER) and its JSON key.
  *
- * It then writes a gitignored docker-compose.override.yml in this checkout that gives ow-worker the key and sets
- * PLATFORM_ADMIN_MFA_DEV_BYPASS=true on ow-backend (the config refuses that flag in production), so the platform-admin
- * login needs no e-mailed code and the notifications stack is not needed.
+ * It then writes the key (ZITADEL_PROVISIONING_KEY_JSON, base64) and PLATFORM_ADMIN_MFA_DEV_BYPASS=true into the
+ * gitignored .env.local, which the containers (env_file) and the host `demo:*` commands both read. The config refuses the
+ * bypass in production, and with it the platform-admin login needs no e-mailed code, so the notifications stack is not
+ * needed. Only those two lines change; every other line of .env.local is kept, and the file is replaced atomically,
+ * keeping its mode. An override file an earlier version of this script wrote is read for its key and then removed.
  *
  * Local only. Before it touches Docker, the network or a file it refuses unless every Zitadel setting the stack uses (in
  * .env.local and in the shell) is on this machine or its Docker network, and when NODE_ENV is production there, in the
  * shell, or in a production COMPOSE_FILE, or when Docker is not on this machine. Safe to run again: it reuses what exists.
  * The key is never printed; the operator's password is printed once, as soon as the operator is created.
  *
- *   pnpm demo:instance-standup [--zitadel ../zitadel] [--issuer http://localhost:8080] [--operator demo.operator] [--force]
+ *   pnpm demo:instance-standup [--zitadel ../zitadel] [--issuer http://localhost:8080] [--operator demo.operator]
  *
  * The management token comes from the same ow-zita-setup helper container that setup.sh uses. Like setup.sh's own, that
  * token stays valid in Zitadel (until 2030); only its file on disk is deleted, straight after use. Run it from the OpenWind
@@ -24,7 +26,7 @@ import {
   chmodSync,
   closeSync,
   constants,
-  copyFileSync,
+  fstatSync,
   openSync,
   readFileSync,
   renameSync,
@@ -40,6 +42,10 @@ import {
   assertLocalIssuer,
   assertOperatorName,
   assertStackIsLocal,
+  encodeProvisioningKey,
+  ENV_BYPASS_NAME,
+  ENV_KEY_NAME,
+  ENV_LEGACY_KEY_NAME,
   ensureOperator,
   ensureProvisioningAccount,
   ensureRole,
@@ -47,8 +53,9 @@ import {
   findProjectId,
   isManagedOverride,
   makeFetchCall,
+  parseEnvKey,
   parseOverrideKey,
-  renderOverride,
+  upsertEnvLines,
   type ZitadelCall,
 } from "./lib/demo-instance-standup.js";
 
@@ -56,7 +63,6 @@ interface Args {
   zitadel: string;
   issuer: string;
   operator: string;
-  force: boolean;
 }
 
 function parseArgs(argv: string[]): Args {
@@ -68,7 +74,6 @@ function parseArgs(argv: string[]): Args {
     zitadel: resolve(get("--zitadel") ?? "../zitadel"),
     issuer: get("--issuer") ?? "http://localhost:8080",
     operator: get("--operator") ?? "demo.operator",
-    force: argv.includes("--force"),
   };
 }
 
@@ -92,6 +97,14 @@ export interface Deps {
  * between the check and the read. `noFollow` refuses a symbolic link instead of following it.
  */
 function readTextIfPresent(path: string, noFollow = false): string | null {
+  return readFileIfPresent(path, noFollow)?.text ?? null;
+}
+
+/** The same single-open read, and the file's permission bits from the same handle. */
+function readFileIfPresent(
+  path: string,
+  noFollow = false,
+): { text: string; mode: number } | null {
   let fd: number;
   try {
     fd = openSync(
@@ -109,7 +122,7 @@ function readTextIfPresent(path: string, noFollow = false): string | null {
     throw error;
   }
   try {
-    return readFileSync(fd, "utf8");
+    return { mode: fstatSync(fd).mode & 0o777, text: readFileSync(fd, "utf8") };
   } finally {
     closeSync(fd);
   }
@@ -194,12 +207,16 @@ const defaultDeps: Deps = {
   err: (line) => process.stderr.write(`${line}\n`),
 };
 
-/** Writes the override through a 0600 temp file and a rename, so the key is never briefly readable by others. */
-function writeOverride(path: string, text: string): void {
+/**
+ * Replaces a file that holds a secret through a temporary file and a rename. The text goes into a 0600 file first, so it
+ * is never briefly readable by others, and the file then takes `mode` (the replaced file's own mode, so a bind mount that
+ * a container user reads keeps working) before the rename.
+ */
+function writeSecretFile(path: string, text: string, mode = 0o600): void {
   const tmp = `${path}.tmp`;
   rmSync(tmp, { force: true });
   writeFileSync(tmp, text, { mode: 0o600, flag: "wx" });
-  chmodSync(tmp, 0o600);
+  chmodSync(tmp, mode);
   renameSync(tmp, path);
 }
 
@@ -219,7 +236,9 @@ export async function run(
         `${cwd} has no docker-compose.yml: run this from the OpenWind checkout that runs the stack.`,
       );
     }
-    const envLocal = readTextIfPresent(resolve(cwd, ".env.local"));
+    // Not followed if it is a symbolic link: it is replaced by a rename below, which would swap the link for a plain file.
+    const envLocalFile = readFileIfPresent(resolve(cwd, ".env.local"), true);
+    const envLocal = envLocalFile?.text ?? null;
     const dotEnv = readTextIfPresent(resolve(cwd, ".env"));
     assertStackIsLocal(
       args.issuer,
@@ -245,13 +264,17 @@ export async function run(
     // The authoritative check, last of the guards because it runs Docker: what Compose really resolves.
     assertComposeIsLocal(deps.composeConfig(cwd), args.issuer);
 
+    // An override from an earlier version of this script is read for its key, so a key Zitadel still has is kept, and is
+    // removed once .env.local holds the same settings. One this script did not write is left alone.
     const overridePath = resolve(cwd, "docker-compose.override.yml");
-    const existing = readTextIfPresent(overridePath, true);
-    if (existing !== null && !isManagedOverride(existing) && !args.force) {
-      throw new Error(
-        `${overridePath} exists and was not written by this script. Merge it by hand, or pass --force to replace it (a .bak copy is kept).`,
-      );
-    }
+    const oldOverride = readTextIfPresent(overridePath, true);
+    const managedOverride =
+      oldOverride !== null && isManagedOverride(oldOverride)
+        ? oldOverride
+        : null;
+    const keyOnFile =
+      (envLocal === null ? null : parseEnvKey(envLocal)) ??
+      (managedOverride === null ? null : parseOverrideKey(managedOverride));
 
     const token = deps.mintToken(args.zitadel);
     const call = deps.makeCall(args.issuer);
@@ -280,19 +303,53 @@ export async function run(
     const provisioning = await ensureProvisioningAccount(
       call,
       token,
-      existing === null ? null : parseOverrideKey(existing),
+      keyOnFile,
     );
     deps.out(
       `  ok ow-provisioning holds IAM_ORG_MANAGER only; key ${provisioning.keyCreated ? "created" : "kept (Zitadel still has it)"}`,
     );
 
-    if (existing !== null && !isManagedOverride(existing)) {
-      copyFileSync(overridePath, `${overridePath}.bak`);
-      chmodSync(`${overridePath}.bak`, 0o600);
-      deps.out(`  ok kept a copy of the old file as ${overridePath}.bak`);
+    // envLocalFile is not null here: assertStackIsLocal refuses a missing .env.local before anything else runs.
+    // The guards judged the text read at the start. Zitadel calls have happened since, so the write must be built from
+    // that same text: if the file changed meanwhile, writing would overwrite the change on the strength of a stale check.
+    const envLocalPath = resolve(cwd, ".env.local");
+    const latest = readFileIfPresent(envLocalPath, true);
+    if (envLocalFile === null || latest?.text !== envLocalFile.text) {
+      throw new Error(
+        `${envLocalPath} changed while this script was running, so nothing was written. Run it again.`,
+      );
     }
-    writeOverride(overridePath, renderOverride(provisioning.key));
-    deps.out(`  ok wrote ${overridePath} (mode 600, gitignored)`);
+    writeSecretFile(
+      envLocalPath,
+      upsertEnvLines(
+        envLocalFile.text,
+        {
+          [ENV_KEY_NAME]: encodeProvisioningKey(provisioning.key),
+          [ENV_BYPASS_NAME]: "true",
+        },
+        [ENV_LEGACY_KEY_NAME],
+      ),
+      envLocalFile.mode,
+    );
+    deps.out(
+      `  ok wrote ${ENV_KEY_NAME} and ${ENV_BYPASS_NAME} to ${envLocalPath} (mode ${envLocalFile.mode.toString(8)} kept, gitignored; no other line changed)`,
+    );
+    if (managedOverride !== null) {
+      rmSync(overridePath);
+      deps.out(
+        `  ok removed the old ${overridePath} that an earlier run wrote; .env.local holds those settings now`,
+      );
+    } else if (oldOverride !== null) {
+      // A compose override's `environment` beats `env_file`, so one that sets either name would defeat what was just written.
+      const shadows = [ENV_BYPASS_NAME, ENV_KEY_NAME, ENV_LEGACY_KEY_NAME]
+        .filter((name) => oldOverride.includes(name))
+        .join(", ");
+      deps.out(
+        shadows === ""
+          ? `  !  ${overridePath} exists and was not written by this script; it is left as it is.`
+          : `  !  ${overridePath} was not written by this script and sets ${shadows}. Compose gives it priority over .env.local, so the platform-admin login or sandbox creation will not work until you remove those lines from it.`,
+      );
+    }
     if (provisioning.otherKeyIds.length > 0) {
       deps.out(
         `  !  ow-provisioning has ${provisioning.otherKeyIds.length} other valid key(s) (${provisioning.otherKeyIds.join(", ")}). ` +
@@ -306,7 +363,7 @@ export async function run(
       "  export COMPOSE_PROJECT_NAME=<the project name setup.sh printed>",
     );
     deps.out(
-      "  docker compose up -d ow-backend ow-worker      # by name: .env.local may set COMPOSE_PROFILES=reporting",
+      "  docker compose up -d --force-recreate ow-backend ow-worker   # by name: .env.local may set COMPOSE_PROFILES=reporting",
     );
     deps.out(`  sign in at <app>/platform-admin/login as ${args.operator}`);
     return 0;
