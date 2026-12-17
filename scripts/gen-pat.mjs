@@ -35,7 +35,11 @@ const ZITADEL_SECURE = process.env.ZITADEL_EXTERNALSECURE === 'true'
 const ADMIN_LOGIN    = 'owZitadelAdmin@openwind.local'
 const ADMIN_PASS     = process.env.ZITADEL_ADMIN_PASSWORD
 if (!ADMIN_PASS) fail('ZITADEL_ADMIN_PASSWORD env var is required')
-const PAT_EXPIRY     = '2030-01-01T00:00:00Z'
+// The token is an IAM_OWNER credential used once: setup.sh hands it to bootstrap, which turns it into a key file within the
+// same run, and the demo stand-up uses it straight away. Four hours covers a slow first image build or a person
+// pasting it into `setup.sh --pat` later, and no longer leaves an owner-level token valid for years (#1371).
+const PAT_TTL_MS     = 4 * 60 * 60 * 1000
+const PAT_EXPIRY     = new Date(Date.now() + PAT_TTL_MS).toISOString()
 const REDIRECT_URI   = ZITADEL_SECURE
   ? `https://${HOST_HEADER}/ui/console/auth/callback`
   : `http://${HOST_HEADER}:${ZITADEL_PORT}/ui/console/auth/callback`

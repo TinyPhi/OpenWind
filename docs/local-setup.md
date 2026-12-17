@@ -589,7 +589,8 @@ operator's password at once, when the operator is created, because a re-run will
 - **The operator** is looked up in the token's default organisation only. A user with the same name in another
   organisation is not seen, and a second one would be created.
 - **The management token** comes from the same `ow-zita-setup` helper container that `setup.sh` uses. Like the one
-  `setup.sh` makes, it stays valid in Zitadel (until 2030); only its file on disk is deleted, straight after use.
+  `setup.sh` makes, it is an owner-level token that expires four hours after it is made (it used to last until 2030);
+  its file on disk is deleted straight after use.
 - **`.env.local`** is replaced through a temporary file (written mode 600) and a rename, so the key is never briefly
   readable by others and a run that fails part-way leaves the file as it was. The file keeps the mode it had, so a
   container user that reads it through a bind mount still can. A symbolic link is refused (the rename would replace the

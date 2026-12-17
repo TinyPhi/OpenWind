@@ -22,6 +22,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **`pnpm demo:apply --grant-roles` exits non-zero when a grant does not happen.** It printed a line per refused persona and then exited 0, so a missing provisioning key looked like success and a persona could sign in but not do their steps. It now counts the failures, prints a summary naming the likely cause and the way out, and exits 1. A tenant with no Zitadel organisation counts as failed too (it used to print a warning and skip).
 - The `--wipe` refusal named a form option that does not exist ("no modules selected"); it now names the checkbox.
 
+## [Unreleased — the setup token now expires after four hours instead of 2030 (#1371)]
+
+### Security
+
+- **The IAM_OWNER personal access token that `setup.sh` and `pnpm demo:instance-standup` mint through `scripts/gen-pat.mjs` expires four hours after it is made.** It used to expire on 2030-01-01, and every run left another owner-level token valid for years even though only its file on disk was deleted. Nothing needs it to last: `setup.sh` keeps it in memory and bootstrap turns it into a key file within the same run, and the stand-up uses it straight away. Four hours covers a slow first image build and a person pasting the token into `setup.sh --pat` later.
+- **Tokens made by earlier runs keep their 2030 expiry.** On a machine that has run the scripts several times (one local Zitadel held 14), delete the ones you do not need in the Zitadel console: Users, the setup machine user, Personal Access Tokens. A new run does not touch them.
+- Not the same credential: the provisioning service account's key (`ow-provisioning`) still expires in 2030, and the stand-up still lists any extra valid ones.
+
 ## [Unreleased — one command makes a laptop instance ready to create sandboxes (#1369)]
 
 ### Added
