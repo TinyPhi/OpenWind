@@ -18,7 +18,7 @@
  *   pnpm demo:instance-standup [--zitadel ../zitadel] [--issuer http://localhost:8080] [--operator demo.operator]
  *
  * The management token comes from the same ow-zita-setup helper container that setup.sh uses. Like setup.sh's own, that
- * token stays valid in Zitadel (until 2030); only its file on disk is deleted, straight after use. Run it from the OpenWind
+ * token expires in Zitadel four hours after it is made; its file on disk is deleted straight after use. Run it from the OpenWind
  * checkout that runs the stack. See docs/local-setup.md, "A demo instance on a laptop".
  */
 import { randomBytes } from "node:crypto";
