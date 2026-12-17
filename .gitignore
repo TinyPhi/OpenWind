@@ -18,10 +18,12 @@ packages/*/src/**/*.d.ts.map
 
 # Environment — .env is committed (no secrets, just COMPOSE_ENV_FILES pointer)
 .env.local
+# Also the .tmp copy `pnpm demo:instance-standup` writes before it renames it over .env.local (it holds a service-account key).
+.env.local.*
 .env.*.local
 
-# Local Docker overrides. The trailing * also covers the .bak and .tmp copies that
-# `pnpm demo:instance-standup` can leave beside it (they may hold a service-account key).
+# Local Docker overrides. `pnpm demo:instance-standup` no longer writes one, but an older run did, and the
+# trailing * also covers the .bak and .tmp copies that version could leave beside it.
 docker-compose.override.yml*
 
 # Local file storage (see docs/specs/local-disk-file-storage.md) — default

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  chmodSync,
   closeSync,
   fstatSync,
   mkdtempSync,
@@ -13,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { run, type Deps } from "../demo-instance-standup.js";
-import type { ZitadelCall } from "./demo-instance-standup.js";
+import { OVERRIDE_MARK, type ZitadelCall } from "./demo-instance-standup.js";
 
 const KEY_DETAILS = Buffer.from(
   JSON.stringify({
@@ -171,6 +172,7 @@ describe("run: every guard fires before the token is minted or anything is writt
     assert.equal(h.minted, 0, "the token must not be minted");
     assert.equal(h.calls.length, 0, "nothing may be sent to Zitadel");
     assert.equal(textOrNull(join(dir, "docker-compose.override.yml")), null);
+    assert.equal(textOrNull(join(dir, ".env.local.tmp")), null);
   };
 
   it("a non-local issuer, including URL tricks that look local", async () => {
@@ -311,17 +313,13 @@ describe("run: every guard fires before the token is minted or anything is writt
     await refused([], /no docker-compose\.yml/);
   });
 
-  it("an override file the script did not write, unless --force", async () => {
-    writeFileSync(join(dir, "docker-compose.override.yml"), "services: {}\n");
-    const h = harness();
-    const code = await run([], dir, h.deps);
-    assert.equal(code, 1);
-    assert.match(h.err.join("\n"), /was not written by this script/);
-    assert.equal(h.minted, 0);
-    assert.equal(
-      readFileSync(join(dir, "docker-compose.override.yml"), "utf8"),
-      "services: {}\n",
-    );
+  it("a .env.local that is a symbolic link, because writing it would replace the link", async () => {
+    const target = join(dir, "shared.env");
+    writeFileSync(target, LOCAL_ENV);
+    rmSync(join(dir, ".env.local"));
+    symlinkSync(target, join(dir, ".env.local"));
+    await refused([], /symbolic link/);
+    assert.equal(readFileSync(target, "utf8"), LOCAL_ENV);
   });
 
   it("an override that is a symbolic link", async () => {
@@ -331,18 +329,68 @@ describe("run: every guard fires before the token is minted or anything is writt
       join(dir, "docker-compose.override.yml"),
     );
     const h = harness();
-    assert.equal(await run(["--force"], dir, h.deps), 1);
+    assert.equal(await run([], dir, h.deps), 1);
     assert.match(h.err.join("\n"), /symbolic link/);
     assert.equal(h.minted, 0);
+    assert.equal(textOrNull(join(dir, ".env.local")), LOCAL_ENV);
   });
 });
 
 describe("run: a first run, then a second", () => {
-  it("writes a 0600 override with the key, prints the operator password once and never the key", async () => {
+  it("keeps the mode .env.local already has, so a container user that reads it through a bind mount still can", async () => {
+    for (const mode of [0o600, 0o644]) {
+      chmodSync(join(dir, ".env.local"), mode);
+      assert.equal(await run([], dir, harness().deps), 0);
+      const fd = openSync(join(dir, ".env.local"), "r");
+      try {
+        assert.equal(fstatSync(fd).mode & 0o777, mode);
+      } finally {
+        closeSync(fd);
+      }
+    }
+  });
+
+  it("does not write when .env.local changed while the script was running, and says so", async () => {
+    const h = harness();
+    const edited = `${LOCAL_ENV}A_LINE_ADDED_MEANWHILE=1\n`;
+    h.deps.mintToken = () => {
+      h.minted += 1;
+      writeFileSync(join(dir, ".env.local"), edited);
+      return "pat";
+    };
+    assert.equal(await run([], dir, h.deps), 1);
+    assert.match(h.err.join("\n"), /changed while this script was running/);
+    assert.equal(textOrNull(join(dir, ".env.local")), edited);
+  });
+
+  it("warns, naming the settings, when an override it did not write would take priority over .env.local", async () => {
+    writeFileSync(
+      join(dir, "docker-compose.override.yml"),
+      'services:\n  ow-backend:\n    environment:\n      PLATFORM_ADMIN_MFA_DEV_BYPASS: "false"\n',
+    );
     const h = harness();
     assert.equal(await run([], dir, h.deps), 0);
+    assert.match(
+      h.out.join("\n"),
+      /sets PLATFORM_ADMIN_MFA_DEV_BYPASS\. Compose gives it priority/,
+    );
+  });
+
+  it("does not delete an override that only quotes the marker below its first line", async () => {
     const file = join(dir, "docker-compose.override.yml");
+    const text = `services:\n  mine: {}\n# demo-instance-standup managed\n`;
+    writeFileSync(file, text);
+    assert.equal(await run([], dir, harness().deps), 0);
+    assert.equal(readFileSync(file, "utf8"), text);
+  });
+
+  it("writes the key and the bypass into .env.local, keeps its other lines, and writes no override file", async () => {
+    chmodSync(join(dir, ".env.local"), 0o600);
+    const h = harness();
+    assert.equal(await run([], dir, h.deps), 0);
+    const file = join(dir, ".env.local");
     assert.equal(textOrNull(`${file}.tmp`), null);
+    assert.equal(textOrNull(join(dir, "docker-compose.override.yml")), null);
     // One open for both the mode and the text, so the file cannot change between looking at it and reading it.
     const fd = openSync(file, "r");
     let mode: number;
@@ -354,13 +402,43 @@ describe("run: a first run, then a second", () => {
       closeSync(fd);
     }
     assert.equal(mode, 0o600);
-    assert.match(text, /PLATFORM_ADMIN_MFA_DEV_BYPASS: "true"/);
-    assert.match(text, /ZITADEL_PROVISIONING_SERVICE_ACCOUNT_KEY: '/);
+    assert.equal(
+      text,
+      `${LOCAL_ENV}ZITADEL_PROVISIONING_KEY_JSON=${KEY_DETAILS}\nPLATFORM_ADMIN_MFA_DEV_BYPASS=true\n`,
+    );
     const printed = h.out.join("\n");
     assert.match(printed, /operator password \(shown once\): \S+/);
     assert.equal(printed.includes("PRIVATE KEY"), false);
     assert.equal(printed.includes("keyId"), false);
+    assert.equal(printed.includes(KEY_DETAILS), false);
     assert.equal(h.minted, 1);
+  });
+
+  it("leaves .env.local exactly as it was when a later step fails", async () => {
+    const h = harness();
+    const original = h.deps.makeCall("http://localhost:8080");
+    h.deps.makeCall = () => (path, token, options) =>
+      path === "/management/v1/users/machine"
+        ? Promise.reject(new Error("HTTP 500 boom"))
+        : original(path, token, options);
+    assert.equal(await run([], dir, h.deps), 1);
+    assert.equal(textOrNull(join(dir, ".env.local")), LOCAL_ENV);
+  });
+
+  it("replaces an older bypass or key line instead of adding a second, and drops a raw-JSON key that would shadow the new one", async () => {
+    writeFileSync(
+      join(dir, ".env.local"),
+      `${LOCAL_ENV}PLATFORM_ADMIN_MFA_DEV_BYPASS=false\nZITADEL_PROVISIONING_SERVICE_ACCOUNT_KEY={"stale":true}\n`,
+    );
+    assert.equal(await run([], dir, harness().deps), 0);
+    const text = readFileSync(join(dir, ".env.local"), "utf8");
+    assert.equal(text.match(/^PLATFORM_ADMIN_MFA_DEV_BYPASS=/gm)?.length, 1);
+    assert.match(text, /^PLATFORM_ADMIN_MFA_DEV_BYPASS=true$/m);
+    assert.equal(text.includes("stale"), false);
+    assert.equal(
+      text.includes("ZITADEL_PROVISIONING_SERVICE_ACCOUNT_KEY"),
+      false,
+    );
   });
 
   it("gives the operator only the platform_admin role", async () => {
@@ -429,7 +507,7 @@ describe("run: a first run, then a second", () => {
 
   it("a second run reuses everything, keeps the key and prints no password", async () => {
     await run([], dir, harness().deps);
-    const file = join(dir, "docker-compose.override.yml");
+    const file = join(dir, ".env.local");
     const before = readFileSync(file, "utf8");
 
     const again = harness({ operatorExists: true, provisioningExists: true });
@@ -440,14 +518,55 @@ describe("run: a first run, then a second", () => {
     assert.ok(!again.calls.some((c) => c.path.endsWith("/keys")));
   });
 
-  it("--force on a file it did not write keeps a copy of it", async () => {
+  it("leaves an override file it did not write alone, and says it is not needed", async () => {
     const file = join(dir, "docker-compose.override.yml");
     writeFileSync(file, "services:\n  mine: {}\n");
-    assert.equal(await run(["--force"], dir, harness().deps), 0);
-    assert.equal(
-      readFileSync(`${file}.bak`, "utf8"),
-      "services:\n  mine: {}\n",
-    );
-    assert.match(readFileSync(file, "utf8"), /demo-instance-standup managed/);
+    const h = harness();
+    assert.equal(await run([], dir, h.deps), 0);
+    assert.equal(readFileSync(file, "utf8"), "services:\n  mine: {}\n");
+    assert.equal(textOrNull(`${file}.bak`), null);
+    assert.match(h.out.join("\n"), /was not written by this script/);
+  });
+
+  describe("an override file an earlier version wrote", () => {
+    const OLD_KEY = JSON.parse(
+      Buffer.from(KEY_DETAILS, "base64").toString("utf8"),
+    ) as Record<string, string>;
+    const OLD_OVERRIDE = [
+      OVERRIDE_MARK,
+      "services:",
+      "  ow-backend:",
+      "    environment:",
+      '      PLATFORM_ADMIN_MFA_DEV_BYPASS: "true"',
+      "  ow-worker:",
+      "    environment:",
+      `      ZITADEL_PROVISIONING_SERVICE_ACCOUNT_KEY: '${JSON.stringify(OLD_KEY)}'`,
+      "",
+    ].join("\n");
+
+    it("keeps its key while Zitadel still has it, moves it into .env.local, and removes the override", async () => {
+      const file = join(dir, "docker-compose.override.yml");
+      writeFileSync(file, OLD_OVERRIDE);
+      const h = harness({ operatorExists: true, provisioningExists: true });
+      assert.equal(await run([], dir, h.deps), 0);
+      assert.match(h.out.join("\n"), /key kept/);
+      assert.ok(!h.calls.some((c) => c.path.endsWith("/keys")));
+      assert.match(
+        readFileSync(join(dir, ".env.local"), "utf8"),
+        new RegExp(`^ZITADEL_PROVISIONING_KEY_JSON=${KEY_DETAILS}$`, "m"),
+      );
+      assert.equal(textOrNull(file), null);
+      assert.match(h.out.join("\n"), /removed the old/);
+    });
+
+    it("is left in place when the run fails before .env.local is written", async () => {
+      const file = join(dir, "docker-compose.override.yml");
+      writeFileSync(file, OLD_OVERRIDE);
+      const h = harness({ operatorExists: true, provisioningExists: true });
+      h.deps.makeCall = () => () => Promise.reject(new Error("HTTP 500 boom"));
+      assert.equal(await run([], dir, h.deps), 1);
+      assert.equal(readFileSync(file, "utf8"), OLD_OVERRIDE);
+      assert.equal(textOrNull(join(dir, ".env.local")), LOCAL_ENV);
+    });
   });
 });
