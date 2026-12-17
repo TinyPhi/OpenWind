@@ -10,6 +10,7 @@ import {
 import { eq } from "drizzle-orm";
 import { logger } from "@platform/logger";
 import { classifyJobAfterWaitError } from "../../lib/job-wait.js";
+import { findDemoPack, PACK_ID_PATTERN } from "../../lib/demo-packs.js";
 import {
   sandboxResetQueue,
   sandboxResetQueueEvents,
@@ -37,7 +38,17 @@ import { platformAdminFactory } from "./factory.js";
  */
 const TenantIdParamSchema = z.object({ tenantId: z.guid() });
 
+// The body is optional: a reset with none re-applies the pack the sandbox already has. `pack` changes the sandbox
+// to another pack from the host's list first (ADR-022 Amendment 1, #1261), and `null` forgets the recorded pack and
+// resets without one: the way out when that pack is no longer installed here. Only the shape is checked here.
+const ResetBodySchema = z.strictObject({
+  pack: z.string().regex(PACK_ID_PATTERN).nullable().optional(),
+});
+
 const WAIT_FOR_RESET_TTL_MS = 60_000;
+// Loading a pack's records takes minutes, not seconds, so a reset that re-applies one is given longer before the
+// route stops waiting (the job carries on in the background either way).
+const WAIT_FOR_RESET_WITH_PACK_TTL_MS = 300_000;
 
 export const sandboxResetHandler = platformAdminFactory.createHandlers(
   requirePlatformAdmin(),
@@ -47,13 +58,17 @@ export const sandboxResetHandler = platformAdminFactory.createHandlers(
     const { userId } = c.get("platformAdmin");
     const { tenantId } = c.req.valid("param");
 
-    // R2: platform_admin_role's grant on `tenants` is column-scoped (migration 0135) to
-    // exactly {id, name, isSandbox, trialEndsAt, createdAt} -- id/isSandbox is all this
-    // check needs. 404, not 403, for both "no such tenant" and "not a sandbox" (security.md
+    // R2: platform_admin_role's grant on `tenants` is column-scoped (migration 0135, with 0181's demo_pack) --
+    // id/isSandbox is all the check needs, and demo_pack says whether a pack will be re-applied.
+    // 404, not 403, for both "no such tenant" and "not a sandbox" (security.md
     // 404-not-403 rule — a platform_admin has no narrower resource to be denied here).
     const [tenant] = await withPlatformAdminContext((tx) =>
       tx
-        .select({ id: tenants.id, isSandbox: tenants.isSandbox })
+        .select({
+          id: tenants.id,
+          isSandbox: tenants.isSandbox,
+          demoPack: tenants.demoPack,
+        })
         .from(tenants)
         .where(eq(tenants.id, tenantId))
         .limit(1),
@@ -61,6 +76,45 @@ export const sandboxResetHandler = platformAdminFactory.createHandlers(
     if (!tenant?.isSandbox) {
       return c.json({ error: "NOT_FOUND", message: "No such sandbox" }, 404);
     }
+
+    // No body at all is fine (every existing caller). A body that is there must parse and be well formed: a
+    // truncated one is a 400, not a quiet plain reset that wipes and re-applies the old pack.
+    const bodyText = await c.req.text();
+    let rawBody: unknown = {};
+    if (bodyText.trim() !== "") {
+      try {
+        rawBody = JSON.parse(bodyText);
+      } catch {
+        return c.json(
+          { error: "VALIDATION_ERROR", message: "Invalid reset request" },
+          400,
+        );
+      }
+    }
+    const body = ResetBodySchema.safeParse(rawBody);
+    if (!body.success) {
+      return c.json(
+        { error: "VALIDATION_ERROR", message: "Invalid reset request" },
+        400,
+      );
+    }
+    const requestedPack = body.data.pack;
+    if (
+      typeof requestedPack === "string" &&
+      !(await findDemoPack(requestedPack))
+    ) {
+      return c.json(
+        {
+          error: "UNKNOWN_PACK",
+          message: "That demo pack is not installed on this server",
+        },
+        400,
+      );
+    }
+    const willApplyPack =
+      requestedPack === null
+        ? false
+        : requestedPack !== undefined || !!tenant.demoPack;
 
     // Fast pre-check only -- see module doc comment. Released immediately; the worker
     // reacquires this same lock for the job's actual duration.
@@ -91,7 +145,11 @@ export const sandboxResetHandler = platformAdminFactory.createHandlers(
     try {
       job = await sandboxResetQueue.add(
         "reset",
-        { tenantId, requestedBy: userId },
+        {
+          tenantId,
+          requestedBy: userId,
+          ...(requestedPack !== undefined ? { pack: requestedPack } : {}), // null clears
+        },
         { jobId },
       );
     } catch (err) {
@@ -111,7 +169,7 @@ export const sandboxResetHandler = platformAdminFactory.createHandlers(
     try {
       await job.waitUntilFinished(
         sandboxResetQueueEvents,
-        WAIT_FOR_RESET_TTL_MS,
+        willApplyPack ? WAIT_FOR_RESET_WITH_PACK_TTL_MS : WAIT_FOR_RESET_TTL_MS,
       );
     } catch (err) {
       // Ask the job, not the message: a job that failed with "timed out" in its own error is a

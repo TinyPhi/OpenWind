@@ -106,7 +106,8 @@ async function wipeTenant(tenantId: string): Promise<void> {
   const reset = await import("../sandbox-reset-worker.js");
   try {
     await reset.processSandboxResetJob({
-      data: { tenantId, requestedBy: "demo-pack-cli" },
+      // skipPack: this command applies the pack itself right after the wipe.
+      data: { tenantId, requestedBy: "demo-pack-cli", skipPack: true },
     });
   } finally {
     await reset.stopSandboxResetWorker();

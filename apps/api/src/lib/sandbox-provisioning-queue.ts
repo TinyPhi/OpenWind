@@ -11,6 +11,8 @@ export interface SandboxProvisioningJobPayload {
   trialDays: number;
   /** false starts the sandbox without the core modules (#1365); the worker's copy of this type documents it. */
   installCoreModules: boolean;
+  /** The demo pack to apply once the sandbox exists (ADR-022 Amendment 1, #1261): an id from the host's packs, or absent. */
+  pack?: string;
   requestedBy: string;
 }
 

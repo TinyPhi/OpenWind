@@ -3,6 +3,34 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — a platform admin can create a sandbox with a demo pack, and Reset puts the pack back (#1261, backend)]
+
+### Added
+
+- **Pack selection on sandbox create and reset (ADR-022 Amendment 1).** `POST /platform-admin/sandboxes` takes an optional `pack` id; `POST /platform-admin/sandboxes/:tenantId/reset` takes an optional body `{ "pack": "<id>" }`. A new `GET /platform-admin/demo-packs` lists the packs installed on the host (id, title, version, required modules) from their manifests only, for the picker. An id that is not installed is a 400 `UNKNOWN_PACK`; the id is only ever compared with that list, never used to build a path, and a symbolic link is never followed. A pack that needs no standard modules is refused with the box ticked (`PACK_MODULES_CONFLICT`), and one that lists required modules is refused with it unticked.
+- **Provisioning applies the pack.** The worker loads and validates the pack **before** creating anything, so a bad pack leaves no organisation behind. It then applies it once the accounts and the org chart exist, as the tenant through the engines (never as `platform_admin_role`), and gives the pack's `admin` and `agent` people their role in the organisation. A pack that fails to apply, or a person who cannot be given a role, fails the job and the sandbox is rolled back as for any other step; the progress screen shows an `applying_pack` step and the reason.
+- **Reset re-applies the pack.** After the wipe and the reseed, under the same lifecycle lock, the pack goes back in and the applied version is recorded. A pack that is missing, invalid or does not fit the sandbox's modules fails the reset **before** anything is deleted. A failure while applying leaves the sandbox wiped, with the reason in the audit entry; run the reset again. A sandbox with no pack resets exactly as before. The route waits up to five minutes (not one) when a pack will be applied.
+- **Migration 0181:** nullable `tenants.demo_pack` and `demo_pack_version` (id checked against the loader's own rule). `platform_admin_role` gets `SELECT` on exactly those two columns and stays read-only; `tenant_lifecycle_role` gets column-level `UPDATE` on exactly those two. The platform-admin list and detail views, and the branding response, carry both fields.
+- **Compose:** `ow-backend` and `ow-worker` mount `${DEMO_PACKS_HOST_DIR:-./demo-packs}` read-only at `/app/demo-packs` and set `DEMO_PACKS_DIR` to it. `docker-compose.prod.yml` overrides both services' volumes to the files mount only, checked with `docker compose config`: production has no packs mount and an empty pack list.
+- Audit entries for create and reset name the pack and its version.
+- **A way out when a recorded pack is gone.** A reset body of `{ "pack": null }` forgets the recorded pack and resets without it. Without this, a sandbox whose pack was removed from the host (or whose host has no packs, as in production) failed every Reset while validating the pack, before wiping anything, with no way to clear it. The audit entry records which pack was cleared.
+- **Safe failure text.** What the platform admin sees for a failed pack (the job's `error`, which the progress screen returns) is a pack-relative location and a bounded message: a missing pack folder is named by its id, not its absolute path, and the engine's own error (a database message, a slice of pack content) is written to the worker log and replaced by a fixed line.
+- **A reset body that cannot be parsed is a 400**, not a quiet plain reset that would wipe and re-apply the old pack. An empty body is still fine.
+- The manifest reader opens `pack.json` without blocking and requires a regular file, so a named pipe put there cannot hold the API's event loop.
+
+### Fixed
+
+- **A failed sandbox provisioning could not be rolled back once it held teams, services, on-call or schedule rules, an org chart or notifications.** The rollback deletes the sandbox's `tenants` row, and 22 tables hold foreign keys to it that do not cascade, so the delete was refused: the tenant row stayed behind and the job reported the rollback as failed. A pack writes most of those tables (the core-module seed and the directory sync write some of them), so this mattered most for packs, but it was latent before. When the direct delete is refused, the rollback now hands the sandbox to the route a deleted sandbox already takes: the tenant is flipped to `deleted` and the existing tenant-purge job is queued, which removes everything. The rollback is reported as not done only if that hand-off fails too, and the tenant row is then left as the manual-cleanup breadcrumb, as before.
+
+### Changed
+
+- `pnpm demo:apply --wipe` passes `skipPack` to the reset it runs, because the command applies the pack itself right after; without it a dashboard-built sandbox would have the pack applied twice.
+
+### Not in this change
+
+- The dashboard UI (pack picker, pack on the list, handover persona column), which is the next PR, and so the **handover persona label** of T10.
+- Tests that apply two different packs, and cross-tenant reference cases (T13).
+
 ## [Unreleased — commit-message lint accepts the scope Dependabot uses for devDependency updates (#1379)]
 
 ### Fixed

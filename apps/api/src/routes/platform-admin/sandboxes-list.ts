@@ -27,6 +27,8 @@ const SANDBOX_VIEW_COLUMNS = {
   createdAt: tenants.createdAt,
   logo: tenants.logo,
   loginKey: tenants.loginKey,
+  demoPack: tenants.demoPack,
+  demoPackVersion: tenants.demoPackVersion,
 };
 
 const SandboxListQuerySchema = z.object({

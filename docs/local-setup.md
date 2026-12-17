@@ -656,12 +656,24 @@ pnpm demo:verify <pack-id> --tenant <sandbox-tenant-id>   # replays the pack's d
 
 - `apply` only ever targets a sandbox tenant. Create the sandbox in the platform-admin dashboard
   with **Include the standard business modules** unticked (`installCoreModules: false` in the API); the pack
-  brings its own config. Because a sandbox created empty has an empty `installed_modules` list, a
-  dashboard Reset puts nothing back — after resetting it, run `demo:apply` again (or use
-  `demo:apply --wipe`, which runs the reset and applies the pack in one step; #1261 will close this gap
-  once create and reset carry the pack). Left ticked, the sandbox also gets the core modules and their
+  brings its own config. A sandbox made **without** a pack (the CLI path above) has an empty
+  `installed_modules` list, so a dashboard Reset puts nothing back: run `demo:apply --wipe`, which runs the
+  reset and applies the pack in one step. A sandbox created **with** a pack from the dashboard (below)
+  re-applies it on Reset. Left ticked, the sandbox also gets the core modules and their
   sample records, which show up in the dashboard counts; a sandbox created that way can be cleaned by
   uninstalling those modules as its admin and then running `apply --wipe`.
+- **Picking a pack in the dashboard** (ADR-022 Amendment 1, #1261). `ow-backend` and `ow-worker` mount the
+  packs folder read-only at `/app/demo-packs` (`DEMO_PACKS_HOST_DIR`, default `./demo-packs` beside the compose
+  file) and set `DEMO_PACKS_DIR` to match, so the platform-admin API can list packs (`GET /platform-admin/demo-packs`)
+  and the worker can apply one. Creating a sandbox with a pack id applies it after the accounts exist, gives the
+  pack's admin and agent people their roles, and records the pack and its version on the sandbox; a Reset then
+  wipes the data and applies the same pack again (a reset body of `{"pack": "<id>"}` switches to another). A pack
+  that needs no standard modules requires the box to be unticked, and one that lists required modules requires it
+  ticked: the API refuses the other combination. A pack that fails to validate, to apply, or to give a person their
+  role fails the create (the sandbox is rolled back, nothing is left) or the reset (checked **before** anything is
+  wiped, for a missing or invalid pack; a failure while applying leaves the sandbox wiped, so run the reset
+  again). **Production has no packs mount**: `docker-compose.prod.yml` keeps only the files volume, so
+  the list there is empty and a pack id is refused.
 - It refuses a tenant that already has records of the pack's types. Re-run with `--wipe` (it runs
   the same job as the dashboard's Reset, then applies), or press Reset in the dashboard first.
   `--wipe` is refused for a sandbox with core modules installed, because reset would reseed their

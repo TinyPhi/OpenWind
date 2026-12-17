@@ -58,7 +58,7 @@ import {
   withTenantContext,
   tenantUsers,
 } from "@platform/db";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { writeAuditEntry } from "@platform/audit";
 import {
   createOrg,
@@ -66,6 +66,8 @@ import {
   createHumanUser,
   grantProjectToOrg,
   authorizeUser,
+  ensureSandboxUserRoles,
+  invalidateTenantStatusCache,
   setUserOrgMetadata,
   generateSandboxOrgTemplate,
   nextEmailCandidate,
@@ -78,9 +80,18 @@ import {
 } from "@platform/org-directory";
 import { logger } from "@platform/logger";
 import { env } from "@platform/config";
-import { connection } from "./queues.js";
+import { connection, tenantPurgeQueue } from "./queues.js";
 import { installCoreModulesForSandbox } from "./sandbox-module-install.js";
 import { seedAllModulesData } from "./sandbox-module-data-seed.js";
+import { applyPack, assertApplicableTenant } from "./demo-pack/apply.js";
+import { grantPersonaRoles } from "./demo-pack/grant-roles.js";
+import { describePackLoadError } from "./demo-pack/failure-text.js";
+import {
+  loadPack,
+  PackLoadError,
+  resolvePackDir,
+  type LoadedPack,
+} from "./demo-pack/loader.js";
 
 const MAX_NAME_CONFLICT_ATTEMPTS = 5;
 const MAX_ACCOUNT_CONFLICT_ATTEMPTS = 5;
@@ -93,6 +104,11 @@ export interface SandboxProvisioningJobPayload {
    * queued before this field existed still runs as it always did (true).
    */
   installCoreModules?: boolean;
+  /**
+   * A demo pack to apply once the accounts exist (ADR-022 Amendment 1, #1261): an id from the packs on this host.
+   * Optional so a job queued before this field existed runs as it always did.
+   */
+  pack?: string;
   /** Zitadel user id of the platform_admin who requested this sandbox. */
   requestedBy: string;
 }
@@ -262,10 +278,78 @@ async function auditOutcome(
   );
 }
 
+/**
+ * The rollback's fallback when the tenants row cannot simply be deleted (#1261). A pack writes teams, services,
+ * on-call and schedule rules, and the org-directory sync writes the org chart; their foreign keys to `tenants` do
+ * not cascade, so the delete is refused. Rather than copy the purge's ordered deletes, this uses the route a deleted
+ * sandbox already takes: flip the tenant to 'deleted' and queue the existing tenant-purge job, which removes
+ * everything. It runs only after the Zitadel organisation was deleted, so the tombstone is marked as having none.
+ */
+export async function handOffToTenantPurge(tenantId: string): Promise<void> {
+  const now = new Date();
+  // app_user can't change tenants.status (#408); tenant_lifecycle_role can.
+  const [updated] = await withTenantLifecycleContext((tx) =>
+    tx
+      .update(tenants)
+      .set({
+        status: "deleted",
+        deletionScheduledAt: now,
+        updatedAt: now,
+        identityCleanupAt: now,
+      })
+      // Sandbox only, as well as active: this flips a tenant to 'deleted' and queues the purge of all its data, so it
+      // must never be able to reach a real customer's tenant, whatever id it is given.
+      .where(
+        and(
+          eq(tenants.id, tenantId),
+          eq(tenants.status, "active"),
+          eq(tenants.isSandbox, true),
+        ),
+      )
+      .returning({ id: tenants.id }),
+  );
+  if (!updated) throw new Error("SANDBOX_ROLLBACK_TENANT_NOT_ACTIVE");
+  invalidateTenantStatusCache(tenantId);
+  await tenantPurgeQueue.add(
+    "purge",
+    { tenantId },
+    {
+      delay: 0,
+      jobId: `tenant-purge-${tenantId}`,
+      attempts: 5,
+      backoff: { type: "exponential", delay: 60_000 },
+      removeOnComplete: { age: 7 * 24 * 3600 },
+      removeOnFail: false,
+    },
+  );
+}
+
+/**
+ * Loads and fully validates the requested demo pack before anything is created, so a pack that is missing or does
+ * not validate fails the job with its reason and leaves no Zitadel organisation or tenant behind. The message is
+ * what the platform admin sees on the progress screen, so it carries the first problem and no filesystem path.
+ */
+async function loadRequestedPack(packId: string): Promise<LoadedPack> {
+  try {
+    return await loadPack(resolvePackDir(env.DEMO_PACKS_DIR, packId));
+  } catch (err) {
+    if (err instanceof PackLoadError) {
+      throw new Error(
+        `SANDBOX_PACK_INVALID: ${describePackLoadError(err, packId)}`,
+      );
+    }
+    logger.error(
+      { err, packId },
+      "sandbox provisioning: could not read the demo pack",
+    );
+    throw new Error("SANDBOX_PACK_UNREADABLE");
+  }
+}
+
 export async function processSandboxProvisioningJob(
   job: SandboxProvisioningJob,
 ): Promise<SandboxProvisioningJobResult> {
-  const { orgName, trialDays, requestedBy } = job.data;
+  const { orgName, trialDays, requestedBy, pack } = job.data;
   // Only a literal false skips. A missing field (a job queued before #1365) or anything else installs.
   const installCoreModules = job.data.installCoreModules !== false;
   const jobId = job.id;
@@ -291,9 +375,15 @@ export async function processSandboxProvisioningJob(
   // start, not one that grows mid-poll as accounts are discovered.
   const template = generateSandboxOrgTemplate();
   const domain = sandboxEmailDomain();
-  const totalSteps = template.members.length + (installCoreModules ? 5 : 4); // org, tenant, admin, members..., [modules,] sync
+  const totalSteps =
+    template.members.length +
+    (installCoreModules ? 5 : 4) + // org, tenant, admin, members..., [modules,] sync
+    (pack !== undefined ? 1 : 0); // [pack]
+  let loadedPack: LoadedPack | undefined;
 
   try {
+    if (pack !== undefined) loadedPack = await loadRequestedPack(pack);
+
     await updateJobProgress(jobId, {
       status: "running",
       currentStep: "creating_org",
@@ -341,6 +431,12 @@ export async function processSandboxProvisioningJob(
           isSandbox: true,
           trialEndsAt,
           createdByPlatformAdmin: requestedBy,
+          ...(loadedPack
+            ? {
+                demoPack: loadedPack.manifest.id,
+                demoPackVersion: String(loadedPack.manifest.version),
+              }
+            : {}),
           createdAt: now,
           updatedAt: now,
         })
@@ -476,7 +572,7 @@ export async function processSandboxProvisioningJob(
     if (installCoreModules) {
       await updateJobProgress(jobId, {
         currentStep: "seeding_modules",
-        completedSteps: totalSteps - 2,
+        completedSteps: totalSteps - (loadedPack ? 3 : 2),
       });
       const coreModuleInstall = await installCoreModulesForSandbox(
         tenantId,
@@ -491,6 +587,55 @@ export async function processSandboxProvisioningJob(
       logger.info(
         { tenantId, jobId },
         "sandbox provisioning: core modules skipped as requested",
+      );
+    }
+
+    // ADR-022 Amendment 1 (#1261): the demo pack goes in once the accounts and the org chart exist, because its
+    // personas are bound to those accounts. It runs as the tenant through the engines, never as platform_admin_role.
+    // Any failure here (an apply error, or a persona that cannot be given its role) throws, and the rollback below
+    // removes the sandbox: a sandbox half-filled with a pack, reported as ready, is worse than none.
+    if (loadedPack) {
+      await updateJobProgress(jobId, {
+        currentStep: "applying_pack",
+        completedSteps: totalSteps - 2,
+      });
+      await assertApplicableTenant(
+        tenantId,
+        loadedPack.manifest.requiresModules,
+      );
+      // The engine's own error can carry a database message or a slice of pack content, and this job's error is
+      // shown to the platform admin: the detail goes to the worker log, the progress screen gets a fixed line.
+      const applied = await applyPack(loadedPack, { tenantId }).catch(
+        (err: unknown) => {
+          logger.error(
+            { err, tenantId, jobId, pack: loadedPack?.manifest.id },
+            "sandbox provisioning: the demo pack did not apply",
+          );
+          throw new Error(
+            `SANDBOX_PACK_APPLY_FAILED: "${loadedPack?.manifest.id}" did not apply; the reason is in the worker log`,
+          );
+        },
+      );
+      const grants = await grantPersonaRoles(
+        org.orgId,
+        applied.personas,
+        ensureSandboxUserRoles,
+        (line) => logger.info({ tenantId, jobId }, line.trim()),
+      );
+      if (grants.failed > 0) {
+        throw new Error(
+          `SANDBOX_PACK_ROLE_GRANT_FAILED: ${grants.failed} of the pack's people could not be given their role`,
+        );
+      }
+      logger.info(
+        {
+          tenantId,
+          jobId,
+          pack: loadedPack.manifest.id,
+          version: loadedPack.manifest.version,
+          records: applied.entities,
+        },
+        "sandbox provisioning: demo pack applied",
       );
     }
 
@@ -558,6 +703,12 @@ export async function processSandboxProvisioningJob(
       seededAccountCount,
       failedAccountCount,
       installCoreModules,
+      ...(loadedPack
+        ? {
+            pack: loadedPack.manifest.id,
+            packVersion: String(loadedPack.manifest.version),
+          }
+        : {}),
     });
     // T16 (ADR-022 Decision 7): platform-admin-level record, alongside admin_audit_log's
     // tenant-scoped entry above -- see @platform/db's recordPlatformAdminAction doc comment.
@@ -628,12 +779,22 @@ export async function processSandboxProvisioningJob(
             tx.delete(tenants).where(eq(tenants.id, tenantId)),
           ),
         )
-        .catch((deleteErr: unknown) => {
-          rolledBack = false;
-          logger.error(
+        .catch(async (deleteErr: unknown) => {
+          // Not an error yet: a sandbox that already holds teams, services, schedule rules or an org chart (every
+          // pack writes some) cannot have its tenants row deleted, because those foreign keys do not cascade.
+          logger.warn(
             { err: deleteErr, tenantId, jobId },
-            "sandbox provisioning rollback: failed to delete tenant row",
+            "sandbox provisioning rollback: tenant row could not be deleted directly -- handing it to the tenant purge",
           );
+          try {
+            await handOffToTenantPurge(tenantId);
+          } catch (purgeErr) {
+            rolledBack = false;
+            logger.error(
+              { err: purgeErr, tenantId, jobId },
+              "sandbox provisioning rollback: failed to delete the tenant row or hand it to the purge",
+            );
+          }
         });
     }
 
@@ -653,6 +814,7 @@ export async function processSandboxProvisioningJob(
       error: message,
       rolledBack,
       installCoreModules,
+      ...(pack !== undefined ? { pack } : {}),
     }).catch((auditErr: unknown) => {
       logger.error(
         { err: auditErr, tenantId, jobId: jobId },

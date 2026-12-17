@@ -1268,6 +1268,13 @@
       "when": 1795046400000,
       "tag": "0180_files_scan_status_unscanned",
       "breakpoints": false
+    },
+    {
+      "idx": 181,
+      "version": "7",
+      "when": 1795132800000,
+      "tag": "0181_tenants_demo_pack",
+      "breakpoints": false
     }
   ]
 }

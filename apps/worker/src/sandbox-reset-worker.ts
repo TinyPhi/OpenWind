@@ -40,8 +40,11 @@
  */
 
 import { and, eq, isNotNull } from "drizzle-orm";
+import { ensureSandboxUserRoles } from "@platform/auth";
+import { env } from "@platform/config";
 import {
   db,
+  withTenantLifecycleContext,
   withTenantContext,
   withTenantPurgeContext,
   orgEmployees,
@@ -83,6 +86,15 @@ import {
   connection,
 } from "./queues.js";
 import { seedAllModulesData } from "./sandbox-module-data-seed.js";
+import { applyPack, assertApplicableTenant } from "./demo-pack/apply.js";
+import { grantPersonaRoles } from "./demo-pack/grant-roles.js";
+import { describePackLoadError } from "./demo-pack/failure-text.js";
+import {
+  loadPack,
+  PackLoadError,
+  resolvePackDir,
+  type LoadedPack,
+} from "./demo-pack/loader.js";
 
 /**
  * Every table a reset deletes from (SQL names) -- business/module data only. Deliberately
@@ -115,7 +127,21 @@ export const RESET_TENANT_TABLES: readonly string[] = [
 
 const QUEUE_NAME = "sandbox-reset";
 
-type ResetJobData = { tenantId: string; requestedBy: string };
+type ResetJobData = {
+  tenantId: string;
+  requestedBy: string;
+  /**
+   * Change the sandbox to this demo pack, then re-apply it (ADR-022 Amendment 1, #1261). Absent: the recorded pack.
+   * `null`: forget the recorded pack and reset without one, which is the way out when the recorded pack is no
+   * longer installed on this host (every other reset would fail validating it, before wiping anything).
+   */
+  pack?: string | null;
+  /**
+   * Wipe and reseed only, never re-apply a pack. The demo-pack CLI sets it because it applies the pack itself right
+   * after the wipe, and a second apply would refuse a tenant that already holds the pack's records.
+   */
+  skipPack?: boolean;
+};
 
 type JobLike = { id?: string | undefined; data: ResetJobData };
 
@@ -183,13 +209,57 @@ async function auditOutcome(
   );
 }
 
+/**
+ * Loads and checks the pack a reset will re-apply, BEFORE anything is wiped: a pack that is missing, does not
+ * validate, or does not fit the sandbox's modules must fail the reset with the data still there, not after it is gone.
+ * The messages are what the platform admin sees, so they carry the first problem and no filesystem path.
+ */
+async function loadPackForReset(
+  tenantId: string,
+  packId: string,
+  installedModules: readonly string[],
+): Promise<LoadedPack> {
+  let pack: LoadedPack;
+  try {
+    pack = await loadPack(resolvePackDir(env.DEMO_PACKS_DIR, packId));
+  } catch (err) {
+    if (err instanceof PackLoadError) {
+      throw new Error(
+        `SANDBOX_RESET_PACK_INVALID: ${describePackLoadError(err, packId)}`,
+      );
+    }
+    logger.error(
+      { err, tenantId, packId },
+      "sandbox reset: could not read the demo pack",
+    );
+    throw new Error("SANDBOX_RESET_PACK_UNREADABLE");
+  }
+  // A pack that brings its own configuration must not land on a sandbox that also holds the standard modules: their
+  // sample data would be reseeded beside it on every reset.
+  if (
+    pack.manifest.requiresModules.length === 0 &&
+    installedModules.length > 0
+  ) {
+    throw new Error(
+      `SANDBOX_RESET_PACK_MODULES_CONFLICT: this sandbox has the standard modules installed (${installedModules.join(", ")}) and "${pack.manifest.title}" brings its own configuration`,
+    );
+  }
+  await assertApplicableTenant(tenantId, pack.manifest.requiresModules);
+  return pack;
+}
+
 export async function processSandboxResetJob(job: JobLike): Promise<void> {
   const { tenantId } = job.data;
   logger.info({ tenantId, jobId: job.id }, "sandbox reset: starting");
 
   try {
     const [tenant] = await db
-      .select({ isSandbox: tenants.isSandbox, config: tenants.config })
+      .select({
+        isSandbox: tenants.isSandbox,
+        config: tenants.config,
+        zitadelOrgId: tenants.zitadelOrgId,
+        demoPack: tenants.demoPack,
+      })
       .from(tenants)
       .where(eq(tenants.id, tenantId))
       .limit(1);
@@ -202,6 +272,25 @@ export async function processSandboxResetJob(job: JobLike): Promise<void> {
       logger.warn({ tenantId }, "sandbox reset: tenant is not a sandbox");
       throw new Error("SANDBOX_RESET_NOT_A_SANDBOX");
     }
+
+    // ADR-022 Amendment 1 (#1261): the pack to put back after the wipe is the one asked for, else the one the
+    // sandbox already has. Checked now, before the lock and before anything is deleted.
+    const clearPack = job.data.pack === null;
+    const packId =
+      job.data.skipPack || clearPack
+        ? undefined
+        : (job.data.pack ?? tenant.demoPack ?? undefined);
+    const modulesBefore = Array.isArray(
+      (tenant.config as Record<string, unknown> | null)?.["installed_modules"],
+    )
+      ? ((tenant.config as Record<string, unknown>)[
+          "installed_modules"
+        ] as string[])
+      : [];
+    const loadedPack =
+      packId === undefined
+        ? undefined
+        : await loadPackForReset(tenantId, packId, modulesBefore);
 
     const lock = await acquireTenantAdvisoryLock(tenantId, "sandbox-lifecycle");
     if (!lock.acquired) {
@@ -316,6 +405,68 @@ export async function processSandboxResetJob(job: JobLike): Promise<void> {
         "sandbox reset: module data reseeded",
       );
 
+      // The pack goes back in under the same lock, as the tenant through the engines. Accounts, the org chart,
+      // teams, services and schedule rules survive a reset, so the pack's personas bind to the same people and its
+      // configuration is matched by name rather than duplicated. A failure here fails the reset (audited with the
+      // reason): the sandbox is left wiped, not half-filled, and the platform admin can run the reset again.
+      if (loadedPack) {
+        // The engine's own error can carry a database message or a slice of pack content; the job's error is
+        // shown to the platform admin, so the detail goes to the worker log and the audit entry gets a fixed line.
+        const applied = await applyPack(loadedPack, { tenantId }).catch(
+          (err: unknown) => {
+            logger.error(
+              { err, tenantId, jobId: job.id, pack: loadedPack.manifest.id },
+              "sandbox reset: the demo pack did not apply",
+            );
+            throw new Error(
+              `SANDBOX_RESET_PACK_APPLY_FAILED: "${loadedPack.manifest.id}" did not apply; the reason is in the worker log`,
+            );
+          },
+        );
+        const grants = await grantPersonaRoles(
+          tenant.zitadelOrgId,
+          applied.personas,
+          ensureSandboxUserRoles,
+          (line) => logger.info({ tenantId, jobId: job.id }, line.trim()),
+        );
+        if (grants.failed > 0) {
+          throw new Error(
+            `SANDBOX_RESET_PACK_ROLE_GRANT_FAILED: ${grants.failed} of the pack's people could not be given their role`,
+          );
+        }
+        // Only the recorded pack and version change; the lifecycle role may write exactly these two columns.
+        await withTenantLifecycleContext((tx) =>
+          tx
+            .update(tenants)
+            .set({
+              demoPack: loadedPack.manifest.id,
+              demoPackVersion: String(loadedPack.manifest.version),
+            })
+            .where(eq(tenants.id, tenantId)),
+        );
+        logger.info(
+          {
+            tenantId,
+            pack: loadedPack.manifest.id,
+            version: loadedPack.manifest.version,
+            records: applied.entities,
+          },
+          "sandbox reset: demo pack re-applied",
+        );
+      } else if (clearPack && tenant.demoPack) {
+        // Asked to forget the recorded pack (it is no longer installed, or the sandbox should stay empty).
+        await withTenantLifecycleContext((tx) =>
+          tx
+            .update(tenants)
+            .set({ demoPack: null, demoPackVersion: null })
+            .where(eq(tenants.id, tenantId)),
+        );
+        logger.info(
+          { tenantId, previousPack: tenant.demoPack },
+          "sandbox reset: recorded demo pack cleared",
+        );
+      }
+
       // Best-effort, outside the DB transaction -- same convention as tenant-purge.ts's
       // deleteTenantFiles call. Wrapped in try/catch so a transient storage failure doesn't
       // mark the reset job as failed when DB wipe and reseeding already succeeded (#836).
@@ -340,7 +491,16 @@ export async function processSandboxResetJob(job: JobLike): Promise<void> {
       }
     }
 
-    await auditOutcome(job, "sandbox.reset_completed", { cancelledJobCount });
+    await auditOutcome(job, "sandbox.reset_completed", {
+      cancelledJobCount,
+      ...(loadedPack
+        ? {
+            pack: loadedPack.manifest.id,
+            packVersion: String(loadedPack.manifest.version),
+          }
+        : {}),
+      ...(clearPack ? { packCleared: tenant.demoPack ?? null } : {}),
+    });
     // T16 (ADR-022 Decision 7): platform-admin-level record, alongside admin_audit_log's
     // tenant-scoped entry above -- see @platform/db's recordPlatformAdminAction doc comment.
     // Best-effort (PR #859 review [C]): admin_audit_log above is the authoritative record;
