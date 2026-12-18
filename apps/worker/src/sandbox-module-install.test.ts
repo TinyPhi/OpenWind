@@ -29,16 +29,22 @@ const mockUpdate = vi.fn();
 const mockSet = vi.fn();
 const mockUpdateWhere = vi.fn().mockResolvedValue(undefined);
 const mockExecuteRawInTenantContext = vi.fn().mockResolvedValue(undefined);
+const mockInsert = vi.fn();
+const mockValues = vi.fn();
+const mockOnConflict = vi.fn().mockResolvedValue(undefined);
+const mockWithTenantContext = vi.fn();
 
 vi.mock("@platform/db", () => ({
   db: {
     select: (...args: unknown[]) => mockSelect(...args),
-    update: (...args: unknown[]) => mockUpdate(...args),
   },
   executeRawInTenantContext: (...args: unknown[]) =>
     mockExecuteRawInTenantContext(...args),
+  withTenantContext: (...args: unknown[]) => mockWithTenantContext(...args),
   modules: { id: "id", slug: "slug", name: "name", category: "category" },
   tenants: { id: "id", config: "config" },
+  tenantModuleVersions: { tenantId: "tenant_id", moduleSlug: "module_slug" },
+  INITIAL_MODULE_VERSION: "0.0.1",
 }));
 
 vi.mock("@platform/logger", () => ({
@@ -67,6 +73,16 @@ beforeEach(() => {
 
   mockUpdate.mockImplementation(() => ({ set: mockSet }));
   mockSet.mockImplementation(() => ({ where: mockUpdateWhere }));
+  mockInsert.mockImplementation(() => ({ values: mockValues }));
+  mockValues.mockImplementation(() => ({
+    onConflictDoUpdate: mockOnConflict,
+  }));
+  mockWithTenantContext
+    .mockReset()
+    .mockImplementation(
+      (_tenantId: string, fn: (tx: unknown) => Promise<unknown>) =>
+        fn({ update: mockUpdate, insert: mockInsert }),
+    );
 
   mockExecuteRawInTenantContext.mockReset().mockResolvedValue(undefined);
   mockExistsSync.mockReturnValue(true);
@@ -127,6 +143,38 @@ describe("installCoreModulesForSandbox", () => {
 
     expect(result.succeeded).toEqual([]);
     expect(mockUpdate).not.toHaveBeenCalled();
+    expect(mockInsert).not.toHaveBeenCalled();
+  });
+
+  it("records the module version of each succeeded module with the config update, in one tenant-context transaction (#1253)", async () => {
+    mockExecuteRawInTenantContext
+      .mockRejectedValueOnce(new Error("boom"))
+      .mockResolvedValueOnce(undefined);
+
+    await installCoreModulesForSandbox("tenant-1");
+
+    expect(mockWithTenantContext).toHaveBeenCalledTimes(1);
+    expect(mockWithTenantContext).toHaveBeenCalledWith(
+      "tenant-1",
+      expect.any(Function),
+    );
+    expect(mockValues).toHaveBeenCalledTimes(1);
+    expect(mockValues).toHaveBeenCalledWith([
+      expect.objectContaining({
+        tenantId: "tenant-1",
+        moduleSlug: "crm",
+        appliedVersion: "0.0.1",
+      }),
+    ]);
+    expect(mockOnConflict).toHaveBeenCalledWith(
+      expect.objectContaining({
+        set: expect.objectContaining({
+          appliedVersion: "0.0.1",
+          lastError: null,
+          nextAttemptAt: null,
+        }),
+      }),
+    );
   });
 
   it("skips a module with no seed directory without failing it", async () => {
