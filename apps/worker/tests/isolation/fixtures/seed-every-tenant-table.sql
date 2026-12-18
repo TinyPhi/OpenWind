@@ -82,6 +82,7 @@ BEGIN
   INSERT INTO org_employees (tenant_id, user_id, parent_id, name, title, department, email) VALUES (t, u, root, 'Org Cov', 'Engineer', 'engineering', 'org-cov@example.invalid');
   INSERT INTO org_directory_sync_runs (tenant_id, status, triggered_by) VALUES (t, 'completed', u);
   INSERT INTO tenant_settings (tenant_id, default_timezone) VALUES (t, 'UTC');
+  INSERT INTO tenant_module_versions (tenant_id, module_slug) VALUES (t, 'helpdesk');
   -- A tenant-kind request carries no user id, so per-user erasure checks on __USER__ stay clean (#1212).
   INSERT INTO superset_erasure_requests (tenant_id, kind, requested_at) VALUES (t, 'tenant', now());
 

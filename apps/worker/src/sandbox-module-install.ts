@@ -25,6 +25,8 @@ import {
   withTenantContext,
   modules,
   tenants,
+  tenantModuleVersions,
+  INITIAL_MODULE_VERSION,
   workflows,
   entityTypes,
 } from "@platform/db";
@@ -156,13 +158,39 @@ export async function installCoreModulesForSandbox(
       .where(eq(tenants.id, tenantId))
       .limit(1);
     const existingConfig = (tenantRow?.config ?? {}) as Record<string, unknown>;
-    await db
-      .update(tenants)
-      .set({
-        config: { ...existingConfig, installed_modules: succeeded },
-        updatedAt: new Date(),
-      })
-      .where(eq(tenants.id, tenantId));
+    // One transaction with the version rows: tenant_module_versions has RLS, so its insert needs
+    // the tenant context that a plain db write does not carry.
+    await withTenantContext(tenantId, async (tx) => {
+      await tx
+        .update(tenants)
+        .set({
+          config: { ...existingConfig, installed_modules: succeeded },
+          updatedAt: new Date(),
+        })
+        .where(eq(tenants.id, tenantId));
+      await tx
+        .insert(tenantModuleVersions)
+        .values(
+          succeeded.map((moduleSlug) => ({
+            tenantId,
+            moduleSlug,
+            appliedVersion: INITIAL_MODULE_VERSION,
+            appliedAt: new Date(),
+          })),
+        )
+        .onConflictDoUpdate({
+          target: [
+            tenantModuleVersions.tenantId,
+            tenantModuleVersions.moduleSlug,
+          ],
+          set: {
+            appliedVersion: INITIAL_MODULE_VERSION,
+            appliedAt: new Date(),
+            lastError: null,
+            nextAttemptAt: null,
+          },
+        });
+    });
   }
 
   return { succeeded, failed };

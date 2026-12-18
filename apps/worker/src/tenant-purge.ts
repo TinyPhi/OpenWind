@@ -89,6 +89,7 @@ import {
   pluginErrors,
   pluginDefinitions,
   tenantSettings,
+  tenantModuleVersions,
 } from "@platform/db";
 import { env, supersetErasureMode } from "@platform/config";
 import { logger } from "@platform/logger";
@@ -182,6 +183,7 @@ export const PURGED_TENANT_TABLES: readonly string[] = [
   "installed_plugins",
   "idempotency_keys",
   "tenant_settings",
+  "tenant_module_versions",
 ];
 
 /**
@@ -571,6 +573,11 @@ export const tenantPurgeWorker = new Worker<PurgeJobData>(
       await tx
         .delete(tenantSettings)
         .where(eq(tenantSettings.tenantId, tenantId));
+
+      // Module versions (#1253): bookkeeping, no personal data, but the tenant is gone.
+      await tx
+        .delete(tenantModuleVersions)
+        .where(eq(tenantModuleVersions.tenantId, tenantId));
     });
 
     // Mark the tenant row as 'purged' (keeps a tombstone for audit trail, minus the sandbox
