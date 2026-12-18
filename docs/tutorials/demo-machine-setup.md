@@ -40,6 +40,9 @@ cd OpenWind
 
 Write the project name down; you need it in step 3.
 
+Several accounts appear from here on (the identity-provider admin, the operator, a provisioning service account, the sandbox
+logins). [Accounts and sign-ins](accounts-and-sign-ins.md) says which is which and how to recover each.
+
 ## 2. Install the tooling
 
 The demo commands run on the host, so install the workspace and build what the worker needs:

@@ -3,6 +3,17 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — developer and user tutorials, an accounts guide, and a corrected quick start (#1387)]
+
+### Added
+
+- **Four new guides under `docs/tutorials/`.** [Using OpenWind](docs/tutorials/using-openwind.md) (raise and work a request), [OpenWind for administrators](docs/tutorials/openwind-for-admins.md) (people and roles, workflows, automations, on-call, settings), [Developer getting started](docs/tutorials/developer-getting-started.md) and [Your first change](docs/tutorials/developer-first-change.md) (a guided, tested practice change to a module seed).
+- **[Accounts and sign-ins](docs/tutorials/accounts-and-sign-ins.md).** One page that says which login is which (the identity-provider admin, the platform-admin operator, the provisioning service account, the setup users, a sandbox's people), where each signs in, where its password comes from, and how to recover it without e-mail.
+
+### Fixed
+
+- **README and CONTRIBUTING no longer send a new developer down a path that fails.** The quick start was `pnpm install && pnpm bootstrap`, which needs a Zitadel key a fresh clone does not have; it is now `./setup.sh` (`setup.bat` on Windows), as `docs/local-setup.md` already said. The credentials table listed an `owAgent` user that does not exist and a Zitadel console login that setup does not create; the API address and a `/docs` page that are not there are gone; the reset instructions now use `pnpm dev:reset`. CONTRIBUTING's dependency rule says `entity-engine` depends on `db` and `line-items`, matching `CLAUDE.md`.
+
 ## [Unreleased — commit-message lint accepts the scope Dependabot uses for devDependency updates (#1379)]
 
 ### Fixed

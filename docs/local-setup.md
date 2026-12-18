@@ -981,8 +981,6 @@ docker compose run --rm migrate
 ```
 
 `pnpm reset:data` clears and re-syncs the catalog in one transaction, so it never leaves it empty.
-Compose does not yet have a one-shot `migrate` service that `ow-backend` waits on, so `docker
-compose up -d` alone on a fresh database does not populate the catalog; run bootstrap first.
 
 ### Port already in use
 
