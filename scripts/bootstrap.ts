@@ -35,7 +35,13 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createSign } from "node:crypto";
 import { ensureUserProjectRoles } from "./lib/zitadel-user-grants.js";
-import { zitadelHttp, type ZitadelHttpMethod } from "./lib/zitadel-http.js";
+import { createZitadelCall, zitadelHttp } from "./lib/zitadel-http.js";
+import {
+  isNoChangeError,
+  planOidcAppUpdate,
+  planProjectUpdate,
+  type JsonObject,
+} from "./lib/zitadel-config.js";
 import {
   ROTATE_INTROSPECTION_FLAG,
   BootstrapSecretsError,
@@ -299,32 +305,7 @@ const httpGet = (
 ): Promise<{ status: number; text: string }> =>
   zitadelHttp("GET", url, hostOverride, headers);
 
-async function zCall(
-  path: string,
-  token: string,
-  options: { method?: ZitadelHttpMethod; body?: unknown } = {},
-): Promise<unknown> {
-  const method = options.method ?? "GET";
-  const commonHeaders: Record<string, string> = {
-    "Content-Type": "application/json",
-    Authorization: `Bearer ${token}`,
-  };
-  const result = await zitadelHttp(
-    method,
-    `${ZITADEL_BASE}${path}`,
-    _ZITADEL_EXTERNAL_DOMAIN,
-    commonHeaders,
-    method === "GET"
-      ? undefined
-      : options.body !== undefined
-        ? JSON.stringify(options.body)
-        : "",
-  );
-  if (result.status < 200 || result.status >= 300) {
-    throw new Error(`${method} ${path} → ${result.status}: ${result.text}`);
-  }
-  return JSON.parse(result.text) as unknown;
-}
+const zCall = createZitadelCall(ZITADEL_BASE, _ZITADEL_EXTERNAL_DOMAIN);
 
 // ── JWT Profile Grant (authNexus pattern) ────────────────────────────────────
 // Once ZITADEL_KEY_JSON is in .env.local, bootstrap is fully headless — no PAT.
@@ -530,26 +511,36 @@ async function runZitadelSetup(
         },
       ],
     },
-  })) as { result?: Array<{ id: string; name: string }> };
+  })) as { result?: Array<{ id: string; name: string } & JsonObject> };
 
-  let projectId =
-    searchRes.result?.find((p) => p.name === PROJECT_NAME)?.id ?? null;
+  const existingProject = searchRes.result?.find(
+    (p) => p.name === PROJECT_NAME,
+  );
+  let projectId = existingProject?.id ?? null;
 
-  if (projectId) {
+  if (projectId && existingProject) {
     ok(`Project "${PROJECT_NAME}" already exists`);
-    // Ensure projectRoleAssertion is enabled — roles won't appear in JWT without it
-    try {
-      await zCall(`/management/v1/projects/${projectId}`, pat, {
-        method: "PUT",
-        body: {
-          name: PROJECT_NAME,
-          projectRoleAssertion: true,
-          projectRoleCheck: false,
-          hasProjectCheck: false,
-        },
-      });
-    } catch {
-      /* best effort */
+    // Roles won't appear in the JWT without projectRoleAssertion. Change only that: a role or grant check an
+    // operator turned on in the console stays on.
+    const projectUpdate = planProjectUpdate(existingProject, PROJECT_NAME);
+    if (projectUpdate) {
+      try {
+        await zCall(`/management/v1/projects/${projectId}`, pat, {
+          method: "PUT",
+          body: projectUpdate.body,
+        });
+        ok(
+          `Project "${PROJECT_NAME}" updated: ${projectUpdate.changes.join("; ")}`,
+        );
+      } catch (e) {
+        if (isNoChangeError(e)) {
+          ok(`Project "${PROJECT_NAME}" is already up to date`);
+        } else {
+          warn(
+            `Could not update project "${PROJECT_NAME}": ${String(e).slice(0, 300)}`,
+          );
+        }
+      }
     }
   } else {
     const created = (await zCall("/management/v1/projects", pat, {
@@ -613,7 +604,7 @@ async function runZitadelSetup(
     result?: Array<{
       id: string;
       name: string;
-      oidcConfig?: { clientId: string };
+      oidcConfig?: { clientId: string } & JsonObject;
     }>;
   };
 
@@ -623,7 +614,7 @@ async function runZitadelSetup(
 
   // Include APP_URL / CORS_ORIGIN in redirect URIs when set.
   // APP_URL is the new base var; CORS_ORIGIN is the legacy alias — check both.
-  const corsOrigin = process.env["APP_URL"] ?? process.env["CORS_ORIGIN"];
+  const corsOrigin = process.env["APP_URL"] || process.env["CORS_ORIGIN"];
   const extraOrigins: string[] = corsOrigin ? [corsOrigin] : [];
   const oidcPayload = {
     redirectUris: [
@@ -657,18 +648,29 @@ async function runZitadelSetup(
     oidcClientId = existingApp.oidcConfig.clientId;
     oidcClientSecret = "<existing>";
     ok(`OIDC app "${APP_NAME}" already exists`);
-    // Update config in case redirect URIs changed
-    try {
-      await zCall(
-        `/management/v1/projects/${projectId}/apps/${existingApp.id}/oidc`,
-        pat,
-        {
-          method: "PUT",
-          body: oidcPayload,
-        },
-      );
-    } catch {
-      /* best effort */
+    // Add what bootstrap needs and keep the rest: a redirect address added in the console must survive a re-run, and
+    // a re-run with an empty APP_URL must not shrink the list.
+    const appUpdate = planOidcAppUpdate(existingApp.oidcConfig, oidcPayload);
+    if (appUpdate) {
+      try {
+        await zCall(
+          `/management/v1/projects/${projectId}/apps/${existingApp.id}/oidc_config`,
+          pat,
+          {
+            method: "PUT",
+            body: appUpdate.body,
+          },
+        );
+        ok(`OIDC app "${APP_NAME}" updated: ${appUpdate.changes.join("; ")}`);
+      } catch (e) {
+        if (isNoChangeError(e)) {
+          ok(`OIDC app "${APP_NAME}" is already up to date`);
+        } else {
+          warn(
+            `Could not update OIDC app "${APP_NAME}": ${String(e).slice(0, 300)}`,
+          );
+        }
+      }
     }
   } else {
     const created = (await zCall(
@@ -815,7 +817,9 @@ async function runZitadelSetup(
       "Login policy updated — users can log in with username only (no @domain needed)",
     );
   } catch (e) {
-    warn(`Could not update domain policy: ${String(e)}`);
+    warn(
+      `Could not update domain policy (a known problem, see #1391; sign-in by username already works on a stock instance): ${String(e).slice(0, 200)}`,
+    );
   }
 
   // 8. Write env vars
@@ -1218,7 +1222,8 @@ async function main(): Promise<void> {
   step(10, "Bootstrap complete");
 
   const appUrl =
-    process.env["CORS_ORIGIN"] ??
+    process.env["APP_URL"] ||
+    process.env["CORS_ORIGIN"] ||
     `http://localhost:${process.env["ADMIN_UI_HOST_PORT"] ?? "3001"}`;
 
   console.log(`

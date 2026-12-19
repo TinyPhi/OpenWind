@@ -49,3 +49,36 @@ export function zitadelHttp(
     req.end();
   });
 }
+
+/**
+ * A Zitadel management call that sends the method it is given, a JSON body for anything but GET, and throws with the
+ * status and Zitadel's answer on a non-2xx. bootstrap's own `zCall` is this, bound to its address and Host header, so
+ * the dropped-method bug (#1389) is caught by a test of the same function bootstrap uses.
+ */
+export function createZitadelCall(base: string, hostOverride: string) {
+  return async function zCall(
+    path: string,
+    token: string,
+    options: { method?: ZitadelHttpMethod; body?: unknown } = {},
+  ): Promise<unknown> {
+    const method = options.method ?? "GET";
+    const result = await zitadelHttp(
+      method,
+      `${base}${path}`,
+      hostOverride,
+      {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      method === "GET"
+        ? undefined
+        : options.body !== undefined
+          ? JSON.stringify(options.body)
+          : "",
+    );
+    if (result.status < 200 || result.status >= 300) {
+      throw new Error(`${method} ${path} → ${result.status}: ${result.text}`);
+    }
+    return JSON.parse(result.text) as unknown;
+  };
+}

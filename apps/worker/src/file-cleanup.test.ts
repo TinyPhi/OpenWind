@@ -46,8 +46,10 @@ const mockIsTenantActive = vi.fn();
 const mockWithTenantContext = vi.fn();
 const mockTxSelect = vi.fn();
 const mockTxDelete = vi.fn();
+const mockTxUpdate = vi.fn();
 const fakeTx = {
   select: (...a: unknown[]) => mockTxSelect(...a),
+  update: (...a: unknown[]) => mockTxUpdate(...a),
   delete: (...a: unknown[]) => mockTxDelete(...a),
 };
 
@@ -91,8 +93,20 @@ function mockDelete() {
   return chain;
 }
 
+// The claim: update(files).set(...).where(...).returning(...). `claimed` is what the row-level
+// predicate matched: one row when the file was still pending and stale, none when it changed.
+function mockClaim(claimed: boolean) {
+  const chain = { set: vi.fn(), where: vi.fn(), returning: vi.fn() };
+  chain.set.mockReturnValue(chain);
+  chain.where.mockReturnValue(chain);
+  chain.returning.mockResolvedValue(claimed ? [{ id: "claimed" }] : []);
+  mockTxUpdate.mockReturnValue(chain);
+  return chain;
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
+  mockClaim(true);
   mockUnlink.mockResolvedValue(undefined);
   mockTenantRows.mockResolvedValue([{ id: "tenant-1", trialEndsAt: null }]);
   mockIsTenantActive.mockResolvedValue(true);
@@ -150,7 +164,56 @@ describe("file-cleanup worker", () => {
     expect(mockTxDelete).toHaveBeenCalledTimes(1);
   });
 
-  it("continues purging remaining files if one on-disk deletion fails", async () => {
+  it("claims a pending file before it touches the bytes (#1361)", async () => {
+    mockSelect([
+      { id: "file-1", storageKey: "k/f.pdf", scanStatus: "pending" },
+    ]);
+    mockDelete();
+    const order: string[] = [];
+    mockTxUpdate.mockImplementation(() => {
+      order.push("claim");
+      return mockClaim(true);
+    });
+    mockUnlink.mockImplementation(async () => {
+      order.push("unlink");
+    });
+    mockTxDelete.mockImplementation(() => {
+      order.push("delete");
+      return { where: vi.fn().mockResolvedValue(undefined) };
+    });
+
+    await capturedProcessor!();
+
+    expect(order).toEqual(["claim", "unlink", "delete"]);
+  });
+
+  it("leaves a file alone when the claim matches nothing: the scan finished or a rescan re-queued it", async () => {
+    mockSelect([
+      { id: "file-1", storageKey: "k/f.pdf", scanStatus: "pending" },
+    ]);
+    mockClaim(false);
+    mockDelete();
+
+    await capturedProcessor!();
+
+    expect(mockUnlink).not.toHaveBeenCalled();
+    expect(mockTxDelete).not.toHaveBeenCalled();
+  });
+
+  it("does not claim a row that is already deleted, and removes its bytes and row", async () => {
+    mockSelect([
+      { id: "file-2", storageKey: "k/f2.pdf", scanStatus: "deleted" },
+    ]);
+    mockDelete();
+
+    await capturedProcessor!();
+
+    expect(mockTxUpdate).not.toHaveBeenCalled();
+    expect(mockUnlink).toHaveBeenCalledTimes(1);
+    expect(mockTxDelete).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the row when the bytes cannot be deleted, so the next run retries, and carries on", async () => {
     mockSelect([
       { id: "file-1", storageKey: "k/file-1.pdf", scanStatus: "pending" },
       { id: "file-2", storageKey: "k/file-2.pdf", scanStatus: "deleted" },
@@ -162,7 +225,26 @@ describe("file-cleanup worker", () => {
 
     await capturedProcessor!();
 
-    expect(mockTxDelete).toHaveBeenCalledTimes(2);
+    // file-1 stays as a `deleted` row (claimed, bytes not gone); only file-2 is removed.
+    expect(mockTxDelete).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ fileId: "file-1" }),
+      expect.stringContaining("row kept"),
+    );
+  });
+
+  it("counts a file that is already gone from disk as deleted and removes its row", async () => {
+    mockSelect([
+      { id: "file-1", storageKey: "k/f.pdf", scanStatus: "deleted" },
+    ]);
+    mockUnlink.mockRejectedValueOnce(
+      Object.assign(new Error("gone"), { code: "ENOENT" }),
+    );
+    mockDelete();
+
+    await capturedProcessor!();
+
+    expect(mockTxDelete).toHaveBeenCalledTimes(1);
   });
 
   it("leaves a tenant that is not active alone, and still sweeps the next one (#1361)", async () => {
@@ -180,8 +262,9 @@ describe("file-cleanup worker", () => {
 
     await capturedProcessor!();
 
-    // Only the active tenant's work ran: its query, its unlink, its delete.
+    // Only the active tenant's work ran: its query, its claim, its delete.
     expect(mockWithTenantContext.mock.calls.map((c) => c[0])).toEqual([
+      "tenant-on",
       "tenant-on",
       "tenant-on",
     ]);

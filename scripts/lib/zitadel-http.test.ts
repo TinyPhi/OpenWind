@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, describe, it } from "node:test";
-import { zitadelHttp } from "./zitadel-http.js";
+import { createZitadelCall, zitadelHttp } from "./zitadel-http.js";
 
 interface Seen {
   method: string | undefined;
@@ -93,5 +93,43 @@ describe("zitadelHttp (#1389)", () => {
     closed.close();
     assert.equal(res.status, 405);
     assert.equal(res.text, '{"code":12}');
+  });
+});
+
+describe("createZitadelCall (#1390)", () => {
+  it("sends the method it is given with a JSON body and the bearer token", async () => {
+    const zCall = createZitadelCall(base, "localhost");
+    const res = await zCall("/management/v1/users/1/secret", "tok", {
+      method: "PUT",
+      body: { a: 1 },
+    });
+    assert.deepEqual(res, { ok: true });
+    assert.equal(last?.method, "PUT");
+    assert.equal(last?.auth, "Bearer tok");
+    assert.equal(last?.body, '{"a":1}');
+  });
+
+  it("defaults to GET with no body", async () => {
+    await createZitadelCall(base, "localhost")("/x", "tok");
+    assert.equal(last?.method, "GET");
+    assert.equal(last?.body, "");
+  });
+
+  it("throws with the status and Zitadel's answer on a non-2xx", async () => {
+    const closed = createServer((_req, res) => {
+      res.statusCode = 405;
+      res.end('{"code":12}');
+    });
+    await new Promise<void>((resolve) =>
+      closed.listen(0, "127.0.0.1", resolve),
+    );
+    const port = (closed.address() as AddressInfo).port;
+    await assert.rejects(
+      createZitadelCall(`http://127.0.0.1:${port}`, "localhost")("/y", "t", {
+        method: "PUT",
+      }),
+      /PUT \/y .* 405: \{"code":12\}/,
+    );
+    closed.close();
   });
 });

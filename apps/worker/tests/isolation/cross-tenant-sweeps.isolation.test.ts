@@ -13,6 +13,7 @@
 
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { sql } from "drizzle-orm";
+import fsp from "node:fs/promises";
 
 // Must run before @platform/db is imported: the worker pool is created from this URL.
 vi.hoisted(() => {
@@ -52,7 +53,13 @@ vi.mock("../../src/queues.js", () => ({
 }));
 
 vi.mock("node:fs/promises", () => ({
-  default: { unlink: vi.fn().mockRejectedValue(new Error("ENOENT")) },
+  default: {
+    unlink: vi
+      .fn()
+      .mockRejectedValue(
+        Object.assign(new Error("ENOENT"), { code: "ENOENT" }),
+      ),
+  },
 }));
 
 const TENANT_A = "ffffffff-1078-4000-a000-00000000000a";
@@ -228,6 +235,64 @@ describe("cross-tenant sweeps as NOBYPASSRLS app_user (#1078)", () => {
         `tenants/${tenantId}/files/rescanned-pending.txt`,
       ]);
     }
+  });
+
+  it("file-cleanup keeps the row of a claimed file whose bytes could not be deleted, and finishes it on the next run (#1361)", async () => {
+    const key = `tenants/${TENANT_A}/files/claimed-stuck.txt`;
+    const old = ago(48 * HOUR).toISOString();
+    await adminRows(`INSERT INTO files (tenant_id, module_slug, original_name, storage_key,
+      mime_type, size_bytes, scan_status, uploaded_by, created_at, updated_at) VALUES
+      ('${TENANT_A}', 'm', 'n.txt', '${key}', 'text/plain', 1, 'pending', 'u', '${old}', '${old}')`);
+    const stuck = (): Promise<Record<string, unknown>[]> =>
+      adminRows(
+        `SELECT scan_status FROM files WHERE tenant_id = '${TENANT_A}' AND storage_key = '${key}'`,
+      );
+
+    vi.mocked(fsp.unlink).mockRejectedValueOnce(
+      Object.assign(new Error("EACCES"), { code: "EACCES" }),
+    );
+    await runFileCleanup();
+    // Claimed (pending -> deleted) and kept: it no longer counts toward quota, and the retry is not lost.
+    expect(await stuck()).toEqual([{ scan_status: "deleted" }]);
+
+    await runFileCleanup();
+    expect(await stuck()).toEqual([]);
+  });
+
+  it("file-cleanup leaves alone a file whose scan finishes after it was selected (#1361)", async () => {
+    const keys = ["race-x", "race-y"].map(
+      (n) => `tenants/${TENANT_A}/files/${n}.txt`,
+    );
+    const old = ago(48 * HOUR).toISOString();
+    await adminRows(`INSERT INTO files (tenant_id, module_slug, original_name, storage_key,
+      mime_type, size_bytes, scan_status, uploaded_by, created_at, updated_at) VALUES
+      ${keys.map((k) => `('${TENANT_A}', 'm', 'n.txt', '${k}', 'text/plain', 1, 'pending', 'u', '${old}', '${old}')`).join(",")}`);
+
+    // Both rows are selected as stale. While the first one's bytes are being deleted, the scan
+    // worker finishes the other: its claim must then match nothing, and its bytes stay.
+    const unlinked: string[] = [];
+    vi.mocked(fsp.unlink).mockImplementationOnce(async (path) => {
+      const first = keys.find((k) => String(path).endsWith(k));
+      unlinked.push(String(first));
+      const other = keys.find((k) => k !== first);
+      await adminRows(
+        `UPDATE files SET scan_status = 'clean' WHERE tenant_id = '${TENANT_A}' AND storage_key = '${other}'`,
+      );
+    });
+    await runFileCleanup();
+
+    const rows = await adminRows(
+      `SELECT storage_key, scan_status FROM files WHERE tenant_id = '${TENANT_A}' AND storage_key IN (${keys.map((k) => `'${k}'`).join(",")})`,
+    );
+    expect(rows).toEqual([
+      {
+        storage_key: keys.find((k) => k !== unlinked[0]),
+        scan_status: "clean",
+      },
+    ]);
+    expect(vi.mocked(fsp.unlink)).not.toHaveBeenCalledWith(
+      expect.stringContaining(String(rows[0]?.["storage_key"])),
+    );
   });
 
   it("connector-poll-scheduler schedules each tenant's installation under its own tenant id", async () => {
