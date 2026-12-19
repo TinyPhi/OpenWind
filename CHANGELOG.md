@@ -3,6 +3,17 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — admins are no longer signed out right after login: introspection uses an API application (#1391)]
+
+### Fixed
+
+- **Admin logins (such as `owAdmin`, and every sandbox's admin) are no longer signed out within a second of signing in on a stack built by `setup.sh`.** Admin-only API routes ask Zitadel whether a token is still active, using a client id and secret that bootstrap stored from a machine user. Zitadel 4.x refuses a machine user's secret on that endpoint (`unauthorized_client`), so the route answered 401 and the UI signed the admin out. Bootstrap (and `pnpm setup-auth`) now keep an **API application** named `openwind-introspection` in the OpenWind project and store its client id and secret in the same two variables, `ZITADEL_INTROSPECTION_CLIENT_ID` and `ZITADEL_INTROSPECTION_CLIENT_SECRET`. A stack that still holds the machine user's pair is detected (the stored client id is not the application's) and gets a new secret on the next bootstrap run; the machine user is no longer created.
+- **A refused optional request no longer ends the session.** The admin UI's API-key expiry banner is a courtesy request; a 401 on it used to try a token refresh and then sign the user out. `fetchWithAuth` takes an `optional` flag, and the banner sets it.
+
+### Changed
+
+- **Production, one time:** the first bootstrap run after this change creates the application and writes a new introspection client id **and** secret to the secrets file. Patch both into OpenBao and restart the API and worker (see the runbook). Until then admin-only routes keep answering 401 there, as before.
+
 ## [Unreleased — a platform admin can create a sandbox with a demo pack, and Reset puts the pack back (#1261, backend)]
 
 ### Added

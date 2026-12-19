@@ -176,6 +176,28 @@ describe("fetchWithAuth 401 error shape", () => {
     expect(err).not.toHaveProperty("isAuthError");
     expect(mockEndSession).not.toHaveBeenCalled();
   });
+
+  // #1391: an optional request (the API-key expiry banner) that the server refuses must not sign the user out.
+  it("an optional request that gets a 401 does not refresh, end the session or flag an auth error", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(401, {
+        error: "UNAUTHORIZED",
+        message: "Token is not active",
+      }),
+    );
+
+    const err: unknown = await fetchWithAuth(
+      "/api/api-keys?expiringWithinDays=14",
+      {},
+      { optional: true },
+    ).catch((e: unknown) => e);
+
+    expect(err).toMatchObject({ status: 401, message: "Token is not active" });
+    expect(err).not.toHaveProperty("isAuthError");
+    expect(mockSilentRefresh).not.toHaveBeenCalled();
+    expect(mockEndSession).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("cross-origin URL rejection (CodeQL: server-side request forgery)", () => {
