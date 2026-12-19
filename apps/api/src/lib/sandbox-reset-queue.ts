@@ -14,6 +14,11 @@ import { connection } from "./redis.js";
 export interface SandboxResetJobPayload {
   tenantId: string;
   requestedBy: string;
+  /**
+   * Change the sandbox to this demo pack before re-applying (ADR-022 Amendment 1). Absent: re-apply the recorded
+   * pack, if any. null: forget the recorded pack and reset without one.
+   */
+  pack?: string | null;
 }
 
 export const sandboxResetQueue = new Queue<SandboxResetJobPayload>(
