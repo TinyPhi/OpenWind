@@ -44,8 +44,10 @@ You do not need e-mail for any of these. An identity-provider administrator can 
 1. Sign in to the Zitadel console as the identity-provider admin (first row of the table).
 2. Open **Users** and find the person. A sandbox's people live in that sandbox's own organisation: switch organisation
    in the console first (the organisation selector at the top).
-3. Open the user and use the password action (**Set Password**). Choose a password and untick _User must change
-   password_, so that nobody is asked to change it in the middle of a demo.
+3. Open the user, open the **Password and Security** tab, and use the edit (pencil) icon on the **PASSWORD** card
+   (it has no text label). Choose a password and untick _User must change password_, so that nobody is asked to
+   change it in the middle of a demo. The **Actions** menu at the top of the user page only offers Deactivate and
+   Delete User.
 4. Tell the person, and write it on the [presenter card](presenter-card-template.md), which stays outside the
    repository.
 

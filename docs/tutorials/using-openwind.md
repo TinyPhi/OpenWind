@@ -34,7 +34,7 @@ If you were signed out for being idle, or the screen says your session has expir
 
 ## 2. Raise a request
 
-1. Open **Records** in the menu. You see one card per workflow, each with a count of your records.
+1. Open **Records** in the menu. You see one card per workflow, each with a count of your records. (A brand-new organisation has none until an administrator installs a template, and then says "No workflows exist in this tenant yet".)
 2. On the workflow you want, choose **View Records →**, then the **+** button (titled "New …"). If the workflow is
    empty you see **Create the first one**.
 3. Fill in the form. It has two tabs:
