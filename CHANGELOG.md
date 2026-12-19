@@ -3,6 +3,12 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — bootstrap sends its Zitadel PUT calls as PUT (#1389)]
+
+### Fixed
+
+- **`scripts/bootstrap.ts` no longer sends every non-GET request to Zitadel as a POST.** Its four PUT calls (turning on role assertion for the project, refreshing the OIDC app's redirect URIs and grant types, generating the introspection service account's secret, and the domain policy) all answered 405 and were swallowed by a `try/catch`, so a stack built by `setup.sh` kept an empty `ZITADEL_INTROSPECTION_CLIENT_SECRET` and an OIDC app that had never been updated on re-runs. The request method now reaches Zitadel (the helper moved to `scripts/lib/zitadel-http.ts` with a test that fails if the method is dropped), and a failed introspection-secret step now prints Zitadel's answer instead of only "using PAT fallback". The domain-policy call still answers 405 (its path is wrong, not its method) and is left as a warning on purpose; see the issue.
+
 ## [Unreleased — commit-message lint accepts the scope Dependabot uses for devDependency updates (#1379)]
 
 ### Fixed

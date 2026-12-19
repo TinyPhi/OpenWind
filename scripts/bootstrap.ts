@@ -34,8 +34,8 @@ import { existsSync, readFileSync, writeFileSync, copyFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createSign } from "node:crypto";
-import { request as nodeHttpRequest } from "node:http";
 import { ensureUserProjectRoles } from "./lib/zitadel-user-grants.js";
+import { zitadelHttp, type ZitadelHttpMethod } from "./lib/zitadel-http.js";
 import {
   ROTATE_INTROSPECTION_FLAG,
   BootstrapSecretsError,
@@ -284,104 +284,42 @@ function saveProducedVars(vars: Record<string, string>): void {
 // connect to http://zitadel:8080 (internal Docker name) while sending
 // Host: localhost (the EXTERNALDOMAIN Zitadel's instance is registered for).
 
-function httpPost(
+const httpPost = (
   url: string,
   hostOverride: string,
   headers: Record<string, string>,
   body: string,
-): Promise<{ status: number; text: string }> {
-  return new Promise((resolve, reject) => {
-    const parsed = new URL(url);
-    const bodyBuf = Buffer.from(body);
-    const req = nodeHttpRequest(
-      {
-        hostname: parsed.hostname,
-        port: parsed.port ? parseInt(parsed.port) : 80,
-        path: parsed.pathname + parsed.search,
-        method: "POST",
-        headers: {
-          ...headers,
-          Host: hostOverride,
-          "Content-Length": bodyBuf.length.toString(),
-        },
-      },
-      (res) => {
-        let data = "";
-        res.on("data", (chunk: Buffer) => {
-          data += chunk.toString();
-        });
-        res.on("end", () =>
-          resolve({ status: res.statusCode ?? 0, text: data }),
-        );
-      },
-    );
-    req.setTimeout(15_000, () => {
-      req.destroy(new Error("Zitadel API request timed out"));
-    });
-    req.on("error", reject);
-    req.write(bodyBuf);
-    req.end();
-  });
-}
+): Promise<{ status: number; text: string }> =>
+  zitadelHttp("POST", url, hostOverride, headers, body);
 
-function httpGet(
+const httpGet = (
   url: string,
   hostOverride: string,
   headers: Record<string, string>,
-): Promise<{ status: number; text: string }> {
-  return new Promise((resolve, reject) => {
-    const parsed = new URL(url);
-    const req = nodeHttpRequest(
-      {
-        hostname: parsed.hostname,
-        port: parsed.port ? parseInt(parsed.port) : 80,
-        path: parsed.pathname + parsed.search,
-        method: "GET",
-        headers: { ...headers, Host: hostOverride },
-      },
-      (res) => {
-        let data = "";
-        res.on("data", (chunk: Buffer) => {
-          data += chunk.toString();
-        });
-        res.on("end", () =>
-          resolve({ status: res.statusCode ?? 0, text: data }),
-        );
-      },
-    );
-    req.setTimeout(15_000, () => {
-      req.destroy(new Error("Zitadel API request timed out"));
-    });
-    req.on("error", reject);
-    req.end();
-  });
-}
+): Promise<{ status: number; text: string }> =>
+  zitadelHttp("GET", url, hostOverride, headers);
 
 async function zCall(
   path: string,
   token: string,
-  options: { method?: string; body?: unknown } = {},
+  options: { method?: ZitadelHttpMethod; body?: unknown } = {},
 ): Promise<unknown> {
   const method = options.method ?? "GET";
   const commonHeaders: Record<string, string> = {
     "Content-Type": "application/json",
     Authorization: `Bearer ${token}`,
   };
-  let result: { status: number; text: string };
-  if (method === "GET") {
-    result = await httpGet(
-      `${ZITADEL_BASE}${path}`,
-      _ZITADEL_EXTERNAL_DOMAIN,
-      commonHeaders,
-    );
-  } else {
-    result = await httpPost(
-      `${ZITADEL_BASE}${path}`,
-      _ZITADEL_EXTERNAL_DOMAIN,
-      commonHeaders,
-      options.body !== undefined ? JSON.stringify(options.body) : "",
-    );
-  }
+  const result = await zitadelHttp(
+    method,
+    `${ZITADEL_BASE}${path}`,
+    _ZITADEL_EXTERNAL_DOMAIN,
+    commonHeaders,
+    method === "GET"
+      ? undefined
+      : options.body !== undefined
+        ? JSON.stringify(options.body)
+        : "",
+  );
   if (result.status < 200 || result.status >= 300) {
     throw new Error(`${method} ${path} → ${result.status}: ${result.text}`);
   }
@@ -822,8 +760,10 @@ async function runZitadelSetup(
       introspectionClientId = creds.clientId;
       introspectionClientSecret = creds.clientSecret;
       ok("Generated new ZITADEL_INTROSPECTION_CLIENT_SECRET");
-    } catch {
-      warn("Could not generate introspection credentials — using PAT fallback");
+    } catch (e) {
+      warn(
+        `Could not generate introspection credentials (${String(e).slice(0, 300)}) — using PAT fallback`,
+      );
     }
   }
 
