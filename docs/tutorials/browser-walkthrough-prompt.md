@@ -13,8 +13,10 @@ Nothing here holds a password. You give the agent logins in the chat, not in a f
    (titles start with `QA-`) and may install the Helpdesk template.
 2. Open an agent that can drive a real browser, take screenshots and write files (or paste its results back).
 3. Paste everything between `=== PROMPT START ===` and `=== PROMPT END ===` into the agent.
-4. When it asks, give it in the chat: `owAdmin` and `owUser` (the setup defaults), the operator `demo.operator` and its
-   password, the Zitadel console admin, and a sandbox login link if you want section I. Whatever you do not have, it
+4. When it asks, give it in the chat only logins for **this throwaway stack**: `owAdmin` and `owUser` (the setup
+   defaults), and the operator `demo.operator` if you want section I. Never give an AI agent the Zitadel console
+   admin: that account controls every login on the instance. Section J (the console) is therefore a human step, listed
+   at the end of the prompt. Wipe the stack, or change the passwords, afterwards. Whatever you do not give, the agent
    marks BLOCKED.
 5. Read `results.md`. The "Differences" section is what to fix in the guides, or to file as issues.
 
@@ -32,7 +34,7 @@ skip steps silently.
 OpenWind, a workflow platform, running on this machine:
 
 - App: http://localhost:3001 (sign-in is delegated to Zitadel at http://localhost:8080)
-- Zitadel console: http://localhost:8080/ui/console
+- Zitadel sign-in: http://localhost:8080 (you will be sent there when you press Login)
 - Platform-admin sign-in: http://localhost:3001/platform-admin/login
 
 Only use these addresses. Never visit any other site.
@@ -184,13 +186,11 @@ Use a fresh private window.
 | I6  | If a sandbox exists, open its detail panel 📷                                | A "Login link" of the form `http://localhost:3001/login?org=<code>`                                                     |
 | I7  | Open that login link in a private window 📷                                  | The sign-in page shows the sandbox's organisation name (and logo, if set)                                               |
 
-### J. Zitadel console (account: the console admin from me; look, change nothing)
+### J. Zitadel console (a human step, not for the agent)
 
-| ID  | Do                                                                    | Expected                                                                                                                                                                                                              |
-| --- | --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| J1  | Open http://localhost:8080/ui/console and sign in 📷                  | The console opens                                                                                                                                                                                                     |
-| J2  | Open **Users**, then the user `demo.operator` (or `owUser`) 📷        | A user page with a way to change the password. Record where the password edit control is and what it is called (expected: on the **Password and Security** tab, an edit icon on the PASSWORD card). **Do not use it** |
-| J3  | Find the organisation switcher near the top and record where it is 📷 | An organisation switcher exists. Record its position and label                                                                                                                                                        |
+Do **not** give the agent the console administrator's password. If you want this checked, sign in to
+`http://localhost:8080/ui/console` yourself and confirm: the user page of `demo.operator` has a **Password and
+Security** tab with an edit icon on the PASSWORD card, and an organisation switcher sits at the top left.
 
 ## Finish
 

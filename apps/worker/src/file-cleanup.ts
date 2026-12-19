@@ -3,11 +3,11 @@
  *
  * Recurring BullMQ job (every hour) that purges stale pending files:
  *  - Files with scan_status = 'pending' and updated_at < now() - 24h
- *  - Deletes the on-disk file
- *  - Deletes the row from the files table
+ *  - Claims each one (pending -> deleted) before touching its bytes
+ *  - Deletes the on-disk file, then the row, only once the bytes are gone
  *
- * Quota is implicit — it's the aggregate of active file rows.
- * Deleting the row automatically releases the used bytes from the aggregate.
+ * Quota is implicit — it's the aggregate of active file rows, and `deleted` rows are not
+ * counted, so the claim releases the used bytes at once.
  *
  * This handles the case where a client initiates an upload but never completes
  * it (client crash, network error, tab closed).
@@ -28,6 +28,15 @@ const QUEUE_NAME = "file-cleanup";
 const BATCH_LIMIT = 500;
 
 // ── Cleanup processor ─────────────────────────────────────────────────────────
+
+function isNotFound(err: unknown): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    "code" in err &&
+    err.code === "ENOENT"
+  );
+}
 
 async function cleanupTenant(
   tenantId: string,
@@ -66,22 +75,58 @@ async function cleanupTenant(
 
   for (const file of staleFiles) {
     try {
-      // Delete on-disk file (best-effort; row deletion still proceeds on error)
+      // The select above is a snapshot: the scan worker may have marked this file `clean`, or
+      // files:rescan may have re-queued it, since. Claim the row first, and only if it is still
+      // pending and stale, so the bytes of a file that just passed its scan are never touched.
+      if (file.scanStatus === "pending") {
+        const claimed = await withTenantContext(tenantId, (tx) =>
+          tx
+            .update(files)
+            .set({ scanStatus: "deleted", updatedAt: new Date() })
+            .where(
+              and(
+                eq(files.id, file.id),
+                eq(files.tenantId, tenantId),
+                eq(files.scanStatus, "pending"),
+                lt(files.updatedAt, cutoff),
+              ),
+            )
+            .returning({ id: files.id }),
+        );
+        if (claimed.length === 0) {
+          logger.info(
+            { tenantId, fileId: file.id },
+            "file-cleanup: file changed since it was selected — left alone",
+          );
+          continue;
+        }
+      }
+
+      // The bytes go before the row. A failed unlink leaves the row `deleted`, which the next
+      // run selects again, so a retry is never lost. A file that is already gone is success.
       try {
         await fsp.unlink(resolveStoragePath(file.storageKey));
       } catch (diskErr) {
-        logger.warn(
-          { tenantId, fileId: file.id, err: String(diskErr) },
-          "file-cleanup: on-disk deletion failed — will retry next run",
-        );
+        if (!isNotFound(diskErr)) {
+          errors++;
+          logger.warn(
+            { tenantId, fileId: file.id, err: String(diskErr) },
+            "file-cleanup: on-disk deletion failed — row kept, will retry next run",
+          );
+          continue;
+        }
       }
 
-      // Hard-delete the row.  For 'deleted' rows this completes the soft-delete
-      // lifecycle; for 'pending' rows it releases the quota reservation.
       await withTenantContext(tenantId, (tx) =>
         tx
           .delete(files)
-          .where(and(eq(files.id, file.id), eq(files.tenantId, tenantId))),
+          .where(
+            and(
+              eq(files.id, file.id),
+              eq(files.tenantId, tenantId),
+              eq(files.scanStatus, "deleted"),
+            ),
+          ),
       );
 
       purged++;

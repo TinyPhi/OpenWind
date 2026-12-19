@@ -64,6 +64,32 @@ describe("platform_admin_role", () => {
     );
   });
 
+  it("can SELECT demo_pack and demo_pack_version (migration 0181, ADR-022 Amendment 1), and nothing about the pack's content", async () => {
+    const rows = await db.transaction(async (tx) => {
+      await tx.execute(sql`SET LOCAL ROLE app_user`);
+      await tx.execute(sql`SET LOCAL ROLE platform_admin_role`);
+      return tx.execute(
+        sql`SELECT id, demo_pack, demo_pack_version FROM tenants LIMIT 1`,
+      );
+    });
+    expect(Array.isArray(rows)).toBe(true);
+  });
+
+  it.each(["demo_pack", "demo_pack_version"])(
+    "cannot write tenants.%s -- it is read-only on tenants, so a pack is recorded only by provisioning and reset",
+    async (column) => {
+      await expectPermissionDenied(
+        db.transaction(async (tx) => {
+          await tx.execute(sql`SET LOCAL ROLE app_user`);
+          await tx.execute(sql`SET LOCAL ROLE platform_admin_role`);
+          return tx.execute(
+            sql.raw(`UPDATE tenants SET ${column} = 'x' WHERE false`),
+          );
+        }),
+      );
+    },
+  );
+
   it("every grant of app_user's membership in platform_admin_role is non-inheriting (regression guard for the security-review finding)", async () => {
     // A role can be granted the same membership more than once by different grantors
     // (e.g. once by the migration's own executing role, once by a bootstrap default) --

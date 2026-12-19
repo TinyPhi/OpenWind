@@ -9,7 +9,7 @@ A running OpenWind has more kinds of account than you would guess, because three
 - the **platform-admin dashboard** inside OpenWind, used to create demo organisations ("sandboxes");
 - each **organisation** (a sandbox, or the default one that setup creates), with its own people.
 
-None of these passwords is written in this repository. The table says where each one comes from.
+None of these passwords is written in this repository, apart from the development defaults for `owAdmin` and `owUser` that the README lists. The table says where each one comes from.
 
 ## The accounts
 

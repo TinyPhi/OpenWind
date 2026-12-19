@@ -42,6 +42,9 @@ const SANDBOX_TENANT = "eeeeeeee-0191-4000-e000-000000000191";
 const REGULAR_TENANT = "ffffffff-0191-4000-f000-000000000191";
 const VIEW_FIELDS = [
   "createdAt",
+  // The demo pack a sandbox was built from and the version applied (ADR-022 Amendment 1, #1261).
+  "demoPack",
+  "demoPackVersion",
   "id",
   "isSandbox",
   "loginKey",

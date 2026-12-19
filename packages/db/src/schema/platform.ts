@@ -30,6 +30,12 @@ export const tenants = pgTable("tenants", {
    * #1265). NULL with a purged tenant and a zitadel_org_id means the cleanup is outstanding.
    */
   identityCleanupAt: timestamp("identity_cleanup_at", { withTimezone: true }),
+  /**
+   * The demo pack a sandbox was built from (ADR-022 Amendment 1, #1261): the pack id as installed on the host, and
+   * the version last applied. NULL for every real tenant and for a sandbox made without a pack. Reset re-applies it.
+   */
+  demoPack: text("demo_pack"),
+  demoPackVersion: text("demo_pack_version"),
   // Lifecycle: provisioning → active → suspended → deleted → purged
   // text + CHECK (see migration 0001) so new states don't require ALTER TYPE
   status: text("status").default("active").notNull(),

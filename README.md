@@ -196,15 +196,19 @@ cd OpenWind
 
 It takes three to five minutes the first time and needs nothing configured beforehand:
 
-| Step | What it does                                                                                           |
-| ---- | ------------------------------------------------------------------------------------------------------ |
-| 1    | Creates `../zitadel/` next to the repository and starts Zitadel, the identity provider                 |
-| 2    | Mints a short-lived setup token in a throwaway container (never written to disk)                       |
-| 3    | Starts Postgres, PgBouncer and Redis                                                                   |
-| 4    | Runs the bootstrap: migrations, base data, the Zitadel project, OIDC app and roles, and the demo users |
-| 5    | Starts the API and the UI, then prints every address and login                                         |
+| Step | What it does                                                                                                       |
+| ---- | ------------------------------------------------------------------------------------------------------------------ |
+| 1    | Creates `../zitadel/` next to the repository and starts Zitadel, the identity provider                             |
+| 2    | Mints a short-lived setup token in a throwaway container (deleted straight after use; it expires after four hours) |
+| 3    | Starts Postgres, PgBouncer and Redis                                                                               |
+| 4    | Runs the bootstrap: migrations, base data, the Zitadel project, OIDC app and roles, and the demo users             |
+| 5    | Starts the API and the UI, then prints every address and login                                                     |
 
-Open `http://localhost:3001` and sign in as `owAdmin`. For what each step does and what to do when one fails, see
+Open `http://localhost:3001` and sign in as `owAdmin`.
+
+> **Known issue ([#1391](https://github.com/TinyPhi/OpenWind/issues/1391)).** On a stack built by `setup.sh`, an **admin** login such as `owAdmin` can be signed out within a second of signing in ("Your session has expired"), because the token-introspection credentials bootstrap stores are rejected by Zitadel 4.20.6. Plain users and platform admins are not affected. The issue describes the workaround and the fix.
+
+For what each step does and what to do when one fails, see
 [docs/local-setup.md](docs/local-setup.md).
 
 To rebuild and restart the containers after code changes:

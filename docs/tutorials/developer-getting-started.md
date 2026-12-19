@@ -18,7 +18,9 @@ cd OpenWind
 It takes three to five minutes. It starts Zitadel (the identity provider) in a sibling folder `../zitadel/`, creates
 the OpenWind database and users, and starts the API and the UI. When it finishes it prints the addresses and logins.
 
-- App: `http://localhost:3001`, sign in as `owAdmin` (the printed password).
+- App: `http://localhost:3001`, sign in as `owAdmin` (the printed password). Known issue: admin logins such as `owAdmin`
+  can be signed out right after signing in on a fresh stack ([#1391](https://github.com/TinyPhi/OpenWind/issues/1391));
+  sign in as `owUser` to look around until it is fixed.
 - Zitadel console: `http://localhost:8080/ui/console`.
 - API: `http://localhost:3002`, bound to your machine only. Its OpenAPI document is at `/openapi.json`.
 
