@@ -50,36 +50,30 @@ For significant changes — new engine capabilities, new module types, or change
 
 ### First-time setup
 
-The fastest path is the one-command bootstrap from the root [`README.md`](README.md):
-
-```bash
-pnpm install --frozen-lockfile && pnpm bootstrap
-```
-
-Manual step-by-step setup:
-
 ```bash
 git clone https://github.com/TinyPhi/OpenWind.git
 cd OpenWind
-
-cp .env.example .env.local
-docker compose up -d
-# Profile options:
-# --profile notifications (Novu email/in-app)
-# --profile observability (Prometheus/Grafana/Alertmanager)
-# --profile reporting (Superset dashboards)
-
-pnpm install
-pnpm db:migrate
-pnpm db:seed
+./setup.sh          # Windows: setup.bat
 ```
 
-| Service         | URL                        | Default credentials               |
-| --------------- | -------------------------- | --------------------------------- |
-| Admin UI        | http://localhost:3001      | Zitadel login                     |
-| API + docs      | http://localhost:3000/docs | —                                 |
-| Zitadel console | http://localhost:8080      | admin@platform.local / Admin1234! |
-| OpenBao UI      | http://localhost:8200      | Token: `dev-root-token`           |
+`setup.sh` starts Zitadel (in a sibling `../zitadel/` folder), runs the bootstrap and starts the stack; it needs only
+Docker running. Then install the workspace for the host-side commands (tests, `pnpm dev`):
+
+```bash
+pnpm install --frozen-lockfile
+```
+
+Optional services start with Compose profiles: `--profile notifications` (Novu), `--profile observability`
+(Prometheus, Grafana), `--profile reporting` (Superset). Full detail, troubleshooting and the throwaway database for
+DB-backed tests: [docs/local-setup.md](docs/local-setup.md). A guided walk-through for new developers:
+[Developer getting started](docs/tutorials/developer-getting-started.md).
+
+| Service         | URL                              | Default credentials                                            |
+| --------------- | -------------------------------- | -------------------------------------------------------------- |
+| Admin UI        | http://localhost:3001            | `owAdmin` / `OpenWind1234!` (printed by `setup.sh`)            |
+| API             | http://localhost:3002            | OpenAPI document at `/openapi.json`                            |
+| Zitadel console | http://localhost:8080/ui/console | `owZitadelAdmin@openwind.local`, generated password from setup |
+| OpenBao UI      | http://localhost:8200            | Token: `dev-root-token`                                        |
 
 ### Running tests
 
@@ -122,7 +116,7 @@ Dependencies flow strictly downward (enforced by ESLint and CI):
 ```
 apps/*             → packages/*
 modules/*          → packages/*   (never modules/* → modules/*)
-entity-engine      → db only
+entity-engine      → db, line-items
 workflow-engine    → db, entity-engine
 automation-engine  → db, workflow-engine, entity-engine, teams, audit
 teams              → db only
