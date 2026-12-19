@@ -1,5 +1,5 @@
 -- ============================================================
--- Migration: 0181_tenant_module_versions
+-- Migration: 0182_tenant_module_versions
 -- #1253 -- docs/specs/module-upgrade-workflow.md (T1), ADR-004 CF-03
 -- ============================================================
 --
@@ -30,7 +30,10 @@ CREATE TABLE "tenant_module_versions" (
   CONSTRAINT "tenant_module_versions_slug_format"
     CHECK ("module_slug" ~ '^[a-z0-9-]+$'),
   CONSTRAINT "tenant_module_versions_version_format"
-    CHECK ("applied_version" ~ '^[0-9]+\.[0-9]+\.[0-9]+$')
+    CHECK ("applied_version" ~ '^[0-9]+\.[0-9]+\.[0-9]+$'),
+  -- A SQLSTATE and a file name only: a cap keeps Postgres error detail (which can hold tenant values) out.
+  CONSTRAINT "tenant_module_versions_last_error_length"
+    CHECK ("last_error" IS NULL OR length("last_error") <= 200)
 );
 
 CREATE INDEX "tenant_module_versions_sweep_idx"

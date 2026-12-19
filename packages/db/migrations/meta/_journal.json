@@ -1272,8 +1272,15 @@
     {
       "idx": 181,
       "version": "7",
+      "when": 1795132800000,
+      "tag": "0181_tenants_demo_pack",
+      "breakpoints": false
+    },
+    {
+      "idx": 182,
+      "version": "7",
       "when": 1795219200000,
-      "tag": "0181_tenant_module_versions",
+      "tag": "0182_tenant_module_versions",
       "breakpoints": false
     }
   ]

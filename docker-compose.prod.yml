@@ -116,6 +116,9 @@ services:
     build:
       target: runtime
     command: ["node", "dist/index.js"]
+    # No demo packs in production: only the files mount survives (the base file also mounts ./demo-packs, read-only).
+    volumes: !override
+      - "${FILES_STORAGE_PATH_HOST:-../openwind-files}:/data/files"
     env_file: !override
       - path: ${OPENWIND_SECRETS_DIR:?set OPENWIND_SECRETS_DIR in .env}/backend.env
     environment: !override
@@ -164,6 +167,8 @@ services:
     build:
       target: runtime
     command: ["node", "dist/index.js"]
+    volumes: !override
+      - "${FILES_STORAGE_PATH_HOST:-../openwind-files}:/data/files"
     env_file: !override
       - path: ${OPENWIND_SECRETS_DIR:?set OPENWIND_SECRETS_DIR in .env}/worker.env
     environment: !override

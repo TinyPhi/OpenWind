@@ -156,6 +156,24 @@ describe("tenant_module_versions -- constraints", () => {
     ).rejects.toThrow();
   });
 
+  it("caps last_error at 200 characters, so database error detail cannot be stored", async () => {
+    await expect(
+      db.insert(tenantModuleVersions).values({
+        tenantId: TENANT_A,
+        moduleSlug: "longerror",
+        lastError: "x".repeat(201),
+      }),
+    ).rejects.toThrow();
+    await db.insert(tenantModuleVersions).values({
+      tenantId: TENANT_A,
+      moduleSlug: "okerror",
+      lastError: "x".repeat(200),
+    });
+    expect((await versionRow(TENANT_A, "okerror"))?.lastError).toHaveLength(
+      200,
+    );
+  });
+
   it("defaults a row to the baseline 0.0.1 with no applied_at, error or retry time", async () => {
     const row = await versionRow(TENANT_A, "helpdesk");
     expect(row).toMatchObject({
