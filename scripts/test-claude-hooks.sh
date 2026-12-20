@@ -273,6 +273,51 @@ else
   echo "  skip  worktree-aware resolution (could not create a test worktree in this environment)"
 fi
 
+echo "post-edit (reads stdin, not the CLAUDE_TOOL_INPUT_FILE_PATH env var):"
+# A fake npx on PATH stands in for eslint, so the exit-2 path is tested without a real lint run.
+PE_BIN="$(mktemp -d)"
+printf '#!/bin/sh\necho "  1:1  error  no-undef"\nexit 1\n' >"$PE_BIN/npx"
+chmod +x "$PE_BIN/npx"
+PE_TS="$PWD/.claude/_hooktest_postedit.ts"
+echo "export const x = 1;" >"$PE_TS"
+# pj <tool> <path>: build the JSON with printf; escaped quotes inside nested $(...) break on macOS bash 3.2.
+pj() { printf '{"tool_name":"%s","tool_input":{"file_path":"%s"}}' "$1" "$2"; }
+pe() { printf '%s' "$1" | PATH="$PE_BIN:$PATH" "$H/post-edit.sh" 2>&1; }
+pe_rc() { printf '%s' "$1" | PATH="$PE_BIN:$PATH" "$H/post-edit.sh" >/dev/null 2>&1; echo $?; }
+ck 2 "lint finding on an edited .ts blocks with exit 2" "$(pe_rc "$(pj Edit "$PE_TS")")"
+ck 2 "lint finding on a written .ts blocks with exit 2" "$(pe_rc "$(pj Write "$PE_TS")")"
+ck 0 "non-Write/Edit tool ignored" "$(pe_rc "$(pj Bash "$PE_TS")")"
+ck 0 "non-TypeScript file not linted" "$(pe_rc "$(pj Write "$PWD/docs/x.md")")"
+ck 0 "missing file not linted" "$(pe_rc "$(pj Write "$PWD/packages/db/does-not-exist.ts")")"
+ck 0 "file outside every repo not governed" "$(pe_rc "$(pj Write /tmp/outside.ts)")"
+printf '#!/bin/sh\necho "The file was not found in any of the provided project(s)"\nexit 1\n' >"$PE_BIN/npx"
+ck 0 "file outside every tsconfig project is not a lint finding" "$(pe_rc "$(pj Edit "$PE_TS")")"
+printf '#!/bin/sh\nkill -9 $$\n' >"$PE_BIN/npx"
+pe "$(pj Edit "$PE_TS")" | grep -q "eslint did not finish"
+ck 0 "an eslint run that dies is reported, not silently skipped" $?
+ck 0 "an eslint run that dies does not block the edit" "$(pe_rc "$(pj Edit "$PE_TS")")"
+pe "$(pj Write "$PWD/packages/db/migrations/0099_x.sql")" | grep -q "isolation tests"
+ck 0 "new migration .sql emits the isolation-test reminder" $?
+pe "$(pj Edit "$PWD/packages/db/migrations/0099_x.sql")" | grep -q "isolation tests"
+ck 1 "editing (not writing) a migration emits no reminder" $?
+rm -rf "$PE_BIN" "$PE_TS"
+
+echo "precompact-state:"
+rm -f "$PLAN_JSON"
+ck 0 "never blocks compaction" "$(hook precompact-state.sh '{}')"
+printf '%s' '{}' | "$H/precompact-state.sh" | grep -q "No plan-lock"
+ck 0 "reports a missing plan-lock" $?
+mkdir -p ".claude/state/plan"
+printf '{"approved":false,"acceptance_criteria":[{"id":"AC1","text":"keep me","done":false},{"id":"AC2","text":"finished","done":true}]}' >"$PLAN_JSON"
+PC_OUT="$(printf '%s' '{}' | "$H/precompact-state.sh")"
+printf '%s' "$PC_OUT" | grep -q "approved: NO"
+ck 0 "reports an unapproved plan-lock" $?
+printf '%s' "$PC_OUT" | grep -q "AC1: keep me"
+ck 0 "lists an unmet criterion" $?
+printf '%s' "$PC_OUT" | grep -q "AC2"
+ck 1 "omits a finished criterion" $?
+rm -f "$PLAN_JSON"
+
 echo "check-contribution-guardrails.sh (isolation check, #762):"
 GR_SCRIPT="$PWD/scripts/check-contribution-guardrails.sh"
 # guardrails <files to add in one commit of a temp repo...> -> the script's exit code

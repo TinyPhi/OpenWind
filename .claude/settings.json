@@ -1,4 +1,5 @@
 {
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "permissions": {
     "allow": [
       "Bash(git status)",
@@ -28,7 +29,8 @@
       "Bash(pnpm install*)",
       "Bash(git stash*)",
       "Bash(git worktree*)",
-      "Bash(.claude/hooks/*)"
+      "Bash(.claude/hooks/*)",
+      "Bash(playwright-cli *)"
     ],
     "deny": [
       "Bash(git push --force*)",
@@ -46,7 +48,14 @@
       "Write(**/.env)",
       "Write(**/.env.local*)",
       "Write(**/.env.production*)",
-      "Write(.git/**)"
+      "Write(.git/**)",
+      "Read(.env)",
+      "Read(.env.local*)",
+      "Read(.env.production*)",
+      "Read(.env.staging*)",
+      "Read(**/.env)",
+      "Read(**/.env.local*)",
+      "Read(**/.env.production*)"
     ]
   },
   "hooks": {
@@ -84,16 +93,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node -e \"var cp=require('child_process'),f=process.env.CLAUDE_TOOL_INPUT_FILE_PATH||'';if(f.match(/\\.tsx?$/)){var r=cp.spawnSync('npx',['eslint','--max-warnings=0',f],{encoding:'utf8'});process.stdout.write((r.stdout||'').split('\\n').slice(-8).join('\\n'));}\""
-          }
-        ]
-      },
-      {
-        "matcher": "Write",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node -e \"var f=process.env.CLAUDE_TOOL_INPUT_FILE_PATH||'';if(f.includes('/migrations/')&&f.endsWith('.sql'))console.log('\\u26a0\\ufe0f  New migration: add isolation tests in tests/isolation/ for any new tenant-scoped tables.');\""
+            "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/post-edit.sh",
+            "timeout": 100
           }
         ]
       },
@@ -133,6 +134,16 @@
           {
             "type": "command",
             "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/approval-gate.sh"
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/precompact-state.sh"
           }
         ]
       }
