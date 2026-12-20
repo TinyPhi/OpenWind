@@ -606,6 +606,11 @@ describe("RosterPage repeating roster (oncall-team-rotation R4, R9)", () => {
   });
 
   it("shows upcoming windows of a running roster lightly and opens them read-only", async () => {
+    // Pin the clock to a Wednesday: the window below starts "tomorrow" and must fall inside the visible week. On a
+    // Sunday tomorrow is next week, so with the real clock this test failed one day in seven (#1394). Only Date is
+    // faked, so the timers the page and Testing Library use still run.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2031, 2, 12, 10, 0, 0));
     const start = new Date();
     start.setHours(0, 0, 0, 0);
     rotations = [
@@ -624,17 +629,21 @@ describe("RosterPage repeating roster (oncall-team-rotation R4, R9)", () => {
         ],
       },
     ];
-    routeFetch();
-    renderPage();
-    const bar = await screen.findByText("Upcoming");
-    expect(screen.queryByText(/No on-call schedules this week/)).toBeNull();
-    fireEvent.click(bar.closest("button") as Element);
-    await waitFor(() =>
-      expect(screen.getByText("Upcoming window")).toBeTruthy(),
-    );
-    expect(screen.getByText(/Not active yet/)).toBeTruthy();
-    expect(screen.queryByLabelText("Save changes")).toBeNull();
-    expect(screen.queryByLabelText("Create schedule")).toBeNull();
+    try {
+      routeFetch();
+      renderPage();
+      const bar = await screen.findByText("Upcoming");
+      expect(screen.queryByText(/No on-call schedules this week/)).toBeNull();
+      fireEvent.click(bar.closest("button") as Element);
+      await waitFor(() =>
+        expect(screen.getByText("Upcoming window")).toBeTruthy(),
+      );
+      expect(screen.getByText(/Not active yet/)).toBeTruthy();
+      expect(screen.queryByLabelText("Save changes")).toBeNull();
+      expect(screen.queryByLabelText("Create schedule")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("shows no upcoming windows for a roster without projections", async () => {
