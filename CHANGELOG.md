@@ -3,6 +3,15 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — a sandbox reset that adds a first pack can be retried, and says why it refuses (#1261)]
+
+### Fixed
+
+- **A reset that adds a first pack to a sandbox no longer gets stuck if it fails part-way.** The pack's id was only recorded after the pack applied and its people got their roles, so a failure in between (a short Zitadel outage was enough) left the pack's teams in place and no recorded pack, and the next reset was refused as "sandbox not empty". The id is now recorded before the pack is applied and the version after it succeeds, so the same reset can simply be run again.
+- **A reset reads the sandbox's recorded pack, installed modules and teams under the lifecycle lock**, not before it, so two resets close together cannot act on state the other has just changed.
+- **The tenant's stored files are deleted before the pack is applied**, not after, so a pack that ever carries files would not lose them.
+- **The reset route says why it refused.** A pack that cannot be used (a switch to another pack, a sandbox that already has teams, the standard modules installed, an invalid pack) now answers 409 or 422 with its own code and reason, and a pack that failed to apply or grant roles answers 500 with its code, instead of one generic "Sandbox reset did not complete successfully".
+
 ## [Unreleased — a platform admin can create a sandbox with a demo pack, and Reset puts the pack back (#1261, backend)]
 
 ### Added

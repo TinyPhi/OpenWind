@@ -432,6 +432,70 @@ describe("POST /sandboxes/:tenantId/reset", () => {
     expect(mockRelease).toHaveBeenCalled();
   });
 
+  // #1261 review: a pack the worker refuses must reach the admin with its own code and reason, not as a generic 500.
+  it.each([
+    [
+      "SANDBOX_RESET_PACK_SANDBOX_NOT_EMPTY: this sandbox already has teams",
+      409,
+      "PACK_SANDBOX_NOT_EMPTY",
+    ],
+    [
+      'SANDBOX_RESET_PACK_INVALID: pack "x": the manifest is missing a title',
+      422,
+      "PACK_INVALID",
+    ],
+    [
+      'SANDBOX_RESET_PACK_APPLY_FAILED: "x" did not apply; the reason is in the worker log',
+      500,
+      "PACK_APPLY_FAILED",
+    ],
+  ])(
+    "answers a worker refusal %j with its own code",
+    async (reason, status, error) => {
+      mockAcquireTenantAdvisoryLock.mockResolvedValue({
+        acquired: true,
+        release: vi.fn().mockResolvedValue(undefined),
+      });
+      mockQueueAdd.mockResolvedValue({
+        waitUntilFinished: vi.fn().mockRejectedValue(new Error(reason)),
+        getState: () => Promise.resolve("failed"),
+      });
+      const app = makeApp();
+
+      const res = await app.request(`/sandboxes/${TENANT_ID}/reset`, {
+        method: "POST",
+      });
+
+      expect(res.status).toBe(status);
+      const body = (await res.json()) as { error: string; message: string };
+      expect(body.error).toBe(error);
+      expect(body.message).toBe(reason.slice(reason.indexOf(": ") + 2));
+    },
+  );
+
+  it("keeps the generic answer for a failure it does not recognise, such as a stray database message", async () => {
+    mockAcquireTenantAdvisoryLock.mockResolvedValue({
+      acquired: true,
+      release: vi.fn().mockResolvedValue(undefined),
+    });
+    mockQueueAdd.mockResolvedValue({
+      waitUntilFinished: vi
+        .fn()
+        .mockRejectedValue(new Error('relation "teams" does not exist')),
+      getState: () => Promise.resolve("failed"),
+    });
+    const app = makeApp();
+
+    const res = await app.request(`/sandboxes/${TENANT_ID}/reset`, {
+      method: "POST",
+    });
+
+    expect(res.status).toBe(500);
+    const body = (await res.json()) as { error: string; message: string };
+    expect(body.error).toBe("RESET_FAILED");
+    expect(body.message).not.toMatch(/teams/);
+  });
+
   it("returns 500 when the wait failed and the job's state cannot be read (#994)", async () => {
     mockAcquireTenantAdvisoryLock.mockResolvedValue({
       acquired: true,
