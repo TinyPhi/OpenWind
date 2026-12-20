@@ -3,6 +3,13 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — a hard kill of `pnpm files:rescan` no longer leaves a file to be deleted unscanned (#1361)]
+
+### Fixed
+
+- **`pnpm files:rescan` queues each file's scan job before it moves the file to `pending`.** It used to move the file first, so a process killed in between (`kill -9`, out of memory, a reboot) left that one file `pending` with no job, which the hourly cleanup deletes 24 hours later without it ever being scanned. The job now goes first, delayed by two minutes (the delay stops it running before the file is `pending`); a kill leaves the file `unscanned`, the next run picks it up, and the orphaned job finds a file that is not `pending` and ends. If the move to `pending` is held up for longer than the delay, a second job is queued at once. **After a hard kill, run the command again.**
+- A job that cannot be queued now leaves the file `unscanned` without touching it, and a job whose file no longer moves (another run or a deletion won) is removed.
+
 ## [Unreleased — a platform admin can create a sandbox with a demo pack, and Reset puts the pack back (#1261, backend)]
 
 ### Added
