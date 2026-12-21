@@ -1,0 +1,7 @@
+# 2026-12-21 — Overview: workload by person is for admins (#1341, Q2)
+
+- **Decision (owner, 2026-12-21):** "workload by person" on the Overview is for admins only. An agent sees their own row and the unassigned row. A tenant setting was considered and not chosen.
+- **Change:** `buildOverview` takes an optional viewer; a non-admin's workload query adds `AND (assigned_to = <viewer> OR assigned_to IS NULL)` inside the statement, before the top-8 `LIMIT`, so an agent outside the top 8 still sees their own count. Without a viewer the figures are unrestricted. The handler passes the caller's id and whether they hold the `admin` role (a user with both roles is an admin). No other figure changes.
+- **Tests:** a new tenant with nine assignees in `dashboard-overview.isolation.test.ts` covers admin (top 8, no matter who the admin is), agent in the top 8, agent outside it, agent with no work, no change to any other figure, and the route with `agent`, `admin` and both roles. 27 tests pass against a throwaway Postgres. Negative control: with the source change stashed, 4 of the new tests fail.
+- **Not changed:** `recent` and `needsAttention` still name an assignee per record, because an agent can already open those records. The decision was about the per-person count.
+- **Still open on #1341:** G1 (cost of the 8 queries per page view, no cache; measure on a large tenant), S1/S2/S4, the empty-workflows test, Q1 (the first-minute numbers), Q4 (what happens to the older Analytics and Reporting pages) and a look on a real phone.

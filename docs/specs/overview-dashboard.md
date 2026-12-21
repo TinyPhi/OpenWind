@@ -39,6 +39,8 @@ states, not a module's own fields.
 | `bySeverity`, `aging`, `workload` | open records by severity (`unset` included), by age bucket, and the top 8 assignees (null = unassigned) |
 | `workflows`                       | the tenant's active workflows, for the filter                                                           |
 
+**Who sees `workload`** (owner decision on #1341, 2026-12-21): an admin gets the top 8 assignees. Any other viewer gets only their own row and the unassigned row, chosen in the query before the limit. Every other field is the same for both.
+
 Definitions: **open** is a current state that is not terminal; a **resolution** is a transition into a terminal
 state (a reopened and re-resolved record counts twice); records with no workflow, and deleted records, are left out;
 days are UTC.

@@ -194,11 +194,21 @@ export interface OverviewData {
   }>;
 }
 
+/**
+ * Who is asking. "Workload by person" is for admins (owner decision on #1341, 2026-12-21): any other viewer
+ * gets only their own row and the unassigned row. Left out, the figures are unrestricted.
+ */
+export interface OverviewViewer {
+  userId: string;
+  isAdmin: boolean;
+}
+
 export async function buildOverview(
   tenantId: string,
   days: number,
   workflowId: string | undefined,
   now: Date = new Date(),
+  viewer?: OverviewViewer,
 ): Promise<OverviewData> {
   const DAY_MS = 24 * 60 * 60 * 1000;
   const since = new Date(now.getTime() - days * DAY_MS);
@@ -306,6 +316,11 @@ export async function buildOverview(
         FROM scope WHERE NOT is_terminal
        GROUP BY 1`);
 
+    // In the query, not after it: the LIMIT below would otherwise drop a viewer who is not among the top assignees.
+    const onlyOwnRows =
+      viewer && !viewer.isAdmin
+        ? sql`AND (s.assigned_to = ${viewer.userId} OR s.assigned_to IS NULL)`
+        : sql``;
     const workload = await rows<{
       user_id: string | null;
       name: string | null;
@@ -315,7 +330,7 @@ export async function buildOverview(
         FROM scope s
         LEFT JOIN tenant_users tu
           ON tu.tenant_id = ${tenantId} AND tu.user_id = s.assigned_to
-       WHERE NOT s.is_terminal
+       WHERE NOT s.is_terminal ${onlyOwnRows}
        GROUP BY s.assigned_to
        ORDER BY count(*) DESC, s.assigned_to NULLS LAST
        LIMIT ${TOP_ASSIGNEES}`);
@@ -485,10 +500,15 @@ export const overviewHandler = factory.createHandlers(
   requireRole("admin", "agent"),
   zValidator("query", QuerySchema),
   async (c) => {
-    const { tenantId } = c.get("auth");
+    const { tenantId, userId, roles } = c.get("auth");
     const { days, workflowId } = c.req.valid("query");
     try {
-      return c.json({ data: await buildOverview(tenantId, days, workflowId) });
+      return c.json({
+        data: await buildOverview(tenantId, days, workflowId, new Date(), {
+          userId,
+          isAdmin: roles.includes("admin"),
+        }),
+      });
     } catch (err) {
       return handleEntityError(c, err);
     }
