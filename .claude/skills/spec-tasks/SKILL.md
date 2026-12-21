@@ -1,4 +1,5 @@
 ---
+name: spec-tasks
 description: Turn a reviewed spec's §R/§T into a phase-gated implementation plan, and freeze the branch's plan-lock (acceptance criteria + scope) that the edit gate requires before any apps/packages/modules source edit.
 argument-hint: [<filename>]
 ---
