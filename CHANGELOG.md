@@ -16,8 +16,71 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The ticket name in alerts is a per-organisation option, off by default (`/admin/whatsapp-settings/ticket-name`); a template that needs it is skipped while it is off.
 - Queues hold user ids only; the send job re-reads consent, the organisation switch and the tenant's status when it sends.
 - Alerts and summaries go only to people still in the organisation (active in its Zitadel org, with a role). Someone removed gets nothing until they are added back; their consent is kept for then. If Zitadel cannot be read, nothing is sent and the job is retried.
-- Erasing a user removes their WhatsApp consent and summary entries; the tenant purge strips them from the tombstone's `tenants.config`. Migration 0181 adds `tenant_messaging_credentials`; migration 0182 lets `tenant_lifecycle_role` update `tenants.config` for that.
+- Erasing a user removes their WhatsApp consent and summary entries; the tenant purge strips them from the tombstone's `tenants.config`. Migration 0182 adds `tenant_messaging_credentials`; migration 0182 lets `tenant_lifecycle_role` update `tenants.config` for that.
 - A ticket link from a WhatsApp alert now opens that ticket after login, not the dashboard (same-origin paths only).
+
+## [Unreleased — admins are no longer signed out right after login: introspection uses an API application (#1391)]
+
+### Fixed
+
+- **Admin logins (such as `owAdmin`, and every sandbox's admin) are no longer signed out within a second of signing in on a stack built by `setup.sh`.** Admin-only API routes ask Zitadel whether a token is still active, using a client id and secret that bootstrap stored from a machine user. Zitadel 4.x refuses a machine user's secret on that endpoint (`unauthorized_client`), so the route answered 401 and the UI signed the admin out. Bootstrap (and `pnpm setup-auth`) now keep an **API application** named `openwind-introspection` in the OpenWind project and store its client id and secret in the same two variables, `ZITADEL_INTROSPECTION_CLIENT_ID` and `ZITADEL_INTROSPECTION_CLIENT_SECRET`. A stack that still holds the machine user's pair is detected (the stored client id is not the application's) and gets a new secret on the next bootstrap run; the machine user is no longer created.
+- **A refused optional request no longer ends the session.** The admin UI's API-key expiry banner is a courtesy request; a 401 on it used to try a token refresh and then sign the user out. `fetchWithAuth` takes an `optional` flag, and the banner sets it.
+
+### Changed
+
+- **Production, one time:** the first bootstrap run after this change creates the application and writes a new introspection client id **and** secret to the secrets file. Patch both into OpenBao and restart the API and worker (see the runbook). Until then admin-only routes keep answering 401 there, as before.
+
+## [Unreleased — a sandbox reset that adds a first pack can be retried, and says why it refuses (#1261)]
+
+### Fixed
+
+- **A reset that adds a first pack to a sandbox no longer gets stuck if it fails part-way.** The pack's id was only recorded after the pack applied and its people got their roles, so a failure in between (a short Zitadel outage was enough) left the pack's teams in place and no recorded pack, and the next reset was refused as "sandbox not empty". The id is now recorded before the pack is applied and the version after it succeeds, so the same reset can simply be run again.
+- **A reset reads the sandbox's recorded pack, installed modules and teams under the lifecycle lock**, not before it, so two resets close together cannot act on state the other has just changed.
+- **The tenant's stored files are deleted before the pack is applied**, not after, so a pack that ever carries files would not lose them.
+- **The reset route says why it refused.** A pack that cannot be used (a switch to another pack, a sandbox that already has teams, the standard modules installed, an invalid pack) now answers 409 or 422 with its own code and reason, and a pack that failed to apply or grant roles answers 500 with its code, instead of one generic "Sandbox reset did not complete successfully".
+
+## [Unreleased — the hourly file cleanup no longer deletes an inactive tenant's unscanned uploads, and can no longer be blocked (#1361)]
+
+### Fixed
+
+- **A tenant that is suspended, deactivated or past its trial no longer risks losing uploads that were never scanned.** Nothing scans a file while its tenant is inactive, and the cleanup used to skip such a tenant, which only postponed the deletion: on reactivation the old pending uploads were still deleted unscanned. Its stale pending files are now set aside as `unscanned`, the state that already means "needs a scan", and `pnpm files:rescan` scans them once the tenant is active again. The cleanup never deletes `unscanned` files.
+- **Files that can never be deleted can no longer block newer deletions.** The cleanup now takes the oldest rows first, and a row whose bytes cannot be deleted (wrong ownership, a read-only mount) is moved to the back of the queue, so 500 permanently failing files can no longer fill every hourly batch and keep requested deletions from being reached.
+- **A missing storage root no longer makes the cleanup delete rows whose bytes are still on the real volume.** When there is something to delete and the root directory is not there (the files volume is not mounted), the run claims and deletes nothing and logs an error. It cannot tell an empty mount point from the right volume, only a root that is absent.
+
+## [Unreleased — a hard kill of `pnpm files:rescan` no longer leaves a file to be deleted unscanned (#1361)]
+
+### Fixed
+
+- **`pnpm files:rescan` queues each file's scan job before it moves the file to `pending`.** It used to move the file first, so a process killed in between (`kill -9`, out of memory, a reboot) left that one file `pending` with no job, which the hourly cleanup deletes 24 hours later without it ever being scanned. The job now goes first, delayed by two minutes (the delay stops it running before the file is `pending`); a kill leaves the file `unscanned`, the next run picks it up, and the orphaned job finds a file that is not `pending` and ends. If the move to `pending` is held up for longer than the delay, a second job is queued at once. **After a hard kill, run the command again.**
+- A job that cannot be queued now leaves the file `unscanned` without touching it, and a job whose file no longer moves (another run or a deletion won) is removed.
+
+## [Unreleased — a platform admin can create a sandbox with a demo pack, and Reset puts the pack back (#1261, backend)]
+
+### Added
+
+- **Pack selection on sandbox create and reset (ADR-022 Amendment 1).** `POST /platform-admin/sandboxes` takes an optional `pack` id; `POST /platform-admin/sandboxes/:tenantId/reset` takes an optional body `{ "pack": "<id>" }`. A new `GET /platform-admin/demo-packs` lists the packs installed on the host (id, title, version, required modules) from their manifests only, for the picker. An id that is not installed is a 400 `UNKNOWN_PACK`; the id is only ever compared with that list, never used to build a path, and a symbolic link is never followed. A pack that needs no standard modules is refused with the box ticked (`PACK_MODULES_CONFLICT`), and one that lists required modules is refused with it unticked.
+- **Provisioning applies the pack.** The worker loads and validates the pack **before** creating anything, so a bad pack leaves no organisation behind. It then applies it once the accounts and the org chart exist, as the tenant through the engines (never as `platform_admin_role`), and gives the pack's `admin` and `agent` people their role in the organisation. A pack that fails to apply, or a person who cannot be given a role, fails the job and the sandbox is rolled back as for any other step; the progress screen shows an `applying_pack` step and the reason.
+- **Reset re-applies the pack.** After the wipe and the reseed, under the same lifecycle lock, the pack goes back in and the applied version is recorded. A pack that is missing, invalid or does not fit the sandbox's modules fails the reset **before** anything is deleted. A failure while applying leaves the sandbox wiped, with the reason in the audit entry; run the reset again. A sandbox with no pack resets exactly as before. The route waits up to five minutes (not one) when a pack will be applied. **A sandbox that has a pack cannot be switched to a different one**, and a pack cannot be added to a sandbox that already has teams: a reset keeps a sandbox's teams, services and settings (they are configuration, not business data) and a pack's people are bound to them, so the second pack's apply was refused **after** the wipe, leaving the sandbox empty (found on the real stack). Both are now refused up front, in the API (`PACK_SWITCH_UNSUPPORTED`) and again in the worker, with the data intact: create a new sandbox with the pack you want. A pack id on reset is therefore only for a sandbox that has no pack and no teams, or the pack it already has.
+- **Migration 0181:** nullable `tenants.demo_pack` and `demo_pack_version` (id checked against the loader's own rule). `platform_admin_role` gets `SELECT` on exactly those two columns and stays read-only; `tenant_lifecycle_role` gets column-level `UPDATE` on exactly those two. The platform-admin list and detail views, and the branding response, carry both fields.
+- **Compose:** `ow-backend` and `ow-worker` mount `${DEMO_PACKS_HOST_DIR:-./demo-packs}` read-only at `/app/demo-packs` and set `DEMO_PACKS_DIR` to it. `docker-compose.prod.yml` overrides both services' volumes to the files mount only, checked with `docker compose config`: production has no packs mount and an empty pack list.
+- Audit entries for create and reset name the pack and its version.
+- **A way out when a recorded pack is gone.** A reset body of `{ "pack": null }` forgets the recorded pack and resets without it. Without this, a sandbox whose pack was removed from the host (or whose host has no packs, as in production) failed every Reset while validating the pack, before wiping anything, with no way to clear it. The audit entry records which pack was cleared.
+- **Safe failure text.** What the platform admin sees for a failed pack (the job's `error`, which the progress screen returns) is a pack-relative location and a bounded message: a missing pack folder is named by its id, not its absolute path, and the engine's own error (a database message, a slice of pack content) is written to the worker log and replaced by a fixed line.
+- **A reset body that cannot be parsed is a 400**, not a quiet plain reset that would wipe and re-apply the old pack. An empty body is still fine.
+- The manifest reader opens `pack.json` without blocking and requires a regular file, so a named pipe put there cannot hold the API's event loop.
+
+### Fixed
+
+- **A failed sandbox provisioning could not be rolled back once it held teams, services, on-call or schedule rules, an org chart or notifications.** The rollback deletes the sandbox's `tenants` row, and 22 tables hold foreign keys to it that do not cascade, so the delete was refused: the tenant row stayed behind and the job reported the rollback as failed. A pack writes most of those tables (the core-module seed and the directory sync write some of them), so this mattered most for packs, but it was latent before. When the direct delete is refused, the rollback now hands the sandbox to the route a deleted sandbox already takes: the tenant is flipped to `deleted` and the existing tenant-purge job is queued, which removes everything. The rollback is reported as not done only if that hand-off fails too, and the tenant row is then left as the manual-cleanup breadcrumb, as before.
+
+### Changed
+
+- `pnpm demo:apply --wipe` passes `skipPack` to the reset it runs, because the command applies the pack itself right after; without it a dashboard-built sandbox would have the pack applied twice.
+
+### Not in this change
+
+- The dashboard UI (pack picker, pack on the list, handover persona column), which is the next PR, and so the **handover persona label** of T10.
+- Tests that apply two different packs, and cross-tenant reference cases (T13).
 
 ## [Unreleased — commit-message lint accepts the scope Dependabot uses for devDependency updates (#1379)]
 
@@ -52,6 +115,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - **`pnpm demo:instance-standup`.** After `./setup.sh` a platform admin still could not create a sandbox on a laptop: nothing created the `platform_admin` role, nothing created the service account that sandbox provisioning needs (the first step failed with `SANDBOX_ORG_CREATE_FAILED`), and the platform-admin login asked for an e-mailed code that needs the whole notifications stack. The script creates the role and an operator user who holds it (random password, printed once, only when created), creates a narrow provisioning account (`IAM_ORG_MANAGER` only) with its JSON key, and writes a gitignored `docker-compose.override.yml` (mode 600) that gives `ow-worker` the key and `ow-backend` the existing `PLATFORM_ADMIN_MFA_DEV_BYPASS`. Idempotent: a second run reuses everything and keeps the key. Before it touches Docker, the network or a file it refuses unless every Zitadel setting the stack uses is on this machine or its Docker network, checked in `.env.local`, `.env` and the shell and, as the authority, in what Docker Compose itself resolves (`docker compose config --format json`; refused if that cannot be read), and `--issuer` is the origin of the issuer that takes effect, when `NODE_ENV=production` is set in the shell or in `.env.local` or `COMPOSE_FILE` names a production compose file, and when Docker is not on this machine. With no `.env.local` it refuses. It never prints the key; prints the operator's password at once, when the operator is created; stops if `ow-provisioning` already holds an instance role wider than `IAM_ORG_MANAGER`; keeps a key on file only while Zitadel still lists it and it has not expired and lists (never removes) the account's other valid keys; refuses redirects; writes the override through a mode-600 temporary file and a rename; refuses a symbolic link; and will not overwrite an override file it did not write unless `--force` is given, which keeps a `.bak` copy. `.gitignore` now covers `docker-compose.override.yml*`, so the `.bak` and a leftover `.tmp` cannot be committed. The management token comes from the helper container `setup.sh` uses and, like `setup.sh`'s own, stays valid in Zitadel until 2030; only its file is deleted after use. No change to the app, the API or the database.
 - **Docs.** `docs/local-setup.md` has a new "A demo instance on a laptop" section: the three gaps, the order, and what trips people up (the fixed container names, `.env.local` setting `COMPOSE_PROFILES=reporting` so services are started by name, the worker not being started by setup, a running worker breaking the worker isolation tests, and the `resourceowner` scope for a browserless sign-in).
+
+## [Unreleased — the hourly file cleanup claims a file before it deletes its bytes (#1361)]
+
+### Fixed
+
+- **The cleanup no longer deletes a file that passed its scan after the cleanup looked at it.** It selected stale `pending` rows, deleted their bytes, then deleted the rows, so a file the scan worker marked `clean` (or that `files:rescan` re-queued) in between lost its bytes and its row. Each stale `pending` file is now claimed first with one update from `pending` to `deleted` that re-checks both the status and `updated_at`; a file that changed since it was selected is left alone. A claimed file stops counting toward quota at once, as a deleted row always did.
+- **A failed byte deletion no longer deletes the row anyway.** The log line promised a retry of a failed unlink, but the row was deleted regardless, so the bytes stayed on disk with nothing pointing at them. Now the bytes go first and the row only when they are gone (a file that is already missing counts as gone); a failed unlink leaves the row as `deleted`, which the next hourly run selects again. The row delete also re-checks `scan_status = 'deleted'`.
+- **Not in this change:** re-queuing the scans of a reactivated tenant's old pending uploads, and the `files:rescan` kill-window adoption (both still open on #1361).
 
 ## [Unreleased — a sandbox can be created without the core modules (#1365)]
 

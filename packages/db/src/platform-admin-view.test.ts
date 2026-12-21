@@ -20,7 +20,23 @@ describe("toPlatformAdminSandboxView", () => {
     trialEndsAt: null,
     createdAt: new Date("2026-10-01T00:00:00.000Z"),
     loginKey: "3f9a1c7e2b4d8a60",
+    demoPack: null,
+    demoPackVersion: null,
   };
+
+  it("passes the demo pack and its applied version through, and null when there is none (#1261)", () => {
+    const withPack = toPlatformAdminSandboxView({
+      ...base,
+      logo: null,
+      demoPack: "housekeeping-residential",
+      demoPackVersion: "2",
+    });
+    expect(withPack.demoPack).toBe("housekeeping-residential");
+    expect(withPack.demoPackVersion).toBe("2");
+    const without = toPlatformAdminSandboxView({ ...base, logo: null });
+    expect(without.demoPack).toBeNull();
+    expect(without.demoPackVersion).toBeNull();
+  });
 
   it("passes the logo through, and null when there is none (R12)", () => {
     const logo = "data:image/png;base64,iVBORw0KGgo=";
@@ -39,6 +55,8 @@ describe("toPlatformAdminSandboxView", () => {
       Object.keys(toPlatformAdminSandboxView({ ...base, logo: null })).sort(),
     ).toEqual([
       "createdAt",
+      "demoPack",
+      "demoPackVersion",
       "id",
       "isSandbox",
       "loginKey",

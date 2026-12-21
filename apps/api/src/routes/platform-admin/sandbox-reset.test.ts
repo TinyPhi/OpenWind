@@ -73,6 +73,12 @@ vi.mock("@platform/logger", () => ({
   logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
 }));
 
+const mockFindDemoPack = vi.fn();
+vi.mock("../../lib/demo-packs.js", () => ({
+  PACK_ID_PATTERN: /^[a-z0-9][a-z0-9-]{0,63}$/,
+  findDemoPack: (...args: unknown[]) => mockFindDemoPack(...args),
+}));
+
 const { sandboxResetHandler } = await import("./sandbox-reset.js");
 
 function makeApp() {
@@ -172,6 +178,163 @@ describe("POST /sandboxes/:tenantId/reset", () => {
     expect(mockRelease).toHaveBeenCalled();
   });
 
+  describe("with a demo pack (ADR-022 Amendment 1, #1261)", () => {
+    const post = (body?: unknown) =>
+      makeApp().request(`/sandboxes/${TENANT_ID}/reset`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+
+    function readyToEnqueue() {
+      mockAcquireTenantAdvisoryLock.mockResolvedValue({
+        acquired: true,
+        release: vi.fn().mockResolvedValue(undefined),
+      });
+      const wait = vi.fn().mockResolvedValue(undefined);
+      mockQueueAdd.mockResolvedValue({ waitUntilFinished: wait });
+      return wait;
+    }
+
+    it("queues the pack id when the platform admin changes the pack, and waits for the longer limit", async () => {
+      const wait = readyToEnqueue();
+      mockFindDemoPack.mockResolvedValue({ id: "other-pack" });
+
+      const res = await post({ pack: "other-pack" });
+
+      expect(res.status).toBe(200);
+      expect(mockFindDemoPack).toHaveBeenCalledWith("other-pack");
+      expect(mockQueueAdd).toHaveBeenCalledWith(
+        "reset",
+        { tenantId: TENANT_ID, requestedBy: "pa-1", pack: "other-pack" },
+        expect.anything(),
+      );
+      expect(wait).toHaveBeenCalledWith(expect.anything(), 300_000);
+    });
+
+    it("waits for the longer limit when the sandbox already has a pack, though none is asked for", async () => {
+      const wait = readyToEnqueue();
+      mockSelectRows.mockResolvedValue([
+        { id: TENANT_ID, isSandbox: true, demoPack: "housekeeping" },
+      ]);
+
+      const res = await post();
+
+      expect(res.status).toBe(200);
+      expect(mockQueueAdd).toHaveBeenCalledWith(
+        "reset",
+        { tenantId: TENANT_ID, requestedBy: "pa-1" },
+        expect.anything(),
+      );
+      expect(wait).toHaveBeenCalledWith(expect.anything(), 300_000);
+    });
+
+    it("keeps the short limit for a sandbox with no pack", async () => {
+      const wait = readyToEnqueue();
+
+      await post();
+
+      expect(wait).toHaveBeenCalledWith(expect.anything(), 60_000);
+    });
+
+    it("refuses to switch a sandbox that has a pack to another, before taking the lock or queueing", async () => {
+      mockFindDemoPack.mockResolvedValue({ id: "other-pack" });
+      mockSelectRows.mockResolvedValue([
+        { id: TENANT_ID, isSandbox: true, demoPack: "housekeeping" },
+      ]);
+
+      const res = await post({ pack: "other-pack" });
+
+      expect(res.status).toBe(400);
+      const body = (await res.json()) as { error: string; message: string };
+      expect(body.error).toBe("PACK_SWITCH_UNSUPPORTED");
+      expect(body.message).toContain("create a new sandbox");
+      expect(mockAcquireTenantAdvisoryLock).not.toHaveBeenCalled();
+      expect(mockQueueAdd).not.toHaveBeenCalled();
+    });
+
+    it("accepts the pack the sandbox already has", async () => {
+      readyToEnqueue();
+      mockFindDemoPack.mockResolvedValue({ id: "housekeeping" });
+      mockSelectRows.mockResolvedValue([
+        { id: TENANT_ID, isSandbox: true, demoPack: "housekeeping" },
+      ]);
+
+      const res = await post({ pack: "housekeeping" });
+
+      expect(res.status).toBe(200);
+    });
+
+    it("refuses a pack that is not installed on this host before taking the lock or queueing", async () => {
+      mockFindDemoPack.mockResolvedValue(null);
+
+      const res = await post({ pack: "no-such-pack" });
+
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: string }).error).toBe(
+        "UNKNOWN_PACK",
+      );
+      expect(mockAcquireTenantAdvisoryLock).not.toHaveBeenCalled();
+      expect(mockQueueAdd).not.toHaveBeenCalled();
+    });
+
+    it("treats a pack of null as 'forget the recorded pack': queued as null, no pack lookup, the short wait", async () => {
+      const wait = readyToEnqueue();
+      mockSelectRows.mockResolvedValue([
+        { id: TENANT_ID, isSandbox: true, demoPack: "gone-pack" },
+      ]);
+
+      const res = await post({ pack: null });
+
+      expect(res.status).toBe(200);
+      expect(mockFindDemoPack).not.toHaveBeenCalled();
+      expect(mockQueueAdd).toHaveBeenCalledWith(
+        "reset",
+        { tenantId: TENANT_ID, requestedBy: "pa-1", pack: null },
+        expect.anything(),
+      );
+      expect(wait).toHaveBeenCalledWith(expect.anything(), 60_000);
+    });
+
+    it("rejects a body that cannot be parsed instead of quietly running a plain reset", async () => {
+      const res = await makeApp().request(`/sandboxes/${TENANT_ID}/reset`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: '{"pack": "oth',
+      });
+
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: string }).error).toBe(
+        "VALIDATION_ERROR",
+      );
+      expect(mockAcquireTenantAdvisoryLock).not.toHaveBeenCalled();
+      expect(mockQueueAdd).not.toHaveBeenCalled();
+    });
+
+    it("still treats an empty body, with or without a JSON content type, as no request to change anything", async () => {
+      readyToEnqueue();
+
+      expect((await post()).status).toBe(200);
+      const blank = await makeApp().request(`/sandboxes/${TENANT_ID}/reset`, {
+        method: "POST",
+        body: "   ",
+      });
+      expect(blank.status).toBe(200);
+    });
+
+    it("rejects a body that is not just an optional pack id", async () => {
+      for (const body of [
+        { pack: "../etc" },
+        { pack: 5 },
+        { pack: "ok", extra: 1 },
+      ]) {
+        const res = await post(body);
+        expect(res.status, JSON.stringify(body)).toBe(400);
+      }
+      expect(mockQueueAdd).not.toHaveBeenCalled();
+    });
+  });
+
   it("returns 503 and releases the lock when enqueueing fails", async () => {
     const mockRelease = vi.fn().mockResolvedValue(undefined);
     mockAcquireTenantAdvisoryLock.mockResolvedValue({
@@ -267,6 +430,70 @@ describe("POST /sandboxes/:tenantId/reset", () => {
       error: "RESET_FAILED",
     });
     expect(mockRelease).toHaveBeenCalled();
+  });
+
+  // #1261 review: a pack the worker refuses must reach the admin with its own code and reason, not as a generic 500.
+  it.each([
+    [
+      "SANDBOX_RESET_PACK_SANDBOX_NOT_EMPTY: this sandbox already has teams",
+      409,
+      "PACK_SANDBOX_NOT_EMPTY",
+    ],
+    [
+      'SANDBOX_RESET_PACK_INVALID: pack "x": the manifest is missing a title',
+      422,
+      "PACK_INVALID",
+    ],
+    [
+      'SANDBOX_RESET_PACK_APPLY_FAILED: "x" did not apply; the reason is in the worker log',
+      500,
+      "PACK_APPLY_FAILED",
+    ],
+  ])(
+    "answers a worker refusal %j with its own code",
+    async (reason, status, error) => {
+      mockAcquireTenantAdvisoryLock.mockResolvedValue({
+        acquired: true,
+        release: vi.fn().mockResolvedValue(undefined),
+      });
+      mockQueueAdd.mockResolvedValue({
+        waitUntilFinished: vi.fn().mockRejectedValue(new Error(reason)),
+        getState: () => Promise.resolve("failed"),
+      });
+      const app = makeApp();
+
+      const res = await app.request(`/sandboxes/${TENANT_ID}/reset`, {
+        method: "POST",
+      });
+
+      expect(res.status).toBe(status);
+      const body = (await res.json()) as { error: string; message: string };
+      expect(body.error).toBe(error);
+      expect(body.message).toBe(reason.slice(reason.indexOf(": ") + 2));
+    },
+  );
+
+  it("keeps the generic answer for a failure it does not recognise, such as a stray database message", async () => {
+    mockAcquireTenantAdvisoryLock.mockResolvedValue({
+      acquired: true,
+      release: vi.fn().mockResolvedValue(undefined),
+    });
+    mockQueueAdd.mockResolvedValue({
+      waitUntilFinished: vi
+        .fn()
+        .mockRejectedValue(new Error('relation "teams" does not exist')),
+      getState: () => Promise.resolve("failed"),
+    });
+    const app = makeApp();
+
+    const res = await app.request(`/sandboxes/${TENANT_ID}/reset`, {
+      method: "POST",
+    });
+
+    expect(res.status).toBe(500);
+    const body = (await res.json()) as { error: string; message: string };
+    expect(body.error).toBe("RESET_FAILED");
+    expect(body.message).not.toMatch(/teams/);
   });
 
   it("returns 500 when the wait failed and the job's state cannot be read (#994)", async () => {

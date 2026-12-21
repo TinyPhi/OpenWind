@@ -1,6 +1,7 @@
 /**
- * docs/specs/demo-packs.md R2, R3, R15: applying a demo pack against a real Postgres. Nothing is
- * mocked; the engine, the tenant context and the RLS policies are the real ones.
+ * docs/specs/demo-packs.md R2, R3, R15: applying a demo pack against a real Postgres. The engine, the
+ * tenant context and the RLS policies are the real ones. Only BullMQ and the queue module are mocked
+ * (as in the sibling tenant-purge tests), so the rollback case can run the real tenant purge.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,11 +23,30 @@ import {
   tenants,
   tenantUsers,
   withTenantContext,
+  withTenantLifecycleContext,
 } from "@platform/db";
 import { applyPack, sandboxGuardSql } from "../../src/demo-pack/apply.js";
 import { PackApplyError } from "../../src/demo-pack/apply-config.js";
 import { loadPack, type LoadedPack } from "../../src/demo-pack/loader.js";
 import { verifyPack } from "../../src/demo-pack/verify.js";
+
+// Each BullMQ worker a module creates registers its processor here under its queue name.
+const processors = new Map<string, (job: unknown) => Promise<void>>();
+vi.mock("bullmq", () => ({
+  Queue: vi.fn(),
+  Worker: vi.fn().mockImplementation(function (
+    queue: string,
+    processor: (job: unknown) => Promise<void>,
+  ) {
+    processors.set(queue, processor);
+    return { on: vi.fn(), close: vi.fn() };
+  }),
+}));
+const mockPurgeAdd = vi.fn();
+vi.mock("../../src/queues.js", () => ({
+  connection: {},
+  tenantPurgeQueue: { add: (...args: unknown[]) => mockPurgeAdd(...args) },
+}));
 
 const T = {
   a: "aaaaaaaa-2001-4000-a000-0000000000a1",
@@ -34,6 +54,7 @@ const T = {
   other: "bbbbbbbb-2001-4000-b000-0000000000b2",
   real: "cccccccc-2001-4000-c000-0000000000c3",
   few: "eeeeeeee-2001-4000-e000-0000000000e5",
+  rollback: "ffffffff-2001-4000-f000-0000000000f6",
 } as const;
 const ALL = Object.values(T);
 const DAY = 24 * 60 * 60 * 1000;
@@ -512,6 +533,119 @@ describe("applyPack", () => {
         .map((r) => (r.fields as Record<string, string>)["title"] as string)
         .sort();
     expect(await titles(T.d)).toEqual(await titles(T.a));
+  });
+});
+
+describe("rolling a sandbox back after a pack was applied (ADR-022 Amendment 1, #1261)", () => {
+  // processSandboxProvisioningJob rolls a failed sandbox back by deleting its tenants row through the lifecycle role.
+  // A pack writes teams, services, on-call and schedule rules, whose foreign keys to `tenants` do not cascade, so that
+  // delete is refused (found by this test). The rollback then hands the sandbox to the tenant purge, the route a deleted
+  // sandbox already takes, and this proves the whole path leaves nothing of the pack behind.
+  it("refuses a direct delete, then hands the sandbox to the real purge, which removes every tenant-scoped row the pack wrote", async () => {
+    await seedTenant(T.rollback, { sandbox: true, accounts: 5, slug: "tr" });
+    const applied = await applyPack(good(), { tenantId: T.rollback });
+    expect(applied.entities).toBeGreaterThan(0);
+
+    const tenantTables = (
+      await db.execute<{ table_name: string }>(sql`
+        SELECT DISTINCT c.table_name
+        FROM information_schema.columns c
+        JOIN information_schema.tables t
+          ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+        WHERE c.table_schema = 'public' AND c.column_name = 'tenant_id'
+          AND t.table_type = 'BASE TABLE'
+        ORDER BY c.table_name`)
+    ).map((r) => r.table_name);
+    const rowsLeft = async (): Promise<Record<string, number>> => {
+      const left: Record<string, number> = {};
+      for (const table of tenantTables) {
+        const [row] = await db.execute<{ n: string }>(
+          sql.raw(
+            `SELECT count(*)::text AS n FROM "${table}" WHERE tenant_id = '${T.rollback}'`,
+          ),
+        );
+        if (Number(row?.n ?? 0) > 0) left[table] = Number(row?.n);
+      }
+      return left;
+    };
+    const before = await rowsLeft();
+    // The pack really did write across the engines, or this proves nothing.
+    expect(before["entity_instances"]).toBeGreaterThan(0);
+    expect(before["workflow_events"]).toBeGreaterThan(0);
+    expect(before["teams"]).toBeGreaterThan(0);
+
+    // 1. The plain delete the rollback tries first is refused by a non-cascading foreign key.
+    const refusal = await withTenantLifecycleContext((tx) =>
+      tx.delete(tenants).where(eq(tenants.id, T.rollback)),
+    ).then(
+      () => null,
+      (e: unknown) => String((e as Error).cause ?? e),
+    );
+    expect(refusal).toMatch(/violates foreign key constraint/);
+    expect(await rowsLeft()).toEqual(before);
+
+    // 2. The fallback: flip to 'deleted' and queue the purge, exactly as a deleted sandbox does.
+    const { handOffToTenantPurge } =
+      await import("../../src/sandbox-provisioning-worker.js");
+    await handOffToTenantPurge(T.rollback);
+    expect(mockPurgeAdd).toHaveBeenCalledWith(
+      "purge",
+      { tenantId: T.rollback },
+      expect.objectContaining({ jobId: `tenant-purge-${T.rollback}` }),
+    );
+    const [flipped] = await db
+      .select({
+        status: tenants.status,
+        identityCleanupAt: tenants.identityCleanupAt,
+      })
+      .from(tenants)
+      .where(eq(tenants.id, T.rollback));
+    expect(flipped?.status).toBe("deleted");
+    expect(flipped?.identityCleanupAt).not.toBeNull();
+
+    // 3. The real purge worker, run on the queued job, removes the pack's data.
+    await import("../../src/tenant-purge.js");
+    await processors.get("tenant-purge")!({
+      id: `rollback-${T.rollback}`,
+      attemptsMade: 1,
+      opts: { attempts: 3 },
+      data: { tenantId: T.rollback },
+    });
+    const [purged] = await db
+      .select({ status: tenants.status })
+      .from(tenants)
+      .where(eq(tenants.id, T.rollback));
+    expect(purged?.status).toBe("purged");
+    // What the purge keeps by design, none of it the pack's data: the audit trail (anonymised in place) and,
+    // when Superset's erasure is owed, the record of that debt.
+    const {
+      admin_audit_log: _audit,
+      superset_erasure_requests: _owed,
+      ...rest
+    } = await rowsLeft();
+    expect(rest).toEqual({});
+  });
+});
+
+describe("the rollback's hand-off to the purge only ever takes a sandbox (#1261)", () => {
+  it("refuses a tenant that is not a sandbox, changing nothing and queueing nothing", async () => {
+    mockPurgeAdd.mockClear();
+    const { handOffToTenantPurge } =
+      await import("../../src/sandbox-provisioning-worker.js");
+
+    await expect(handOffToTenantPurge(T.real)).rejects.toThrow(
+      "SANDBOX_ROLLBACK_TENANT_NOT_ACTIVE",
+    );
+
+    const [row] = await db
+      .select({
+        status: tenants.status,
+        deletionScheduledAt: tenants.deletionScheduledAt,
+      })
+      .from(tenants)
+      .where(eq(tenants.id, T.real));
+    expect(row).toEqual({ status: "active", deletionScheduledAt: null });
+    expect(mockPurgeAdd).not.toHaveBeenCalled();
   });
 });
 

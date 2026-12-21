@@ -137,8 +137,11 @@ are left, and watch the worker's log: a file ends `clean` or `quarantined`). Nev
 `pending` by hand: no scan is queued, and the hourly cleanup deletes a `pending` file 24 hours after it last
 changed. The command refuses a tenant that is deactivated, trial-expired or missing, because the worker skips
 that tenant's scan jobs and the files would be deleted unscanned: reactivate it first. Stop it with Ctrl-C (it
-finishes the file in hand), never `kill -9`: a file killed between its move to `pending` and its job is
-deleted 24 hours later.
+finishes the file in hand). Each file's scan job is queued first, with a two-minute delay, and only then is the
+file moved to `pending`, so even a hard kill (`kill -9`, out of memory, a reboot) leaves that file `unscanned`
+and the next run picks it up: **after a hard kill, run the command again.** What a run cannot cover is a
+file whose move to `pending` is held up by a database stall for more than two minutes and a kill right after
+it; such a `pending` file has no job and is deleted 24 hours later.
 
 Stage and production always scan. Stage is run exactly like production (`docker-compose.prod.yml`,
 `NODE_ENV=production`), so the guards below cover it too: the production compose file takes ClamAV off
@@ -486,8 +489,8 @@ refuses to start if any required variable is missing or malformed.
 | `ZITADEL_AUDIENCE`                      | bootstrap         | Project ID — must match JWT `aud` claim                                                                                                                               |
 | `ZITADEL_OIDC_CLIENT_ID`                | bootstrap         | Frontend OIDC client (public client, PKCE — no secret in normal operation)                                                                                            |
 | `ZITADEL_OIDC_CLIENT_SECRET`            | bootstrap         | Empty for the frontend app (registered as a public/PKCE client)                                                                                                       |
-| `ZITADEL_INTROSPECTION_CLIENT_ID`       | bootstrap         | Token introspection service account                                                                                                                                   |
-| `ZITADEL_INTROSPECTION_CLIENT_SECRET`   | bootstrap         | Token introspection secret                                                                                                                                            |
+| `ZITADEL_INTROSPECTION_CLIENT_ID`       | bootstrap         | Introspection API application (client id)                                                                                                                             |
+| `ZITADEL_INTROSPECTION_CLIENT_SECRET`   | bootstrap         | Introspection API application (secret)                                                                                                                                |
 | `ZITADEL_KEY_JSON`                      | bootstrap         | Base64 machine key for M2M API calls                                                                                                                                  |
 | `VITE_ZITADEL_ISSUER`                   | bootstrap         | Same issuer, prefixed for Vite (browser-accessible)                                                                                                                   |
 | `VITE_ZITADEL_OIDC_CLIENT_ID`           | bootstrap         | Same client ID for Vite                                                                                                                                               |
@@ -672,12 +675,28 @@ pnpm demo:verify <pack-id> --tenant <sandbox-tenant-id>   # replays the pack's d
 
 - `apply` only ever targets a sandbox tenant. Create the sandbox in the platform-admin dashboard
   with **Include the standard business modules** unticked (`installCoreModules: false` in the API); the pack
-  brings its own config. Because a sandbox created empty has an empty `installed_modules` list, a
-  dashboard Reset puts nothing back — after resetting it, run `demo:apply` again (or use
-  `demo:apply --wipe`, which runs the reset and applies the pack in one step; #1261 will close this gap
-  once create and reset carry the pack). Left ticked, the sandbox also gets the core modules and their
+  brings its own config. A sandbox made **without** a pack (the CLI path above) has an empty
+  `installed_modules` list, so a dashboard Reset puts nothing back: run `demo:apply --wipe`, which runs the
+  reset and applies the pack in one step. A sandbox created **with** a pack from the dashboard (below)
+  re-applies it on Reset. Left ticked, the sandbox also gets the core modules and their
   sample records, which show up in the dashboard counts; a sandbox created that way can be cleaned by
   uninstalling those modules as its admin and then running `apply --wipe`.
+- **Picking a pack in the dashboard** (ADR-022 Amendment 1, #1261). `ow-backend` and `ow-worker` mount the
+  packs folder read-only at `/app/demo-packs` (`DEMO_PACKS_HOST_DIR`, default `./demo-packs` beside the compose
+  file) and set `DEMO_PACKS_DIR` to match, so the platform-admin API can list packs (`GET /platform-admin/demo-packs`)
+  and the worker can apply one. Creating a sandbox with a pack id applies it after the accounts exist, gives the
+  pack's admin and agent people their roles, and records the pack and its version on the sandbox; a Reset then
+  wipes the data and applies the same pack again. **A sandbox cannot be switched to a different pack**: a reset keeps
+  its teams and settings, which the first pack's people are bound to, so the second pack would be refused after the
+  wipe; the API and the worker refuse it first, with the data intact. Create a new sandbox with the other pack. A
+  reset body of `{"pack": null}` forgets the recorded pack and resets without one (the way out when the pack is no
+  longer installed), and a pack id can be given to a sandbox that has no pack and no teams. A pack
+  that needs no standard modules requires the box to be unticked, and one that lists required modules requires it
+  ticked: the API refuses the other combination. A pack that fails to validate, to apply, or to give a person their
+  role fails the create (the sandbox is rolled back, nothing is left) or the reset (checked **before** anything is
+  wiped, for a missing or invalid pack; a failure while applying leaves the sandbox wiped, so run the reset
+  again). **Production has no packs mount**: `docker-compose.prod.yml` keeps only the files volume, so
+  the list there is empty and a pack id is refused.
 - It refuses a tenant that already has records of the pack's types. Re-run with `--wipe` (it runs
   the same job as the dashboard's Reset, then applies), or press Reset in the dashboard first.
   `--wipe` is refused for a sandbox with core modules installed, because reset would reseed their

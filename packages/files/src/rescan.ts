@@ -10,11 +10,17 @@ import { FileError } from "./errors.js";
 const AV_SCAN_QUEUE = "av-scan";
 export const DEFAULT_RESCAN_LIMIT = 500;
 export const MAX_RESCAN_LIMIT = 5000;
+/**
+ * A rescan job waits this long before it can run. The job is queued BEFORE its file moves to `pending`, so the
+ * delay is what makes that order safe: the job must not run while the file is still `unscanned`, because the
+ * worker records a verdict only for a `pending` file and would drop it.
+ */
+export const RESCAN_JOB_DELAY_MS = 120_000;
 
 export interface RescanResult {
   /** Files moved to `pending` with a scan job queued. */
   queued: number;
-  /** Files left `unscanned` because their job could not be queued. */
+  /** Files left `unscanned` because their job or their move could not be done. */
   failed: number;
   /** Files of the tenant still `unscanned` after this run. */
   remaining: number;
@@ -29,10 +35,17 @@ export interface RescanResult {
  *
  * Refused for a tenant that is not active: the worker skips its scan jobs without changing the file's status.
  *
- * Each file goes `unscanned` -> `pending` and then gets its job. The hourly cleanup deletes a `pending` file
- * whose `updated_at` is more than 24 hours old, and this stamps `updated_at`, so a file uploaded long ago has
- * a full 24 hours to be scanned. With no job it would still be deleted then, so a job that cannot be queued
- * puts the file back to `unscanned`. Never set these files to `pending` by hand for the same reason.
+ * Each file gets its job first, delayed by RESCAN_JOB_DELAY_MS, and is then moved `unscanned` -> `pending`. The
+ * hourly cleanup deletes a `pending` file whose `updated_at` is more than 24 hours old, so a `pending` file with
+ * no job is lost. In this order a process killed between the two steps (SIGKILL, out of memory, a reboot) leaves an
+ * `unscanned` file: the next run selects it again, and the orphaned job finds the file not `pending`, records
+ * nothing and ends. The move stamps `updated_at`, so a file uploaded long ago has a full 24 hours to be scanned.
+ * Never set these files to `pending` by hand for the same reason.
+ *
+ * A database stall can delay the move to `pending` by more than RESCAN_JOB_DELAY_MS, so the first job may already
+ * have run (and its verdict been dropped) by the time the file is `pending`. When the move finishes after that
+ * delay, a second job is queued at once. A duplicate scan is harmless: a verdict lands only on a `pending` file.
+ * What stays open is a kill in the moments between that move and the second job, after a stall that long.
  */
 export async function requeueUnscannedFiles(
   db: DbOrTx,
@@ -83,58 +96,99 @@ export async function requeueUnscannedFiles(
   }>(AV_SCAN_QUEUE, { connection: redis });
   let queued = 0;
   let failed = 0;
+  const scanJobOptions = {
+    attempts: 5,
+    backoff: { type: "exponential" as const, delay: 1000 },
+    removeOnComplete: { age: 3600 },
+    removeOnFail: { age: 604800 },
+  };
   try {
     for (const file of candidates) {
-      // Checked only here, between files: a stop never lands between a file's move to `pending` and its job.
+      // Checked only here, between files: a stop never lands between a file's job and its move to `pending`.
       if (opts.signal?.aborted) break;
-      // Only a file that is still `unscanned` moves: another run, or the file's deletion, wins a race.
-      const moved = await inTenant((tx) =>
-        tx
-          .update(files)
-          .set({ scanStatus: "pending", updatedAt: new Date() })
-          .where(
-            and(
-              eq(files.id, file.id),
-              eq(files.tenantId, tenantId),
-              eq(files.scanStatus, "unscanned"),
-            ),
-          )
-          .returning({ id: files.id }),
-      );
-      if (moved.length === 0) continue;
+      const data = { fileId: file.id, tenantId, storageKey: file.storageKey };
+
+      // The job first, delayed (see the function comment): a kill after this line leaves an `unscanned` file for the
+      // next run, never a `pending` file with no job. Not the upload's `av-scan-<id>` as the id: BullMQ keeps
+      // finished jobs for a while and `add` with a retained id queues nothing.
+      const addedAt = Date.now();
+      let job: Awaited<ReturnType<typeof queue.add>>;
       try {
-        await queue.add(
-          "scan",
-          { fileId: file.id, tenantId, storageKey: file.storageKey },
-          {
-            // Not the upload's `av-scan-<id>`: BullMQ keeps finished jobs for a while and `add` with a
-            // retained id queues nothing, which would leave this file `pending` with no job.
-            jobId: `av-rescan-${file.id}-${Date.now()}`,
-            attempts: 5,
-            backoff: { type: "exponential", delay: 1000 },
-            removeOnComplete: { age: 3600 },
-            removeOnFail: { age: 604800 },
-          },
-        );
-        queued += 1;
+        job = await queue.add("scan", data, {
+          ...scanJobOptions,
+          jobId: `av-rescan-${file.id}-${addedAt}`,
+          delay: RESCAN_JOB_DELAY_MS,
+        });
       } catch (err) {
         failed += 1;
         logger.error(
           { err, tenantId, fileId: file.id },
-          "files: could not queue a rescan; the file goes back to unscanned",
+          "files: could not queue a rescan; the file stays unscanned",
         );
-        await inTenant((tx) =>
+        continue;
+      }
+
+      // Only a file that is still `unscanned` moves: another run, or the file's deletion, wins a race. When it does not
+      // move, or the move fails, the queued job has nothing to do: remove it (best-effort; a job that runs anyway
+      // finds a file that is not `pending` and records nothing).
+      let moved: { id: string }[];
+      try {
+        moved = await inTenant((tx) =>
           tx
             .update(files)
-            .set({ scanStatus: "unscanned", updatedAt: new Date() })
+            .set({ scanStatus: "pending", updatedAt: new Date() })
             .where(
               and(
                 eq(files.id, file.id),
                 eq(files.tenantId, tenantId),
-                eq(files.scanStatus, "pending"),
+                eq(files.scanStatus, "unscanned"),
               ),
-            ),
+            )
+            .returning({ id: files.id }),
         );
+      } catch (err) {
+        failed += 1;
+        logger.error(
+          { err, tenantId, fileId: file.id },
+          "files: could not move a file to pending; it stays unscanned and its queued scan is removed",
+        );
+        await job.remove().catch(() => undefined);
+        continue;
+      }
+      if (moved.length === 0) {
+        await job.remove().catch(() => undefined);
+        continue;
+      }
+      queued += 1;
+
+      // The move was slow enough for the delayed job to have run already, with its verdict dropped because the file
+      // was not `pending` yet: queue a second job now. A duplicate scan is harmless.
+      if (Date.now() - addedAt >= RESCAN_JOB_DELAY_MS) {
+        try {
+          await queue.add("scan", data, {
+            ...scanJobOptions,
+            jobId: `av-rescan-${file.id}-${Date.now()}-late`,
+          });
+        } catch (err) {
+          failed += 1;
+          queued -= 1;
+          logger.error(
+            { err, tenantId, fileId: file.id },
+            "files: the move to pending took longer than the scan's delay and the second scan could not be queued; the file goes back to unscanned",
+          );
+          await inTenant((tx) =>
+            tx
+              .update(files)
+              .set({ scanStatus: "unscanned", updatedAt: new Date() })
+              .where(
+                and(
+                  eq(files.id, file.id),
+                  eq(files.tenantId, tenantId),
+                  eq(files.scanStatus, "pending"),
+                ),
+              ),
+          ).catch(() => undefined);
+        }
       }
     }
   } finally {

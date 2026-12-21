@@ -3,7 +3,7 @@
  * their status (#404-#408), so the lifecycle writes (provisioning, suspend/restore/delete,
  * sandbox rollback, purge) switch to this role instead. These tests pin both halves: the
  * #404-#408 hardening on app_user still holds, and the new role can do exactly the lifecycle
- * writes -- no other column. config joined those columns in 0182 so the purge can strip the
+ * writes -- no other column. config joined those columns in 0183 so the purge can strip the
  * WhatsApp consent keys from the tombstone (ADR-025 Decision 5). Real Postgres; both helpers SET LOCAL ROLE, so grants are
  * genuinely enforced even though this suite connects as a superuser.
  */
@@ -132,6 +132,62 @@ describe("tenant_lifecycle_role (migration 0143)", () => {
     expect(msg).toMatch(/permission denied/);
   });
 
+  it("records and changes a sandbox's demo pack and version (migration 0181, #1261), app_user cannot, and the id format is enforced", async () => {
+    await db.delete(tenants).where(eq(tenants.id, TENANT_ID));
+    // Created through the role, as provisioning does: table-level INSERT already covers the new columns.
+    await withTenantLifecycleContext((tx) =>
+      tx.insert(tenants).values({
+        id: TENANT_ID,
+        name: "lifecycle-role probe",
+        slug: `lifecycle-role-probe-${Date.now()}`,
+        demoPack: "housekeeping-residential",
+        demoPackVersion: "1",
+      }),
+    );
+    // Changed through the role, as a reset that picks another pack does.
+    await withTenantLifecycleContext((tx) =>
+      tx
+        .update(tenants)
+        .set({ demoPack: "kit-consignment", demoPackVersion: "2" })
+        .where(eq(tenants.id, TENANT_ID)),
+    );
+    const [row] = await db
+      .select({ pack: tenants.demoPack, version: tenants.demoPackVersion })
+      .from(tenants)
+      .where(eq(tenants.id, TENANT_ID));
+    expect(row).toEqual({ pack: "kit-consignment", version: "2" });
+
+    const denied = await rejection(() =>
+      db.transaction(async (tx) => {
+        await tx.execute(sql`SET LOCAL ROLE app_user`);
+        await tx
+          .update(tenants)
+          .set({ demoPack: null })
+          .where(eq(tenants.id, TENANT_ID));
+      }),
+    );
+    expect(denied).toMatch(/permission denied/);
+
+    // The id is the loader's own rule: a plain folder name, never a path or anything with a space.
+    for (const bad of ["../etc", "Has Space", "UPPER", "a/b", "-leading"]) {
+      const refused = await rejection(() =>
+        withTenantLifecycleContext((tx) =>
+          tx
+            .update(tenants)
+            .set({ demoPack: bad })
+            .where(eq(tenants.id, TENANT_ID)),
+        ),
+      );
+      expect(refused, bad).toMatch(/tenants_demo_pack_format/);
+    }
+    // A change that was refused left the recorded pack as it was.
+    const [after] = await db
+      .select({ pack: tenants.demoPack })
+      .from(tenants)
+      .where(eq(tenants.id, TENANT_ID));
+    expect(after?.pack).toBe("kit-consignment");
+  });
+
   it.each([
     ["name", { name: "renamed" }],
     ["plan", { plan: "enterprise" }],
@@ -157,7 +213,7 @@ describe("tenant_lifecycle_role (migration 0143)", () => {
     },
   );
 
-  it("can update config, so the purge can strip keys from the tombstone (0182)", async () => {
+  it("can update config, so the purge can strip keys from the tombstone (0183)", async () => {
     await db
       .insert(tenants)
       .values({
