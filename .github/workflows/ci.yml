@@ -179,6 +179,20 @@ jobs:
       - name: Type check
         run: pnpm typecheck --filter="$TURBO_FILTER"
 
+      # scripts/ is not a turbo package, so the step above never sees it. It imports these packages through
+      # their built dist/, and the affected-only build below does not build them for a PR that touches only
+      # scripts/. Add a package here when a script starts importing one that is not listed.
+      - name: Build the packages scripts import
+        run: >-
+          pnpm build --filter=@platform/db --filter=@platform/secrets --filter=@platform/workflow-engine
+          --filter=@platform/scheduler --filter=@platform/entity-engine --filter=@platform/auth
+
+      - name: Type check scripts
+        run: pnpm typecheck:scripts
+
+      - name: Scripts unit tests
+        run: pnpm test:scripts
+
       - name: Superset NullPool guard (unit tests)
         run: python3 -m unittest docker/superset/test_nullpool_guard.py
 
