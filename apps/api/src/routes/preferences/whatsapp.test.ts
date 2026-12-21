@@ -30,6 +30,14 @@ const { mockAuth, state, nms, audit } = vi.hoisted(() => ({
     orgEnabled: true,
     // One entry per profile read: true = asked Zitadel fresh, false = cache allowed.
     profileReads: [] as boolean[],
+    // Set by a test: the consent another request saves before this one locks.
+    changedBeforeLock: null as null | {
+      enabled: boolean;
+      phone: string | null;
+      updatedAt: string | null;
+      policyVersion: string | null | undefined;
+      declinedPolicyVersion: string | null | undefined;
+    },
   },
   nms: { optIn: vi.fn(), optOut: vi.fn() },
   audit: {
@@ -102,7 +110,20 @@ vi.mock("@platform/notifications", async (importOriginal) => {
             }
           : null,
       ),
-    getWhatsAppConsent: () => Promise.resolve({ ...state.consent }),
+    getWhatsAppConsent: (
+      _tx: unknown,
+      _tenantId: string,
+      _userId: string,
+      options: { forUpdate?: boolean } = {},
+    ) => {
+      // A change by the same user that lands between the first read and the
+      // lock (two tabs, a double click): the locked read sees it.
+      if (options.forUpdate && state.changedBeforeLock !== null) {
+        state.consent = { ...state.changedBeforeLock };
+        state.changedBeforeLock = null;
+      }
+      return Promise.resolve({ ...state.consent });
+    },
     setWhatsAppConsent: (
       _tx: unknown,
       _tenantId: string,
@@ -183,6 +204,7 @@ beforeEach(() => {
   state.summary = null;
   state.orgEnabled = true;
   state.profileReads = [];
+  state.changedBeforeLock = null;
   nms.optIn
     .mockReset()
     .mockResolvedValue({ phoneNumber: PHONE, optedIn: true });
@@ -767,6 +789,46 @@ describe("PUT /preferences/whatsapp — withdraw (OQ-1 (a))", () => {
       phone: PHONE,
       policyVersion: "2",
     });
+  });
+
+  it("opts out the number saved at the moment it locks, not the one read before (review S-4)", async () => {
+    state.consent = consent({
+      enabled: true,
+      phone: OLD_PHONE,
+      policyVersion: "2",
+    });
+    // The user's number change to PHONE commits after this withdrawal read
+    // the consent and before it locks.
+    state.changedBeforeLock = consent({
+      enabled: true,
+      phone: PHONE,
+      policyVersion: "2",
+    });
+    expect((await put({ enabled: false })).status).toBe(200);
+    expect(state.consent).toMatchObject({ enabled: false, phone: null });
+    expect(nms.optOut).toHaveBeenCalledWith(PHONE);
+    expect(nms.optOut).not.toHaveBeenCalledWith(OLD_PHONE);
+  });
+
+  it("No thanks keeps the agreement saved at the moment it locks (review S-4)", async () => {
+    state.consent = consent({
+      policyVersion: "1",
+      declinedPolicyVersion: null,
+    });
+    state.changedBeforeLock = consent({
+      enabled: true,
+      phone: PHONE,
+      policyVersion: "1",
+    });
+    const res = await agree({ agreed: false, policyVersion: "2" });
+    expect(res.status).toBe(200);
+    expect(state.consent).toMatchObject({
+      enabled: false,
+      phone: null,
+      policyVersion: "1",
+      declinedPolicyVersion: "2",
+    });
+    expect(nms.optOut).toHaveBeenCalledWith(PHONE);
   });
 
   it("turns alerts off, opts the number out and audits it with the number masked", async () => {

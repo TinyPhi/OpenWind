@@ -243,18 +243,39 @@ function auditSnapshot(consent: WhatsAppConsent): Record<string, unknown> {
   };
 }
 
+interface ConsentChange {
+  next: WhatsAppConsent;
+  event: string;
+}
+
+interface SavedConsent {
+  /** The consent as stored when the row was locked. */
+  before: WhatsAppConsent;
+  /** What is stored now: `before` when nothing changed. */
+  next: WhatsAppConsent;
+  changed: boolean;
+}
+
+/**
+ * Saves a consent change. `change` gets the consent read under the row lock
+ * and returns the new consent (or null: nothing to change), so two changes by
+ * the same user at the same moment (two tabs, a double click) never build on
+ * a stale read. Callers decide what to opt out at NMS from the returned
+ * `before`, for the same reason.
+ */
 async function saveConsent(
   tenantId: string,
   userId: string,
   displayName: string | undefined,
-  next: WhatsAppConsent,
-  event: string,
-): Promise<void> {
-  await withTenantContext(tenantId, async (tx) => {
+  change: (before: WhatsAppConsent) => ConsentChange | null,
+): Promise<SavedConsent> {
+  const saved = await withTenantContext(tenantId, async (tx) => {
     const before = await getWhatsAppConsent(tx, tenantId, userId, {
       forUpdate: true,
     });
-    await setWhatsAppConsent(tx, tenantId, userId, next);
+    const result = change(before);
+    if (result === null) return { before, next: before, event: null };
+    await setWhatsAppConsent(tx, tenantId, userId, result.next);
     await writeAuditEntry(tx, {
       tenantId,
       actorId: userId,
@@ -265,19 +286,30 @@ async function saveConsent(
       resourceId: tenantId,
       action: "updated",
       beforeSnapshot: auditSnapshot(before),
-      afterSnapshot: auditSnapshot(next),
-      metadata: { type: `whatsapp_consent.${event}`, actorName: displayName },
+      afterSnapshot: auditSnapshot(result.next),
+      metadata: {
+        type: `whatsapp_consent.${result.event}`,
+        actorName: displayName,
+      },
     });
+    return { before, next: result.next, event: result.event };
   });
-  logger.info(
-    {
-      tenantId,
-      userId,
-      event,
-      phone: next.phone === null ? null : maskPhone(next.phone),
-    },
-    "whatsapp-preference: consent changed",
-  );
+  if (saved.event !== null) {
+    logger.info(
+      {
+        tenantId,
+        userId,
+        event: saved.event,
+        phone: saved.next.phone === null ? null : maskPhone(saved.next.phone),
+      },
+      "whatsapp-preference: consent changed",
+    );
+  }
+  return {
+    before: saved.before,
+    next: saved.next,
+    changed: saved.event !== null,
+  };
 }
 
 function optInFailed(code: string): {
@@ -361,23 +393,34 @@ export const agreeWhatsAppConsentHandler = factory.createHandlers(
           data: toResponse(stored, serverAvailable, profilePhone),
         });
       }
-      const next: WhatsAppConsent = {
-        enabled: false,
-        phone: null,
-        updatedAt: new Date().toISOString(),
-        policyVersion: current.policyVersion ?? null,
-        declinedPolicyVersion: policyVersion,
-      };
-      await saveConsent(tenantId, userId, displayName, next, "declined");
-      if (current.enabled && current.phone !== null) {
-        await optOutWhatsAppNumber(tenantId, current.phone, {
+      const saved = await saveConsent(
+        tenantId,
+        userId,
+        displayName,
+        (before) =>
+          !before.enabled && before.declinedPolicyVersion === policyVersion
+            ? null
+            : {
+                next: {
+                  enabled: false,
+                  phone: null,
+                  updatedAt: new Date().toISOString(),
+                  policyVersion: before.policyVersion ?? null,
+                  declinedPolicyVersion: policyVersion,
+                },
+                event: "declined",
+              },
+      );
+      const { before } = saved;
+      if (saved.changed && before.enabled && before.phone !== null) {
+        await optOutWhatsAppNumber(tenantId, before.phone, {
           userId,
           reason: "declined",
         });
       }
       return c.json({
         data: toResponse(
-          { ...stored, consent: next },
+          { ...stored, consent: saved.next },
           serverAvailable,
           profilePhone,
         ),
@@ -398,18 +441,20 @@ export const agreeWhatsAppConsentHandler = factory.createHandlers(
     const optInError = await optIn(client, profilePhone, { tenantId, userId });
     if (optInError !== null) return c.json(optInFailed(optInError), 502);
 
-    const next: WhatsAppConsent = {
-      enabled: true,
-      phone: profilePhone,
-      updatedAt: new Date().toISOString(),
-      policyVersion,
-      declinedPolicyVersion: null,
-    };
-    await saveConsent(tenantId, userId, displayName, next, "agreed");
-    await optOutOldNumber(tenantId, userId, current, profilePhone);
+    const saved = await saveConsent(tenantId, userId, displayName, () => ({
+      next: {
+        enabled: true,
+        phone: profilePhone,
+        updatedAt: new Date().toISOString(),
+        policyVersion,
+        declinedPolicyVersion: null,
+      },
+      event: "agreed",
+    }));
+    await optOutOldNumber(tenantId, userId, saved.before, profilePhone);
 
     return c.json({
-      data: toResponse({ ...stored, consent: next }, true, profilePhone),
+      data: toResponse({ ...stored, consent: saved.next }, true, profilePhone),
     });
   },
 );
@@ -444,24 +489,26 @@ async function withdraw(
     readStored(tenantId, userId),
     readProfilePhone(userId),
   ]);
-  const current = stored.consent;
-  if (!current.enabled && current.phone === null) {
-    return { stored, profilePhone };
-  }
-  const next: WhatsAppConsent = {
-    ...current,
-    enabled: false,
-    phone: null,
-    updatedAt: new Date().toISOString(),
-  };
-  await saveConsent(tenantId, userId, displayName, next, "disabled");
-  if (current.phone !== null) {
-    await optOutWhatsAppNumber(tenantId, current.phone, {
+  const saved = await saveConsent(tenantId, userId, displayName, (before) =>
+    !before.enabled && before.phone === null
+      ? null
+      : {
+          next: {
+            ...before,
+            enabled: false,
+            phone: null,
+            updatedAt: new Date().toISOString(),
+          },
+          event: "disabled",
+        },
+  );
+  if (saved.changed && saved.before.phone !== null) {
+    await optOutWhatsAppNumber(tenantId, saved.before.phone, {
       userId,
       reason: "withdrawn",
     });
   }
-  return { stored: { ...stored, consent: next }, profilePhone };
+  return { stored: { ...stored, consent: saved.next }, profilePhone };
 }
 
 export const updateWhatsAppPreferenceHandler = factory.createHandlers(
@@ -522,23 +569,30 @@ export const updateWhatsAppPreferenceHandler = factory.createHandlers(
     const optInError = await optIn(client, profilePhone, { tenantId, userId });
     if (optInError !== null) return c.json(optInFailed(optInError), 502);
 
-    const next: WhatsAppConsent = {
-      enabled: true,
-      phone: profilePhone,
-      updatedAt: new Date().toISOString(),
-      policyVersion: version,
-      declinedPolicyVersion: null,
-    };
-    const event = !agreedCurrent
-      ? "agreed"
-      : current.enabled && current.phone !== null
-        ? "number_changed"
-        : "enabled";
-    await saveConsent(tenantId, userId, displayName, next, event);
-    await optOutOldNumber(tenantId, userId, current, profilePhone);
+    const saved = await saveConsent(
+      tenantId,
+      userId,
+      displayName,
+      (before) => ({
+        next: {
+          enabled: true,
+          phone: profilePhone,
+          updatedAt: new Date().toISOString(),
+          policyVersion: version,
+          declinedPolicyVersion: null,
+        },
+        event:
+          before.policyVersion !== version
+            ? "agreed"
+            : before.enabled && before.phone !== null
+              ? "number_changed"
+              : "enabled",
+      }),
+    );
+    await optOutOldNumber(tenantId, userId, saved.before, profilePhone);
 
     return c.json({
-      data: toResponse({ ...stored, consent: next }, true, profilePhone),
+      data: toResponse({ ...stored, consent: saved.next }, true, profilePhone),
     });
   },
 );
