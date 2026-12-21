@@ -7,4 +7,9 @@ Fixes from @PrabhuVijit's re-review of #1220 at `ac690051`:
 - **G-7. The opt-in result is checked.** A reply with `opted_in: false` is treated as a refusal (`NOT_OPTED_IN`), so "on" is never saved for a number NMS did not accept.
 - **G-8. Kill switch at send time.** The flush job checks `isOutboundNotificationsEnabled()` and drops collected alerts once outbound notifications are off.
 
-G-2 to G-6 are left for follow-up issues.
+- **G-1 (admin side).** The confirm step for removing the organisation's NMS key says that numbers stay opted in at NMS afterwards.
+- **S-1.** `docs/local-setup.md` says how an operator sets an organisation's own communication policy (SQL; no screen or API yet).
+- **S-3.** When the organisation's WhatsApp switch fails to save, the API's message shows under it.
+- **S-4.** Each consent change is built from the row it locks, and the NMS opt-out uses that locked state.
+
+G-2 to G-6 are follow-up issues #1407 to #1411.

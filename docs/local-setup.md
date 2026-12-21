@@ -520,6 +520,22 @@ configured secrets provider (`SECRETS_PROVIDER`, tenant id as context) before it
 it restarts the saved key no longer decrypts: save it again. Production refuses
 `NOTIFY_WHATSAPP_ENABLED=true` unless `SECRETS_PROVIDER=openbao`.
 
+**WhatsApp communication policy.** The consent pop-up shows the built-in policy
+(`DEFAULT_COMMUNICATION_POLICY` in `packages/notifications/src/whatsapp-tenant.ts`) unless the
+organisation has its own in `tenants.config.communication_policy`. There is no screen or API for
+setting it yet: an operator sets it with SQL, as a database owner (not `app_user`):
+
+```sql
+UPDATE tenants
+SET config = jsonb_set(COALESCE(config, '{}'::jsonb), '{communication_policy}',
+  jsonb_build_object('version', '3', 'text', 'The policy text your users agree to.'))
+WHERE id = '<tenant-id>';
+```
+
+`version` is 1–32 characters and `text` at most 20,000; a value that does not fit is ignored and
+the built-in policy shows. A new `version` asks every user again at their next sign-in, and their
+WhatsApp alerts stop until they agree.
+
 **Why two database URLs?**
 `app_user` connects via PgBouncer in transaction mode, which is required for
 `SET LOCAL app.tenant_id` RLS scoping to work. `migration_user` bypasses
