@@ -10,6 +10,7 @@ import {
 import { eq } from "drizzle-orm";
 import { logger } from "@platform/logger";
 import { classifyJobAfterWaitError } from "../../lib/job-wait.js";
+import { describeResetFailure } from "../../lib/sandbox-reset-failure.js";
 import { findDemoPack, PACK_ID_PATTERN } from "../../lib/demo-packs.js";
 import {
   sandboxResetQueue,
@@ -211,6 +212,17 @@ export const sandboxResetHandler = platformAdminFactory.createHandlers(
           { err, tenantId, userId, jobId },
           "platform-admin sandbox reset: reset job failed",
         );
+        // A refusal the worker wrote for the admin (a pack that cannot be used here) keeps its code and reason.
+        const known =
+          outcome === "failed" && err instanceof Error
+            ? describeResetFailure(err.message)
+            : null;
+        if (known) {
+          return c.json(
+            { error: known.error, message: known.message },
+            known.status,
+          );
+        }
         return c.json(
           {
             error: "RESET_FAILED",

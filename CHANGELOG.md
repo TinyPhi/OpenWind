@@ -10,6 +10,52 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **`tenant_module_versions` table (migration 0182).** One row per tenant and module: the last module version fully applied (`applied_version`, default `0.0.1`), when (`applied_at`), and room for a failed-attempt record (`last_error`, `next_attempt_at`) that a later upgrade runner will use. It is tenant-scoped with row-level security, the version must look like `1.2.3`, and it is deleted with the tenant and in the tenant purge. Nothing reads it yet: this is the groundwork for carrying new module configuration to tenants that already have the module (docs/specs/module-upgrade-workflow.md), laid before the first customer's data exists so that no baseline has to be guessed later.
 - **Installing a module records its version.** `ModuleService.installModule` and the sandbox's core-module install write the row (`0.0.1`, the version of every module today) in the same transaction as the `installed_modules` update. Installing a module again resets the row; uninstalling leaves it, because the row is not evidence that a module is installed.
 
+## [Unreleased — developer and user tutorials, an accounts guide, and a corrected quick start (#1387)]
+
+### Added
+
+- **Four new guides under `docs/tutorials/`.** [Using OpenWind](docs/tutorials/using-openwind.md) (raise and work a request), [OpenWind for administrators](docs/tutorials/openwind-for-admins.md) (people and roles, workflows, automations, on-call, settings), [Developer getting started](docs/tutorials/developer-getting-started.md) and [Your first change](docs/tutorials/developer-first-change.md) (a guided, tested practice change to a module seed).
+- **[Accounts and sign-ins](docs/tutorials/accounts-and-sign-ins.md).** One page that says which login is which (the identity-provider admin, the platform-admin operator, the provisioning service account, the setup users, a sandbox's people), where each signs in, where its password comes from, and how to recover it without e-mail.
+
+### Fixed
+
+- **README and CONTRIBUTING no longer send a new developer down a path that fails.** The quick start was `pnpm install && pnpm bootstrap`, which needs a Zitadel key a fresh clone does not have; it is now `./setup.sh` (`setup.bat` on Windows), as `docs/local-setup.md` already said. The credentials table listed an `owAgent` user that does not exist and a Zitadel console login that setup does not create; the API address and a `/docs` page that are not there are gone; the reset instructions now use `pnpm dev:reset`. CONTRIBUTING's dependency rule says `entity-engine` depends on `db` and `line-items`, matching `CLAUDE.md`.
+
+## [Unreleased — admins are no longer signed out right after login: introspection uses an API application (#1391)]
+
+### Fixed
+
+- **Admin logins (such as `owAdmin`, and every sandbox's admin) are no longer signed out within a second of signing in on a stack built by `setup.sh`.** Admin-only API routes ask Zitadel whether a token is still active, using a client id and secret that bootstrap stored from a machine user. Zitadel 4.x refuses a machine user's secret on that endpoint (`unauthorized_client`), so the route answered 401 and the UI signed the admin out. Bootstrap (and `pnpm setup-auth`) now keep an **API application** named `openwind-introspection` in the OpenWind project and store its client id and secret in the same two variables, `ZITADEL_INTROSPECTION_CLIENT_ID` and `ZITADEL_INTROSPECTION_CLIENT_SECRET`. A stack that still holds the machine user's pair is detected (the stored client id is not the application's) and gets a new secret on the next bootstrap run; the machine user is no longer created.
+- **A refused optional request no longer ends the session.** The admin UI's API-key expiry banner is a courtesy request; a 401 on it used to try a token refresh and then sign the user out. `fetchWithAuth` takes an `optional` flag, and the banner sets it.
+
+### Changed
+
+- **Production, one time:** the first bootstrap run after this change creates the application and writes a new introspection client id **and** secret to the secrets file. Patch both into OpenBao and restart the API and worker (see the runbook). Until then admin-only routes keep answering 401 there, as before.
+
+## [Unreleased — a sandbox reset that adds a first pack can be retried, and says why it refuses (#1261)]
+
+### Fixed
+
+- **A reset that adds a first pack to a sandbox no longer gets stuck if it fails part-way.** The pack's id was only recorded after the pack applied and its people got their roles, so a failure in between (a short Zitadel outage was enough) left the pack's teams in place and no recorded pack, and the next reset was refused as "sandbox not empty". The id is now recorded before the pack is applied and the version after it succeeds, so the same reset can simply be run again.
+- **A reset reads the sandbox's recorded pack, installed modules and teams under the lifecycle lock**, not before it, so two resets close together cannot act on state the other has just changed.
+- **The tenant's stored files are deleted before the pack is applied**, not after, so a pack that ever carries files would not lose them.
+- **The reset route says why it refused.** A pack that cannot be used (a switch to another pack, a sandbox that already has teams, the standard modules installed, an invalid pack) now answers 409 or 422 with its own code and reason, and a pack that failed to apply or grant roles answers 500 with its code, instead of one generic "Sandbox reset did not complete successfully".
+
+## [Unreleased — the hourly file cleanup no longer deletes an inactive tenant's unscanned uploads, and can no longer be blocked (#1361)]
+
+### Fixed
+
+- **A tenant that is suspended, deactivated or past its trial no longer risks losing uploads that were never scanned.** Nothing scans a file while its tenant is inactive, and the cleanup used to skip such a tenant, which only postponed the deletion: on reactivation the old pending uploads were still deleted unscanned. Its stale pending files are now set aside as `unscanned`, the state that already means "needs a scan", and `pnpm files:rescan` scans them once the tenant is active again. The cleanup never deletes `unscanned` files.
+- **Files that can never be deleted can no longer block newer deletions.** The cleanup now takes the oldest rows first, and a row whose bytes cannot be deleted (wrong ownership, a read-only mount) is moved to the back of the queue, so 500 permanently failing files can no longer fill every hourly batch and keep requested deletions from being reached.
+- **A missing storage root no longer makes the cleanup delete rows whose bytes are still on the real volume.** When there is something to delete and the root directory is not there (the files volume is not mounted), the run claims and deletes nothing and logs an error. It cannot tell an empty mount point from the right volume, only a root that is absent.
+
+## [Unreleased — a hard kill of `pnpm files:rescan` no longer leaves a file to be deleted unscanned (#1361)]
+
+### Fixed
+
+- **`pnpm files:rescan` queues each file's scan job before it moves the file to `pending`.** It used to move the file first, so a process killed in between (`kill -9`, out of memory, a reboot) left that one file `pending` with no job, which the hourly cleanup deletes 24 hours later without it ever being scanned. The job now goes first, delayed by two minutes (the delay stops it running before the file is `pending`); a kill leaves the file `unscanned`, the next run picks it up, and the orphaned job finds a file that is not `pending` and ends. If the move to `pending` is held up for longer than the delay, a second job is queued at once. **After a hard kill, run the command again.**
+- A job that cannot be queued now leaves the file `unscanned` without touching it, and a job whose file no longer moves (another run or a deletion won) is removed.
+
 ## [Unreleased — a platform admin can create a sandbox with a demo pack, and Reset puts the pack back (#1261, backend)]
 
 ### Added

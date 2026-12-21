@@ -338,7 +338,9 @@ describe("processSandboxResetJob with a demo pack (ADR-022 Amendment 1, #1261)",
 
     expect(mockLoadPack).not.toHaveBeenCalled();
     expect(mockDelete).not.toHaveBeenCalled();
-    expect(mockAcquireTenantAdvisoryLock).not.toHaveBeenCalled();
+    // The state is read under the lock (review of #1384, S2), and a refusal releases it.
+    expect(mockAcquireTenantAdvisoryLock).toHaveBeenCalledTimes(1);
+    expect(mockLockRelease).toHaveBeenCalledTimes(1);
     expect(lifecycleUpdates).toEqual([]);
   });
 
@@ -362,7 +364,9 @@ describe("processSandboxResetJob with a demo pack (ADR-022 Amendment 1, #1261)",
     );
 
     expect(mockLoadPack).toHaveBeenCalledWith("/packs/other-pack");
+    // The id first, with no version, then the version once everything succeeded (review of #1384, G1).
     expect(lifecycleUpdates).toEqual([
+      { demoPack: "other-pack", demoPackVersion: null },
       { demoPack: "other-pack", demoPackVersion: "1" },
     ]);
   });
@@ -477,7 +481,7 @@ describe("processSandboxResetJob with a demo pack (ADR-022 Amendment 1, #1261)",
 
     expect(mockDelete).not.toHaveBeenCalled();
     expect(purgeDeletes).toEqual([]);
-    expect(mockAcquireTenantAdvisoryLock).not.toHaveBeenCalled();
+    expect(mockLockRelease).toHaveBeenCalledTimes(1);
     expect(mockWriteAuditEntry).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
@@ -530,6 +534,69 @@ describe("processSandboxResetJob with a demo pack (ADR-022 Amendment 1, #1261)",
     ).rejects.toThrow("SANDBOX_RESET_PACK_ROLE_GRANT_FAILED: 2 of the pack's");
 
     expect(lifecycleUpdates).toEqual([]);
+  });
+
+  // Review of #1384, G1: a first pack whose apply fails part-way left its teams behind and no recorded pack, so the
+  // next reset was refused as "sandbox not empty" and the sandbox could only be deleted.
+  it("keeps a first pack recorded when its apply fails, so the next reset retries instead of being refused", async () => {
+    mockSelectLimit.mockResolvedValue(row({ demoPack: null }));
+    teamRows = [];
+    mockLoadPack.mockResolvedValue({
+      manifest: { ...PACK.manifest, id: "other-pack", version: 1 },
+    });
+    mockApplyPack.mockRejectedValueOnce(new Error("database detail"));
+
+    await expect(
+      processSandboxResetJob(
+        makeJob(TENANT_ID, { requestedBy: "a-1", pack: "other-pack" }),
+      ),
+    ).rejects.toThrow("SANDBOX_RESET_PACK_APPLY_FAILED");
+    // The id is recorded and the version is not: nothing claims the pack was fully applied.
+    expect(lifecycleUpdates).toEqual([
+      { demoPack: "other-pack", demoPackVersion: null },
+    ]);
+
+    // The pack's teams now exist and its id is recorded: the same reset, run again, is accepted and completes.
+    lifecycleUpdates.splice(0);
+    mockSelectLimit.mockResolvedValue(row({ demoPack: "other-pack" }));
+    teamRows = [{ id: "team-1" }];
+    await processSandboxResetJob(makeJob(TENANT_ID, { requestedBy: "a-1" }));
+    expect(lifecycleUpdates).toEqual([
+      { demoPack: "other-pack", demoPackVersion: "1" },
+    ]);
+  });
+
+  it("does not write the pack id a second time when it is already the recorded one", async () => {
+    await processSandboxResetJob(makeJob(TENANT_ID, { requestedBy: "a-1" }));
+
+    expect(lifecycleUpdates).toEqual([
+      { demoPack: "own-config-pack", demoPackVersion: "4" },
+    ]);
+  });
+
+  // Review of #1384, S3.
+  it("deletes the tenant's stored files before the pack is applied", async () => {
+    await processSandboxResetJob(makeJob(TENANT_ID, { requestedBy: "a-1" }));
+
+    expect(mockDeleteTenantFiles).toHaveBeenCalledWith(TENANT_ID);
+    expect(order(mockDeleteTenantFiles)).toBeLessThan(order(mockApplyPack));
+  });
+
+  // Review of #1384, S2.
+  it("reads the sandbox's recorded pack under the lifecycle lock, not before it", async () => {
+    // Between the first read and the lock another reset forgot the pack: this reset must act on that, not on the
+    // state it saw first.
+    mockSelectLimit
+      .mockResolvedValueOnce(row({ demoPack: "own-config-pack" }))
+      .mockResolvedValueOnce(row({ demoPack: null, config: {} }));
+
+    await processSandboxResetJob(makeJob(TENANT_ID, { requestedBy: "a-1" }));
+
+    expect(mockSelectLimit.mock.invocationCallOrder[1] ?? 0).toBeGreaterThan(
+      order(mockAcquireTenantAdvisoryLock),
+    );
+    expect(mockLoadPack).not.toHaveBeenCalled();
+    expect(mockApplyPack).not.toHaveBeenCalled();
   });
 });
 
