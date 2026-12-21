@@ -101,8 +101,10 @@ sentinel `verify-stop` checks). `post-edit.sh` replaces two inline hooks that re
 ## Local tooling (personal, not committed)
 
 These live in `~/.claude` or on your PATH, so they never change what other contributors run. Only
-`playwright-cli` has a repo footprint (its skill in `.claude/skills/`, vendor files left untouched so
-`playwright-cli install --skills` can refresh them).
+`playwright-cli` has a repo footprint (its skill in `.claude/skills/`). The vendor files are unchanged
+except the `allowed-tools` line of `SKILL.md`, narrowed so `attach`, `run-code`, `upload` and `state-save`
+are never pre-approved; after `playwright-cli install --skills`, re-apply that edit (the comment under the
+frontmatter says how).
 
 | Tool             | Install                                                                                                      | Use here                                                                                                                    |
 | ---------------- | ------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |

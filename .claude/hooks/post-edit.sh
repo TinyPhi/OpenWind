@@ -24,20 +24,34 @@ const rel = ctx.relPath(repo, fp);
 if (rel === ".." || rel.startsWith("../") || require("path").isAbsolute(rel)) process.exit(0);
 
 if (/\.tsx?$/.test(rel) && fs.existsSync(repo + "/" + rel)) {
-  const r = cp.spawnSync("npx", ["eslint", "--max-warnings=0", rel], { cwd: repo, encoding: "utf8", timeout: 90000 });
-  const all = (r.stdout || "") + (r.stderr || "");
-  // A file outside every tsconfig project is not lintable by typed rules; that is not a lint finding.
-  const unlintable = /was not found in any of the provided project/.test(all);
-  if (r.status === null) {
+  const note = (why) => {
     process.stdout.write(JSON.stringify({
       hookSpecificOutput: {
         hookEventName: "PostToolUse",
-        additionalContext: "eslint did not finish for " + rel + " (" + (r.error ? r.error.code || r.error.message : "timeout") + "); run pnpm lint before relying on it."
+        additionalContext: "eslint " + why + " for " + rel + "; run pnpm lint before relying on it."
       }
     }) + "\n");
     process.exit(0);
+  };
+  // ESLint is started through node, not npx: spawnSync without a shell cannot start npx on Windows (npx.cmd).
+  // OPENWIND_ESLINT_BIN lets the hook tests stand in for ESLint. ESLint 9 exports only some sub-paths, so the bin
+  // script is found from its exported package.json rather than resolved directly.
+  let eslintBin = process.env.OPENWIND_ESLINT_BIN || "";
+  if (!eslintBin) {
+    try {
+      const pkgJson = require.resolve("eslint/package.json", { paths: [repo] });
+      eslintBin = require("path").join(require("path").dirname(pkgJson), "bin", "eslint.js");
+    } catch (e) {}
   }
-  if (r.status !== 0 && !unlintable) {
+  if (!eslintBin) note("is not installed here (run pnpm install)");
+  const r = cp.spawnSync(process.execPath, [eslintBin, "--max-warnings=0", rel], { cwd: repo, encoding: "utf8", timeout: 90000 });
+  const all = (r.stdout || "") + (r.stderr || "");
+  // A file outside every tsconfig project is not lintable by typed rules; that is not a lint finding.
+  const unlintable = /was not found in any of the provided project/.test(all);
+  if (r.status === null) note("did not finish (" + (r.error ? r.error.code || r.error.message : "timeout") + ")");
+  // ESLint exits 1 for findings and 2 when it cannot run (broken install, bad config): only 1 is something the agent can fix.
+  if (r.status !== 0 && r.status !== 1) note("could not run (exit " + r.status + ")");
+  if (r.status === 1 && !unlintable) {
     const out = all.split("\n").slice(-20).join("\n");
     process.stderr.write("eslint failed for " + rel + ":\n" + out + "\n");
     process.exit(2);

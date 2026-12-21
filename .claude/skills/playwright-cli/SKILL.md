@@ -1,8 +1,14 @@
 ---
 name: playwright-cli
 description: Automate browser interactions, test web pages and work with Playwright tests.
-allowed-tools: Bash(playwright-cli:*) Bash(npx playwright:*) Bash(npx --no-install playwright:*)
+allowed-tools: Bash(playwright-cli snapshot:*) Bash(playwright-cli screenshot:*) Bash(playwright-cli resize:*) Bash(playwright-cli close:*)
 ---
+
+<!-- Local change to a vendor copy: `allowed-tools` was `Bash(playwright-cli:*) Bash(npx playwright:*) Bash(npx --no-install playwright:*)`.
+That pre-approved every sub-command, including `attach` (a person's own signed-in browser), `run-code`, `upload` and
+`state-save`. Only the harmless sub-commands above are pre-approved here; the rest ask, and `.claude/settings.json` denies
+those four and the `--profile`, `--config`, `--extension` and `--cdp` flags (they reach a real browser profile).
+Re-apply this edit if the skill is refreshed from upstream. -->
 
 # Browser Automation with playwright-cli
 

@@ -30,7 +30,12 @@
       "Bash(git stash*)",
       "Bash(git worktree*)",
       "Bash(.claude/hooks/*)",
-      "Bash(playwright-cli *)"
+      "Bash(playwright-cli snapshot*)",
+      "Bash(playwright-cli screenshot*)",
+      "Bash(playwright-cli resize*)",
+      "Bash(playwright-cli close*)",
+      "Bash(playwright-cli open http://localhost:3001)",
+      "Bash(playwright-cli open http://localhost:3001/*)"
     ],
     "deny": [
       "Bash(git push --force*)",
@@ -49,6 +54,14 @@
       "Write(**/.env.local*)",
       "Write(**/.env.production*)",
       "Write(.git/**)",
+      "Bash(playwright-cli attach*)",
+      "Bash(playwright-cli run-code*)",
+      "Bash(playwright-cli upload*)",
+      "Bash(playwright-cli state-save*)",
+      "Bash(playwright-cli *--profile*)",
+      "Bash(playwright-cli *--config*)",
+      "Bash(playwright-cli *--extension*)",
+      "Bash(playwright-cli *--cdp*)",
       "Read(.env)",
       "Read(.env.local*)",
       "Read(.env.production*)",
