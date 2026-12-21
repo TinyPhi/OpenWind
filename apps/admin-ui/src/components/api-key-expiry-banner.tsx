@@ -29,6 +29,8 @@ export function ApiKeyExpiryBanner(): React.ReactElement | null {
     let cancelled = false;
     fetchWithAuth(
       `${API_URL}/api-keys?expiringWithinDays=${EXPIRY_WARNING_DAYS}`,
+      {},
+      { optional: true },
     )
       .then((res) => {
         if (cancelled) return;

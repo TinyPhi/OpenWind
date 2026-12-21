@@ -8,8 +8,8 @@
  *  1. Obtains an admin token from Zitadel using the initial admin credentials
  *  2. Creates a "Platform" project (idempotent — skips if already exists)
  *  3. Creates an OIDC web application inside the project with 15-min token expiry
- *  4. Creates a machine (service) account for token introspection
- *  5. Derives introspection client credentials for the service account
+ *  4. Creates an API application (basic auth) whose client id and secret the API uses
+ *     to introspect tokens (#1391: Zitadel v4 refuses a machine user's secret there)
  *  6. Writes / updates .env.local with ZITADEL_* env vars
  *
  * OpenBao bootstrap (OPENBAO_ADDR, OPENBAO_ROLE_ID, OPENBAO_SECRET_ID,
@@ -24,6 +24,7 @@
 import { writeFileSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { createSign } from "node:crypto";
+import { ensureIntrospectionApp } from "./lib/zitadel-introspection-app.js";
 
 // ── Config ────────────────────────────────────────────────────────────────────
 
@@ -36,7 +37,6 @@ const ADMIN_PAT = process.env["ZITADEL_ADMIN_PAT"];
 const ENV_FILE_PATH = join(process.cwd(), ".env.local");
 const PROJECT_NAME = "Platform";
 const APP_NAME = "platform-api";
-const INTROSPECTION_SA_NAME = "platform-introspection";
 const TOKEN_EXPIRY_SECONDS = 15 * 60; // 15 min
 
 const ENV_FILE = join(process.cwd(), ".env.local");
@@ -440,80 +440,6 @@ async function ensureAdminRoleAndGrant(
   }
 }
 
-// ── Step 5: Create introspection service account ──────────────────────────────
-
-async function ensureIntrospectionAccount(token: string): Promise<string> {
-  log(`Ensuring machine account "${INTROSPECTION_SA_NAME}"...`);
-
-  // Search for existing machine user
-  const searchRes = (await zitadelFetch("/management/v1/users/_search", token, {
-    method: "POST",
-    body: JSON.stringify({
-      queries: [
-        {
-          userNameQuery: {
-            userName: INTROSPECTION_SA_NAME,
-            method: "TEXT_QUERY_METHOD_EQUALS",
-          },
-        },
-      ],
-    }),
-  })) as { result?: Array<{ id: string; userName: string }> };
-
-  const existing = searchRes.result?.find(
-    (u) => u.userName === INTROSPECTION_SA_NAME,
-  );
-  if (existing) {
-    log(
-      `Machine account "${INTROSPECTION_SA_NAME}" already exists (id=${existing.id}) — skipping creation.`,
-    );
-    return existing.id;
-  }
-
-  const created = (await zitadelFetch("/management/v1/users/machine", token, {
-    method: "POST",
-    body: JSON.stringify({
-      userName: INTROSPECTION_SA_NAME,
-      name: "Platform Introspection Service",
-      description:
-        "Service account used by the API to introspect tokens via Zitadel",
-      accessTokenType: "ACCESS_TOKEN_TYPE_JWT",
-    }),
-  })) as { userId: string };
-
-  log(
-    `Created machine account "${INTROSPECTION_SA_NAME}" (id=${created.userId}).`,
-  );
-  return created.userId;
-}
-
-// ── Step 5: Derive introspection credentials ──────────────────────────────────
-
-async function getIntrospectionCredentials(
-  token: string,
-  _projectId: string,
-  userId: string,
-): Promise<{ clientId: string; clientSecret: string }> {
-  log("Setting up introspection client credentials...");
-
-  // Create a machine client secret for basic auth introspection
-  try {
-    const res = (await zitadelFetch(
-      `/management/v1/users/${userId}/secret`,
-      token,
-      { method: "PUT", body: JSON.stringify({}) },
-    )) as { clientId: string; clientSecret: string };
-
-    return { clientId: res.clientId, clientSecret: res.clientSecret };
-  } catch (err) {
-    log(
-      `Warning: could not generate machine client credentials — ${String(err)}`,
-    );
-    log("Falling back to PAT-based introspection.");
-    return { clientId: userId, clientSecret: "" };
-  }
-}
-
 // ── Step 7: Write .env.local ──────────────────────────────────────────────────
 
 function writeEnvLocal(vars: Record<string, string>): void {
@@ -570,11 +496,28 @@ async function main(): Promise<void> {
   const { clientId: oidcClientId, clientSecret: oidcClientSecret } =
     await ensureOidcApp(adminToken, projectId);
   await ensureAdminRoleAndGrant(adminToken, projectId);
-  const saUserId = await ensureIntrospectionAccount(adminToken);
+  // An API application with basic auth: Zitadel v4 refuses a machine user's secret on the introspection endpoint (#1391).
+  // This script always writes a fresh pair, as it always has, so it asks for a new secret each run.
+  log("Setting up the introspection application...");
+  const introspection = await ensureIntrospectionApp(
+    (method, path, body) =>
+      zitadelFetch(path, adminToken, {
+        method,
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      }),
+    projectId,
+    { clientId: undefined, secret: undefined, rotate: true, production: false },
+  );
+  if (
+    introspection.action !== "created" &&
+    introspection.action !== "regenerated"
+  ) {
+    throw new Error("introspection credentials were not produced");
+  }
   const {
     clientId: introspectionClientId,
     clientSecret: introspectionClientSecret,
-  } = await getIntrospectionCredentials(adminToken, projectId, saUserId);
+  } = introspection;
 
   const issuer = `${ZITADEL_BASE}`;
   const introspectionUrl = `${ZITADEL_BASE}/oauth/v2/introspect`;

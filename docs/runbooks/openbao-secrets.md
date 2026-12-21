@@ -226,6 +226,15 @@ For a new deployment with no running instance. To move an existing one, see
    service paths that use them (for example `ZITADEL_INTROSPECTION_CLIENT_SECRET` → `backend` and
    `worker`; `ZITADEL_KEY_JSON` → `bootstrap` too, so later runs need no PAT).
 
+   **One-time step when upgrading a deployment that used the earlier introspection credentials
+   (#1391).** Those came from a machine user, and Zitadel 4.x refuses them on the introspection
+   endpoint, so admin-only routes answer 401. The first bootstrap run after the upgrade creates an
+   API application named `openwind-introspection` and writes a **new** `ZITADEL_INTROSPECTION_CLIENT_ID`
+   **and** `ZITADEL_INTROSPECTION_CLIENT_SECRET` to the file: patch both into `backend` and `worker`
+   (the id changes too), then restart them. Later runs leave the pair alone; pass
+   `--rotate-introspection-secret` to replace the secret on purpose. A freshly created application can
+   take a few seconds before Zitadel accepts it. The new pair is written to the file as soon as it is produced; if a later step of the run fails, the file already has it. After the cutover, deactivate the old machine user `platform-introspection` in the Zitadel console (and remove the old pair from earlier OpenBao versions): bootstrap no longer creates or uses it.
+
 9. **Start and check:**
 
    ```bash
