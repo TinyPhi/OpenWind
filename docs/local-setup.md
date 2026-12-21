@@ -137,8 +137,11 @@ are left, and watch the worker's log: a file ends `clean` or `quarantined`). Nev
 `pending` by hand: no scan is queued, and the hourly cleanup deletes a `pending` file 24 hours after it last
 changed. The command refuses a tenant that is deactivated, trial-expired or missing, because the worker skips
 that tenant's scan jobs and the files would be deleted unscanned: reactivate it first. Stop it with Ctrl-C (it
-finishes the file in hand), never `kill -9`: a file killed between its move to `pending` and its job is
-deleted 24 hours later.
+finishes the file in hand). Each file's scan job is queued first, with a two-minute delay, and only then is the
+file moved to `pending`, so even a hard kill (`kill -9`, out of memory, a reboot) leaves that file `unscanned`
+and the next run picks it up: **after a hard kill, run the command again.** What a run cannot cover is a
+file whose move to `pending` is held up by a database stall for more than two minutes and a kill right after
+it; such a `pending` file has no job and is deleted 24 hours later.
 
 Stage and production always scan. Stage is run exactly like production (`docker-compose.prod.yml`,
 `NODE_ENV=production`), so the guards below cover it too: the production compose file takes ClamAV off
