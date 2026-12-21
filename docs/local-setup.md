@@ -65,8 +65,9 @@ That's the entire setup — one command, nothing to configure first. It takes
    `.env.local` (re-running the script reuses them instead of regenerating).
 2. **Bootstrap PAT generation** — a throwaway Node.js container logs into
    Zitadel headlessly (simulating the browser login form) and creates a
-   Personal Access Token. The PAT is never written to disk — it's piped
-   straight into the bootstrap container's environment and discarded after.
+   Personal Access Token. The PAT is written to `../zitadel/output/pat.txt`, read
+   into the bootstrap container's environment and deleted straight after; it
+   expires four hours after it is made.
 3. **OpenWind bootstrap** — runs database migrations, seeds dev data,
    configures the Zitadel OIDC app (project, roles, redirect URIs), and
    creates demo users. All resulting credentials are written to `.env.local`
@@ -1000,8 +1001,6 @@ docker compose run --rm migrate
 ```
 
 `pnpm reset:data` clears and re-syncs the catalog in one transaction, so it never leaves it empty.
-Compose does not yet have a one-shot `migrate` service that `ow-backend` waits on, so `docker
-compose up -d` alone on a fresh database does not populate the catalog; run bootstrap first.
 
 ### Port already in use
 
