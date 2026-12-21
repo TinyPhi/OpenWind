@@ -18,6 +18,8 @@ type Template = {
 const { env, org, nms, lists, strings, flushQueue, state } = vi.hoisted(() => ({
   state: {
     available: true,
+    // The platform-wide outbound kill switch (platform_settings).
+    outbound: true,
     credentials: true,
     orgEnabled: true,
     active: true,
@@ -116,6 +118,7 @@ vi.mock("./tenant-guard.js", () => ({
 vi.mock("@platform/db", () => ({
   withTenantContext: (_tenantId: string, fn: (tx: unknown) => unknown) =>
     fn({}),
+  isOutboundNotificationsEnabled: () => Promise.resolve(state.outbound),
 }));
 
 vi.mock("./whatsapp-membership.js", async (importOriginal) => {
@@ -203,6 +206,7 @@ const wait = vi.fn((_ms: number) => Promise.resolve());
 
 beforeEach(() => {
   state.available = true;
+  state.outbound = true;
   state.credentials = true;
   state.orgEnabled = true;
   state.active = true;
@@ -346,6 +350,14 @@ describe("flushWhatsAppAlerts", () => {
     await queue(alert(1));
     await flushWhatsAppAlerts({ tenantId: TENANT, userId: "u-bob" }, JOB, wait);
     expect(nms.send).not.toHaveBeenCalled();
+  });
+
+  it("drops what was collected when outbound notifications were turned off after queueing", async () => {
+    await queue(alert(1), alert(2));
+    state.outbound = false;
+    await flushWhatsAppAlerts({ tenantId: TENANT, userId: "u-bob" }, JOB, wait);
+    expect(nms.send).not.toHaveBeenCalled();
+    expect(lists.size).toBe(0);
   });
 
   it("drops what was collected when an admin turned WhatsApp off for the organisation", async () => {

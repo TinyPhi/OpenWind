@@ -2,7 +2,10 @@ import { randomUUID } from "node:crypto";
 import { Worker } from "@platform/telemetry";
 import { getRedis } from "@platform/redis";
 import { env } from "@platform/config";
-import { withTenantContext } from "@platform/db";
+import {
+  isOutboundNotificationsEnabled,
+  withTenantContext,
+} from "@platform/db";
 import { logger } from "@platform/logger";
 import {
   NmsError,
@@ -267,6 +270,18 @@ export async function flushWhatsAppAlerts(
 
   const items = await takePending(tenantId, userId, jobId);
   if (items.length === 0) {
+    await getRedis().del(flushingKey(jobId));
+    return;
+  }
+
+  // The outbound kill switch is checked when queueing, and again here: alerts
+  // already collected, or retrying, must not go out once an operator turned
+  // outbound notifications off.
+  if (!(await isOutboundNotificationsEnabled())) {
+    logger.info(
+      { tenantId, userId, jobId, alerts: items.length },
+      "WhatsApp alert: dropped — outbound notifications are off",
+    );
     await getRedis().del(flushingKey(jobId));
     return;
   }
