@@ -143,7 +143,7 @@ Try it: [Your first change](developer-first-change.md) walks one small, safe cha
 5. **Wait for CI and review.** CI runs commit-message lint, lint and format, type-check and build, three shards of unit
    tests, tenant isolation, dependency and security scans, and a final "CI complete". Merging needs that to be green and
    an approving review. A bot asks first-time contributors to sign the CLA.
-6. **Update the docs the change touches**: a `CHANGELOG.md` entry for anything a user will notice, the relevant spec or
+6. **Update the docs the change touches**: a changelog fragment in `changelog.d/` for anything a user will notice (see `changelog.d/README.md`), the relevant spec or
    guide, and the week-log under `docs/tracker/week-log/` if you are on the core team.
 
 Things that are never done without the owner: writing or editing an ADR, parallel approval (issue #65), the schema

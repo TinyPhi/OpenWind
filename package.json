@@ -31,6 +31,8 @@
     "check-analytics-annotations": "tsx scripts/check-analytics-annotations.ts",
     "check-adr-references": "tsx scripts/check-adr-references.ts",
     "test:scripts": "tsx --test scripts/lib/*.test.ts",
+    "changelog:check": "tsx scripts/changelog-fragments.ts check",
+    "changelog:build": "tsx scripts/changelog-fragments.ts build",
     "dep:check": "depcruise --config .dependency-cruiser.cjs --cache --output-type err apps packages modules",
     "dep:impact": "depcruise --config .dependency-cruiser.cjs --cache --output-type text apps packages modules --reaches",
     "prepare": "husky",

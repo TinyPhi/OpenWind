@@ -158,6 +158,8 @@ pnpm db:migrate       # run pending migrations
 pnpm db:seed          # seed development data
 pnpm pr:preflight     # before the first push: commit messages, prettier, guardrails, scripts typecheck
 pnpm typecheck:scripts  # scripts/ typecheck (turbo does not cover it)
+pnpm changelog:check  # validate changelog.d/ fragments; a PR adds a fragment, never edits CHANGELOG.md
+pnpm changelog:build  # release time: put the fragments into CHANGELOG.md and delete them
 ```
 
 A new git worktree has no commit hooks (`core.hooksPath` is the generated, gitignored `.husky/_`), so
