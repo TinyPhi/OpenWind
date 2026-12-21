@@ -73,6 +73,7 @@ export function SandboxDetailPanel({
               trialEndsAt={sandbox.trialEndsAt}
               logo={sandbox.logo}
               loginKey={sandbox.loginKey}
+              demoPack={sandbox.demoPack ?? null}
               onDone={onActionDone}
             />
             <IconButton
@@ -96,6 +97,17 @@ export function SandboxDetailPanel({
                 <code style={{ userSelect: "all" }}>
                   {loginLink(sandbox.loginKey)}
                 </code>
+              </dd>
+            </>
+          )}
+          {sandbox.demoPack && (
+            <>
+              <dt>{t("platformAdmin.demoPack")}</dt>
+              <dd style={{ fontSize: 13 }}>
+                {t("platformAdmin.demoPackValue", {
+                  pack: sandbox.demoPack,
+                  version: sandbox.demoPackVersion ?? "?",
+                })}
               </dd>
             </>
           )}

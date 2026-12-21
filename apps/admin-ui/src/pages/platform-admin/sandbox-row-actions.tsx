@@ -25,6 +25,8 @@ export interface SandboxRowActionsProps {
   trialEndsAt: string | null;
   logo: string | null;
   loginKey: string | null;
+  /** The demo pack a Reset puts back (ADR-022 Amendment 1), or null/absent for a sandbox without one. */
+  demoPack?: string | null;
   /** Called after a reset, delete, trial or branding change succeeds, so the parent can refresh. */
   onDone: () => void;
 }
@@ -80,9 +82,12 @@ export function SandboxRowActions({
   trialEndsAt,
   logo,
   loginKey,
+  demoPack = null,
   onDone,
 }: SandboxRowActionsProps): React.ReactElement {
   const { t } = useTranslation();
+  // Reset only: forget the demo pack instead of putting it back (the way out when the pack is no longer installed).
+  const [forgetPack, setForgetPack] = React.useState(false);
   const confirmCopy: Record<
     ActionKind,
     {
@@ -93,13 +98,43 @@ export function SandboxRowActions({
   > = {
     reset: {
       title: t("platformAdmin.resetSandboxTitle"),
-      message: (name) => (
-        <Trans
-          i18nKey="platformAdmin.resetSandboxMessage"
-          values={{ name }}
-          components={{ strong: <strong /> }}
-        />
-      ),
+      message: (name) =>
+        demoPack ? (
+          <>
+            <Trans
+              i18nKey={
+                forgetPack
+                  ? "platformAdmin.resetForgetPackMessage"
+                  : "platformAdmin.resetPackMessage"
+              }
+              values={{ name, pack: demoPack }}
+              components={{ strong: <strong /> }}
+            />
+            <label
+              htmlFor="reset-forget-pack"
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                marginTop: 12,
+              }}
+            >
+              <input
+                id="reset-forget-pack"
+                type="checkbox"
+                checked={forgetPack}
+                onChange={(e) => setForgetPack(e.target.checked)}
+              />
+              {t("platformAdmin.resetForgetPack")}
+            </label>
+          </>
+        ) : (
+          <Trans
+            i18nKey="platformAdmin.resetSandboxMessage"
+            values={{ name }}
+            components={{ strong: <strong /> }}
+          />
+        ),
       confirmLabel: t("platformAdmin.reset"),
     },
     delete: {
@@ -142,6 +177,9 @@ export function SandboxRowActions({
   // Reset and delete need a freshly verified code (ADR-022 Decision 10, #865). When the
   // server asks for one, the action waits here until the admin has verified, then retries.
   const [reauthFor, setReauthFor] = React.useState<ActionKind | null>(null);
+  // The "forget the pack" choice of a reset that is waiting for that code. The dialog's own state is cleared as the
+  // dialog closes, which happens before the retry, so the choice is carried here, not read again.
+  const [reauthForget, setReauthForget] = React.useState(false);
   const buttonRef = React.useRef<HTMLButtonElement>(null);
   const menuOpen = menuPosition !== null;
   // PR #880 review C: only a running trial can be ended -- not one already over, and not a
@@ -206,12 +244,19 @@ export function SandboxRowActions({
   async function runAction(
     action: ActionKind,
     afterReauth: boolean,
+    forget: boolean,
   ): Promise<void> {
     setBusy(true);
     try {
       await fetchWithAuth(
         `${API_URL}/platform-admin/sandboxes/${tenantId}/${ACTION_PATH[action]}`,
-        { method: "POST" },
+        {
+          method: "POST",
+          // A body only to forget the pack; every other reset is the same request it always was.
+          ...(action === "reset" && demoPack && forget
+            ? { body: JSON.stringify({ pack: null }) }
+            : {}),
+        },
       );
       onDone();
     } catch (err) {
@@ -219,14 +264,21 @@ export function SandboxRowActions({
       const { status, code } = err as { status?: number; code?: string };
       if (code === "MFA_REAUTH_REQUIRED" && !afterReauth) {
         setReauthFor(action);
+        setReauthForget(forget);
         return;
       }
-      showAlert(
+      const reason =
         status === 409
           ? t("platformAdmin.actionInProgress")
           : err instanceof Error
             ? err.message
-            : t("platformAdmin.actionFailed"),
+            : t("platformAdmin.actionFailed");
+      // A reset that puts a pack back can fail after the wipe (the pack is checked before, but not everything it
+      // does can be), which leaves the sandbox empty. Say so, and what to do, rather than only "did not complete".
+      showAlert(
+        action === "reset" && demoPack && status !== 409
+          ? `${reason} ${t("platformAdmin.resetPackFailedHint")}`
+          : reason,
       );
     } finally {
       setBusy(false);
@@ -236,21 +288,27 @@ export function SandboxRowActions({
   async function handleConfirm(): Promise<void> {
     if (!confirming) return;
     const action = confirming;
+    // Taken now: the dialog closing clears the checkbox, and a code prompt may come between here and the request.
+    const forget = forgetPack;
     setConfirming(null);
-    await runAction(action, false);
+    setForgetPack(false);
+    await runAction(action, false, forget);
   }
 
   function handleReauthVerified(): void {
     const action = reauthFor;
+    const forget = reauthForget;
     setReauthFor(null);
+    setReauthForget(false);
     // afterReauth: a second MFA_REAUTH_REQUIRED right after a successful verify means
     // something else is wrong (for example the session store is down), so show it
     // instead of prompting again in a loop.
-    if (action) void runAction(action, true);
+    if (action) void runAction(action, true, forget);
   }
 
   function handleCancel(): void {
     setConfirming(null);
+    setForgetPack(false);
   }
 
   return (
@@ -379,7 +437,10 @@ export function SandboxRowActions({
         <StepUpMfaDialog
           open={true}
           onVerified={handleReauthVerified}
-          onCancel={() => setReauthFor(null)}
+          onCancel={() => {
+            setReauthFor(null);
+            setReauthForget(false);
+          }}
         />
       )}
       {brandingOpen && (
