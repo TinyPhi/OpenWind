@@ -76,24 +76,59 @@ and ship marker are all still required, so neither is logged as a bypass.
 
 ## Hooks
 
-| Hook                   | Event / matcher          | What it does                                                                                                                                                          | Block?      | Bypass (logged)                                        |
-| ---------------------- | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | ------------------------------------------------------ |
-| `edit-gate.sh`         | PreToolUse `Write\|Edit` | no edits to `apps/`·`packages/`·`modules/` without an **approved** `plan.json`                                                                                        | hard        | `OPENWIND_GATE=off`                                    |
-| `commit-gate.sh`       | PreToolUse `Bash`        | no `git commit` without a fresh marker, a review matching the diff, a docs marker matching the diff, **and** the human `approve-ship`                                 | hard        | `SHIP_BYPASS=1`                                        |
-| `ship-cleanup.sh`      | PostToolUse `Bash`       | deletes the marker + docs marker + done-sentinel after a commit (one-shot)                                                                                            | —           | —                                                      |
-| `destructive-guard.sh` | PreToolUse `Bash`        | blocks `rm -rf` on risky paths, `DROP`/`TRUNCATE TABLE`, `--no-verify`, `push --force`                                                                                | default     | subshell/wrapper (like all hooks)                      |
-| `protected-paths.sh`   | PreToolUse `Write\|Edit` | blocks edits on `main`/`develop` (the edited file's own worktree branch), `modules/*.ts`, ADRs, `.github/workflows/*`, `.env*`; files outside the repo are ungoverned | hard        | `OPENWIND_OFFLIMITS=ack`, `OPENWIND_ALLOW_MODULE_TS=1` |
-| `verify-stop.sh`       | Stop                     | only when a `claimed-done` sentinel exists: blocks a _false_ "done" if the pipeline did not finish (cheap check; does **not** re-run typecheck)                       | conditional | clear the sentinel                                     |
-| `session-start.sh`     | SessionStart             | injects the rules into context each session                                                                                                                           | —           | —                                                      |
-| `write-plan.sh`        | helper                   | drafts `plan.json` (Plan stage); approval is human-only via `approve-plan`                                                                                            | —           | —                                                      |
-| `write-review.sh`      | helper                   | writes `review.json` after `/review` (enforces plan+diff+tests)                                                                                                       | —           | —                                                      |
-| `write-docs-marker.sh` | helper                   | writes `docs-updated.json` (Docs stage) — `--touched` records doc files in the diff, `--skip "<reason>"` justifies none                                               | —           | —                                                      |
-| `write-ship-marker.sh` | helper                   | writes `ship-ready.json` right before commit                                                                                                                          | —           | —                                                      |
+| Hook                   | Event / matcher           | What it does                                                                                                                                                          | Block?      | Bypass (logged)                                        |
+| ---------------------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | ------------------------------------------------------ |
+| `edit-gate.sh`         | PreToolUse `Write\|Edit`  | no edits to `apps/`·`packages/`·`modules/` without an **approved** `plan.json`                                                                                        | hard        | `OPENWIND_GATE=off`                                    |
+| `commit-gate.sh`       | PreToolUse `Bash`         | no `git commit` without a fresh marker, a review matching the diff, a docs marker matching the diff, **and** the human `approve-ship`                                 | hard        | `SHIP_BYPASS=1`                                        |
+| `push-gate.sh`         | PreToolUse `Bash`         | no `git push` while an unpushed commit message fails commitlint (`scripts/pr-preflight.sh --quick`); a command that commits and pushes together is blocked too        | hard        | `SHIP_BYPASS=1`                                        |
+| `ship-cleanup.sh`      | PostToolUse `Bash`        | deletes the marker + docs marker + done-sentinel after a commit (one-shot)                                                                                            | —           | —                                                      |
+| `destructive-guard.sh` | PreToolUse `Bash`         | blocks `rm -rf` on risky paths, `DROP`/`TRUNCATE TABLE`, `--no-verify`, `push --force`                                                                                | default     | subshell/wrapper (like all hooks)                      |
+| `protected-paths.sh`   | PreToolUse `Write\|Edit`  | blocks edits on `main`/`develop` (the edited file's own worktree branch), `modules/*.ts`, ADRs, `.github/workflows/*`, `.env*`; files outside the repo are ungoverned | hard        | `OPENWIND_OFFLIMITS=ack`, `OPENWIND_ALLOW_MODULE_TS=1` |
+| `verify-stop.sh`       | Stop                      | only when a `claimed-done` sentinel exists: blocks a _false_ "done" if the pipeline did not finish (cheap check; does **not** re-run typecheck)                       | conditional | clear the sentinel                                     |
+| `session-start.sh`     | SessionStart              | injects the rules into context each session                                                                                                                           | —           | —                                                      |
+| `write-plan.sh`        | helper                    | drafts `plan.json` (Plan stage); approval is human-only via `approve-plan`                                                                                            | —           | —                                                      |
+| `write-review.sh`      | helper                    | writes `review.json` after `/review` (enforces plan+diff+tests)                                                                                                       | —           | —                                                      |
+| `write-docs-marker.sh` | helper                    | writes `docs-updated.json` (Docs stage) — `--touched` records doc files in the diff, `--skip "<reason>"` justifies none                                               | —           | —                                                      |
+| `write-ship-marker.sh` | helper                    | writes `ship-ready.json` right before commit                                                                                                                          | —           | —                                                      |
+| `post-edit.sh`         | PostToolUse `Write\|Edit` | ESLint (`--max-warnings=0`) on the edited `.ts`/`.tsx`, exit 2 on a finding; reminder to add isolation tests after a new migration `.sql`                             | feedback    | —                                                      |
+| `precompact-state.sh`  | PreCompact                | prints the branch's plan-lock approval and unmet acceptance criteria into the compaction summary so gate state survives compaction                                    | —           | —                                                      |
 
 Plus `approval-gate.sh` (UserPromptSubmit) — the human-only approval path (`approve-plan` /
 `approve-ship`) — and `mark-done.sh` — the helper the agent runs to assert completion (writes the
-sentinel `verify-stop` checks). The two **existing** hooks are preserved as-is (a PostToolUse ESLint
-pass and a new-migration reminder; left untouched, and not relied upon by this flow).
+sentinel `verify-stop` checks). `post-edit.sh` replaces two inline hooks that read a
+`CLAUDE_TOOL_INPUT_FILE_PATH` env var Claude Code does not set, so neither ever fired; it reads
+`tool_input.file_path` from stdin like every other hook here. Hook input is stdin JSON, never env.
+
+## Local tooling (personal, not committed)
+
+These live in `~/.claude` or on your PATH, so they never change what other contributors run. Only
+`playwright-cli` has a repo footprint (its skill in `.claude/skills/`). The vendor files are unchanged
+except the `allowed-tools` line of `SKILL.md`, narrowed so `attach`, `run-code`, `upload` and `state-save`
+are never pre-approved; after `playwright-cli install --skills`, re-apply that edit (the comment under the
+frontmatter says how).
+
+| Tool             | Install                                                                                                      | Use here                                                                                                                    |
+| ---------------- | ------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| `playwright-cli` | `npm install -g @playwright/cli@latest`, then `playwright-cli install --skills` (already in repo)            | Verify admin-ui changes in a real browser against `http://localhost:3001`. See `rules/design-tooling.md`.                   |
+| Headroom         | `/plugin marketplace add Abhi902/headroom-plugin`, `/plugin install headroom-usage-indicator@headroom-tools` | Compresses big file reads and logs. Optional: `/headroom-usage-indicator:doctor` bootstraps a Python engine (your consent). |
+| unslop           | `npx skills add theclaymethod/unslop -g -a claude-code`                                                      | `/unslop cleanup` on prose for docs and PR bodies. Explicit invocation only; never on code, ADRs or quoted text.            |
+| Hallmark         | `npx skills add nutlope/hallmark -g`                                                                         | Standalone pages only (marketing site, throwaway prototypes). Not for `apps/admin-ui` or `packages/ui`.                     |
+| Astryx           | `/plugin marketplace add hex2null/astryx`, `/plugin install astryx@astryx-skills`                            | Only in a project that depends on `@astryxdesign/*`. Not for this repo's UI.                                                |
+
+Trust notes, because each of these runs with your permissions:
+
+- **Headroom's plugin is a single maintainer's, and it hooks every `Read` and `Bash` call.** Its gate
+  only rewrites a bare `cat <file>` of a large json/log/csv into a compressed view (once per file per
+  session), and it never touches `typecheck`, `lint`, `test` or `git` output. If a compressed view
+  ever hides a failing line, read the raw file and turn the plugin off. It does not replace the
+  exit-condition commands, whose output you must always see in full.
+- **A project `statusLine` in `.claude/settings.json` would override your personal one**, which is where
+  Headroom's badge lives. Keep `statusLine` out of the committed settings.
+- **Sandbox is not enabled in the committed settings.** The stack needs Docker, `gh` and `pnpm` network
+  access, and a broken allowlist would block every contributor. Enable it per machine in
+  `settings.local.json` once you have tested the exclusions.
+- Pin or review a plugin before installing it, and re-read it after an update. `.claude/` changes
+  need code-owner review for the same reason.
 
 ## State (`.claude/state/`, gitignored)
 

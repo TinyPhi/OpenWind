@@ -134,7 +134,7 @@ git branch -D chore/practice-ticket-channel
 ```
 
 If the change had been real, the commit would be `feat(helpdesk): add an optional channel select to the ticket seed`,
-with a `CHANGELOG.md` entry and a pull request as described in "From a change to a merged pull request".
+with a changelog fragment in `changelog.d/` and a pull request as described in "From a change to a merged pull request".
 
 ## What you practised
 

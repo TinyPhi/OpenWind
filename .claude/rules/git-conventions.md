@@ -114,7 +114,7 @@ Each agent reads and writes only its own worktree. Write status back to
 - [ ] Tests included (coverage does not drop)
 - [ ] Isolation tests added/updated if new tables or routes added
 - [ ] ADR updated or created for significant architectural decisions
-- [ ] `CHANGELOG.md` entry for user-facing changes
+- [ ] Changelog fragment in `changelog.d/` for user-facing changes (not an edit to `CHANGELOG.md`)
 - [ ] No `any` types introduced
 - [ ] No direct `process.env` reads introduced
 - [ ] RLS policy on all new tenant-scoped tables

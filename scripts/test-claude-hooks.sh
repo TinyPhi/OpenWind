@@ -8,6 +8,10 @@
 # are cleaned up on exit (existing .claude/state is saved and restored).
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)" || exit 1
+# Hermetic: an owner's graduated-trust and bypass switches (in the shell or in settings.local.json), and a
+# CLAUDE_PROJECT_DIR that points at another checkout, change what the hooks do and would test the wrong code.
+# Assertions that need one of them set it themselves.
+unset OPENWIND_AUTOPASS OPENWIND_PLAN_AUTOPASS OPENWIND_OFFLIMITS OPENWIND_GATE OPENWIND_ALLOW_MODULE_TS SHIP_BYPASS CLAUDE_PROJECT_DIR
 H=.claude/hooks
 PASS=0
 FAIL=0
@@ -52,6 +56,20 @@ ck() { # ck <expected> <label> <got>
   if [ "$3" = "$1" ]; then echo "  ok    $2"; PASS=$((PASS + 1)); else echo "  FAIL  $2 (expected $1, got $3)"; FAIL=$((FAIL + 1)); fi
 }
 hook() { printf '%s' "$2" | "$H/$1" >/dev/null 2>&1; echo $?; }
+# approve_prompt <directive> [lead-in]: the human prompt that approves. A bare directive is ambiguous (and correctly
+# refused) when another worktree of this repo has a pending plan-lock, so name the branch whenever there is one.
+# CI has a single checkout, so the bare form keeps being exercised there.
+approve_prompt() {
+  if [ "$(git worktree list | wc -l | tr -d ' ')" -gt 1 ]; then
+    case "$BRANCH" in
+      */*)
+        printf '{"prompt":"%s%s %s"}' "${2:-}" "$1" "$BRANCH"
+        return
+        ;;
+    esac
+  fi
+  printf '{"prompt":"%s%s"}' "${2:-}" "$1"
+}
 
 echo "syntax:"
 for f in "$H"/*.sh; do bash -n "$f" && echo "  ok    $f" || { echo "  FAIL  $f"; FAIL=$((FAIL + 1)); }; done
@@ -158,7 +176,7 @@ echo "commit-gate B2 / write-review dod_met (with a controlled diff):"
 printf 'export const _t = 1;\n' >"$TMP"
 git add "$TMP"
 printf '%s' '{"track":"t","acceptance_criteria":[{"text":"x"}],"scope_paths":["**"]}' | "$H/write-plan.sh" set - >/dev/null 2>&1
-printf '%s' '{"prompt":"approve-plan"}' | "$H/approval-gate.sh" >/dev/null 2>&1
+approve_prompt approve-plan | "$H/approval-gate.sh" >/dev/null 2>&1
 printf '%s' '{}' | "$H/write-review.sh" - --allow-no-tests >/dev/null 2>&1
 grep -q '"dod_met": false' "$REVIEW_JSON"
 ck 0 "absent dod_met defaults to false" $?
@@ -175,7 +193,7 @@ grep -q '"approved": false' "$PLAN_JSON"
 ck 0 "draft plan is approved:false" $?
 "$H/write-plan.sh" approve >/dev/null 2>&1
 ck 1 "agent self-approve (write-plan.sh approve) is refused" $?
-printf '%s' '{"prompt":"please approve-plan now"}' | "$H/approval-gate.sh" >/dev/null 2>&1
+approve_prompt approve-plan "please " | "$H/approval-gate.sh" >/dev/null 2>&1
 grep -q '"approved": true' "$PLAN_JSON"
 ck 0 "human approve-plan prompt stamps approved:true" $?
 rm -f "$PLAN_JSON"
@@ -183,7 +201,7 @@ printf '%s' '{"track":"t","acceptance_criteria":[{"text":"x"}],"scope_paths":["*
 printf '%s' '{"prompt":"what does approve-plan do?"}' | "$H/approval-gate.sh" >/dev/null 2>&1
 grep -q '"approved": false' "$PLAN_JSON"
 ck 0 "question mentioning approve-plan does NOT approve" $?
-printf '%s' '{"prompt":"approve-plan"}' | "$H/approval-gate.sh" >/dev/null 2>&1  # re-approve so the edit-gate precondition holds
+approve_prompt approve-plan | "$H/approval-gate.sh" >/dev/null 2>&1  # re-approve so the edit-gate precondition holds
 edit_after_approve=$(printf '%s' '{"tool_name":"Write","tool_input":{"file_path":"packages/db/x.ts"}}' | "$H/edit-gate.sh"; echo $?)
 ck 0 "edit-gate allows source after human plan approval" $edit_after_approve
 
@@ -214,7 +232,7 @@ if git worktree add -q -b "$AMB_BRANCH" "$AMB_WT" HEAD >/dev/null 2>&1; then
   git worktree remove --force "$AMB_WT" >/dev/null 2>&1
   git branch -q -D "$AMB_BRANCH" >/dev/null 2>&1
   rmdir "$AMB_BASE" 2>/dev/null
-  printf '%s' '{"prompt":"approve-plan"}' | "$H/approval-gate.sh" >/dev/null 2>&1  # single pending again: restore the approved main plan-lock
+  approve_prompt approve-plan | "$H/approval-gate.sh" >/dev/null 2>&1  # single pending again: restore the approved main plan-lock
 else
   echo "  skip  two-pending approve-plan (could not create a test worktree in this environment)"
 fi
@@ -235,7 +253,7 @@ docsmarker_out=$("$H/write-docs-marker.sh" --skip "hook test fixture, no doc sur
 no_pass=$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git commit -m x"}}' | "$H/commit-gate.sh" 2>&1)
 printf '%s' "$no_pass" | grep -q "no human pass-approval"
 ck 0 "commit blocked without human pass-approval" $?
-printf '%s' '{"prompt":"approve-ship"}' | "$H/approval-gate.sh" >/dev/null 2>&1
+approve_prompt approve-ship | "$H/approval-gate.sh" >/dev/null 2>&1
 OTHER=$(git status --porcelain | grep -v '_hooktest_tmp' || true)
 if [ -n "$OTHER" ]; then
   echo "  skip  full-chain ALLOW assertions (working tree has uncommitted changes; these always run in CI's clean checkout — see header note)"
@@ -272,6 +290,70 @@ if git worktree add "$WT_DIR" HEAD >/dev/null 2>&1; then
 else
   echo "  skip  worktree-aware resolution (could not create a test worktree in this environment)"
 fi
+
+echo "post-edit (reads stdin, not the CLAUDE_TOOL_INPUT_FILE_PATH env var):"
+# A fake ESLint script, run by node through OPENWIND_ESLINT_BIN, stands in for eslint, so each exit path is tested
+# without a real lint run (and without npx, which a shell-less spawn cannot start on Windows).
+PE_BIN="$(mktemp -d)"
+fake_eslint() { printf '%s\n' "$1" >"$PE_BIN/eslint.js"; }
+fake_eslint 'console.log("  1:1  error  no-undef"); process.exit(1);'
+PE_TS="$PWD/.claude/_hooktest_postedit.ts"
+echo "export const x = 1;" >"$PE_TS"
+# pj <tool> <path>: build the JSON with printf; escaped quotes inside nested $(...) break on macOS bash 3.2.
+pj() { printf '{"tool_name":"%s","tool_input":{"file_path":"%s"}}' "$1" "$2"; }
+pe() { printf '%s' "$1" | OPENWIND_ESLINT_BIN="$PE_BIN/eslint.js" "$H/post-edit.sh" 2>&1; }
+pe_rc() { printf '%s' "$1" | OPENWIND_ESLINT_BIN="$PE_BIN/eslint.js" "$H/post-edit.sh" >/dev/null 2>&1; echo $?; }
+ck 2 "lint finding on an edited .ts blocks with exit 2" "$(pe_rc "$(pj Edit "$PE_TS")")"
+ck 2 "lint finding on a written .ts blocks with exit 2" "$(pe_rc "$(pj Write "$PE_TS")")"
+ck 0 "non-Write/Edit tool ignored" "$(pe_rc "$(pj Bash "$PE_TS")")"
+ck 0 "non-TypeScript file not linted" "$(pe_rc "$(pj Write "$PWD/docs/x.md")")"
+ck 0 "missing file not linted" "$(pe_rc "$(pj Write "$PWD/packages/db/does-not-exist.ts")")"
+ck 0 "file outside every repo not governed" "$(pe_rc "$(pj Write /tmp/outside.ts)")"
+fake_eslint 'process.exit(0);'
+ck 0 "a clean lint passes" "$(pe_rc "$(pj Edit "$PE_TS")")"
+[ -z "$(pe "$(pj Edit "$PE_TS")")" ]
+ck 0 "a clean lint says nothing" $?
+fake_eslint 'console.log("The file was not found in any of the provided project(s)"); process.exit(1);'
+ck 0 "file outside every tsconfig project is not a lint finding" "$(pe_rc "$(pj Edit "$PE_TS")")"
+fake_eslint 'console.error("Oops! Something went wrong! :("); process.exit(2);'
+ck 0 "an eslint crash (exit 2) does not block the edit" "$(pe_rc "$(pj Edit "$PE_TS")")"
+pe "$(pj Edit "$PE_TS")" | grep -q "eslint could not run"
+ck 0 "an eslint crash is reported as not run, not as a lint finding" $?
+fake_eslint 'process.kill(process.pid, "SIGKILL");'
+pe "$(pj Edit "$PE_TS")" | grep -q "eslint did not finish"
+ck 0 "an eslint run that dies is reported, not silently skipped" $?
+ck 0 "an eslint run that dies does not block the edit" "$(pe_rc "$(pj Edit "$PE_TS")")"
+grep -q 'spawnSync("npx"' "$H/post-edit.sh"
+ck 1 "post-edit does not spawn npx (it cannot start without a shell on Windows)" $?
+# The stub above bypasses ESLint's own resolution, so check the real one where ESLint is installed (ESLint 9 exports
+# only some sub-paths; resolving eslint/bin/eslint.js directly fails and the hook would wrongly say "not installed").
+if [ -f "$PWD/node_modules/eslint/package.json" ]; then
+  printf '%s' "$(pj Edit "$PE_TS")" | "$H/post-edit.sh" 2>&1 | grep -q "is not installed here"
+  ck 1 "the hook finds the installed ESLint without the test stub" $?
+else
+  echo "  skip  real ESLint resolution (node_modules/eslint is not installed here)"
+fi
+pe "$(pj Write "$PWD/packages/db/migrations/0099_x.sql")" | grep -q "isolation tests"
+ck 0 "new migration .sql emits the isolation-test reminder" $?
+pe "$(pj Edit "$PWD/packages/db/migrations/0099_x.sql")" | grep -q "isolation tests"
+ck 1 "editing (not writing) a migration emits no reminder" $?
+rm -rf "$PE_BIN" "$PE_TS"
+
+echo "precompact-state:"
+rm -f "$PLAN_JSON"
+ck 0 "never blocks compaction" "$(hook precompact-state.sh '{}')"
+printf '%s' '{}' | "$H/precompact-state.sh" | grep -q "No plan-lock"
+ck 0 "reports a missing plan-lock" $?
+mkdir -p ".claude/state/plan"
+printf '{"approved":false,"acceptance_criteria":[{"id":"AC1","text":"keep me","done":false},{"id":"AC2","text":"finished","done":true}]}' >"$PLAN_JSON"
+PC_OUT="$(printf '%s' '{}' | "$H/precompact-state.sh")"
+printf '%s' "$PC_OUT" | grep -q "approved: NO"
+ck 0 "reports an unapproved plan-lock" $?
+printf '%s' "$PC_OUT" | grep -q "AC1: keep me"
+ck 0 "lists an unmet criterion" $?
+printf '%s' "$PC_OUT" | grep -q "AC2"
+ck 1 "omits a finished criterion" $?
+rm -f "$PLAN_JSON"
 
 echo "check-contribution-guardrails.sh (isolation check, #762):"
 GR_SCRIPT="$PWD/scripts/check-contribution-guardrails.sh"

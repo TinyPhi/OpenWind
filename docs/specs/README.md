@@ -5,7 +5,7 @@ Feature specs written with `/spec`, plus their `-tasks.md` plan companions from 
 `docs/specs/<name>.md`, so moving a spec breaks those references. Mark it `implemented` and
 list it here instead.
 
-Status values (`.claude/commands/spec.md`): `draft` → `review` → `approved` → `in-progress` →
+Status values (`.claude/skills/spec/SKILL.md`): `draft` → `review` → `approved` → `in-progress` →
 `implemented (PR #N)`, or `abandoned` (abandoned specs are deleted unless code cites them). When a spec's PR merges, update its header and this table in
 the same PR.
 

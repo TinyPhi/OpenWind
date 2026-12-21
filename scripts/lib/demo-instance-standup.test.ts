@@ -474,7 +474,7 @@ describe("envFileSaysProduction and assertOperatorName", () => {
 
 describe("makeFetchCall", () => {
   it("refuses to follow a redirect, which would carry a request body elsewhere", async () => {
-    let seenRedirect: RequestRedirect | undefined;
+    let seenRedirect: RequestInit["redirect"] | undefined;
     const fetchImpl = ((_url: string, init: RequestInit) => {
       seenRedirect = init.redirect;
       return Promise.resolve(new Response("{}", { status: 200 }));

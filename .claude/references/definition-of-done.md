@@ -39,7 +39,7 @@ A change is **done** only when every applicable box is true:
 - [ ] A new dated file added under `docs/tracker/week-log/` (never edit
       `week-log/archive/week-log.md` — frozen history) and `docs/tracker/roadmap-tracker.md`'s **own track row** updated (leave
       the Summary scorecard for reconciliation — see that doc's header).
-- [ ] `CHANGELOG.md` entry for user-facing changes.
+- [ ] Changelog fragment in `changelog.d/` for user-facing changes (not an edit to `CHANGELOG.md`).
 - [ ] If an architectural decision was made: an ADR is **flagged as needed** (ADRs are human-written — do not author one).
 - [ ] **Enforced separately at commit time**, not just here: `write-docs-marker.sh --touched` (docs are in the diff) or `--skip "<reason>"` (this diff genuinely has no doc surface) — the commit gate refuses without a marker matching the diff. See the Docs stage in `.claude/README.md`.
 
