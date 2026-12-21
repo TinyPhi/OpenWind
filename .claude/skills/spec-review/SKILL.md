@@ -1,4 +1,5 @@
 ---
+name: spec-review
 description: Stress-test a spec before implementation across six lenses — section completeness, requirement quality, testability, risk/invariants, task-plan traceability, and scope discipline. Run before /spec-tasks on anything non-trivial.
 argument-hint: [<filename>]
 ---
