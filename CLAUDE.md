@@ -156,7 +156,13 @@ pnpm typecheck && pnpm lint && pnpm test && pnpm test:isolation   # exit conditi
 pnpm test:e2e         # end-to-end API tests (needs the stack)
 pnpm db:migrate       # run pending migrations
 pnpm db:seed          # seed development data
+pnpm pr:preflight     # before the first push: commit messages, prettier, guardrails, scripts typecheck
+pnpm typecheck:scripts  # scripts/ typecheck (turbo does not cover it)
 ```
+
+A new git worktree has no commit hooks (`core.hooksPath` is the generated, gitignored `.husky/_`), so
+commitlint and lint-staged do not run there. Run `pnpm pr:preflight` before pushing; Claude's push gate runs
+its commit-message check on every `git push`.
 
 macOS: OrbStack, not Docker Desktop. Windows: run isolation/e2e in CI or WSL2. Full setup:
 `docs/local-setup.md`.
