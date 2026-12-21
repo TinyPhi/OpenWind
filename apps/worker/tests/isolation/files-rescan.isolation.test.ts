@@ -214,10 +214,10 @@ describe("requeueUnscannedFiles", () => {
     expect(await statusOf("u2")).toBe("unscanned");
   });
 
-  it("puts a file back to unscanned when its job cannot be queued, never leaving a pending file with no job", async () => {
+  it("leaves a file unscanned when its job cannot be queued, never creating a pending file with no job", async () => {
     await seed();
-    // A Redis that nothing listens on: the file is moved in the database first, then its job cannot be
-    // queued. (A spy on Queue.add does not reach the copy of the queue that @platform/files loads.)
+    // A Redis that nothing listens on: the job is queued first (#1361), so it fails before the file is touched.
+    // (A spy on Queue.add does not reach the copy of the queue that @platform/files loads.)
     const dead = new Redis({
       port: 1,
       lazyConnect: true,
@@ -231,7 +231,7 @@ describe("requeueUnscannedFiles", () => {
     } finally {
       dead.disconnect();
     }
-    // Both went back: a pending file with no job would be deleted by the cleanup after 24 hours.
+    // Neither moved: a pending file with no job would be deleted by the cleanup after 24 hours.
     expect(await statusOf("u1")).toBe("unscanned");
     expect(await statusOf("u2")).toBe("unscanned");
   });
