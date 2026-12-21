@@ -3,6 +3,15 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — bootstrap sends its Zitadel PUT calls as PUT, and no longer overwrites what an operator set (#1389)]
+
+### Fixed
+
+- **`scripts/bootstrap.ts` no longer sends every non-GET request to Zitadel as a POST.** Its PUT calls (project role assertion, the OIDC app update, the introspection service account's secret, the domain policy) all answered 405 and were swallowed by a `try/catch`, so a stack built by `setup.sh` kept an empty `ZITADEL_INTROSPECTION_CLIENT_SECRET`, and re-running bootstrap never updated an existing project or app. The request method now reaches Zitadel (`scripts/lib/zitadel-http.ts`, with tests of the same `zCall` bootstrap uses that fail if the method is dropped), and a failed step prints Zitadel's answer instead of nothing.
+- **The OIDC app update called a path Zitadel does not have.** It used `.../apps/{id}/oidc` (404); the route is `.../apps/{id}/oidc_config`.
+- **Re-running bootstrap changes only what it needs.** Now that these updates really run, they read the current project and app first: redirect and post-logout addresses are merged (a second domain or a LAN address added in the console is kept), settings bootstrap does not manage stay as they are, a project role or grant check an operator turned on stays on, and nothing is sent when nothing differs. Each change is logged. An empty `APP_URL` no longer shadows `CORS_ORIGIN`.
+- The domain-policy call still answers 405 (its path is wrong, not its method) and stays a warning that points at #1391; it is an owner call because it would change a login policy.
+
 ## [Unreleased — a tenant now records which version of each module it has (#1253)]
 
 ### Added
