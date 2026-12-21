@@ -96,6 +96,7 @@ export function Settings(): React.ReactElement {
     null,
   );
   const [orgWhatsAppToggling, setOrgWhatsAppToggling] = useState(false);
+  const [orgWhatsAppError, setOrgWhatsAppError] = useState<string | null>(null);
 
   const [defaultTimezone, setDefaultTimezone] = useState<string>("");
   const [timezoneLoading, setTimezoneLoading] = useState(false);
@@ -203,15 +204,22 @@ export function Settings(): React.ReactElement {
   async function toggleOrgWhatsApp(next: boolean): Promise<void> {
     if (!orgWhatsApp) return;
     setOrgWhatsAppToggling(true);
-    // Optimistic update — reverted if the request fails.
+    setOrgWhatsAppError(null);
+    // Optimistic update — reverted if the request fails, with the API's
+    // message so the admin knows why.
     setOrgWhatsApp({ ...orgWhatsApp, enabled: next });
     try {
       await fetchWithAuth(`${API_URL}/admin/whatsapp-settings`, {
         method: "PUT",
         body: JSON.stringify({ enabled: next }),
       });
-    } catch {
+    } catch (err) {
       setOrgWhatsApp({ ...orgWhatsApp, enabled: !next });
+      setOrgWhatsAppError(
+        err instanceof Error && err.message
+          ? err.message
+          : "Could not save. Please try again.",
+      );
     } finally {
       setOrgWhatsAppToggling(false);
     }
@@ -620,7 +628,20 @@ export function Settings(): React.ReactElement {
                     <span className="settings-toggle-track" />
                   </label>
                 }
-              />
+              >
+                {orgWhatsAppError && (
+                  <p
+                    role="alert"
+                    style={{
+                      color: "var(--error-color, #e53935)",
+                      fontSize: 12,
+                      margin: 0,
+                    }}
+                  >
+                    {orgWhatsAppError}
+                  </p>
+                )}
+              </SettingsIconRow>
             )}
             {/* Admin: the organisation's own NMS key (write-only), sender
                 number and template mapping (ADR-025 Decision 6). */}

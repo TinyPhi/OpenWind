@@ -19,6 +19,8 @@ const state = vi.hoisted(() => ({
   ticketName: false,
   puts: [] as unknown[],
   ticketNamePuts: [] as unknown[],
+  // The API's message when the organisation switch fails to save.
+  putError: null as string | null,
 }));
 
 vi.mock("../authProvider.js", () => ({
@@ -45,6 +47,9 @@ vi.mock("../lib/api.js", () => ({
       if (options?.method === "PUT") {
         const body = JSON.parse(String(options.body)) as { enabled: boolean };
         state.puts.push(body);
+        if (state.putError !== null) {
+          return Promise.reject(new Error(state.putError));
+        }
         state.orgEnabled = body.enabled;
       }
       return Promise.resolve({
@@ -88,6 +93,7 @@ beforeEach(() => {
   state.ticketName = false;
   state.puts = [];
   state.ticketNamePuts = [];
+  state.putError = null;
 });
 
 afterEach(() => cleanup());
@@ -111,6 +117,31 @@ describe("Settings → Notifications: WhatsApp for the organisation", () => {
         "Off — no WhatsApp alerts or summaries for anyone. Users' consent is kept.",
       ),
     ).toBeTruthy();
+  });
+
+  it("shows the API's message and keeps the switch as it was when saving fails (review S-3)", async () => {
+    state.putError = "Save the organisation's WhatsApp credentials first.";
+    await openNotifications();
+    const toggle = (await screen.findByLabelText(
+      "WhatsApp notifications for the organisation",
+    )) as HTMLInputElement;
+    fireEvent.click(toggle);
+    expect(
+      await screen.findByText(
+        "Save the organisation's WhatsApp credentials first.",
+      ),
+    ).toBeTruthy();
+    expect(toggle.checked).toBe(true);
+    // The message goes once the next change saves.
+    state.putError = null;
+    fireEvent.click(toggle);
+    await waitFor(() =>
+      expect(
+        screen.queryByText(
+          "Save the organisation's WhatsApp credentials first.",
+        ),
+      ).toBeNull(),
+    );
   });
 
   it("cannot be turned on before the organisation's credentials are saved", async () => {
