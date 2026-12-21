@@ -42,10 +42,24 @@ describe("optOutWhatsAppNumber", () => {
     expect(nms.optOut).toHaveBeenCalledWith(PHONE);
   });
 
-  it("does nothing when WhatsApp is not set up", async () => {
+  it("does nothing at NMS when WhatsApp is not set up", async () => {
     state.available = false;
     await optOutWhatsAppNumber(TENANT, PHONE, { userId: "u", reason: "x" });
     expect(nms.optOut).not.toHaveBeenCalled();
+  });
+
+  it("logs the skipped opt-out with the reason and the masked number only (ADR-025 Decision 5)", async () => {
+    state.available = false;
+    await optOutWhatsAppNumber(TENANT, PHONE, {
+      userId: "u",
+      reason: "erased",
+    });
+    expect(log.warn).toHaveBeenCalledTimes(1);
+    const logged = JSON.stringify(log.warn.mock.calls[0]);
+    expect(logged).toContain("+91******3210");
+    expect(logged).toContain("erased");
+    expect(logged).toContain("no_sender");
+    expect(logged).not.toContain(PHONE);
   });
 
   it("never throws when the organisation's key cannot be read", async () => {
