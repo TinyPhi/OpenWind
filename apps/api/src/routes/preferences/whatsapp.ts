@@ -100,6 +100,12 @@ interface WhatsAppPreferenceResponse {
   declinedPolicyVersion: string | null;
   /** True while the user still has to agree (the sign-in pop-up shows). */
   consentRequired: boolean;
+  /**
+   * A consent or number is stored for the user, whatever `available` says:
+   * Settings keeps "Turn off" while it is, so the user can withdraw at any
+   * time (ADR-025 Decision 4), also while WhatsApp is off for the organisation.
+   */
+  consentStored: boolean;
   /** The user's own summary schedule; null = the server default. */
   summary: SummarySchedule | null;
   /** The server default schedule, as a 5-field cron. */
@@ -176,6 +182,8 @@ function toResponse(
       profilePhone !== null &&
       agreedPolicyVersion !== policy.version &&
       declinedPolicyVersion !== policy.version,
+    // The same test withdraw() uses to decide there is something to withdraw.
+    consentStored: consent.enabled || consent.phone !== null,
     summary,
     defaultSummaryCron: env.NOTIFY_WHATSAPP_SUMMARY_CRON,
     summaryTimezone: env.NOTIFY_WHATSAPP_SUMMARY_TIMEZONE,

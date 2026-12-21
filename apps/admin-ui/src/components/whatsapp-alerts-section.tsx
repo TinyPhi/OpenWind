@@ -334,19 +334,100 @@ export function WhatsAppAlertsSection(): React.ReactElement {
     );
   }
 
+  const toastView = toast && (
+    <div
+      role={toast.error ? "alert" : "status"}
+      style={{
+        position: "fixed",
+        bottom: 24,
+        right: 24,
+        zIndex: 1100,
+        maxWidth: 360,
+        display: "flex",
+        alignItems: "flex-start",
+        gap: 10,
+        padding: "12px 16px",
+        borderRadius: "var(--radius-md, 10px)",
+        background: "var(--bg-elevated, var(--bg-card))",
+        border: "1px solid var(--border-color)",
+        borderLeft: `4px solid ${toast.error ? "var(--warning, #f59e0b)" : "hsl(160, 70%, 45%)"}`,
+        boxShadow: "var(--shadow-lg)",
+        color: "var(--text-primary)",
+        fontSize: 14,
+        lineHeight: 1.45,
+      }}
+    >
+      <span
+        aria-hidden="true"
+        style={{
+          flexShrink: 0,
+          fontWeight: 700,
+          color: toast.error ? "var(--warning, #f59e0b)" : "hsl(160, 70%, 45%)",
+        }}
+      >
+        {toast.error ? "!" : "✓"}
+      </span>
+      <span>{toast.text}</span>
+    </div>
+  );
+
+  const turnOffDialog = (
+    <AlertDialog
+      open={dialog === "off"}
+      onOpenChange={(open) => {
+        if (!open) setDialog(null);
+      }}
+    >
+      <AlertDialogContent>
+        <AlertDialogTitle>Turn off WhatsApp alerts?</AlertDialogTitle>
+        <AlertDialogDescription>
+          OpenWind stops sending you WhatsApp alerts and the ticket summary, and
+          asks the WhatsApp service to stop messaging{" "}
+          {state.phone ?? "your number"}. Your alerts in OpenWind and by email
+          continue. You can turn WhatsApp alerts on again at any time.
+        </AlertDialogDescription>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Keep on</AlertDialogCancel>
+          <AlertDialogAction onClick={() => void save(false)}>
+            Turn off
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+
+  // Unavailable for the organisation, but a consent may still be stored: the
+  // user can always withdraw it (ADR-025 Decision 4), or alerts would start
+  // again once an admin turns WhatsApp back on.
   if (!state.available) {
     return (
-      <SettingsIconRow
-        icon={<WhatsAppIcon />}
-        iconBackground={WHATSAPP_GREEN}
-        iconColor="#fff"
-        title="WhatsApp notifications"
-        hint={
-          state.orgEnabled === false
-            ? "Your administrator turned WhatsApp notifications off for the organisation."
-            : "WhatsApp alerts aren't set up on this server yet."
-        }
-      />
+      <>
+        <SettingsIconRow
+          icon={<WhatsAppIcon />}
+          iconBackground={WHATSAPP_GREEN}
+          iconColor="#fff"
+          title="WhatsApp notifications"
+          hint={
+            state.orgEnabled === false
+              ? "Your administrator turned WhatsApp notifications off for the organisation."
+              : "WhatsApp alerts aren't set up on this server yet."
+          }
+          control={
+            state.consentStored ? (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={saving}
+                onClick={() => setDialog("off")}
+              >
+                Turn off
+              </button>
+            ) : undefined
+          }
+        />
+        {toastView}
+        {turnOffDialog}
+      </>
     );
   }
 
@@ -533,44 +614,7 @@ export function WhatsAppAlertsSection(): React.ReactElement {
         )}
       </SettingsIconRow>
 
-      {toast && (
-        <div
-          role={toast.error ? "alert" : "status"}
-          style={{
-            position: "fixed",
-            bottom: 24,
-            right: 24,
-            zIndex: 1100,
-            maxWidth: 360,
-            display: "flex",
-            alignItems: "flex-start",
-            gap: 10,
-            padding: "12px 16px",
-            borderRadius: "var(--radius-md, 10px)",
-            background: "var(--bg-elevated, var(--bg-card))",
-            border: "1px solid var(--border-color)",
-            borderLeft: `4px solid ${toast.error ? "var(--warning, #f59e0b)" : "hsl(160, 70%, 45%)"}`,
-            boxShadow: "var(--shadow-lg)",
-            color: "var(--text-primary)",
-            fontSize: 14,
-            lineHeight: 1.45,
-          }}
-        >
-          <span
-            aria-hidden="true"
-            style={{
-              flexShrink: 0,
-              fontWeight: 700,
-              color: toast.error
-                ? "var(--warning, #f59e0b)"
-                : "hsl(160, 70%, 45%)",
-            }}
-          >
-            {toast.error ? "!" : "✓"}
-          </span>
-          <span>{toast.text}</span>
-        </div>
-      )}
+      {toastView}
 
       <AlertDialog
         open={dialog === "on"}
@@ -659,28 +703,7 @@ export function WhatsAppAlertsSection(): React.ReactElement {
         </AlertDialogContent>
       </AlertDialog>
 
-      <AlertDialog
-        open={dialog === "off"}
-        onOpenChange={(open) => {
-          if (!open) setDialog(null);
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogTitle>Turn off WhatsApp alerts?</AlertDialogTitle>
-          <AlertDialogDescription>
-            OpenWind stops sending you WhatsApp alerts and the ticket summary,
-            and asks the WhatsApp service to stop messaging{" "}
-            {state.phone ?? "your number"}. Your alerts in OpenWind and by email
-            continue. You can turn WhatsApp alerts on again at any time.
-          </AlertDialogDescription>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep on</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void save(false)}>
-              Turn off
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {turnOffDialog}
     </>
   );
 }

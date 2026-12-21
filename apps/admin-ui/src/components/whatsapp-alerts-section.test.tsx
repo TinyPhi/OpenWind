@@ -37,6 +37,7 @@ beforeEach(() => {
     agreedPolicyVersion: "1",
     declinedPolicyVersion: null,
     consentRequired: false,
+    consentStored: true,
     summary: null,
     defaultSummaryCron: "0 10 * * 1",
     summaryTimezone: "Asia/Kolkata",
@@ -66,10 +67,11 @@ beforeEach(() => {
         ? {
             ...pref,
             enabled: true,
+            consentStored: true,
             phone: pref.profilePhone,
             agreedPolicyVersion: body.policyVersion ?? pref.agreedPolicyVersion,
           }
-        : { ...pref, enabled: false, phone: null };
+        : { ...pref, enabled: false, phone: null, consentStored: false };
       activity = [
         {
           id: `a${putBodies.length}`,
@@ -102,6 +104,57 @@ describe("WhatsAppAlertsSection (each user's own setting)", () => {
       ),
     ).toBeTruthy();
     expect(screen.queryByLabelText("Summary frequency")).toBeNull();
+  });
+
+  it.each([
+    ["an admin turned WhatsApp off", { orgEnabled: false }],
+    ["the organisation's credentials were removed", { orgEnabled: true }],
+  ])(
+    "lets a user with a stored consent withdraw while unavailable because %s (ADR-025 Decision 4)",
+    async (_label, patch) => {
+      pref = {
+        ...pref,
+        ...patch,
+        available: false,
+        enabled: false,
+        phone: null,
+        consentStored: true,
+      };
+      render(<WhatsAppAlertsSection />);
+      fireEvent.click(await screen.findByRole("button", { name: "Turn off" }));
+      expect(await screen.findByText("Turn off WhatsApp alerts?")).toBeTruthy();
+      const confirm = screen
+        .getAllByRole("button", { name: "Turn off" })
+        .at(-1) as HTMLButtonElement;
+      fireEvent.click(confirm);
+      await waitFor(() => expect(putBodies).toEqual([{ enabled: false }]));
+      await waitFor(() =>
+        expect(screen.queryByRole("button", { name: "Turn off" })).toBeNull(),
+      );
+      expect(
+        await screen.findByText(
+          "WhatsApp alerts are off. Your alerts in OpenWind and by email continue.",
+        ),
+      ).toBeTruthy();
+    },
+  );
+
+  it("offers no Turn off while unavailable when no consent is stored", async () => {
+    pref = {
+      ...pref,
+      available: false,
+      orgEnabled: false,
+      enabled: false,
+      phone: null,
+      consentStored: false,
+    };
+    render(<WhatsAppAlertsSection />);
+    expect(
+      await screen.findByText(
+        "Your administrator turned WhatsApp notifications off for the organisation.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Turn off" })).toBeNull();
   });
 
   it("offers the summary picker even before the user's alerts are on", async () => {

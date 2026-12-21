@@ -29,6 +29,7 @@ function agreed(): WhatsAppPreference {
     phone: pref.profilePhone,
     agreedPolicyVersion: pref.policy.version,
     consentRequired: false,
+    consentStored: true,
   };
 }
 
@@ -45,6 +46,7 @@ beforeEach(() => {
     agreedPolicyVersion: null,
     declinedPolicyVersion: null,
     consentRequired: true,
+    consentStored: false,
     summary: null,
     defaultSummaryCron: "0 10 * * 1",
     summaryTimezone: "Asia/Kolkata",

@@ -26,6 +26,11 @@ export interface WhatsAppPreference {
   declinedPolicyVersion: string | null;
   /** True while the sign-in pop-up should ask the user. */
   consentRequired: boolean;
+  /**
+   * A consent or number is stored, whatever `available` says: Settings then
+   * keeps "Turn off", so the user can always withdraw.
+   */
+  consentStored: boolean;
   summary: SummarySchedule | null;
   defaultSummaryCron: string;
   summaryTimezone: string;

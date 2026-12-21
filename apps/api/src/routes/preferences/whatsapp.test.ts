@@ -262,6 +262,7 @@ describe("GET /preferences/whatsapp", () => {
         agreedPolicyVersion: null,
         declinedPolicyVersion: null,
         consentRequired: true,
+        consentStored: false,
         summary: null,
         defaultSummaryCron: "0 10 * * 1",
         summaryTimezone: "UTC",
@@ -363,6 +364,19 @@ describe("when the organisation has no WhatsApp credentials saved", () => {
     expect(res.status).toBe(409);
     expect(nms.optIn).not.toHaveBeenCalled();
   });
+
+  it("still reports a stored consent, so Settings can offer to withdraw it", async () => {
+    state.consent = consent({
+      enabled: true,
+      phone: PHONE,
+      policyVersion: "2",
+    });
+    expect(await getPref()).toMatchObject({
+      available: false,
+      enabled: false,
+      consentStored: true,
+    });
+  });
 });
 
 describe("when an admin turned WhatsApp off for the organisation", () => {
@@ -410,6 +424,27 @@ describe("when an admin turned WhatsApp off for the organisation", () => {
     expect(res.status).toBe(200);
     expect(state.consent).toMatchObject({ enabled: false, phone: null });
     expect(nms.optOut).toHaveBeenCalledWith(PHONE);
+  });
+
+  it("reports the stored consent apart from available, until the user withdraws", async () => {
+    state.consent = consent({
+      enabled: true,
+      phone: PHONE,
+      policyVersion: "2",
+    });
+    expect(await getPref()).toMatchObject({
+      available: false,
+      enabled: false,
+      consentStored: true,
+    });
+    const res = await put({ enabled: false });
+    const body = (await res.json()) as { data: Record<string, unknown> };
+    expect(body.data).toMatchObject({ consentStored: false });
+    expect(await getPref()).toMatchObject({ consentStored: false });
+  });
+
+  it("reports no stored consent for a user who never agreed", async () => {
+    expect(await getPref()).toMatchObject({ consentStored: false });
   });
 });
 
