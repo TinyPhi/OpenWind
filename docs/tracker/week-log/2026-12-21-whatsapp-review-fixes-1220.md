@@ -12,4 +12,6 @@ Fixes from @PrabhuVijit's re-review of #1220 at `ac690051`:
 - **S-3.** When the organisation's WhatsApp switch fails to save, the API's message shows under it.
 - **S-4.** Each consent change is built from the row it locks, and the NMS opt-out uses that locked state.
 
-G-2 to G-6 are follow-up issues #1407 to #1411.
+- **Text matches the code.** `GET /preferences/whatsapp` returns `optOutAvailable` (server on, organisation key saved). The Turn off dialog promises an NMS opt-out only then, and "turn on again" only while WhatsApp is available. The changelog fragment and `docs/local-setup.md` say the same.
+
+G-2 to G-6 are follow-up issues #1407 to #1411; S-2 (translations) is #1412.
