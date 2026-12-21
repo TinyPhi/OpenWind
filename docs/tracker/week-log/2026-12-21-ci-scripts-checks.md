@@ -1,0 +1,6 @@
+# 2026-12-21 — CI runs the scripts typecheck and the scripts tests
+
+- **Why:** `scripts/` is not a turbo package, so `pnpm typecheck` never saw it, and `pnpm test:scripts` ran in no workflow. The settings lint (a blanket allow rule fails a test), the pre-push preflight and push-gate tests, and the `ZitadelCall` type error that went unnoticed until a manual `tsc` all sat outside CI.
+- **Change:** two steps in the `Quality gates` job of `ci.yml`, right after `Type check`: `pnpm typecheck:scripts` and `pnpm test:scripts`. No new job, trigger, permission, secret or action version. The job already installs dependencies with `pnpm install --frozen-lockfile`.
+- **Checked before adding:** on current `main`, `typecheck:scripts` reports 0 errors and `test:scripts` passes 182 tests. Three commitlint-scope tests fail in a worktree with a borrowed `node_modules` (they shell out to `pnpm exec`) and pass in a full install; that was the one test most likely to fail in CI for an environmental reason, since no workflow had run it before.
+- **Authorisation:** editing `.github/workflows/` is off-limits to the agent unless the owner asks for it; the owner asked for these two steps explicitly on 2026-12-21. Code-owner review applies.
