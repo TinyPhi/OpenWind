@@ -198,3 +198,5 @@ Zitadel front end, and do the neutral layer inside OpenWind (§T).
 | Q1  | Is the goal "OpenWind runs against any OIDC provider" (the sign-in half, T1 and T2, nearly free) or also "and provisions organisations and users in it" (the management half, T3, a real interface)? |
 | Q2  | For a provider with no organisations, where does the tenant come from? A claim, an e-mail domain, or OpenWind's own table of logins?                                                                 |
 | Q3  | For demos: is a built-in, self-contained demo login acceptable (no external IdP at all), keeping the real IdP for hosted customers?                                                                  |
+
+**Owner decision (2026-12-21), on #1333 Q1:** Zitadel only for now. The work stops at T1 (the claim helpers, #1336). T2 and later wait for a customer who needs another provider, and need an ADR first. Q1 to Q3 above stay unanswered until then. The authNexus conclusion stays marked as inferred.
