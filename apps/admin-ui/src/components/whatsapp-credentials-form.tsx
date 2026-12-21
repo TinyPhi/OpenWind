@@ -276,6 +276,19 @@ export function WhatsAppCredentialsForm({
       )}
       {notice && <p className="settings-field-hint">{notice}</p>}
 
+      {credentials && confirmRemove && (
+        // Opt-outs need this key (ADR-025 Decision 5): after removing it, a
+        // withdrawal or erasure can no longer reach this NMS project.
+        <p
+          className="settings-field-hint"
+          style={{ color: "var(--warning, #f59e0b)" }}
+        >
+          After you remove the key, OpenWind can no longer opt numbers out at
+          NMS. Numbers already opted in stay opted in there until you opt them
+          out in the NMS portal.
+        </p>
+      )}
+
       <div>
         <button type="submit" className="btn btn-primary" disabled={busy}>
           {credentials ? "Save changes" : "Save"}

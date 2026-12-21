@@ -156,6 +156,24 @@ describe("WhatsAppCredentialsForm", () => {
     expect(state.calls).toEqual([{ method: "DELETE", body: null }]);
   });
 
+  it("warns before removing that numbers stay opted in at NMS", () => {
+    render(<WhatsAppCredentialsForm credentials={SAVED} onSaved={vi.fn()} />);
+    expect(
+      screen.queryByText(/can no longer opt numbers out at NMS/),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Remove…" }));
+    expect(
+      screen.getByText(
+        "After you remove the key, OpenWind can no longer opt numbers out at NMS. Numbers already opted in stay opted in there until you opt them out in the NMS portal.",
+      ),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(
+      screen.queryByText(/can no longer opt numbers out at NMS/),
+    ).toBeNull();
+    expect(state.calls).toEqual([]);
+  });
+
   it("shows the API's message when saving fails", async () => {
     state.fail = "senderNumber: must be an international number like +91…";
     render(<WhatsAppCredentialsForm credentials={SAVED} onSaved={vi.fn()} />);
