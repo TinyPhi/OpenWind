@@ -300,30 +300,11 @@ export async function processSandboxResetJob(job: JobLike): Promise<void> {
       throw new Error("SANDBOX_RESET_NOT_A_SANDBOX");
     }
 
-    // ADR-022 Amendment 1 (#1261): the pack to put back after the wipe is the one asked for, else the one the
-    // sandbox already has. Checked now, before the lock and before anything is deleted.
     const clearPack = job.data.pack === null;
-    const packId =
-      job.data.skipPack || clearPack
-        ? undefined
-        : (job.data.pack ?? tenant.demoPack ?? undefined);
-    const modulesBefore = Array.isArray(
-      (tenant.config as Record<string, unknown> | null)?.["installed_modules"],
-    )
-      ? ((tenant.config as Record<string, unknown>)[
-          "installed_modules"
-        ] as string[])
-      : [];
-    const loadedPack =
-      packId === undefined
-        ? undefined
-        : await loadPackForReset(
-            tenantId,
-            packId,
-            modulesBefore,
-            tenant.demoPack,
-          );
 
+    // The lock comes first, and everything that decides what this reset does (the recorded pack, the installed modules,
+    // whether the sandbox has teams) is read under it, so two resets close together cannot act on state the other has
+    // just changed (review of #1384, S2). A refusal below still happens before anything is deleted.
     const lock = await acquireTenantAdvisoryLock(tenantId, "sandbox-lifecycle");
     if (!lock.acquired) {
       logger.warn(
@@ -334,7 +315,41 @@ export async function processSandboxResetJob(job: JobLike): Promise<void> {
     }
 
     let cancelledJobCount: number;
+    let auditPack: LoadedPack | undefined;
+    let recordedPack: string | null = tenant.demoPack;
     try {
+      const [current] = await db
+        .select({ config: tenants.config, demoPack: tenants.demoPack })
+        .from(tenants)
+        .where(eq(tenants.id, tenantId))
+        .limit(1);
+      // A recorded pack that is now null is the current answer, not a reason to fall back to the earlier read.
+      recordedPack = current ? current.demoPack : tenant.demoPack;
+      const currentConfig = (current?.config ?? tenant.config ?? {}) as Record<
+        string,
+        unknown
+      >;
+
+      // ADR-022 Amendment 1 (#1261): the pack to put back after the wipe is the one asked for, else the one the
+      // sandbox already has. Checked before anything is deleted.
+      const packId =
+        job.data.skipPack || clearPack
+          ? undefined
+          : (job.data.pack ?? recordedPack ?? undefined);
+      const modulesBefore = Array.isArray(currentConfig["installed_modules"])
+        ? (currentConfig["installed_modules"] as string[])
+        : [];
+      const loadedPack =
+        packId === undefined
+          ? undefined
+          : await loadPackForReset(
+              tenantId,
+              packId,
+              modulesBefore,
+              recordedPack,
+            );
+      auditPack = loadedPack;
+
       cancelledJobCount = await cancelQueuedJobsForTenant(tenantId);
       logger.info(
         { tenantId, cancelledJobCount },
@@ -413,9 +428,21 @@ export async function processSandboxResetJob(job: JobLike): Promise<void> {
       });
       logger.info({ tenantId }, "sandbox reset: business data wiped");
 
-      const config = (tenant.config ?? {}) as Record<string, unknown>;
-      const installedModules = Array.isArray(config["installed_modules"])
-        ? (config["installed_modules"] as string[])
+      // The stored files go with the rows that pointed at them, before anything is put back: a pack that ever
+      // carried files must not have them deleted by a clean-up that runs after it was applied (review of #1384, S3).
+      // Best-effort and outside the DB transaction, same convention as tenant-purge.ts's deleteTenantFiles call:
+      // a transient storage failure must not fail a reset whose wipe already succeeded (#836).
+      try {
+        await deleteTenantFiles(tenantId);
+      } catch (err) {
+        logger.error(
+          { tenantId, err },
+          "sandbox reset: file deletion failed (best-effort, continuing)",
+        );
+      }
+
+      const installedModules = Array.isArray(currentConfig["installed_modules"])
+        ? (currentConfig["installed_modules"] as string[])
         : [];
       // Reseeded records are assigned across the sandbox's people, as at provisioning. The
       // org chart holds their Zitadel ids (user_id is NULL only for the synthetic root).
@@ -442,6 +469,18 @@ export async function processSandboxResetJob(job: JobLike): Promise<void> {
       // configuration is matched by name rather than duplicated. A failure here fails the reset (audited with the
       // reason): the sandbox is left wiped, not half-filled, and the platform admin can run the reset again.
       if (loadedPack) {
+        // The pack id is recorded BEFORE it is applied (review of #1384, G1). If the apply or a role grant then fails
+        // after the pack's teams exist, the next reset finds this pack recorded and re-applies it; with the id only
+        // recorded at the end it would be refused as "sandbox not empty" and the sandbox would be stuck. The version
+        // is written only once everything has succeeded.
+        if (recordedPack !== loadedPack.manifest.id) {
+          await withTenantLifecycleContext((tx) =>
+            tx
+              .update(tenants)
+              .set({ demoPack: loadedPack.manifest.id, demoPackVersion: null })
+              .where(eq(tenants.id, tenantId)),
+          );
+        }
         // The engine's own error can carry a database message or a slice of pack content; the job's error is
         // shown to the platform admin, so the detail goes to the worker log and the audit entry gets a fixed line.
         const applied = await applyPack(loadedPack, { tenantId }).catch(
@@ -485,7 +524,7 @@ export async function processSandboxResetJob(job: JobLike): Promise<void> {
           },
           "sandbox reset: demo pack re-applied",
         );
-      } else if (clearPack && tenant.demoPack) {
+      } else if (clearPack && recordedPack) {
         // Asked to forget the recorded pack (it is no longer installed, or the sandbox should stay empty).
         await withTenantLifecycleContext((tx) =>
           tx
@@ -494,20 +533,8 @@ export async function processSandboxResetJob(job: JobLike): Promise<void> {
             .where(eq(tenants.id, tenantId)),
         );
         logger.info(
-          { tenantId, previousPack: tenant.demoPack },
+          { tenantId, previousPack: recordedPack },
           "sandbox reset: recorded demo pack cleared",
-        );
-      }
-
-      // Best-effort, outside the DB transaction -- same convention as tenant-purge.ts's
-      // deleteTenantFiles call. Wrapped in try/catch so a transient storage failure doesn't
-      // mark the reset job as failed when DB wipe and reseeding already succeeded (#836).
-      try {
-        await deleteTenantFiles(tenantId);
-      } catch (err) {
-        logger.error(
-          { tenantId, err },
-          "sandbox reset: file deletion failed (best-effort, continuing)",
         );
       }
     } finally {
@@ -525,13 +552,13 @@ export async function processSandboxResetJob(job: JobLike): Promise<void> {
 
     await auditOutcome(job, "sandbox.reset_completed", {
       cancelledJobCount,
-      ...(loadedPack
+      ...(auditPack
         ? {
-            pack: loadedPack.manifest.id,
-            packVersion: String(loadedPack.manifest.version),
+            pack: auditPack.manifest.id,
+            packVersion: String(auditPack.manifest.version),
           }
         : {}),
-      ...(clearPack ? { packCleared: tenant.demoPack ?? null } : {}),
+      ...(clearPack ? { packCleared: recordedPack ?? null } : {}),
     });
     // T16 (ADR-022 Decision 7): platform-admin-level record, alongside admin_audit_log's
     // tenant-scoped entry above -- see @platform/db's recordPlatformAdminAction doc comment.
