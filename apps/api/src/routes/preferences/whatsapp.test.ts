@@ -285,6 +285,7 @@ describe("GET /preferences/whatsapp", () => {
         declinedPolicyVersion: null,
         consentRequired: true,
         consentStored: false,
+        optOutAvailable: true,
         summary: null,
         defaultSummaryCron: "0 10 * * 1",
         summaryTimezone: "UTC",
@@ -399,6 +400,17 @@ describe("when the organisation has no WhatsApp credentials saved", () => {
       consentStored: true,
     });
   });
+
+  it("says a withdrawal cannot reach NMS, so Settings does not promise an opt-out", async () => {
+    expect(await getPref()).toMatchObject({ optOutAvailable: false });
+  });
+});
+
+describe("when WhatsApp is off on the server", () => {
+  it("says a withdrawal cannot reach NMS", async () => {
+    state.available = false;
+    expect(await getPref()).toMatchObject({ optOutAvailable: false });
+  });
 });
 
 describe("when an admin turned WhatsApp off for the organisation", () => {
@@ -467,6 +479,10 @@ describe("when an admin turned WhatsApp off for the organisation", () => {
 
   it("reports no stored consent for a user who never agreed", async () => {
     expect(await getPref()).toMatchObject({ consentStored: false });
+  });
+
+  it("says a withdrawal still reaches NMS: the organisation's key is kept", async () => {
+    expect(await getPref()).toMatchObject({ optOutAvailable: true });
   });
 });
 

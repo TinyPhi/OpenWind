@@ -38,6 +38,7 @@ beforeEach(() => {
     declinedPolicyVersion: null,
     consentRequired: false,
     consentStored: true,
+    optOutAvailable: true,
     summary: null,
     defaultSummaryCron: "0 10 * * 1",
     summaryTimezone: "Asia/Kolkata",
@@ -107,11 +108,19 @@ describe("WhatsAppAlertsSection (each user's own setting)", () => {
   });
 
   it.each([
-    ["an admin turned WhatsApp off", { orgEnabled: false }],
-    ["the organisation's credentials were removed", { orgEnabled: true }],
+    [
+      "an admin turned WhatsApp off",
+      { orgEnabled: false, optOutAvailable: true },
+      /and asks the WhatsApp service to stop messaging your number/,
+    ],
+    [
+      "the organisation's credentials were removed",
+      { orgEnabled: true, optOutAvailable: false, senderNumber: null },
+      /^OpenWind stops sending you WhatsApp alerts and the ticket summary\. Your alerts in OpenWind and by email continue\.$/,
+    ],
   ])(
     "lets a user with a stored consent withdraw while unavailable because %s (ADR-025 Decision 4)",
-    async (_label, patch) => {
+    async (_label, patch, dialogText) => {
       pref = {
         ...pref,
         ...patch,
@@ -123,6 +132,10 @@ describe("WhatsAppAlertsSection (each user's own setting)", () => {
       render(<WhatsAppAlertsSection />);
       fireEvent.click(await screen.findByRole("button", { name: "Turn off" }));
       expect(await screen.findByText("Turn off WhatsApp alerts?")).toBeTruthy();
+      // Promises an opt-out at NMS only when one can reach it, and never
+      // "turn on again at any time" while WhatsApp is unavailable.
+      expect(screen.getByText(dialogText)).toBeTruthy();
+      expect(screen.queryByText(/on again at any time/)).toBeNull();
       const confirm = screen
         .getAllByRole("button", { name: "Turn off" })
         .at(-1) as HTMLButtonElement;

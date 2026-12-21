@@ -47,6 +47,7 @@ beforeEach(() => {
     declinedPolicyVersion: null,
     consentRequired: true,
     consentStored: false,
+    optOutAvailable: true,
     summary: null,
     defaultSummaryCron: "0 10 * * 1",
     summaryTimezone: "Asia/Kolkata",

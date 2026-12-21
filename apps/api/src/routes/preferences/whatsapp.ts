@@ -106,6 +106,12 @@ interface WhatsAppPreferenceResponse {
    * time (ADR-025 Decision 4), also while WhatsApp is off for the organisation.
    */
   consentStored: boolean;
+  /**
+   * A withdrawal can reach NMS to opt the number out: WhatsApp is on on the
+   * server and the organisation's key is saved (the organisation switch does
+   * not matter). Settings promises the opt-out only when this is true.
+   */
+  optOutAvailable: boolean;
   /** The user's own summary schedule; null = the server default. */
   summary: SummarySchedule | null;
   /** The server default schedule, as a 5-field cron. */
@@ -184,6 +190,8 @@ function toResponse(
       declinedPolicyVersion !== policy.version,
     // The same test withdraw() uses to decide there is something to withdraw.
     consentStored: consent.enabled || consent.phone !== null,
+    // The same two conditions loadWhatsAppSender needs to opt a number out.
+    optOutAvailable: serverAvailable && senderNumber !== null,
     summary,
     defaultSummaryCron: env.NOTIFY_WHATSAPP_SUMMARY_CRON,
     summaryTimezone: env.NOTIFY_WHATSAPP_SUMMARY_TIMEZONE,

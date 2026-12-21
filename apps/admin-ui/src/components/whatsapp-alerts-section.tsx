@@ -371,6 +371,21 @@ export function WhatsAppAlertsSection(): React.ReactElement {
     </div>
   );
 
+  // Says only what turning off will do now: the NMS opt-out needs the
+  // organisation's key and the server switch, and turning on again needs
+  // WhatsApp to be available.
+  const turnOffText = [
+    state.optOutAvailable
+      ? `OpenWind stops sending you WhatsApp alerts and the ticket summary, and asks the WhatsApp service to stop messaging ${state.phone ?? "your number"}.`
+      : "OpenWind stops sending you WhatsApp alerts and the ticket summary.",
+    "Your alerts in OpenWind and by email continue.",
+    state.available
+      ? "You can turn WhatsApp alerts on again at any time."
+      : null,
+  ]
+    .filter((part) => part !== null)
+    .join(" ");
+
   const turnOffDialog = (
     <AlertDialog
       open={dialog === "off"}
@@ -380,12 +395,7 @@ export function WhatsAppAlertsSection(): React.ReactElement {
     >
       <AlertDialogContent>
         <AlertDialogTitle>Turn off WhatsApp alerts?</AlertDialogTitle>
-        <AlertDialogDescription>
-          OpenWind stops sending you WhatsApp alerts and the ticket summary, and
-          asks the WhatsApp service to stop messaging{" "}
-          {state.phone ?? "your number"}. Your alerts in OpenWind and by email
-          continue. You can turn WhatsApp alerts on again at any time.
-        </AlertDialogDescription>
+        <AlertDialogDescription>{turnOffText}</AlertDialogDescription>
         <AlertDialogFooter>
           <AlertDialogCancel>Keep on</AlertDialogCancel>
           <AlertDialogAction onClick={() => void save(false)}>

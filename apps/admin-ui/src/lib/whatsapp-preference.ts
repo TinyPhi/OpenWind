@@ -31,6 +31,8 @@ export interface WhatsAppPreference {
    * keeps "Turn off", so the user can always withdraw.
    */
   consentStored: boolean;
+  /** A withdrawal can opt the number out at NMS (server on, key saved). */
+  optOutAvailable: boolean;
   summary: SummarySchedule | null;
   defaultSummaryCron: string;
   summaryTimezone: string;

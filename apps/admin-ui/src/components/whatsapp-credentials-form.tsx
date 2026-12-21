@@ -284,8 +284,7 @@ export function WhatsAppCredentialsForm({
           style={{ color: "var(--warning, #f59e0b)" }}
         >
           After you remove the key, OpenWind can no longer opt numbers out at
-          NMS. Numbers already opted in stay opted in there until you opt them
-          out in the NMS portal.
+          NMS: numbers already opted in stay opted in there.
         </p>
       )}
 

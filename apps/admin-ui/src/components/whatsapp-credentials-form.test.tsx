@@ -164,7 +164,7 @@ describe("WhatsAppCredentialsForm", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove…" }));
     expect(
       screen.getByText(
-        "After you remove the key, OpenWind can no longer opt numbers out at NMS. Numbers already opted in stay opted in there until you opt them out in the NMS portal.",
+        "After you remove the key, OpenWind can no longer opt numbers out at NMS: numbers already opted in stay opted in there.",
       ),
     ).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
