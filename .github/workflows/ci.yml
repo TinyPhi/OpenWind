@@ -193,6 +193,10 @@ jobs:
       - name: Scripts unit tests
         run: pnpm test:scripts
 
+      # A dead path or migration name in docs/decisions/, or a stale entry in the allow-list. Reads docs only.
+      - name: ADR references
+        run: pnpm check-adr-references
+
       - name: Superset NullPool guard (unit tests)
         run: python3 -m unittest docker/superset/test_nullpool_guard.py
 
