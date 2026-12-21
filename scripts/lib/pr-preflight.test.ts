@@ -45,9 +45,9 @@ function git(...args: string[]): string {
   return run.stdout.trim();
 }
 
-function commit(message: string): void {
-  writeFileSync(join(repo, "f.txt"), `${Math.random()}\n`);
-  git("add", "f.txt");
+function commit(message: string, file = "f.txt"): void {
+  writeFileSync(join(repo, file), `${Math.random()}\n`);
+  git("add", file);
   git("commit", "-q", "-m", message);
 }
 
@@ -154,5 +154,73 @@ describe("pr-preflight and the push gate", () => {
   it("ignores commands that are not git push", () => {
     assert.equal(pushGate("git status").status, 0);
     assert.equal(pushGate("git commit -m 'Add a thing'").status, 0);
+  });
+
+  it("applies push flags only to the git push part of a chained command", () => {
+    freshBranch("chain");
+    commit("Add a thing", "chain.txt");
+    for (const command of [
+      "git push -u origin chain 2>&1 | tail -n 5",
+      "git log --oneline -n 3; git push",
+      "ls -d docs && git push",
+    ]) {
+      assert.equal(pushGate(command).status, 2, command);
+    }
+  });
+
+  it("blocks one command that commits and pushes, since the new message cannot be checked first", () => {
+    freshBranch("both");
+    commit(GOOD, "both.txt");
+    const r = pushGate(
+      'git commit -m "chore(dx): x" && git push -u origin both',
+    );
+    assert.equal(r.status, 2, r.out);
+    assert.match(r.out, /separate command/);
+  });
+
+  it("reports a commitlint crash as could not run, and lets the push through", () => {
+    freshBranch("crash");
+    commit(GOOD, "crash.txt");
+    const bin = join(repo, "node_modules", ".bin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(
+      join(bin, "commitlint"),
+      '#!/bin/sh\necho "Error: Cannot find module x" >&2\nexit 1\n',
+      { mode: 0o755 },
+    );
+    try {
+      const r = preflight("--quick");
+      assert.equal(r.status, 2, r.out);
+      assert.match(r.out, /could not run/);
+      assert.equal(pushGate("git push -u origin crash").status, 0);
+    } finally {
+      rmSync(join(repo, "node_modules"), { recursive: true, force: true });
+    }
+  });
+
+  // Last: it moves main forward.
+  it("does not check main's own commits after merging main into a published branch", () => {
+    freshBranch("pub");
+    commit(GOOD, "pub.txt");
+    git("update-ref", "refs/remotes/origin/pub", "HEAD");
+    git("branch", "--set-upstream-to=origin/pub", "pub");
+    git("checkout", "-q", "main");
+    // GitHub adds " (#123)" when squashing, which pushes many headers over the 100 character limit.
+    commit(
+      `chore(dx): ${"a header that runs well past the limit ".repeat(3)}`,
+      "main.txt",
+    );
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    git("checkout", "-q", "pub");
+    git("merge", "-q", "--no-edit", "main");
+    const merged = preflight("--quick");
+    assert.equal(merged.status, 0, merged.out);
+    assert.equal(pushGate("git push origin pub").status, 0);
+    commit("Add a thing", "pub2.txt");
+    assert.equal(
+      preflight("--quick").status,
+      1,
+      "a new bad commit is still caught",
+    );
   });
 });

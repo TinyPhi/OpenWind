@@ -46,6 +46,29 @@ describe("findBlanketAllows", () => {
     );
   });
 
+  it("flags the same rule written without a space, and behind a package runner", () => {
+    assert.deepEqual(
+      findBlanketAllows([
+        "Bash",
+        "Bash(playwright-cli*)",
+        "Bash(npx playwright-cli *)",
+        "Bash(pnpm exec *)",
+        "Bash(pnpm dlx tool:*)",
+      ]),
+      [
+        "Bash",
+        "Bash(playwright-cli*)",
+        "Bash(npx playwright-cli *)",
+        "Bash(pnpm exec *)",
+        "Bash(pnpm dlx tool:*)",
+      ],
+    );
+  });
+
+  it("lets the read-only commands the project allows on purpose through", () => {
+    assert.deepEqual(findBlanketAllows(["Bash(ls*)", "Bash(grep*)"]), []);
+  });
+
   it("accepts rules that name what they approve", () => {
     assert.deepEqual(
       findBlanketAllows([
@@ -53,6 +76,8 @@ describe("findBlanketAllows", () => {
         "Bash(playwright-cli snapshot*)",
         "Bash(playwright-cli open http://localhost:3001/*)",
         "Bash(find . *)",
+        "Bash(pnpm typecheck*)",
+        "Bash(npx tsx scripts/check-docker-services.ts*)",
         "Bash(.claude/hooks/*)",
       ]),
       [],

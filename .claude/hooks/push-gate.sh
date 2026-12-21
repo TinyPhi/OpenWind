@@ -8,7 +8,9 @@
 # have, so git's own commit-msg hook never runs there.
 #
 # Worktree-aware like commit-gate.sh: a leading `cd <dir> &&` or `git -C <dir>` selects the repo.
-# Ignored: --delete / -d, --dry-run / -n, --help, and `git push` inside a quoted string.
+# Ignored: --delete / -d, --dry-run / -n, --help (read from the git push part of the command only), and
+# `git push` inside a quoted string. A command that both commits and pushes is blocked: the new message cannot be
+# checked before the push, so commit first and push in a separate command.
 # Bypass (logged to .claude/state/bypass.log): SHIP_BYPASS=1 git push ...
 REPO="$(git rev-parse --show-toplevel 2>/dev/null || echo "${CLAUDE_PROJECT_DIR:-$PWD}")"
 export REPO
@@ -27,13 +29,22 @@ function gitSub(c, s) {
   let m; while ((m = re.exec(c)) !== null) { if (m[2] === s) return true; } return false;
 }
 const noStr = cmd.replace(/"[^"]*"/g, " ").replace(/\x27[^\x27]*\x27/g, " ");
-if (!gitSub(noStr, "push")) process.exit(0);
-if (/(?:^|\s)(--delete|-d|--dry-run|-n|--help|-h)(?:\s|$)/.test(noStr)) process.exit(0);
+// Judge each command of a chain on its own: a -n or -d that belongs to `tail -n 5` or `ls -d` is not a push flag.
+const segs = noStr.split(/&&|\|\||[;|\n]/);
+const pushSegs = segs.filter((sg) => gitSub(sg, "push"));
+if (pushSegs.length === 0) process.exit(0);
+if (pushSegs.every((sg) => /(?:^|\s)(--delete|-d|--dry-run|-n|--help|-h)(?:\s|$)/.test(sg))) process.exit(0);
 const targetDir = ctx.targetDirFromCommand(cmd, fallbackRepo);
 const repo = targetDir ? ctx.repoRootFromAnchor(targetDir, fallbackRepo) : fallbackRepo;
 if (process.env.SHIP_BYPASS === "1" || /(?:^|[;&|]|\s)SHIP_BYPASS=1\s+(?:[A-Za-z_]\w*=\S+\s+)*git\b/.test(cmd)) {
   try { fs.mkdirSync(repo + "/.claude/state", { recursive: true }); fs.appendFileSync(repo + "/.claude/state/bypass.log", new Date().toISOString() + " push-gate SHIP_BYPASS=1 " + cmd.slice(0, 200) + " (repo=" + repo + ")\n"); } catch (e) {}
   process.exit(0);
+}
+if (segs.some((sg) => gitSub(sg, "commit"))) {
+  process.stderr.write("PUSH GATE - blocked: this command commits and pushes together, so the new commit message cannot be checked before the push.\n" +
+    "Run git commit first, then git push in a separate command.\n" +
+    "Bypass (logged): SHIP_BYPASS=1 git ...\n");
+  process.exit(2);
 }
 const script = repo + "/scripts/pr-preflight.sh";
 if (!fs.existsSync(script)) process.exit(0);
