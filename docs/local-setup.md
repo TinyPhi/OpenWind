@@ -533,7 +533,7 @@ WHERE id = '<tenant-id>';
 ```
 
 `version` is 1–32 characters and `text` at most 20,000; a value that does not fit is ignored and
-the built-in policy shows. A new `version` asks every user again at their next sign-in, and their
+the built-in policy shows. A new `version` asks every user again the next time they open OpenWind, and their
 WhatsApp alerts stop until they agree.
 
 **Why two database URLs?**
