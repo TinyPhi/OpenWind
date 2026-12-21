@@ -17,9 +17,14 @@
  */
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 
 const REPO_ROOT = join(__dirname, "..", "..", "..", "..");
+
+/** A repo-relative path with forward slashes, the form SITES, WRITERS and SHAPER use (`relative` gives backslashes on Windows). */
+function repoPath(file: string): string {
+  return relative(REPO_ROOT, file).split(sep).join("/");
+}
 
 /**
  * The gate, read from the source text and not imported: importing `@platform/entity-engine` needs every
@@ -159,7 +164,7 @@ function foundSites(): string[] {
   const found: string[] = [];
   for (const root of ROOTS) {
     for (const file of walk(join(REPO_ROOT, root))) {
-      const rel = relative(REPO_ROOT, file);
+      const rel = repoPath(file);
       if (rel === SHAPER) continue;
       if (READS_FIELDS.test(readFileSync(file, "utf8"))) found.push(rel);
     }
@@ -171,7 +176,7 @@ function foundWriters(): string[] {
   const found: string[] = [];
   for (const root of ROOTS) {
     for (const file of walk(join(REPO_ROOT, root))) {
-      const rel = relative(REPO_ROOT, file);
+      const rel = repoPath(file);
       if (rel === SHAPER) continue;
       if (WRITES_FIELDS.test(readFileSync(file, "utf8"))) found.push(rel);
     }
@@ -257,7 +262,7 @@ describe("reads the column scan cannot see (#1259)", () => {
     const found: string[] = [];
     for (const root of ROOTS) {
       for (const file of walk(join(REPO_ROOT, root))) {
-        const rel = relative(REPO_ROOT, file);
+        const rel = repoPath(file);
         if (/keys:\s*\[[^\]]*["']fields["']/s.test(readFileSync(file, "utf8")))
           found.push(rel);
       }
