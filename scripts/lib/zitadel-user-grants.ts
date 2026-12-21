@@ -1,7 +1,9 @@
+import type { ZitadelHttpMethod } from "./zitadel-http.js";
+
 export type ZitadelCall = (
   path: string,
   token: string,
-  options?: { method?: string; body?: unknown },
+  options?: { method?: ZitadelHttpMethod; body?: unknown },
 ) => Promise<unknown>;
 
 interface UserGrant {
