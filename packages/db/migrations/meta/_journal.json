@@ -1280,14 +1280,21 @@
       "idx": 182,
       "version": "7",
       "when": 1795219200000,
-      "tag": "0182_tenant_messaging_credentials",
+      "tag": "0182_tenant_module_versions",
       "breakpoints": false
     },
     {
       "idx": 183,
       "version": "7",
       "when": 1795305600000,
-      "tag": "0183_tenant_lifecycle_config_purge",
+      "tag": "0183_tenant_messaging_credentials",
+      "breakpoints": false
+    },
+    {
+      "idx": 184,
+      "version": "7",
+      "when": 1795392000000,
+      "tag": "0184_tenant_lifecycle_config_purge",
       "breakpoints": false
     }
   ]

@@ -503,8 +503,43 @@ export const tenantSettings = pgTable("tenant_settings", {
 });
 
 /**
+ * The module version every installer records until the upgrade loader (docs/specs/
+ * module-upgrade-workflow.md T3) derives it from a module's upgrade files. No module has an
+ * upgrade file yet, so this is every module's available version.
+ */
+export const INITIAL_MODULE_VERSION = "0.0.1";
+
+/**
+ * tenantModuleVersions — the last module version fully applied to a tenant (#1253, ADR-004 CF-03).
+ * Tenant-scoped with RLS (see migration 0182_tenant_module_versions.sql). One row per
+ * (tenant, module). Not evidence that the module is installed: tenants.config.installed_modules is.
+ */
+export const tenantModuleVersions = pgTable(
+  "tenant_module_versions",
+  {
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    moduleSlug: text("module_slug").notNull(),
+    appliedVersion: text("applied_version")
+      .notNull()
+      .default(INITIAL_MODULE_VERSION),
+    appliedAt: timestamp("applied_at", { withTimezone: true }),
+    lastError: text("last_error"),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.tenantId, t.moduleSlug] }),
+    sweepIdx: index("tenant_module_versions_sweep_idx").on(
+      t.moduleSlug,
+      t.nextAttemptAt,
+    ),
+  }),
+);
+
+/**
  * tenantMessagingCredentials — each organisation's messaging-provider credentials for
- * WhatsApp ticket alerts (ADR-025 Decision 6, migration 0182). One row per tenant and
+ * WhatsApp ticket alerts (ADR-025 Decision 6, migration 0183). One row per tenant and
  * provider; no row means WhatsApp is unavailable for that organisation.
  *
  * RLS is enabled and forced. app_user has no SELECT on api_key_ciphertext, so never

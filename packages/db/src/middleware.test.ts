@@ -105,7 +105,7 @@ describe("db middleware context functions", () => {
     });
   });
 
-  describe("withMessagingCredentialReadContext (migration 0182 / ADR-025)", () => {
+  describe("withMessagingCredentialReadContext (migration 0183 / ADR-025)", () => {
     it("switches role to messaging_credential_reader and sets app.tenant_id", async () => {
       const result = await withMessagingCredentialReadContext(
         "tenant-123",

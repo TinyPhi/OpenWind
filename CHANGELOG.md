@@ -16,8 +16,35 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The ticket name in alerts is a per-organisation option, off by default (`/admin/whatsapp-settings/ticket-name`); a template that needs it is skipped while it is off.
 - Queues hold user ids only; the send job re-reads consent, the organisation switch and the tenant's status when it sends.
 - Alerts and summaries go only to people still in the organisation (active in its Zitadel org, with a role). Someone removed gets nothing until they are added back; their consent is kept for then. If Zitadel cannot be read, nothing is sent and the job is retried.
-- Erasing a user removes their WhatsApp consent and summary entries; the tenant purge strips them from the tombstone's `tenants.config`. Migration 0182 adds `tenant_messaging_credentials`; migration 0182 lets `tenant_lifecycle_role` update `tenants.config` for that.
+- Erasing a user removes their WhatsApp consent and summary entries; the tenant purge strips them from the tombstone's `tenants.config`. Migration 0183 adds `tenant_messaging_credentials`; migration 0184 lets `tenant_lifecycle_role` update `tenants.config` for that.
 - A ticket link from a WhatsApp alert now opens that ticket after login, not the dashboard (same-origin paths only).
+
+## [Unreleased — bootstrap sends its Zitadel PUT calls as PUT, and no longer overwrites what an operator set (#1389)]
+
+### Fixed
+
+- **`scripts/bootstrap.ts` no longer sends every non-GET request to Zitadel as a POST.** Its PUT calls (project role assertion, the OIDC app update, the introspection service account's secret, the domain policy) all answered 405 and were swallowed by a `try/catch`, so a stack built by `setup.sh` kept an empty `ZITADEL_INTROSPECTION_CLIENT_SECRET`, and re-running bootstrap never updated an existing project or app. The request method now reaches Zitadel (`scripts/lib/zitadel-http.ts`, with tests of the same `zCall` bootstrap uses that fail if the method is dropped), and a failed step prints Zitadel's answer instead of nothing.
+- **The OIDC app update called a path Zitadel does not have.** It used `.../apps/{id}/oidc` (404); the route is `.../apps/{id}/oidc_config`.
+- **Re-running bootstrap changes only what it needs.** Now that these updates really run, they read the current project and app first: redirect and post-logout addresses are merged (a second domain or a LAN address added in the console is kept), settings bootstrap does not manage stay as they are, a project role or grant check an operator turned on stays on, and nothing is sent when nothing differs. Each change is logged. An empty `APP_URL` no longer shadows `CORS_ORIGIN`.
+- The domain-policy call still answers 405 (its path is wrong, not its method) and stays a warning that points at #1391; it is an owner call because it would change a login policy.
+
+## [Unreleased — a tenant now records which version of each module it has (#1253)]
+
+### Added
+
+- **`tenant_module_versions` table (migration 0182).** One row per tenant and module: the last module version fully applied (`applied_version`, default `0.0.1`), when (`applied_at`), and room for a failed-attempt record (`last_error`, `next_attempt_at`) that a later upgrade runner will use. It is tenant-scoped with row-level security, the version must look like `1.2.3`, and it is deleted with the tenant and in the tenant purge. Nothing reads it yet: this is the groundwork for carrying new module configuration to tenants that already have the module (docs/specs/module-upgrade-workflow.md), laid before the first customer's data exists so that no baseline has to be guessed later.
+- **Installing a module records its version.** `ModuleService.installModule` and the sandbox's core-module install write the row (`0.0.1`, the version of every module today) in the same transaction as the `installed_modules` update. Installing a module again resets the row; uninstalling leaves it, because the row is not evidence that a module is installed.
+
+## [Unreleased — developer and user tutorials, an accounts guide, and a corrected quick start (#1387)]
+
+### Added
+
+- **Four new guides under `docs/tutorials/`.** [Using OpenWind](docs/tutorials/using-openwind.md) (raise and work a request), [OpenWind for administrators](docs/tutorials/openwind-for-admins.md) (people and roles, workflows, automations, on-call, settings), [Developer getting started](docs/tutorials/developer-getting-started.md) and [Your first change](docs/tutorials/developer-first-change.md) (a guided, tested practice change to a module seed).
+- **[Accounts and sign-ins](docs/tutorials/accounts-and-sign-ins.md).** One page that says which login is which (the identity-provider admin, the platform-admin operator, the provisioning service account, the setup users, a sandbox's people), where each signs in, where its password comes from, and how to recover it without e-mail.
+
+### Fixed
+
+- **README and CONTRIBUTING no longer send a new developer down a path that fails.** The quick start was `pnpm install && pnpm bootstrap`, which needs a Zitadel key a fresh clone does not have; it is now `./setup.sh` (`setup.bat` on Windows), as `docs/local-setup.md` already said. The credentials table listed an `owAgent` user that does not exist and a Zitadel console login that setup does not create; the API address and a `/docs` page that are not there are gone; the reset instructions now use `pnpm dev:reset`. CONTRIBUTING's dependency rule says `entity-engine` depends on `db` and `line-items`, matching `CLAUDE.md`.
 
 ## [Unreleased — admins are no longer signed out right after login: introspection uses an API application (#1391)]
 

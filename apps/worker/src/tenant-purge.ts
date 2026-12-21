@@ -90,6 +90,7 @@ import {
   pluginDefinitions,
   tenantSettings,
   tenantMessagingCredentials,
+  tenantModuleVersions,
 } from "@platform/db";
 import { env, supersetErasureMode } from "@platform/config";
 import { logger } from "@platform/logger";
@@ -185,6 +186,7 @@ export const PURGED_TENANT_TABLES: readonly string[] = [
   "idempotency_keys",
   "tenant_settings",
   "tenant_messaging_credentials",
+  "tenant_module_versions",
 ];
 
 /**
@@ -581,13 +583,17 @@ export const tenantPurgeWorker = new Worker<PurgeJobData>(
       await tx
         .delete(tenantMessagingCredentials)
         .where(eq(tenantMessagingCredentials.tenantId, tenantId));
+      // Module versions (#1253): bookkeeping, no personal data, but the tenant is gone.
+      await tx
+        .delete(tenantModuleVersions)
+        .where(eq(tenantModuleVersions.tenantId, tenantId));
     });
 
     // Mark the tenant row as 'purged' (keeps a tombstone for audit trail, minus the sandbox
     // logo -- R12, an image the prospect supplied -- and minus the WhatsApp consent and summary
     // entries in config, which hold people's phone numbers: ADR-025 Decision 5). app_user can't
     // change tenants.status (#408); tenant_lifecycle_role can, and may clear logo (0155) and
-    // config (0183). Only those keys are removed; the rest of config stays on the tombstone.
+    // config (0184). Only those keys are removed; the rest of config stays on the tombstone.
     await withTenantLifecycleContext((tx) =>
       tx
         .update(tenants)

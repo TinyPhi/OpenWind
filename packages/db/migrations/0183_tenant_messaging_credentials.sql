@@ -1,5 +1,5 @@
 -- ============================================================
--- Migration: 0182_tenant_messaging_credentials
+-- Migration: 0183_tenant_messaging_credentials
 -- #1228 -- ADR-025 Decision 6 (WhatsApp ticket alerts: each organisation's NMS credentials)
 -- ============================================================
 --

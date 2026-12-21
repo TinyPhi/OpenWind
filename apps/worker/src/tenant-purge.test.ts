@@ -180,6 +180,7 @@ vi.mock("@platform/db", () => {
     "orgDirectorySyncRuns",
     "tenantSettings",
     "tenantMessagingCredentials",
+    "tenantModuleVersions",
   ];
   return {
     ...Object.fromEntries(tableNames.map((name) => [name, { table: name }])),

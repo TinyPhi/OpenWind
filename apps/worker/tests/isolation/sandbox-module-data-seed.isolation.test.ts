@@ -13,6 +13,7 @@ import { eq } from "drizzle-orm";
 import {
   db,
   tenants,
+  tenantModuleVersions,
   syncModuleCatalog,
   entityTypes,
   entityFields,
@@ -156,5 +157,34 @@ describe("sandbox module data seeding", () => {
     );
     const states = new Set(rows.map((r) => r.currentState));
     expect(states.size).toBeGreaterThan(1);
+  });
+
+  it("records the baseline module version of exactly the installed modules, and none for another tenant (#1253)", async () => {
+    expect(installedSlugs.length).toBeGreaterThan(0);
+
+    const rows = await withTenantContext(SANDBOX_TENANT, (tx) =>
+      tx
+        .select({
+          moduleSlug: tenantModuleVersions.moduleSlug,
+          appliedVersion: tenantModuleVersions.appliedVersion,
+          appliedAt: tenantModuleVersions.appliedAt,
+        })
+        .from(tenantModuleVersions)
+        .where(eq(tenantModuleVersions.tenantId, SANDBOX_TENANT)),
+    );
+    expect(rows.map((r) => r.moduleSlug).sort()).toEqual(
+      [...installedSlugs].sort(),
+    );
+    for (const row of rows) {
+      expect(row.appliedVersion).toBe("0.0.1");
+      expect(row.appliedAt).toBeInstanceOf(Date);
+    }
+
+    const seenByOther = await withTenantContext(OTHER_TENANT, (tx) =>
+      tx
+        .select({ moduleSlug: tenantModuleVersions.moduleSlug })
+        .from(tenantModuleVersions),
+    );
+    expect(seenByOther).toHaveLength(0);
   });
 });
