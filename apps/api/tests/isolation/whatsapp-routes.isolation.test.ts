@@ -44,7 +44,9 @@ vi.mock("@platform/auth", async (importOriginal) => {
 vi.mock("@platform/notifications", async (importOriginal) => {
   const actual = await importOriginal<typeof PlatformNotifications>();
   const fakeNms = {
-    optIn: () => Promise.resolve(),
+    // The real client's reply: the route saves "on" only when optedIn is true.
+    optIn: (phoneNumber: string) =>
+      Promise.resolve({ phoneNumber, optedIn: true }),
     optOut: () => Promise.resolve(),
   };
   return {
