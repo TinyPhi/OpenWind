@@ -1,0 +1,18 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "noEmit": true,
+    "types": ["node"]
+  },
+  "include": [
+    "./lib/**/*.ts",
+    "./bootstrap.ts",
+    "./demo-instance-standup.ts",
+    "./setup-dev-auth.ts",
+    "./dev-reset.ts",
+    "./pretest-guard.ts",
+    "./check-*.ts"
+  ]
+}
