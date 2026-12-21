@@ -57,6 +57,14 @@ else
   good "isolation tests present (or no new table/route)"
 fi
 
+echo "== changelog: entries are fragments in changelog.d/ =="
+if printf '%s\n' "$CHANGED" | grep -qx 'CHANGELOG.md'; then
+  # A warning, not a failure, while open PRs move over; it comes back to conflicting with every other PR.
+  echo "  ! CHANGELOG.md is edited directly. Put the entry in changelog.d/YYYY-MM-DD-slug.md instead (see changelog.d/README.md)."
+else
+  good "CHANGELOG.md not edited directly"
+fi
+
 echo ""
 if [ "$fail" -eq 0 ]; then
   echo "contribution guardrails: PASS"

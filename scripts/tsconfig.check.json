@@ -13,6 +13,7 @@
     "./setup-dev-auth.ts",
     "./dev-reset.ts",
     "./pretest-guard.ts",
-    "./check-*.ts"
+    "./check-*.ts",
+    "./changelog-fragments.ts"
   ]
 }
