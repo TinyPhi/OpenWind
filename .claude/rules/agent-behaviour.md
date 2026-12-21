@@ -53,20 +53,17 @@ Plan → Code → Review → Docs → Ship. Hooks, state files, bypass envs and 
 once, in `.claude/README.md`; the completion contract is `.claude/references/definition-of-done.md`.
 The hooks are guardrails, not a security boundary — CI + human PR review are the real gate.
 
-1. `/spec` — write the spec (ADR, engine touched, data flow). Skip for small fixes with an issue.
-2. `/spec-tasks` (or the `openwind-loop` pick step) — freeze the plan-lock; **human types
-   `approve-plan`** — _Plan gate_
-3. Implement with tests in the same pass; all edits first, no mid-review — _Code gate:
-   `edit-gate` blocks `apps/`·`packages/`·`modules/` source edits without an approved plan-lock_
-4. `/review` (+ `/security-review` for auth/tables/routes/files/secrets) → `write-review.sh` —
-   _Review gate: needs plan + code + tests_
-5. Add a dated file under `docs/tracker/week-log/`, update your track's own row in
-   `roadmap-tracker.md` and any other doc the change touches → `write-docs-marker.sh --touched`,
-   or `--skip "<reason>"` if the diff genuinely has no doc surface — _Docs gate_
-6. Commit procedure (exit condition → marker → **human types `approve-ship`** → commit →
-   push → PR) — never a bare commit — _Ship gate: `commit-gate` needs marker + review +
-   docs marker all matching the diff_
-7. `/ultrareview` before merge on non-trivial PRs
+- **Plan:** `/spec` for a new feature (skip for a small fix with an issue), then `/spec-tasks` (or the
+  `openwind-loop` pick step) freezes the plan-lock. The human types `approve-plan`.
+- **Code:** implement with tests in the same pass, all edits first. `edit-gate` blocks
+  `apps/`·`packages/`·`modules/` source edits without an approved plan-lock.
+- **Review:** one `/review` (+ `/security-review` for auth, tables, routes, files, secrets), then
+  `write-review.sh`.
+- **Docs:** add a dated file under `docs/tracker/week-log/`, update your track's own row in
+  `roadmap-tracker.md` and any other doc touched, then `write-docs-marker.sh --touched` (or
+  `--skip "<reason>"` when the diff has no doc surface).
+- **Ship:** exit condition, ship marker, the human types `approve-ship`, commit, push, PR. Never a
+  bare commit. `/ultrareview` before merge on non-trivial PRs.
 
 **Scale review effort to diff size and risk.** Full `/review` fan-out is for large or
 security-sensitive diffs (new tables/routes/auth paths, multi-file features). For a small,
@@ -110,23 +107,19 @@ ship marker are all still required, so neither is logged as a bypass. `OPENWIND_
 
 ## Available skills
 
-| Skill                          | When to use                                                                             |
-| ------------------------------ | --------------------------------------------------------------------------------------- |
-| `/spec`                        | Before any new feature                                                                  |
-| `/spec-tasks`                  | Turn a spec into an ordered task list                                                   |
-| `/spec-review`                 | Stress-test a spec before implementation                                                |
-| `/security-review`             | Any PR touching auth, new tables, routes, file access, secrets                          |
-| `/review`                      | Standard PR review                                                                      |
-| `/verify`                      | After implementation — confirm the feature works end-to-end                             |
-| `/simplify`                    | Post-implementation code quality pass                                                   |
-| `/openwind-loop`               | Project-specific loop: exact commands, config-first test, exit condition                |
-| `doubt-driven-development`     | Adversarial review of a non-trivial decision before it stands                           |
-| `debugging-and-error-recovery` | Systematic root-cause debugging when a failure isn't obvious                            |
-| `source-driven-development`    | Implementation grounded in official versioned docs (Phase 3 integrations)               |
-| `interview-me`                 | Extract what the user actually wants before speccing or building                        |
-| `idea-refine`                  | Transform a vague idea into a sharp direction with explicit trade-offs                  |
-| `api-and-interface-design`     | New/changed route, tRPC procedure, or module contract; ADR-010 API shape                |
-| `deprecation-and-migration`    | api_keys rotation/scopes-format migration (OQ-2/OQ-3), breaking schema/contract changes |
+Skills live in `.claude/skills/` and are listed with their trigger descriptions each session. The
+project-specific rules of thumb:
+
+- `/spec` → `/spec-review` → `/spec-tasks` before any new feature; `/openwind-loop` for a Current
+  Focus track.
+- `/security-review` on any PR touching auth, new tables, routes, file access or secrets.
+- `/verify` after implementation; `/simplify` as the post-implementation quality pass.
+- `source-driven-development` when correctness depends on a dependency's version (Phase 3
+  integrations); `doubt-driven-development` for a non-trivial decision before it stands.
+- `api-and-interface-design` for a new or changed route, tRPC procedure or module contract;
+  `deprecation-and-migration` for api_keys rotation or any breaking schema or contract change.
+- `interview-me` and `idea-refine` when the request is too vague to spec.
+- `debugging-and-error-recovery` when a failure isn't obvious.
 
 `/ultrareview` is a built-in Claude Code workflow (not a skill) — type it in any session.
 It launches a parallel multi-agent review across correctness, security, and performance dimensions.

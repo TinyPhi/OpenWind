@@ -59,6 +59,8 @@ vi.mock("node:fs/promises", () => ({
       .mockRejectedValue(
         Object.assign(new Error("ENOENT"), { code: "ENOENT" }),
       ),
+    // The storage root exists (file-cleanup checks it once per run when it has something to delete).
+    stat: vi.fn().mockResolvedValue({ isDirectory: () => true }),
   },
 }));
 
@@ -216,13 +218,20 @@ describe("cross-tenant sweeps as NOBYPASSRLS app_user (#1078)", () => {
   it("file-cleanup purges stale pending and deleted files for both tenants, keeping the rest", async () => {
     await runFileCleanup();
 
-    // A suspended tenant is left alone: its stale pending file was never scanned (#1361).
+    // A suspended tenant's stale pending file was never scanned: it is kept and set aside as `unscanned`, so
+    // `files:rescan` scans it after reactivation and the cleanup never deletes it (#1361).
     const offRemaining = await adminRows(
-      `SELECT storage_key FROM files WHERE tenant_id = '${TENANT_OFF}'`,
+      `SELECT storage_key, scan_status FROM files WHERE tenant_id = '${TENANT_OFF}'`,
     );
-    expect(offRemaining.map((r) => r["storage_key"])).toEqual([
-      `tenants/${TENANT_OFF}/files/stale-pending.txt`,
+    expect(offRemaining).toEqual([
+      {
+        storage_key: `tenants/${TENANT_OFF}/files/stale-pending.txt`,
+        scan_status: "unscanned",
+      },
     ]);
+    expect(vi.mocked(fsp.unlink)).not.toHaveBeenCalledWith(
+      expect.stringContaining(TENANT_OFF),
+    );
 
     for (const tenantId of TENANT_IDS) {
       const remaining = await adminRows(
@@ -257,6 +266,39 @@ describe("cross-tenant sweeps as NOBYPASSRLS app_user (#1078)", () => {
 
     await runFileCleanup();
     expect(await stuck()).toEqual([]);
+  });
+
+  it("file-cleanup moves a file whose bytes cannot be deleted behind the others, so it cannot block them (review of #1385, G1)", async () => {
+    const stuckKey = `tenants/${TENANT_A}/files/never-deletable.txt`;
+    const old = ago(100 * HOUR).toISOString();
+    await adminRows(`INSERT INTO files (tenant_id, module_slug, original_name, storage_key,
+      mime_type, size_bytes, scan_status, uploaded_by, created_at, updated_at) VALUES
+      ('${TENANT_A}', 'm', 'n.txt', '${stuckKey}', 'text/plain', 1, 'deleted', 'u', '${old}', '${old}')`);
+    vi.mocked(fsp.unlink).mockImplementation(async (path) => {
+      if (String(path).endsWith(stuckKey)) {
+        throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+      }
+      throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+    });
+    try {
+      await runFileCleanup();
+    } finally {
+      vi.mocked(fsp.unlink).mockRejectedValue(
+        Object.assign(new Error("ENOENT"), { code: "ENOENT" }),
+      );
+    }
+
+    // Still there (the bytes could not be deleted), but no longer the oldest row: it was touched, so the next
+    // batch reaches the files behind it first.
+    const rows = await adminRows(
+      `SELECT scan_status, updated_at > now() - interval '5 minutes' AS touched FROM files WHERE tenant_id = '${TENANT_A}' AND storage_key = '${stuckKey}'`,
+    );
+    expect(rows).toEqual([{ scan_status: "deleted", touched: true }]);
+    // The healthy files of the same tenant were purged in the same run.
+    const others = await adminRows(
+      `SELECT storage_key FROM files WHERE tenant_id = '${TENANT_A}' AND scan_status = 'deleted' AND storage_key <> '${stuckKey}'`,
+    );
+    expect(others).toEqual([]);
   });
 
   it("file-cleanup leaves alone a file whose scan finishes after it was selected (#1361)", async () => {
