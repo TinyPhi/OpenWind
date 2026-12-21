@@ -181,39 +181,37 @@ Full architecture documentation: [`docs/architecture-brief.md`](docs/architectur
 
 ### Prerequisites
 
-- [Node.js 22+](https://nodejs.org/)
-- [pnpm 11+](https://pnpm.io/installation) (`npm install -g pnpm`)
-- [Docker Desktop](https://www.docker.com/products/docker-desktop/) (running)
+- [Docker](https://docs.docker.com/get-docker/), running (OrbStack or Docker Desktop on macOS, Docker Engine on Linux).
+  That is all the first run needs: the setup script does its work inside containers.
+- [Node.js 22+](https://nodejs.org/) and [pnpm 11.13+](https://pnpm.io/installation) (`corepack enable` gives you the
+  right pnpm) only if you want hot reload (`pnpm dev`), to run the tests, or to use the `pnpm demo:*` commands.
 
-### Quick start — one command
+### Quick start: one command
 
 ```bash
 git clone https://github.com/TinyPhi/OpenWind.git
 cd OpenWind
-pnpm install --frozen-lockfile
-pnpm bootstrap
+./setup.sh          # Windows: setup.bat
 ```
 
-The bootstrap script handles everything automatically:
+It takes three to five minutes the first time and needs nothing configured beforehand:
 
-| Step | What it does                                              |
-| ---- | --------------------------------------------------------- |
-| 1    | Checks Node.js, pnpm, and Docker versions                 |
-| 2    | Creates `.env.local` from `.env.example`                  |
-| 3    | Starts all Docker services (`docker compose up -d`)       |
-| 4    | Waits for Postgres and Zitadel to be healthy              |
-| 5    | Installs all workspace dependencies                       |
-| 6    | Runs database migrations and seeds base data              |
-| 7    | Configures Zitadel (OIDC app, roles, auth credentials)    |
-| 8    | Creates three demo users with different permission levels |
-| 9    | Seeds a complete Helpdesk demo with 5 sample tickets      |
-| 10   | Prints all URLs and credentials                           |
+| Step | What it does                                                                                                       |
+| ---- | ------------------------------------------------------------------------------------------------------------------ |
+| 1    | Creates `../zitadel/` next to the repository and starts Zitadel, the identity provider                             |
+| 2    | Mints a short-lived setup token in a throwaway container (deleted straight after use; it expires after four hours) |
+| 3    | Starts Postgres, PgBouncer and Redis                                                                               |
+| 4    | Runs the bootstrap: migrations, base data, the Zitadel project, OIDC app and roles, and the demo users             |
+| 5    | Starts the API and the UI, then prints every address and login                                                     |
 
-> **Fully automated** — Bootstrap reads the Zitadel setup token automatically from the container. No browser step, no copy-pasting. Every run is headless.
+Open `http://localhost:3001` and sign in as `owAdmin`.
 
-After bootstrap finishes, everything is already running in Docker. Open `http://localhost:3001` and log in.
+> **Known issue ([#1391](https://github.com/TinyPhi/OpenWind/issues/1391)).** On a stack built by `setup.sh`, an **admin** login such as `owAdmin` can be signed out within a second of signing in ("Your session has expired"), because the token-introspection credentials bootstrap stores are rejected by Zitadel 4.20.6. Plain users and platform admins are not affected. The issue describes the workaround and the fix.
 
-To rebuild and restart all containers after code changes:
+For what each step does and what to do when one fails, see
+[docs/local-setup.md](docs/local-setup.md).
+
+To rebuild and restart the containers after code changes:
 
 ```bash
 docker compose up -d --build
@@ -221,28 +219,25 @@ docker compose up -d --build
 
 ### What you get
 
-| URL                          | Service                                                  |
-| ---------------------------- | -------------------------------------------------------- |
-| `http://localhost:3001`      | App — admin, agent, and customer views (RBAC-controlled) |
-| `http://localhost:3000`      | API                                                      |
-| `http://localhost:3000/docs` | API docs (Scalar)                                        |
-| `http://localhost:8080`      | Zitadel console                                          |
+| URL                                | Service                                                                   |
+| ---------------------------------- | ------------------------------------------------------------------------- |
+| `http://localhost:3001`            | App: admin, agent and customer views (RBAC-controlled)                    |
+| `http://localhost:3002`            | API (bound to this machine only); its OpenAPI document is `/openapi.json` |
+| `http://localhost:8080/ui/console` | Zitadel console                                                           |
 
-All user types log in at the same URL (`http://localhost:3001`). The app reads the role from the JWT and shows the appropriate view automatically.
+All user types sign in at the same address (`http://localhost:3001`). The app reads the role from the sign-in token and
+shows the matching view.
 
 ### Demo credentials
 
 | Username  | Password        | Role  | View shown after login |
 | --------- | --------------- | ----- | ---------------------- |
 | `owAdmin` | `OpenWind1234!` | Admin | Full admin panel       |
-| `owAgent` | `OpenWind1234!` | Agent | Agent / support view   |
 | `owUser`  | `OpenWind1234!` | User  | Customer / portal view |
 
-> You can also log in with the full email (`owAdmin@openwind.local`, etc.) — both work.
-
-| Username               | Password     | Role   | Access               |
-| ---------------------- | ------------ | ------ | -------------------- |
-| `admin@platform.local` | `Admin1234!` | System | Zitadel console only |
+You can also sign in with the full e-mail (`owAdmin@openwind.local`). The Zitadel console has its own administrator,
+`owZitadelAdmin@openwind.local`, with a generated password that `setup.sh` prints when it finishes.
+[Accounts and sign-ins](docs/tutorials/accounts-and-sign-ins.md) explains every account you will meet.
 
 ### Seeded demo data
 
@@ -255,12 +250,17 @@ Helpdesk) from the Templates page to seed its `ticket` entity type, 4-state work
 ### Resetting everything
 
 ```bash
-docker compose down -v   # removes all container data (volumes wiped)
-rm .env.local            # removes your local env + generated credentials
-pnpm bootstrap           # full setup from scratch (fully automated, no manual steps)
+pnpm dev:reset      # asks you to type "reset", then wipes both the OpenWind and the Zitadel volumes and .env.local
+./setup.sh          # full setup again from scratch
 ```
 
-> **Important:** Always use `docker compose down -v` (not just `down`) before re-running bootstrap from scratch. Without `-v`, Docker preserves the Postgres volume and the old Zitadel data will mix with the new setup.
+Always wipe both sides together: a fresh bootstrap against an old Zitadel (or the other way round) leaves the sign-in
+broken. Details: [docs/local-setup.md](docs/local-setup.md), "Resetting everything".
+
+### Guides
+
+Step-by-step guides for people live in [docs/tutorials](docs/tutorials/README.md): using OpenWind, getting started as a
+developer, and preparing and presenting a demo.
 
 Full setup guide (local + production): [`SETUP.md`](SETUP.md)
 

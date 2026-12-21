@@ -65,8 +65,9 @@ That's the entire setup — one command, nothing to configure first. It takes
    `.env.local` (re-running the script reuses them instead of regenerating).
 2. **Bootstrap PAT generation** — a throwaway Node.js container logs into
    Zitadel headlessly (simulating the browser login form) and creates a
-   Personal Access Token. The PAT is never written to disk — it's piped
-   straight into the bootstrap container's environment and discarded after.
+   Personal Access Token. The PAT is written to `../zitadel/output/pat.txt`, read
+   into the bootstrap container's environment and deleted straight after; it
+   expires four hours after it is made.
 3. **OpenWind bootstrap** — runs database migrations, seeds dev data,
    configures the Zitadel OIDC app (project, roles, redirect URIs), and
    creates demo users. All resulting credentials are written to `.env.local`
@@ -137,8 +138,11 @@ are left, and watch the worker's log: a file ends `clean` or `quarantined`). Nev
 `pending` by hand: no scan is queued, and the hourly cleanup deletes a `pending` file 24 hours after it last
 changed. The command refuses a tenant that is deactivated, trial-expired or missing, because the worker skips
 that tenant's scan jobs and the files would be deleted unscanned: reactivate it first. Stop it with Ctrl-C (it
-finishes the file in hand), never `kill -9`: a file killed between its move to `pending` and its job is
-deleted 24 hours later.
+finishes the file in hand). Each file's scan job is queued first, with a two-minute delay, and only then is the
+file moved to `pending`, so even a hard kill (`kill -9`, out of memory, a reboot) leaves that file `unscanned`
+and the next run picks it up: **after a hard kill, run the command again.** What a run cannot cover is a
+file whose move to `pending` is held up by a database stall for more than two minutes and a kill right after
+it; such a `pending` file has no job and is deleted 24 hours later.
 
 Stage and production always scan. Stage is run exactly like production (`docker-compose.prod.yml`,
 `NODE_ENV=production`), so the guards below cover it too: the production compose file takes ClamAV off
@@ -486,8 +490,8 @@ refuses to start if any required variable is missing or malformed.
 | `ZITADEL_AUDIENCE`                    | bootstrap         | Project ID — must match JWT `aud` claim                                                                                                                               |
 | `ZITADEL_OIDC_CLIENT_ID`              | bootstrap         | Frontend OIDC client (public client, PKCE — no secret in normal operation)                                                                                            |
 | `ZITADEL_OIDC_CLIENT_SECRET`          | bootstrap         | Empty for the frontend app (registered as a public/PKCE client)                                                                                                       |
-| `ZITADEL_INTROSPECTION_CLIENT_ID`     | bootstrap         | Token introspection service account                                                                                                                                   |
-| `ZITADEL_INTROSPECTION_CLIENT_SECRET` | bootstrap         | Token introspection secret                                                                                                                                            |
+| `ZITADEL_INTROSPECTION_CLIENT_ID`     | bootstrap         | Introspection API application (client id)                                                                                                                             |
+| `ZITADEL_INTROSPECTION_CLIENT_SECRET` | bootstrap         | Introspection API application (secret)                                                                                                                                |
 | `ZITADEL_KEY_JSON`                    | bootstrap         | Base64 machine key for M2M API calls                                                                                                                                  |
 | `VITE_ZITADEL_ISSUER`                 | bootstrap         | Same issuer, prefixed for Vite (browser-accessible)                                                                                                                   |
 | `VITE_ZITADEL_OIDC_CLIENT_ID`         | bootstrap         | Same client ID for Vite                                                                                                                                               |
@@ -997,8 +1001,6 @@ docker compose run --rm migrate
 ```
 
 `pnpm reset:data` clears and re-syncs the catalog in one transaction, so it never leaves it empty.
-Compose does not yet have a one-shot `migrate` service that `ow-backend` waits on, so `docker
-compose up -d` alone on a fresh database does not populate the catalog; run bootstrap first.
 
 ### Port already in use
 

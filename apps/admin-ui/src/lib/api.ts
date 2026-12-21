@@ -74,9 +74,15 @@ async function doFetch(
   }
 }
 
+/**
+ * `optional: true` marks a request the page can do without (a banner, a hint). A 401 on it neither refreshes the token
+ * nor ends the session: the caller gets an ordinary error and shows nothing. Without it, an optional call that the
+ * server refuses (for example an admin-only check whose token introspection fails) signed the whole user out (#1391).
+ */
 export async function fetchWithAuth(
   url: string,
   options: RequestInit = {},
+  behavior: { optional?: boolean } = {},
 ): Promise<unknown> {
   await waitForAuth();
   const user = await userManager.getUser();
@@ -85,7 +91,7 @@ export async function fetchWithAuth(
   let response = await doFetch(url, options, token);
 
   // On 401, attempt a silent token refresh and retry once.
-  if (response.status === 401) {
+  if (response.status === 401 && !behavior.optional) {
     const newToken = await silentRefresh();
     if (newToken) {
       token = newToken;
@@ -112,7 +118,10 @@ export async function fetchWithAuth(
     const message =
       body.message ?? body.error ?? `Request failed (${response.status})`;
 
-    if (isSessionEndingUnauthorized(response.status, body.error)) {
+    if (
+      !behavior.optional &&
+      isSessionEndingUnauthorized(response.status, body.error)
+    ) {
       endSessionAndRedirectToLogin();
       const err = new Error(message) as Error & {
         status: number;

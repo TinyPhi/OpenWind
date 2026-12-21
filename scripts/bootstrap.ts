@@ -48,12 +48,15 @@ import {
   SecretsFile,
   assertSecretsFileAvailable,
   hasRealSecret,
-  planIntrospectionSecret,
   resolveSecretsDestination,
   splitProducedVars,
   secretsDirPermissionWarning,
   assertZitadelCredentialsAvailable,
 } from "./lib/bootstrap-secrets.js";
+import {
+  ensureIntrospectionApp,
+  INTROSPECTION_APP_NAME,
+} from "./lib/zitadel-introspection-app.js";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -498,7 +501,6 @@ async function runZitadelSetup(
 ): Promise<{ projectId: string; oidcClientId: string }> {
   const PROJECT_NAME = "OpenWind";
   const APP_NAME = "openwind-api";
-  const SA_NAME = "platform-introspection";
   const TOKEN_EXPIRY = 15 * 60;
 
   // 1. Project
@@ -688,88 +690,59 @@ async function runZitadelSetup(
     ok(`Created OIDC app "${APP_NAME}"`);
   }
 
-  // 4. Introspection service account
-  const saSearch = (await zCall("/management/v1/users/_search", pat, {
-    method: "POST",
-    body: {
-      queries: [
-        {
-          userNameQuery: {
-            userName: SA_NAME,
-            method: "TEXT_QUERY_METHOD_EQUALS",
-          },
-        },
-      ],
-    },
-  })) as { result?: Array<{ id: string }> };
-
-  let saId = saSearch.result?.[0]?.id ?? null;
-  let serviceAccountCreated = false;
-  if (!saId) {
-    const sa = (await zCall("/management/v1/users/machine", pat, {
-      method: "POST",
-      body: {
-        userName: SA_NAME,
-        name: "OpenWind Introspection Service",
-        description: "OpenWind service account for token introspection",
-        accessTokenType: "ACCESS_TOKEN_TYPE_JWT",
-      },
-    })) as { userId: string };
-    saId = sa.userId;
-    serviceAccountCreated = true;
-    ok(`Created introspection service account`);
-  } else {
-    ok("Introspection service account already exists");
-  }
-
-  // 5. Machine client credentials
-  // PUT .../secret invalidates the previous secret, so only call it when
-  // needed (ADR-023 Decision 6). "<existing>" leaves the stored id/secret
-  // pair untouched in writeEnvVars.
+  // 4. Introspection credentials: an API application with basic auth (#1391). Zitadel v4 refuses a machine user's
+  // secret on the introspection endpoint, so bootstrap no longer creates that machine user. A secret is only shown when
+  // it is created or generated again (ADR-023 Decision 6), so a stored pair is kept while it is the application's.
+  // "<existing>" leaves the stored id/secret pair untouched in writeEnvVars.
   let introspectionClientId = "<existing>";
   let introspectionClientSecret = "<existing>";
   const envSecret = process.env["ZITADEL_INTROSPECTION_CLIENT_SECRET"];
-  const secretPlan = planIntrospectionSecret({
-    rotateRequested: ROTATE_INTROSPECTION_SECRET,
-    serviceAccountCreated,
-    existingSecret: hasRealSecret(envSecret)
-      ? envSecret
-      : readEnvLocal().get("ZITADEL_INTROSPECTION_CLIENT_SECRET"),
-    production: secretsFile !== null,
-  });
-  if (secretPlan.action === "keep") {
-    ok(
-      `ZITADEL_INTROSPECTION_CLIENT_SECRET already set — keeping it (pass ${ROTATE_INTROSPECTION_FLAG} to rotate)`,
+  // The id and the secret come from the same place, so a pair is never half from the environment and half from .env.local.
+  const fromEnv = hasRealSecret(envSecret);
+  try {
+    const creds = await ensureIntrospectionApp(
+      (method, path, body) => zCall(path, pat, { method, body }),
+      projectId,
+      {
+        clientId: fromEnv
+          ? process.env["ZITADEL_INTROSPECTION_CLIENT_ID"]
+          : readEnvLocal().get("ZITADEL_INTROSPECTION_CLIENT_ID"),
+        secret: fromEnv
+          ? envSecret
+          : readEnvLocal().get("ZITADEL_INTROSPECTION_CLIENT_SECRET"),
+        rotate: ROTATE_INTROSPECTION_SECRET,
+        production: secretsFile !== null,
+      },
     );
-  } else if (secretPlan.action === "leave") {
-    warn(
-      `ZITADEL_INTROSPECTION_CLIENT_SECRET is not in bootstrap's environment — leaving the service account's current secret as is (pass ${ROTATE_INTROSPECTION_FLAG} to generate a new one)`,
-    );
-  } else {
-    const why = {
-      "rotate-flag": `${ROTATE_INTROSPECTION_FLAG} was passed`,
-      "new-service-account": "the service account was just created",
-      missing: "no existing secret was found",
-    }[secretPlan.reason];
-    info(`Generating ZITADEL_INTROSPECTION_CLIENT_SECRET (${why})`);
-    introspectionClientId = saId;
-    introspectionClientSecret = "";
-    try {
-      const creds = (await zCall(`/management/v1/users/${saId}/secret`, pat, {
-        method: "PUT",
-        body: {},
-      })) as { clientId: string; clientSecret: string };
+    if (creds.action === "created" || creds.action === "regenerated") {
       introspectionClientId = creds.clientId;
       introspectionClientSecret = creds.clientSecret;
-      ok("Generated new ZITADEL_INTROSPECTION_CLIENT_SECRET");
-    } catch (e) {
+      // A secret is shown once: save it now, not at the end of the run, so a later step that fails cannot lose it.
+      saveProducedVars({
+        ZITADEL_INTROSPECTION_CLIENT_ID: creds.clientId,
+        ZITADEL_INTROSPECTION_CLIENT_SECRET: creds.clientSecret,
+      });
+      ok(
+        creds.action === "created"
+          ? `Created API application "${INTROSPECTION_APP_NAME}" for token introspection (Zitadel can take a few seconds before it accepts it)`
+          : `Generated a new secret for "${INTROSPECTION_APP_NAME}"`,
+      );
+    } else if (creds.action === "kept") {
+      ok(
+        `ZITADEL_INTROSPECTION_CLIENT_SECRET already set — keeping it (pass ${ROTATE_INTROSPECTION_FLAG} to rotate)`,
+      );
+    } else {
       warn(
-        `Could not generate introspection credentials (${String(e).slice(0, 300)}) — using PAT fallback`,
+        `ZITADEL_INTROSPECTION_CLIENT_SECRET is not in bootstrap's environment — leaving the application's current secret as is (pass ${ROTATE_INTROSPECTION_FLAG} to generate a new one)`,
       );
     }
+  } catch (e) {
+    warn(
+      `Could not set up the introspection application (${String(e).slice(0, 300)}): admin-only routes will answer 401 until it exists`,
+    );
   }
 
-  // 6. Grant admin role to root admin user
+  // 5. Grant admin role to root admin user
   const adminSearch = (await zCall("/management/v1/users/_search", pat, {
     method: "POST",
     body: {
