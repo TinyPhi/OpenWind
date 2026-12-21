@@ -22,6 +22,7 @@ import {
   workflowEvents,
 } from "@platform/db";
 import type { AuthContext } from "@platform/auth";
+import { getCacheRedis } from "@platform/redis";
 import {
   overviewHandler,
   buildOverview,
@@ -145,7 +146,37 @@ function app(
 
 const created: string[] = [];
 
+// The route keeps its answer for a minute (overview-cache.ts); the tenants here are fixed ids, so a run
+// would otherwise read what the last one stored.
+// SCAN looks at about COUNT keys a call, so on a Redis with many keys one call can match nothing and still
+// hand back a cursor: it has to be followed to the end.
+async function overviewCacheKeys(pattern: string): Promise<string[]> {
+  const redis = getCacheRedis();
+  const found: string[] = [];
+  let cursor = "0";
+  do {
+    const [next, keys] = await redis.scan(
+      cursor,
+      "MATCH",
+      pattern,
+      "COUNT",
+      500,
+    );
+    found.push(...keys);
+    cursor = next;
+  } while (cursor !== "0");
+  return found;
+}
+
+async function clearOverviewCache(): Promise<void> {
+  for (const tenantId of [TENANT_A, TENANT_B, TENANT_C]) {
+    const keys = await overviewCacheKeys(`overview:*:${tenantId}:*`);
+    if (keys.length > 0) await getCacheRedis().del(...keys);
+  }
+}
+
 beforeAll(async () => {
+  await clearOverviewCache();
   await db.insert(tenants).values([
     { id: TENANT_A, name: "OVW A", slug: `ovw-a-${Date.now()}` },
     { id: TENANT_B, name: "OVW B", slug: `ovw-b-${Date.now()}` },
@@ -311,6 +342,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  await clearOverviewCache();
   const all = [TENANT_A, TENANT_B, TENANT_C];
   await db.delete(workflowEvents).where(inArray(workflowEvents.tenantId, all));
   await db
@@ -566,6 +598,24 @@ describe("GET /dashboard/overview", () => {
       );
       expect([400, 422]).toContain(res.status);
     }
+  });
+
+  it("keeps the answer for at most a minute, under the caller's own tenant", async () => {
+    const res = await app({ tenantId: TENANT_A, roles: ["agent"] }).request(
+      "/overview?days=7",
+    );
+    expect(res.status).toBe(200);
+    const keys = await overviewCacheKeys(`overview:*:${TENANT_A}:7:*`);
+    expect(keys.length).toBeGreaterThan(0);
+    for (const key of keys) {
+      const ttl = await getCacheRedis().ttl(key);
+      expect(ttl).toBeGreaterThan(0);
+      expect(ttl).toBeLessThanOrEqual(60);
+    }
+    const again = await app({ tenantId: TENANT_A, roles: ["admin"] }).request(
+      "/overview?days=7",
+    );
+    expect(await again.json()).toEqual(await res.json());
   });
 
   it("scopes the answer to the caller's tenant", async () => {
