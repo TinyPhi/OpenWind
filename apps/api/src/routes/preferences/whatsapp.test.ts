@@ -490,6 +490,18 @@ describe("POST /preferences/whatsapp/consent — I agree", () => {
     expect(await getPref()).toMatchObject({ consentRequired: true });
   });
 
+  it("saves nothing when NMS answers that the number is not opted in", async () => {
+    nms.optIn.mockResolvedValue({ phoneNumber: PHONE, optedIn: false });
+    const res = await agree();
+    expect(res.status).toBe(502);
+    expect(await res.json()).toMatchObject({
+      error: "WHATSAPP_OPTIN_FAILED",
+      code: "NOT_OPTED_IN",
+    });
+    expect(state.consent.enabled).toBe(false);
+    expect(audit.written).toHaveLength(0);
+  });
+
   it("saves nothing when the profile has no number yet", async () => {
     state.profilePhone = null;
     const res = await agree();
@@ -696,6 +708,15 @@ describe("PUT /preferences/whatsapp — turn on", () => {
   it("saves nothing when NMS refuses the opt-in", async () => {
     state.consent = consent({ policyVersion: "2" });
     nms.optIn.mockRejectedValue(new NmsError("INVALID_PHONE_NUMBER", 422));
+    const res = await put({ enabled: true });
+    expect(res.status).toBe(502);
+    expect(state.consent.enabled).toBe(false);
+    expect(audit.written).toHaveLength(0);
+  });
+
+  it("saves nothing when NMS answers that the number is not opted in", async () => {
+    state.consent = consent({ policyVersion: "2" });
+    nms.optIn.mockResolvedValue({ phoneNumber: PHONE, optedIn: false });
     const res = await put({ enabled: true });
     expect(res.status).toBe(502);
     expect(state.consent.enabled).toBe(false);

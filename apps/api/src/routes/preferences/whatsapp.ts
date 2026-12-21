@@ -205,15 +205,24 @@ function disabledByOrg(): { error: string; message: string } {
   } as const;
 }
 
-/** Opts the number in at NMS; null on success, else NMS's error code. */
+/**
+ * Opts the number in at NMS; null on success, else NMS's error code. A reply
+ * that does not say the number is opted in counts as a refusal, so "on" is
+ * never saved for a number NMS did not accept.
+ */
 async function optIn(
   client: NmsWhatsAppClient,
   phone: string,
   log: { tenantId: string; userId: string },
 ): Promise<string | null> {
   try {
-    await client.optIn(phone);
-    return null;
+    const result = await client.optIn(phone);
+    if (result.optedIn) return null;
+    logger.warn(
+      { ...log, code: "NOT_OPTED_IN", phone: maskPhone(phone) },
+      "whatsapp-preference: NMS did not opt the number in",
+    );
+    return "NOT_OPTED_IN";
   } catch (err) {
     const code = err instanceof NmsError ? err.code : "UNKNOWN";
     logger.warn(
