@@ -8,6 +8,8 @@ import {
   executeRawInTenantContext,
   modules,
   tenants,
+  tenantModuleVersions,
+  INITIAL_MODULE_VERSION,
   workflows,
   entityTypes,
 } from "@platform/db";
@@ -322,7 +324,8 @@ export class ModuleService {
       }
     }
 
-    // 3. Update installed modules list inside a Drizzle transaction
+    // 3. Update installed modules list and record the module version in one transaction. A
+    //    reinstall resets the row: the seed just run is the current one, so nothing is behind.
     await withTenantContext(tenantId, async (tx) => {
       installedList.push(slug);
       await tx
@@ -335,6 +338,26 @@ export class ModuleService {
           updatedAt: new Date(),
         })
         .where(eq(tenants.id, tenantId));
+      await tx
+        .insert(tenantModuleVersions)
+        .values({
+          tenantId,
+          moduleSlug: slug,
+          appliedVersion: INITIAL_MODULE_VERSION,
+          appliedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: [
+            tenantModuleVersions.tenantId,
+            tenantModuleVersions.moduleSlug,
+          ],
+          set: {
+            appliedVersion: INITIAL_MODULE_VERSION,
+            appliedAt: new Date(),
+            lastError: null,
+            nextAttemptAt: null,
+          },
+        });
     });
   }
 

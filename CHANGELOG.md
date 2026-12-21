@@ -3,6 +3,13 @@
 All notable changes to OpenWind are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased — a tenant now records which version of each module it has (#1253)]
+
+### Added
+
+- **`tenant_module_versions` table (migration 0182).** One row per tenant and module: the last module version fully applied (`applied_version`, default `0.0.1`), when (`applied_at`), and room for a failed-attempt record (`last_error`, `next_attempt_at`) that a later upgrade runner will use. It is tenant-scoped with row-level security, the version must look like `1.2.3`, and it is deleted with the tenant and in the tenant purge. Nothing reads it yet: this is the groundwork for carrying new module configuration to tenants that already have the module (docs/specs/module-upgrade-workflow.md), laid before the first customer's data exists so that no baseline has to be guessed later.
+- **Installing a module records its version.** `ModuleService.installModule` and the sandbox's core-module install write the row (`0.0.1`, the version of every module today) in the same transaction as the `installed_modules` update. Installing a module again resets the row; uninstalling leaves it, because the row is not evidence that a module is installed.
+
 ## [Unreleased — developer and user tutorials, an accounts guide, and a corrected quick start (#1387)]
 
 ### Added
