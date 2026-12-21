@@ -12,6 +12,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **The tenant's stored files are deleted before the pack is applied**, not after, so a pack that ever carries files would not lose them.
 - **The reset route says why it refused.** A pack that cannot be used (a switch to another pack, a sandbox that already has teams, the standard modules installed, an invalid pack) now answers 409 or 422 with its own code and reason, and a pack that failed to apply or grant roles answers 500 with its code, instead of one generic "Sandbox reset did not complete successfully".
 
+## [Unreleased — the hourly file cleanup no longer deletes an inactive tenant's unscanned uploads, and can no longer be blocked (#1361)]
+
+### Fixed
+
+- **A tenant that is suspended, deactivated or past its trial no longer risks losing uploads that were never scanned.** Nothing scans a file while its tenant is inactive, and the cleanup used to skip such a tenant, which only postponed the deletion: on reactivation the old pending uploads were still deleted unscanned. Its stale pending files are now set aside as `unscanned`, the state that already means "needs a scan", and `pnpm files:rescan` scans them once the tenant is active again. The cleanup never deletes `unscanned` files.
+- **Files that can never be deleted can no longer block newer deletions.** The cleanup now takes the oldest rows first, and a row whose bytes cannot be deleted (wrong ownership, a read-only mount) is moved to the back of the queue, so 500 permanently failing files can no longer fill every hourly batch and keep requested deletions from being reached.
+- **A missing storage root no longer makes the cleanup delete rows whose bytes are still on the real volume.** When there is something to delete and the root directory is not there (the files volume is not mounted), the run claims and deletes nothing and logs an error. It cannot tell an empty mount point from the right volume, only a root that is absent.
+
+## [Unreleased — a hard kill of `pnpm files:rescan` no longer leaves a file to be deleted unscanned (#1361)]
+
+### Fixed
+
+- **`pnpm files:rescan` queues each file's scan job before it moves the file to `pending`.** It used to move the file first, so a process killed in between (`kill -9`, out of memory, a reboot) left that one file `pending` with no job, which the hourly cleanup deletes 24 hours later without it ever being scanned. The job now goes first, delayed by two minutes (the delay stops it running before the file is `pending`); a kill leaves the file `unscanned`, the next run picks it up, and the orphaned job finds a file that is not `pending` and ends. If the move to `pending` is held up for longer than the delay, a second job is queued at once. **After a hard kill, run the command again.**
+- A job that cannot be queued now leaves the file `unscanned` without touching it, and a job whose file no longer moves (another run or a deletion won) is removed.
+
 ## [Unreleased — a platform admin can create a sandbox with a demo pack, and Reset puts the pack back (#1261, backend)]
 
 ### Added

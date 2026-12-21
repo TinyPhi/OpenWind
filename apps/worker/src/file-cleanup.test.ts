@@ -30,10 +30,12 @@ vi.mock("bullmq", () => ({
 }));
 
 const mockUnlink = vi.fn().mockResolvedValue(undefined);
+const mockStat = vi.fn();
 
 vi.mock("node:fs/promises", () => ({
   default: {
     unlink: (...args: unknown[]) => mockUnlink(...args),
+    stat: (...args: unknown[]) => mockStat(...args),
   },
 }));
 
@@ -80,11 +82,18 @@ vi.mock("./queues.js", () => ({
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
 function mockSelect(rows: unknown[]) {
-  const chain = { from: vi.fn(), where: vi.fn(), limit: vi.fn() };
+  const chain = {
+    from: vi.fn(),
+    where: vi.fn(),
+    orderBy: vi.fn(),
+    limit: vi.fn(),
+  };
   chain.from.mockReturnValue(chain);
   chain.where.mockReturnValue(chain);
+  chain.orderBy.mockReturnValue(chain);
   chain.limit.mockResolvedValue(rows);
   mockTxSelect.mockReturnValue(chain);
+  return chain;
 }
 
 function mockDelete() {
@@ -108,6 +117,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockClaim(true);
   mockUnlink.mockResolvedValue(undefined);
+  mockStat.mockResolvedValue({ isDirectory: () => true });
   mockTenantRows.mockResolvedValue([{ id: "tenant-1", trialEndsAt: null }]);
   mockIsTenantActive.mockResolvedValue(true);
   mockWithTenantContext.mockImplementation(
@@ -247,7 +257,9 @@ describe("file-cleanup worker", () => {
     expect(mockTxDelete).toHaveBeenCalledTimes(1);
   });
 
-  it("leaves a tenant that is not active alone, and still sweeps the next one (#1361)", async () => {
+  // #1361 item 5: skipping an inactive tenant only postponed the deletion of its never-scanned files, because nothing
+  // re-queues their scans on reactivation. They are set aside as `unscanned` instead, which files:rescan handles.
+  it("sets an inactive tenant's stale pending files aside as unscanned instead of deleting them, and still sweeps the next tenant (#1361)", async () => {
     mockTenantRows.mockResolvedValue([
       { id: "tenant-off", trialEndsAt: null },
       { id: "tenant-on", trialEndsAt: null },
@@ -259,17 +271,128 @@ describe("file-cleanup worker", () => {
       { id: "file-1", storageKey: "k/file-1.pdf", scanStatus: "pending" },
     ]);
     mockDelete();
+    const update = mockClaim(true);
 
     await capturedProcessor!();
 
-    // Only the active tenant's work ran: its query, its claim, its delete.
+    // The inactive tenant: one update, setting `unscanned`. The active tenant: its query, its claim, its delete.
     expect(mockWithTenantContext.mock.calls.map((c) => c[0])).toEqual([
+      "tenant-off",
       "tenant-on",
       "tenant-on",
       "tenant-on",
     ]);
+    expect(update.set.mock.calls[0]?.[0]).toMatchObject({
+      scanStatus: "unscanned",
+    });
     expect(mockUnlink).toHaveBeenCalledTimes(1);
     expect(mockTxDelete).toHaveBeenCalledTimes(1);
+  });
+
+  it("never deletes bytes or rows of an inactive tenant", async () => {
+    mockIsTenantActive.mockResolvedValue(false);
+    mockSelect([
+      { id: "file-1", storageKey: "k/file-1.pdf", scanStatus: "deleted" },
+    ]);
+    mockDelete();
+
+    await capturedProcessor!();
+
+    expect(mockUnlink).not.toHaveBeenCalled();
+    expect(mockTxDelete).not.toHaveBeenCalled();
+    expect(mockTxSelect).not.toHaveBeenCalled();
+  });
+
+  // Review of #1385, G1: files that can never be deleted must not fill every batch and block newer deletions.
+  it("selects the oldest first", async () => {
+    const chain = mockSelect([]);
+
+    await capturedProcessor!();
+
+    expect(chain.orderBy).toHaveBeenCalledTimes(1);
+  });
+
+  it("moves a file whose bytes cannot be deleted to the back of the queue, by touching its updated_at", async () => {
+    mockSelect([
+      { id: "file-1", storageKey: "k/file-1.pdf", scanStatus: "deleted" },
+    ]);
+    mockUnlink.mockRejectedValueOnce(new Error("permission denied"));
+    mockDelete();
+    const update = mockClaim(true);
+
+    await capturedProcessor!();
+
+    expect(update.set).toHaveBeenCalledWith({ updatedAt: expect.any(Date) });
+    expect(mockTxDelete).not.toHaveBeenCalled();
+  });
+
+  it("still carries on when moving a failed file to the back of the queue itself fails", async () => {
+    mockSelect([
+      { id: "file-1", storageKey: "k/file-1.pdf", scanStatus: "deleted" },
+      { id: "file-2", storageKey: "k/file-2.pdf", scanStatus: "deleted" },
+    ]);
+    mockUnlink
+      .mockRejectedValueOnce(new Error("permission denied"))
+      .mockResolvedValue(undefined);
+    mockDelete();
+    const update = mockClaim(true);
+    update.where.mockRejectedValueOnce(new Error("db blip"));
+
+    await capturedProcessor!();
+
+    expect(mockTxDelete).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ fileId: "file-1" }),
+      expect.stringContaining("back of the queue"),
+    );
+  });
+
+  // Review of #1385, G2: a missing storage root looks like "not found" for every file, which counts as deleted.
+  it("claims and deletes nothing when the storage root is missing, and reports an error", async () => {
+    mockStat.mockRejectedValue(
+      Object.assign(new Error("no such directory"), { code: "ENOENT" }),
+    );
+    mockSelect([
+      { id: "file-1", storageKey: "k/file-1.pdf", scanStatus: "pending" },
+      { id: "file-2", storageKey: "k/file-2.pdf", scanStatus: "deleted" },
+    ]);
+    mockDelete();
+
+    await capturedProcessor!();
+
+    expect(mockUnlink).not.toHaveBeenCalled();
+    expect(mockTxUpdate).not.toHaveBeenCalled();
+    expect(mockTxDelete).not.toHaveBeenCalled();
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: "tenant-1" }),
+      expect.stringContaining("storage root is missing"),
+    );
+  });
+
+  it("does not look at the storage root when there is nothing to delete", async () => {
+    mockStat.mockRejectedValue(new Error("no such directory"));
+    mockSelect([]);
+
+    await capturedProcessor!();
+
+    expect(mockStat).not.toHaveBeenCalled();
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  it("checks the storage root once per run, however many tenants have files", async () => {
+    mockTenantRows.mockResolvedValue([
+      { id: "tenant-1", trialEndsAt: null },
+      { id: "tenant-2", trialEndsAt: null },
+    ]);
+    mockSelect([
+      { id: "file-1", storageKey: "k/file-1.pdf", scanStatus: "deleted" },
+    ]);
+    mockDelete();
+
+    await capturedProcessor!();
+
+    expect(mockStat).toHaveBeenCalledTimes(1);
+    expect(mockUnlink).toHaveBeenCalledTimes(2);
   });
 
   it("isolates a failing tenant: logs it and still sweeps the next tenant", async () => {
