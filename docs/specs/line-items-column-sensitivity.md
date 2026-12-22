@@ -64,13 +64,13 @@ R6: the field builder says what the level does and does not do, where it is chos
 
 ## §T Tasks
 
-T0 and T1 are done. T2 to T5 have not started; T2 and T3 need `/security-review` before they merge.
+T0, T1 and T2 are done. T3 to T5 have not started; T3 needs `/security-review` before it merges.
 
 | id  | task                                                                                                    | phase | status          | depends |
 | --- | ------------------------------------------------------------------------------------------------------- | ----- | --------------- | ------- |
 | T0  | owner accepts ADR-026 Amendment 1 and answers Q1                                                        | 0     | done 2026-12-14 | —       |
 | T1  | `sensitivity` on the column schema; `redactedColumnKeys` with the compute rule; unit and fuzz tests     | 1     | done 2026-12-22 | T0      |
-| T2  | audit diff: redact cells of redacted columns; isolation test with a financial column and a computed one | 1     | todo            | T1      |
+| T2  | audit diff: redact cells of redacted columns; isolation test with a financial column and a computed one | 1     | done 2026-12-22 | T1      |
 | T3  | third-party read: redact the same cells; test through the real route                                    | 2     | todo            | T1      |
 | T4  | definition edit: allow and audit a column's sensitivity change                                          | 2     | todo            | T1      |
 | T5  | admin-ui builder control and hint (R6), phone width                                                     | 3     | todo            | T4      |
