@@ -59,6 +59,8 @@ escalation_manager_user_id, created_by}`, `schedule_rules.created_by`.
 | exemptions         | **decided 2026-09-27:** `admin_audit_log` (anonymized on purge, per R9), `admin_audit_log_daily_rollup` and `tenant_usage_daily` (counts only, no personal data; kept for metering). Recorded in the guard's exemption list with reasons                                                               |
 | out of scope       | per-user erasure of `admin_audit_log` (kept on purpose, Art. 17(3)(b), unchanged); `platform_settings.updated_by` (not tenant-scoped); Superset cache/export volume (3G, not built); ADR changes                                                                                                       |
 
+**Caches (#1417).** The Overview keeps each answer in the cache Redis for 60 seconds (`overview:v1:<tenant>:…`). The answer holds assignee display names (`workload[].name`, `recent[].assigneeName`), so for up to 60 seconds after a per-user erasure or a tenant purge the old name can still be served from there. Erasure does not delete these keys: finding them takes a key scan, which this codebase does not do (#4), and the entry expires by itself. If 60 seconds ever stops being acceptable, put a per-tenant generation number in the key and raise it on erasure, at the cost of one more Redis read per view. The names also live as long in any other cache a later feature adds; such a feature states its lifetime here.
+
 ## §I Interfaces
 
 **Tenant purge order** (`tenant-purge.ts`):
