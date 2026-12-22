@@ -40,4 +40,14 @@ describe("WhatsApp queues", () => {
       removeOnFail: { age: 604_800 },
     });
   });
+
+  it("notify-whatsapp-flush retries for longer than an outage of several minutes (#1409)", () => {
+    const opts = built.get("notify-whatsapp-flush") as
+      | { defaultJobOptions?: Record<string, unknown> }
+      | undefined;
+    expect(opts?.defaultJobOptions).toMatchObject({
+      attempts: 10,
+      backoff: { type: "custom" },
+    });
+  });
 });
