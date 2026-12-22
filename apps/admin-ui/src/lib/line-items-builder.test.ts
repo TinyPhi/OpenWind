@@ -1,24 +1,29 @@
 import { describe, it, expect } from "vitest";
-import { MAX_COLUMNS, validateConfig } from "@platform/line-items";
+import { MAX_COLUMNS, shown, validateConfig } from "@platform/line-items";
 import {
   addColumn,
   addTotal,
   baseKeyFromLabel,
+  computeText,
   configFromDraft,
   draftFromConfig,
   emptyDraft,
   hasErrors,
   moveColumn,
   placeServerErrors,
+  ref,
+  refTarget,
   removeColumn,
   removeTotal,
   setColumn,
+  setCompute,
   setKey,
   setLabel,
   setMaxRows,
   setRetired,
   setTotal,
   setType,
+  storedConfigErrors,
   uniqueKey,
   validateDraft,
   type Draft,
@@ -61,6 +66,12 @@ function labelled(draft: Draft, ...labels: string[]): Draft {
 }
 
 const keys = (d: Draft): string[] => d.columns.map((c) => c.key);
+
+/** What each total points at, as the key the column has now. */
+const totalKeys = (d: Draft): string[] =>
+  d.totals.map(
+    (t) => d.columns.find((c) => ref(c.uid) === t.column)?.key ?? t.column,
+  );
 
 describe("keys from labels (A2)", () => {
   it("makes a valid key out of ordinary labels", () => {
@@ -149,32 +160,34 @@ describe("a new column's key follows its label (A2)", () => {
   it("moves references to a key when the key changes", () => {
     let d = labelled(emptyDraft(), "Qty", "Price", "Amount");
     const [qty, price, amount] = d.columns.map((c) => c.uid);
-    d = setColumn(d, amount ?? "", { compute: "qty * price" });
     d = setType(d, qty ?? "", "number");
     d = setType(d, price ?? "", "currency");
     d = setType(d, amount ?? "", "currency");
-    d = setColumn(d, amount ?? "", { compute: "qty * price + qty" });
-    d = { ...d, totals: [{ column: "qty", aggregate: "sum", label: "" }] };
+    d = setCompute(d, amount ?? "", "qty * price + qty");
+    d = {
+      ...d,
+      totals: [{ column: ref(qty ?? ""), aggregate: "sum", label: "" }],
+    };
     d = setLabel(d, qty ?? "", "Quantity");
     expect(d.columns[0]?.key).toBe("quantity");
-    expect(d.columns[2]?.compute).toBe("quantity * price + quantity");
-    expect(d.totals[0]?.column).toBe("quantity");
+    expect(computeText(d, amount ?? "")).toBe("quantity * price + quantity");
+    expect(totalKeys(d)).toEqual(["quantity"]);
   });
 
   it("does not touch a longer key that contains the old one", () => {
     let d = labelled(emptyDraft(), "Qty", "Qty shipped", "Total");
     const [qty, , total] = d.columns.map((c) => c.uid);
-    d = setColumn(d, total ?? "", { compute: "qty + qty_shipped" });
+    d = setCompute(d, total ?? "", "qty + qty_shipped");
     d = setLabel(d, qty ?? "", "Count");
-    expect(d.columns[2]?.compute).toBe("count + qty_shipped");
+    expect(computeText(d, total ?? "")).toBe("count + qty_shipped");
   });
 
   it("moves references when the user types a new key", () => {
     let d = labelled(emptyDraft(), "Qty", "Total");
     const [qty, total] = d.columns.map((c) => c.uid);
-    d = setColumn(d, total ?? "", { compute: "qty * 2" });
+    d = setCompute(d, total ?? "", "qty * 2");
     d = setKey(d, qty ?? "", "quantity");
-    expect(d.columns[1]?.compute).toBe("quantity * 2");
+    expect(computeText(d, total ?? "")).toBe("quantity * 2");
   });
 
   it("never rewrites a saved column's key from its label", () => {
@@ -204,12 +217,15 @@ describe("saved columns are protected (A3)", () => {
     d = setType(setLabel(d, added.uid, "Extra"), added.uid, "number");
     d = {
       ...d,
-      totals: [...d.totals, { column: "extra", aggregate: "sum", label: "" }],
+      totals: [
+        ...d.totals,
+        { column: ref(added.uid), aggregate: "sum", label: "" },
+      ],
     };
-    expect(d.totals.map((t) => t.column)).toContain("extra");
+    expect(totalKeys(d)).toContain("extra");
     d = removeColumn(d, added.uid);
     expect(keys(d)).not.toContain("extra");
-    expect(d.totals.map((t) => t.column)).not.toContain("extra");
+    expect(totalKeys(d)).toEqual(["qty", "amount"]);
   });
 
   it("retires and restores a saved column only, and drops its total when retired", () => {
@@ -217,7 +233,7 @@ describe("saved columns are protected (A3)", () => {
     const qty = d.columns[1]?.uid ?? "";
     d = setRetired(d, qty, true);
     expect(d.columns[1]?.retired).toBe(true);
-    expect(d.totals.map((t) => t.column)).toEqual(["amount"]);
+    expect(totalKeys(d)).toEqual(["amount"]);
     d = setRetired(d, qty, false);
     expect(d.columns[1]?.retired).toBe(false);
 
@@ -234,12 +250,8 @@ describe("saved columns are protected (A3)", () => {
     d = setType(d, uid, "enum");
     d = setColumn(d, uid, { options: ["A"] });
     d = setType(d, uid, "number");
-    d = setColumn(d, uid, {
-      min: "1",
-      max: "9",
-      decimals: "2",
-      compute: "1 + 1",
-    });
+    d = setColumn(d, uid, { min: "1", max: "9", decimals: "2" });
+    d = setCompute(d, uid, "1 + 1");
     d = setType(d, uid, "text");
     expect(d.columns[0]).toMatchObject({
       options: [],
@@ -274,17 +286,14 @@ describe("totals", () => {
     let d = draftFromConfig(STORED);
     d = { ...d, totals: [] };
     d = addTotal(d);
-    expect(d.totals).toEqual([{ column: "qty", aggregate: "sum", label: "" }]);
+    expect(totalKeys(d)).toEqual(["qty"]);
+    expect(d.totals[0]?.aggregate).toBe("sum");
     d = addTotal(d);
     d = addTotal(d);
-    expect(d.totals.map((t) => t.column)).toEqual([
-      "qty",
-      "unit_price",
-      "amount",
-    ]);
+    expect(totalKeys(d)).toEqual(["qty", "unit_price", "amount"]);
     d = addTotal(d);
     d = addTotal(d);
-    expect(d.totals.map((t) => t.column)).toEqual([
+    expect(totalKeys(d)).toEqual([
       "qty",
       "unit_price",
       "amount",
@@ -297,13 +306,10 @@ describe("totals", () => {
     ]);
     expect(addTotal(d)).toBe(d);
     d = removeTotal(d, 0);
-    expect(d.totals[0]?.column).toBe("unit_price");
+    expect(totalKeys(d)[0]).toBe("unit_price");
     d = setTotal(d, 0, { aggregate: "max", label: "Top" });
-    expect(d.totals[0]).toEqual({
-      column: "unit_price",
-      aggregate: "max",
-      label: "Top",
-    });
+    expect(d.totals[0]).toMatchObject({ aggregate: "max", label: "Top" });
+    expect(totalKeys(d)[0]).toBe("unit_price");
   });
 });
 
@@ -316,7 +322,6 @@ describe("a draft back to a definition (A1)", () => {
     const d = labelled(emptyDraft(), "Code");
     expect(configFromDraft(d)).toEqual({
       columns: [{ key: "code", label: "Code", type: "text" }],
-      totals: [],
     });
   });
 
@@ -438,7 +443,7 @@ function randomConfig(seed: number): Record<string, unknown> {
     if (numeric && plainNumeric.length >= 2 && r() < 0.4) {
       const a = pick(plainNumeric);
       const b = pick(plainNumeric);
-      column["compute"] = `${a} * ${b}`;
+      column["compute"] = r() < 0.3 ? `  ${a} * ${b} ` : `${a} * ${b}`;
       referenced.add(a);
       referenced.add(b);
     } else {
@@ -472,7 +477,8 @@ function randomConfig(seed: number): Record<string, unknown> {
     if (r() < 0.3) total["label"] = `Total ${String(column["key"])}`;
     totals.push(total);
   }
-  const config: Record<string, unknown> = { columns, totals };
+  const config: Record<string, unknown> = { columns };
+  if (totals.length > 0 || r() < 0.5) config["totals"] = totals;
   if (r() < 0.5) config["maxRows"] = 1 + Math.floor(r() * 200);
   return config;
 }
@@ -514,6 +520,344 @@ describe("round trip over random definitions (A1)", () => {
   });
 });
 
+// What the column editing must never change: the saved columns and their totals, whatever is done to
+// the columns around them (PrabhuVijit's B-1 and B-2 on #1436).
+const BASE = {
+  columns: [
+    { key: "qty", label: "Qty", type: "number", sensitivity: "financial" },
+    { key: "price", label: "Price", type: "currency" },
+    {
+      key: "amount",
+      label: "Amount",
+      type: "currency",
+      compute: "round(qty * price, 2)",
+    },
+  ],
+  totals: [{ column: "qty", aggregate: "sum" }],
+};
+
+function savedPart(d: Draft): Record<string, unknown> {
+  const config = configFromDraft(d);
+  const columns = (config["columns"] as unknown[]).slice(0, 3);
+  return { columns, totals: config["totals"] };
+}
+
+function withNewColumn(): { d: Draft; uid: string } {
+  const d = addColumn(draftFromConfig(BASE));
+  const added = d.columns[d.columns.length - 1];
+  if (added === undefined) throw new Error("no column");
+  return { d: setType(d, added.uid, "number"), uid: added.uid };
+}
+
+/** Types a key one character at a time, as an input does, and checks the saved columns after each. */
+function typeKey(d: Draft, uidOf: string, text: string): Draft {
+  let now = d;
+  for (let i = 0; i <= text.length; i++) {
+    now = setKey(now, uidOf, text.slice(0, i));
+    expect(savedPart(now), `after typing "${text.slice(0, i)}"`).toEqual(BASE);
+  }
+  return now;
+}
+
+describe("editing one column's key never changes another column's formula or total (B-1)", () => {
+  it("typing a key through another column's key", () => {
+    const { d, uid } = withNewColumn();
+    const typed = typeKey(d, uid, "qty_free");
+    expect(typed.columns[3]?.key).toBe("qty_free");
+  });
+
+  it("typing a key through the name of a function, and through every saved key", () => {
+    const { d, uid } = withNewColumn();
+    typeKey(d, uid, "rounded");
+    typeKey(d, uid, "amount_due");
+    typeKey(d, uid, "price_list");
+  });
+
+  it("clearing the key and typing another, in upper case and in digits, and over the limit", () => {
+    const { d, uid } = withNewColumn();
+    typeKey(d, uid, "Gratis");
+    typeKey(d, uid, "gratis");
+    typeKey(d, uid, "123");
+    typeKey(d, uid, "q".repeat(70));
+    const typed = typeKey(setKey(d, uid, ""), uid, "free");
+    expect(typed.columns[3]?.key).toBe("free");
+  });
+
+  it("entering a duplicate key and then correcting it", () => {
+    const { d: unlabelled, uid } = withNewColumn();
+    const d = setLabel(unlabelled, uid, "Free");
+    let now = setKey(d, uid, "qty");
+    expect(
+      validateDraft(now)
+        .columns.flat()
+        .map((e) => e.code),
+    ).toContain("DUPLICATE_KEY");
+    expect(savedPart(now)).toEqual(BASE);
+    now = setKey(now, uid, "qty_free");
+    expect(savedPart(now)).toEqual(BASE);
+    expect(hasErrors(validateDraft(now))).toBe(false);
+  });
+
+  it("a new label that derives a key never changes a saved column either", () => {
+    const { d, uid } = withNewColumn();
+    for (const label of ["Qty", "Round", "Price", "Amount", "Qty free", ""]) {
+      expect(savedPart(setLabel(d, uid, label)), label).toEqual(BASE);
+    }
+  });
+
+  it("a new column's own formula keeps naming the same columns whatever its key does", () => {
+    const { d, uid } = withNewColumn();
+    let now = setCompute(d, uid, "qty * price");
+    now = typeKey(now, uid, "qty_free");
+    expect(configFromDraft(now)["columns"]).toContainEqual(
+      expect.objectContaining({ key: "qty_free", compute: "qty * price" }),
+    );
+  });
+
+  it("holds for 300 seeded sequences of 25 random edits", () => {
+    const fragments = [
+      "qty",
+      "price",
+      "amount",
+      "round",
+      "id",
+      "Q",
+      "q",
+      "_",
+      "1",
+      "x",
+      "free",
+      "Gratis",
+      "",
+      "a".repeat(65),
+    ];
+    const labels = ["Qty", "Price", "Round", "Extra", "", "मात्रा", "Id"];
+    for (let seed = 1; seed <= 300; seed++) {
+      const r = rng(seed);
+      const pick = <T>(list: readonly T[]): T =>
+        list[Math.floor(r() * list.length)] as T;
+      let d = draftFromConfig(BASE);
+      for (let step = 0; step < 25; step++) {
+        const added = d.columns.filter((c) => !c.saved);
+        const target = added.length > 0 ? pick(added).uid : "";
+        const op = Math.floor(r() * 6);
+        if (op === 0) d = addColumn(d);
+        else if (op === 1)
+          d = setKey(d, target, pick(fragments) + pick(fragments));
+        else if (op === 2) d = setLabel(d, target, pick(labels));
+        else if (op === 3) d = setType(d, target, pick(["number", "text"]));
+        else if (op === 4)
+          d = setCompute(
+            d,
+            target,
+            pick(["qty * price", "round(x, 2)", "amount + qty_free", ""]),
+          );
+        else d = removeColumn(d, target);
+        expect(savedPart(d), `seed ${seed} step ${step} op ${op}`).toEqual(
+          BASE,
+        );
+      }
+    }
+  });
+});
+
+describe("removing a column takes only its own totals (B-2)", () => {
+  it("removing a new duplicate of qty leaves the saved qty total and its label", () => {
+    const stored = {
+      ...BASE,
+      totals: [{ column: "qty", aggregate: "sum", label: "Units" }],
+    };
+    let d = addColumn(draftFromConfig(stored));
+    const uid = d.columns[d.columns.length - 1]?.uid ?? "";
+    d = setKey(d, uid, "qty");
+    d = removeColumn(d, uid);
+    expect(configFromDraft(d)["totals"]).toEqual(stored.totals);
+    expect(hasErrors(validateDraft(d))).toBe(false);
+  });
+
+  it("retiring and restoring a saved column does not touch a total over a column with the same key text", () => {
+    let d = addColumn(draftFromConfig(BASE));
+    const uid = d.columns[d.columns.length - 1]?.uid ?? "";
+    d = setKey(d, uid, "qty");
+    d = setRetired(d, d.columns[1]?.uid ?? "", true);
+    expect(totalKeys(d)).toEqual(["qty"]);
+  });
+
+  it("a formula that named a removed column keeps its key, so the validator names it", () => {
+    let d = labelled(emptyDraft(), "Qty", "Total");
+    const [qty, total] = d.columns.map((c) => c.uid);
+    d = setType(setType(d, qty ?? "", "number"), total ?? "", "number");
+    d = setCompute(d, total ?? "", "qty * 2");
+    d = removeColumn(d, qty ?? "");
+    expect(computeText(d, total ?? "")).toBe("qty * 2");
+    expect(validateDraft(d).columns[0]?.map((e) => e.code)).toEqual([
+      "UNKNOWN_REFERENCE",
+    ]);
+  });
+
+  it("never lets such a formula quietly point at another column that now has the key", () => {
+    let d = labelled(emptyDraft(), "Qty", "Total", "Other");
+    const [qty, total, other] = d.columns.map((c) => c.uid);
+    d = setType(setType(d, qty ?? "", "number"), total ?? "", "number");
+    d = setType(d, other ?? "", "number");
+    d = setCompute(d, total ?? "", "qty * 2");
+    d = setKey(d, other ?? "", "qty");
+    d = removeColumn(d, qty ?? "");
+    expect(computeText(d, total ?? "")).toBe("qty? * 2");
+    expect(hasErrors(validateDraft(d))).toBe(true);
+  });
+});
+
+describe("reading a typed formula into columns", () => {
+  it("shows the formula with the keys the columns have now", () => {
+    let d = labelled(emptyDraft(), "Qty", "Total");
+    const [qty, total] = d.columns.map((c) => c.uid);
+    d = setCompute(d, total ?? "", "qty * 2 + round(qty, 1)");
+    expect(computeText(d, total ?? "")).toBe("qty * 2 + round(qty, 1)");
+    d = setKey(d, qty ?? "", "units");
+    expect(computeText(d, total ?? "")).toBe("units * 2 + round(units, 1)");
+  });
+
+  it("matches whole words only, in any case", () => {
+    let d = labelled(emptyDraft(), "Ty", "Total");
+    const total = d.columns[1]?.uid ?? "";
+    d = setCompute(d, total, "Qty + ty2 + ty_ + ty");
+    expect(
+      d.columns[1]?.compute.split(ref(d.columns[0]?.uid ?? "")).length,
+    ).toBe(2);
+    expect(computeText(d, total)).toBe("Qty + ty2 + ty_ + ty");
+  });
+
+  it("never reads a function name as a column, even for a column keyed like it", () => {
+    let d = labelled(emptyDraft(), "Qty", "Total");
+    const [qty, total] = d.columns.map((c) => c.uid);
+    d = setKey(d, qty ?? "", "round");
+    d = setCompute(d, total ?? "", "round(round, 1)");
+    expect(d.columns[1]?.compute).toBe("round(round, 1)");
+    d = setKey(d, qty ?? "", "units");
+    expect(computeText(d, total ?? "")).toBe("round(round, 1)");
+  });
+
+  it("leaves a key two columns share as text, for the validator to name", () => {
+    let d = labelled(emptyDraft(), "A", "B", "Total");
+    const [a, b, total] = d.columns.map((c) => c.uid);
+    d = setKey(d, b ?? "", "a");
+    d = setCompute(d, total ?? "", "a * 2");
+    expect(d.columns[2]?.compute).toBe("a * 2");
+    d = setKey(d, a ?? "", "first");
+    expect(computeText(d, total ?? "")).toBe("a * 2");
+  });
+
+  it("drops the private marks if they are typed or pasted", () => {
+    let d = labelled(emptyDraft(), "Qty", "Total");
+    const total = d.columns[1]?.uid ?? "";
+    const first = d.columns[0]?.uid ?? "";
+    d = setCompute(d, total, `${ref(first)} + ${ref("col-999")}qty`);
+    expect(d.columns[1]?.compute).not.toMatch(/[\uE000\uE001]/);
+    expect(computeText(d, total)).toBe(`${first} + col-999qty`);
+    expect(refTarget(ref("col-3"))).toBe("col-3");
+    expect(refTarget("col-3")).toBeUndefined();
+  });
+});
+
+describe("errors for a key cut at 64 characters (G-1)", () => {
+  const long = "a".repeat(65);
+
+  it("goes on its column, not the table", () => {
+    let d = labelled(emptyDraft(), "A");
+    d = setKey(d, d.columns[0]?.uid ?? "", long);
+    const errors = validateDraft(d);
+    expect(errors.columns[0]?.map((e) => e.code)).toContain("BAD_KEY");
+    expect(errors.table).toEqual([]);
+  });
+
+  it("holds for a server error named with the key or with its cut form", () => {
+    let d = labelled(emptyDraft(), "A");
+    d = setKey(d, d.columns[0]?.uid ?? "", long);
+    for (const named of [long, shown(long)]) {
+      const { errors } = placeServerErrors(d, [
+        { field: `config.columns.${named}`, code: "BAD_KEY", message: "m" },
+      ]);
+      expect(errors.columns[0]).toEqual([{ code: "BAD_KEY", message: "m" }]);
+      expect(errors.table).toEqual([]);
+    }
+  });
+});
+
+describe("an unedited save changes nothing (G-2)", () => {
+  it("keeps a definition with no totals property as it is", () => {
+    const stored = {
+      columns: [{ key: "a", label: "A", type: "number" }],
+    };
+    expect(configFromDraft(draftFromConfig(stored))).toEqual(stored);
+  });
+
+  it("keeps a formula with spaces around it, and trims one that is edited", () => {
+    const stored = {
+      columns: [
+        { key: "a", label: "A", type: "number" },
+        { key: "b", label: "B", type: "number", compute: "  a * 2 " },
+      ],
+    };
+    let d = draftFromConfig(stored);
+    expect(configFromDraft(d)).toEqual(stored);
+    d = setCompute(d, d.columns[1]?.uid ?? "", "a * 2  ");
+    expect(configFromDraft(d)).toEqual(stored);
+    d = setCompute(d, d.columns[1]?.uid ?? "", "a * 3 ");
+    expect(
+      (configFromDraft(d)["columns"] as Array<Record<string, unknown>>)[1]?.[
+        "compute"
+      ],
+    ).toBe("a * 3");
+  });
+
+  it("writes an empty totals list once a stored one has been emptied", () => {
+    let d = draftFromConfig(BASE);
+    d = removeTotal(d, 0);
+    expect(configFromDraft(d)["totals"]).toEqual([]);
+  });
+});
+
+describe("what is wrong with a stored definition is shown, not repaired in silence (G-3)", () => {
+  it("names an unknown sensitivity on its column", () => {
+    const stored = {
+      columns: [
+        { key: "a", label: "A", type: "text", sensitivity: "secret" },
+        { key: "b", label: "B", type: "text" },
+      ],
+    };
+    const d = draftFromConfig(stored);
+    expect(d.columns[0]?.sensitivity).toBeUndefined();
+    const errors = storedConfigErrors(stored, d);
+    expect(errors.columns[0]?.map((e) => e.code)).toEqual(["BAD_SENSITIVITY"]);
+    expect(errors.columns[1]).toEqual([]);
+  });
+
+  it("names an unknown type, an unknown property and a bad stored key", () => {
+    const stored = {
+      columns: [
+        { key: "a", label: "A", type: "money" },
+        { key: "b", label: "B", type: "text", colour: "red" },
+        { key: "Bad Key", label: "C", type: "text" },
+      ],
+    };
+    const d = draftFromConfig(stored);
+    const errors = storedConfigErrors(stored, d);
+    expect(errors.columns[0]?.map((e) => e.code)).toEqual(["BAD_TYPE"]);
+    expect(errors.columns[1]?.map((e) => e.code)).toEqual(["UNKNOWN_PROPERTY"]);
+    expect(errors.columns[2]?.map((e) => e.code)).toEqual(["BAD_KEY"]);
+  });
+
+  it("has nothing to say about a valid definition, or about something that is not a definition", () => {
+    expect(hasErrors(storedConfigErrors(BASE, draftFromConfig(BASE)))).toBe(
+      false,
+    );
+    expect(hasErrors(storedConfigErrors(null, draftFromConfig(null)))).toBe(
+      true,
+    );
+  });
+});
+
 describe("errors on the column they name (A4)", () => {
   it("has no errors for a valid draft", () => {
     expect(hasErrors(validateDraft(draftFromConfig(STORED)))).toBe(false);
@@ -521,7 +865,7 @@ describe("errors on the column they name (A4)", () => {
 
   it("puts a compute error on its column and a total error on the table", () => {
     let d = draftFromConfig(STORED);
-    d = setColumn(d, d.columns[3]?.uid ?? "", { compute: "qty * nope" });
+    d = setCompute(d, d.columns[3]?.uid ?? "", "qty * nope");
     d = {
       ...d,
       totals: [...d.totals, { column: "ghost", aggregate: "sum", label: "" }],
@@ -570,7 +914,7 @@ describe("errors on the column they name (A4)", () => {
     d = setType(d, b ?? "", "number");
     d = setColumn(d, b ?? "", { min: "9", max: "1" });
     d = setType(d, c ?? "", "number");
-    d = setColumn(d, c ?? "", { compute: "c * 2" });
+    d = setCompute(d, c ?? "", "c * 2");
     const errors = validateDraft(d);
     expect(errors.columns[0]?.map((e) => e.code)).toContain("BAD_OPTIONS");
     expect(errors.columns[1]?.map((e) => e.code)).toEqual(

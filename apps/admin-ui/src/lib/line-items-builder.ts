@@ -1,5 +1,12 @@
 import {
+  AGGREGATES,
+  COLUMN_TYPES,
   MAX_COLUMNS,
+  MAX_KEY_LENGTH,
+  RESERVED_KEYS,
+  SENSITIVITY_LEVELS,
+  isNumeric,
+  shown,
   validateConfig,
   type Aggregate,
   type ColumnType,
@@ -18,6 +25,13 @@ import {
  *
  * A column that exists in the stored definition is `saved`: its key and type never change (R16), and it
  * is retired, not removed. All of it is pure, so nothing here knows about React or the network.
+ *
+ * A compute expression and a total name the columns they mean by identity, not by key text. The key is
+ * only what the column is called right now, and the user types it one character at a time through other
+ * columns' keys, through `round` and through text that is not a key at all; if a reference followed the
+ * text, those keystrokes would repoint other columns' formulas and totals. So a reference is stored as a
+ * token for the column's `uid`, `computeText` shows the expression with the current keys, `setCompute`
+ * reads typed keys back into tokens, and `configFromDraft` writes the keys out.
  */
 
 export interface DraftColumn {
@@ -39,13 +53,17 @@ export interface DraftColumn {
   minAsText: boolean;
   maxAsText: boolean;
   decimals: string;
+  /** The expression with each column it names as a token (`ref`): read it with `computeText`, set it with `setCompute`. */
   compute: string;
+  /** The stored expression exactly as it was, so spaces around it are not rewritten by an unedited save. */
+  storedCompute: string | undefined;
   retired: boolean;
   /** Undefined means "same as the table". */
   sensitivity: Sensitivity | undefined;
 }
 
 export interface DraftTotal {
+  /** A token for the column (`ref(uid)`); text only for a stored total naming no column, so the validator can name it. */
   column: string;
   aggregate: Aggregate;
   label: string;
@@ -54,11 +72,12 @@ export interface DraftTotal {
 export interface Draft {
   columns: DraftColumn[];
   totals: DraftTotal[];
+  /** The stored definition had a `totals` property, so an unedited save keeps it even when it is empty. */
+  totalsStored: boolean;
   maxRows: string;
 }
 
-const MAX_KEY = 64;
-const RESERVED = new Set(["id", "round", "constructor", "prototype"]);
+const KEY_PATTERN = /^[a-z][a-z0-9_]*$/;
 
 let nextUid = 0;
 function uid(): string {
@@ -85,8 +104,8 @@ export function baseKeyFromLabel(label: string): string {
     .replace(/^_+|_+$/g, "");
   let key = folded.replace(/^[0-9_]+/, "");
   if (key === "") key = folded === "" ? "column" : `c_${folded}`;
-  key = key.slice(0, MAX_KEY).replace(/_+$/, "");
-  return RESERVED.has(key) ? `${key}_col` : key;
+  key = key.slice(0, MAX_KEY_LENGTH).replace(/_+$/, "");
+  return RESERVED_KEYS.has(key) ? `${key}_col` : key;
 }
 
 /** `baseKeyFromLabel`, made unique among `taken` by a numeric suffix that still fits the key limit. */
@@ -94,7 +113,7 @@ export function uniqueKey(base: string, taken: ReadonlySet<string>): string {
   if (!taken.has(base)) return base;
   for (let n = 2; ; n++) {
     const suffix = `_${n}`;
-    const candidate = `${base.slice(0, MAX_KEY - suffix.length)}${suffix}`;
+    const candidate = `${base.slice(0, MAX_KEY_LENGTH - suffix.length)}${suffix}`;
     if (!taken.has(candidate)) return candidate;
   }
 }
@@ -105,26 +124,59 @@ function takenKeys(draft: Draft, exceptUid?: string): Set<string> {
   );
 }
 
-function replaceKeyRefs(text: string, from: string, to: string): string {
-  // A key is [a-z0-9_]+, so a reference is a maximal run of those characters, and `\b` would also
-  // match inside a longer key: match whole runs and compare instead.
-  return text.replace(/[a-z0-9_]+/g, (word) => (word === from ? to : word));
+// ── References ───────────────────────────────────────────────────────────────
+
+const REF_OPEN = "\uE000";
+const REF_CLOSE = "\uE001";
+const REF_TOKEN = /\uE000([^\uE001]*)\uE001/g;
+const WORD = /[\p{L}\p{N}_]+/gu;
+
+/** The token that stands for a column in an expression or a total. */
+export function ref(uidOf: string): string {
+  return `${REF_OPEN}${uidOf}${REF_CLOSE}`;
 }
 
-/** Moves every reference to a column key (in compute expressions and totals) to the key's new name. */
-function renameReferences(draft: Draft, from: string, to: string): Draft {
-  if (from === to || from === "") return draft;
-  return {
-    ...draft,
-    columns: draft.columns.map((c) =>
-      c.compute === ""
-        ? c
-        : { ...c, compute: replaceKeyRefs(c.compute, from, to) },
-    ),
-    totals: draft.totals.map((t) =>
-      t.column === from ? { ...t, column: to } : t,
-    ),
-  };
+/** The column a token stands for, when the text is exactly one token. */
+export function refTarget(token: string): string | undefined {
+  const match = /^\uE000([^\uE001]*)\uE001$/.exec(token);
+  return match?.[1];
+}
+
+function referable(key: string): boolean {
+  return (
+    KEY_PATTERN.test(key) &&
+    key.length <= MAX_KEY_LENGTH &&
+    !RESERVED_KEYS.has(key)
+  );
+}
+
+/** Key text to column, for the keys that can be referred to: valid, not reserved, and on one column only. */
+function referableKeys(draft: Draft): Map<string, string> {
+  const found = new Map<string, string>();
+  const twice = new Set<string>();
+  for (const c of draft.columns) {
+    if (!referable(c.key)) continue;
+    if (found.has(c.key)) twice.add(c.key);
+    else found.set(c.key, c.uid);
+  }
+  for (const key of twice) found.delete(key);
+  return found;
+}
+
+/** Typed text to tokens: every whole word that is exactly one column's key becomes that column. */
+function tokenize(draft: Draft, input: string): string {
+  const byKey = referableKeys(draft);
+  return input.replace(/[\uE000\uE001]/g, "").replace(WORD, (word) => {
+    const target = byKey.get(word);
+    return target === undefined ? word : ref(target);
+  });
+}
+
+/** Tokens back to the keys the columns have now. A token for a column that is gone gives nothing. */
+function resolveRefs(draft: Draft, input: string): string {
+  return input.replace(REF_TOKEN, (_all, target: string) => {
+    return draft.columns.find((c) => c.uid === target)?.key ?? "";
+  });
 }
 
 // ── Building a draft ─────────────────────────────────────────────────────────
@@ -145,6 +197,7 @@ export function blankColumn(draft: Draft): DraftColumn {
     maxAsText: false,
     decimals: "",
     compute: "",
+    storedCompute: undefined,
     retired: false,
     sensitivity: undefined,
   };
@@ -152,7 +205,12 @@ export function blankColumn(draft: Draft): DraftColumn {
 
 /** A new field starts with one empty column: a definition needs at least one. */
 export function emptyDraft(): Draft {
-  const empty: Draft = { columns: [], totals: [], maxRows: "" };
+  const empty: Draft = {
+    columns: [],
+    totals: [],
+    totalsStored: false,
+    maxRows: "",
+  };
   return { ...empty, columns: [blankColumn(empty)] };
 }
 
@@ -165,21 +223,6 @@ function numberText(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-const TYPES: readonly ColumnType[] = [
-  "text",
-  "number",
-  "currency",
-  "date",
-  "enum",
-];
-const AGGREGATE_LIST: readonly Aggregate[] = ["sum", "count", "min", "max"];
-const LEVELS: readonly Sensitivity[] = [
-  "public",
-  "internal",
-  "pii",
-  "financial",
-];
-
 /**
  * The draft of a stored definition. Every column is `saved`. It never throws: a value of the wrong
  * shape reads as empty, so a damaged definition opens as something the admin can fix.
@@ -190,7 +233,7 @@ export function draftFromConfig(config: unknown): Draft {
   const columns: DraftColumn[] = [];
   for (const raw of rawColumns) {
     if (!isRecord(raw)) continue;
-    const type = TYPES.find((t) => t === raw["type"]) ?? "text";
+    const type = COLUMN_TYPES.find((t) => t === raw["type"]) ?? "text";
     const options = Array.isArray(raw["options"])
       ? raw["options"].filter((o): o is string => typeof o === "string")
       : [];
@@ -209,21 +252,43 @@ export function draftFromConfig(config: unknown): Draft {
       maxAsText: typeof raw["max"] === "string",
       decimals: numberText(raw["decimals"]),
       compute: text(raw["compute"]),
+      storedCompute: undefined,
       retired: raw["retired"] === true,
-      sensitivity: LEVELS.find((l) => l === raw["sensitivity"]),
+      sensitivity: SENSITIVITY_LEVELS.find((l) => l === raw["sensitivity"]),
     });
   }
+  const named: Draft = {
+    columns,
+    totals: [],
+    totalsStored: "totals" in source,
+    maxRows: numberText(source["maxRows"]),
+  };
+  const byKey = referableKeys(named);
   const rawTotals = Array.isArray(source["totals"]) ? source["totals"] : [];
   const totals: DraftTotal[] = [];
   for (const raw of rawTotals) {
     if (!isRecord(raw)) continue;
+    const column = text(raw["column"]);
+    const target = byKey.get(column);
     totals.push({
-      column: text(raw["column"]),
-      aggregate: AGGREGATE_LIST.find((a) => a === raw["aggregate"]) ?? "sum",
+      column: target === undefined ? column : ref(target),
+      aggregate: AGGREGATES.find((a) => a === raw["aggregate"]) ?? "sum",
       label: text(raw["label"]),
     });
   }
-  return { columns, totals, maxRows: numberText(source["maxRows"]) };
+  return {
+    ...named,
+    columns: columns.map((c) =>
+      c.compute === ""
+        ? c
+        : {
+            ...c,
+            storedCompute: c.compute,
+            compute: tokenize(named, c.compute),
+          },
+    ),
+    totals,
+  };
 }
 
 // ── Back to a definition ─────────────────────────────────────────────────────
@@ -261,20 +326,25 @@ export function configFromDraft(draft: Draft): Record<string, unknown> {
     if (c.min.trim() !== "") out["min"] = bound(c.min, c.minAsText);
     if (c.max.trim() !== "") out["max"] = bound(c.max, c.maxAsText);
     if (c.decimals.trim() !== "") out["decimals"] = wholeNumber(c.decimals);
-    if (c.compute.trim() !== "") out["compute"] = c.compute.trim();
+    const compute = resolveRefs(draft, c.compute).trim();
+    if (compute !== "") {
+      out["compute"] =
+        c.storedCompute?.trim() === compute ? c.storedCompute : compute;
+    }
     if (c.retired) out["retired"] = true;
     if (c.sensitivity !== undefined) out["sensitivity"] = c.sensitivity;
     return out;
   });
   const totals = draft.totals.map((t) => {
     const out: Record<string, unknown> = {
-      column: t.column,
+      column: resolveRefs(draft, t.column),
       aggregate: t.aggregate,
     };
     if (t.label.trim() !== "") out["label"] = t.label;
     return out;
   });
-  const config: Record<string, unknown> = { columns, totals };
+  const config: Record<string, unknown> = { columns };
+  if (totals.length > 0 || draft.totalsStored) config["totals"] = totals;
   if (draft.maxRows.trim() !== "")
     config["maxRows"] = wholeNumber(draft.maxRows);
   return config;
@@ -302,10 +372,22 @@ export function addColumn(draft: Draft): Draft {
 export function removeColumn(draft: Draft, uidOf: string): Draft {
   const column = draft.columns.find((c) => c.uid === uidOf);
   if (column === undefined || column.saved) return draft;
+  // An expression that named the column keeps the key it had, so the validator names it. If another
+  // column has that key now, the key is marked so the expression is refused, not silently repointed.
+  const shared = draft.columns.some(
+    (c) => c.uid !== uidOf && c.key === column.key,
+  );
+  const baked = shared ? `${column.key}?` : column.key;
   return {
     ...draft,
-    columns: draft.columns.filter((c) => c.uid !== uidOf),
-    totals: draft.totals.filter((t) => t.column !== column.key),
+    columns: draft.columns
+      .filter((c) => c.uid !== uidOf)
+      .map((c) =>
+        c.compute === ""
+          ? c
+          : { ...c, compute: c.compute.split(ref(uidOf)).join(baked) },
+      ),
+    totals: draft.totals.filter((t) => t.column !== ref(uidOf)),
   };
 }
 
@@ -320,7 +402,7 @@ export function setRetired(
     ...replaceColumn(draft, uidOf, (c) => ({ ...c, retired })),
     // a retired column cannot be totalled: the total goes with it, and returns by hand
     totals: retired
-      ? draft.totals.filter((t) => t.column !== column.key)
+      ? draft.totals.filter((t) => t.column !== ref(uidOf))
       : draft.totals,
   };
 }
@@ -341,8 +423,9 @@ export function moveColumn(
 }
 
 /**
- * Sets a column's label. A new column whose key the user has not typed gets its key from the label,
- * and references to the old key follow it. A saved column keeps its key whatever the label says.
+ * Sets a column's label. A new column whose key the user has not typed gets its key from the label;
+ * expressions and totals that name the column follow it, because they hold the column, not the key.
+ * A saved column keeps its key whatever the label says.
  */
 export function setLabel(draft: Draft, uidOf: string, label: string): Draft {
   const column = draft.columns.find((c) => c.uid === uidOf);
@@ -351,24 +434,17 @@ export function setLabel(draft: Draft, uidOf: string, label: string): Draft {
     return replaceColumn(draft, uidOf, (c) => ({ ...c, label }));
   }
   const key = uniqueKey(baseKeyFromLabel(label), takenKeys(draft, uidOf));
-  const relabelled = replaceColumn(draft, uidOf, (c) => ({
-    ...c,
-    label,
-    key,
-  }));
-  return renameReferences(relabelled, column.key, key);
+  return replaceColumn(draft, uidOf, (c) => ({ ...c, label, key }));
 }
 
-/** Sets the key of a column that is not saved. The text is taken as typed; `validateDraft` judges it. */
+/**
+ * Sets the key of a column that is not saved. The text is taken as typed, whatever it is on the way to
+ * the key the user wants; `validateDraft` judges it. No other column's expression or total changes.
+ */
 export function setKey(draft: Draft, uidOf: string, key: string): Draft {
   const column = draft.columns.find((c) => c.uid === uidOf);
   if (column === undefined || column.saved) return draft;
-  const edited = replaceColumn(draft, uidOf, (c) => ({
-    ...c,
-    key,
-    keyEdited: true,
-  }));
-  return renameReferences(edited, column.key, key);
+  return replaceColumn(draft, uidOf, (c) => ({ ...c, key, keyEdited: true }));
 }
 
 /** Sets the type of a column that is not saved, and drops what the new type cannot carry. */
@@ -377,7 +453,7 @@ export function setType(draft: Draft, uidOf: string, type: ColumnType): Draft {
   if (column === undefined || column.saved || column.type === type) {
     return draft;
   }
-  const numeric = type === "number" || type === "currency";
+  const numeric = isNumeric(type);
   return replaceColumn(draft, uidOf, (c) => ({
     ...c,
     type,
@@ -396,39 +472,41 @@ export function setColumn(
   change: Partial<
     Pick<
       DraftColumn,
-      | "required"
-      | "options"
-      | "min"
-      | "max"
-      | "decimals"
-      | "compute"
-      | "sensitivity"
+      "required" | "options" | "min" | "max" | "decimals" | "sensitivity"
     >
   >,
 ): Draft {
   return replaceColumn(draft, uidOf, (c) => ({ ...c, ...change }));
 }
 
+/** A column's expression as text, each column it names shown by its key now. */
+export function computeText(draft: Draft, uidOf: string): string {
+  const column = draft.columns.find((c) => c.uid === uidOf);
+  return column === undefined ? "" : resolveRefs(draft, column.compute);
+}
+
+/** Sets a column's expression from typed text: each whole word that is exactly one column's key becomes that column. */
+export function setCompute(draft: Draft, uidOf: string, input: string): Draft {
+  return replaceColumn(draft, uidOf, (c) => ({
+    ...c,
+    compute: tokenize(draft, input),
+  }));
+}
+
 export function addTotal(draft: Draft): Draft {
   const used = new Set(draft.totals.map((t) => t.column));
+  const free = (c: DraftColumn): boolean => !c.retired && !used.has(ref(c.uid));
   const candidate =
-    draft.columns.find(
-      (c) =>
-        !c.retired &&
-        !used.has(c.key) &&
-        (c.type === "number" || c.type === "currency"),
-    ) ?? draft.columns.find((c) => !c.retired && !used.has(c.key));
+    draft.columns.find((c) => free(c) && isNumeric(c.type)) ??
+    draft.columns.find(free);
   if (candidate === undefined) return draft;
   return {
     ...draft,
     totals: [
       ...draft.totals,
       {
-        column: candidate.key,
-        aggregate:
-          candidate.type === "number" || candidate.type === "currency"
-            ? "sum"
-            : "count",
+        column: ref(candidate.uid),
+        aggregate: isNumeric(candidate.type) ? "sum" : "count",
         label: "",
       },
     ],
@@ -480,7 +558,9 @@ function attach(
   if (column !== undefined) {
     let found = false;
     for (let i = 0; i < draft.columns.length; i++) {
-      if (draft.columns[i]?.key === column) {
+      const key = draft.columns[i]?.key;
+      // the validator names a key over the limit by its cut-off form (`shown`)
+      if (key !== undefined && (key === column || shown(key) === column)) {
         errors.columns[i]?.push(error);
         found = true;
       }
@@ -494,6 +574,21 @@ function attach(
 export function validateDraft(draft: Draft): DraftErrors {
   const errors = emptyErrors(draft);
   const result = validateConfig(configFromDraft(draft));
+  if (result.ok) return errors;
+  for (const e of result.errors as ConfigError[]) {
+    attach(draft, errors, e.column, { code: e.code, message: e.message });
+  }
+  return errors;
+}
+
+/**
+ * What is wrong with a stored definition as it stands, for the builder to show on opening it. A
+ * draft repairs what it cannot hold (an unknown sensitivity becomes "same as the table", an unknown type
+ * becomes text), so only the stored value can say that a column meant to be restricted no longer is.
+ */
+export function storedConfigErrors(config: unknown, draft: Draft): DraftErrors {
+  const errors = emptyErrors(draft);
+  const result = validateConfig(config);
   if (result.ok) return errors;
   for (const e of result.errors as ConfigError[]) {
     attach(draft, errors, e.column, { code: e.code, message: e.message });

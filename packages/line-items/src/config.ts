@@ -110,7 +110,12 @@ export type ConfigResult =
 // `id` is a row's own id and `round` is the one function in the grammar. `constructor` and `prototype`
 // name members every JavaScript object inherits: a column with one of those keys would read the
 // inherited member for an empty cell (#1311, from the #1294 review).
-const RESERVED_KEYS = new Set(["id", "round", "constructor", "prototype"]);
+export const RESERVED_KEYS: ReadonlySet<string> = new Set([
+  "id",
+  "round",
+  "constructor",
+  "prototype",
+]);
 const KEY_PATTERN = /^[a-z][a-z0-9_]*$/;
 const COLUMN_PROPERTIES = new Set([
   "key",
