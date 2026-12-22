@@ -2209,6 +2209,18 @@
       "min": "{{column}} mínimo",
       "max": "{{column}} máximo"
     },
-    "differsFromTotal": "El importe guardado {{stored}} difiere del total de los artículos {{total}}"
+    "differsFromTotal": "El importe guardado {{stored}} difiere del total de los artículos {{total}}",
+    "sensitivity": {
+      "label": "Sensibilidad",
+      "sameAsTable": "Igual que la tabla",
+      "levels": {
+        "public": "Público",
+        "internal": "Interno",
+        "pii": "Datos personales",
+        "financial": "Financiero"
+      },
+      "hint": "Una columna personal o financiera se oculta en la auditoría y en las lecturas de socios, igual que una columna calculada que la usa. La búsqueda sigue encontrando su texto y el borrado no lo elimina.",
+      "tableNote": "La tabla está marcada como «{{level}}», así que todas las columnas se ocultan, elija lo que elija aquí."
+    }
   }
 }

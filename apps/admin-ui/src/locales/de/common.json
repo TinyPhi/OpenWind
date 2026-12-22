@@ -2209,6 +2209,18 @@
       "min": "Niedrigster Wert {{column}}",
       "max": "Höchster Wert {{column}}"
     },
-    "differsFromTotal": "Der gespeicherte Betrag {{stored}} weicht von der Positionssumme {{total}} ab"
+    "differsFromTotal": "Der gespeicherte Betrag {{stored}} weicht von der Positionssumme {{total}} ab",
+    "sensitivity": {
+      "label": "Vertraulichkeit",
+      "sameAsTable": "Wie die Tabelle",
+      "levels": {
+        "public": "Öffentlich",
+        "internal": "Intern",
+        "pii": "Personenbezogene Daten",
+        "financial": "Finanzdaten"
+      },
+      "hint": "Eine personenbezogene oder finanzielle Spalte wird im Audit und in Partner-Abfragen geschwärzt, ebenso eine berechnete Spalte, die sie verwendet. Die Suche findet ihren Text weiterhin, und die Löschung entfernt ihn nicht.",
+      "tableNote": "Die Tabelle ist als „{{level}}“ markiert, daher wird jede Spalte geschwärzt, egal was Sie hier wählen."
+    }
   }
 }

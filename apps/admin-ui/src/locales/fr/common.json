@@ -2209,6 +2209,18 @@
       "min": "{{column}} minimum",
       "max": "{{column}} maximum"
     },
-    "differsFromTotal": "Le montant enregistré {{stored}} diffère du total des articles {{total}}"
+    "differsFromTotal": "Le montant enregistré {{stored}} diffère du total des articles {{total}}",
+    "sensitivity": {
+      "label": "Sensibilité",
+      "sameAsTable": "Comme le tableau",
+      "levels": {
+        "public": "Public",
+        "internal": "Interne",
+        "pii": "Données personnelles",
+        "financial": "Financier"
+      },
+      "hint": "Une colonne personnelle ou financière est masquée dans l’audit et dans les lectures des partenaires, tout comme une colonne calculée qui l’utilise. La recherche trouve toujours son texte, et l’effacement ne le supprime pas.",
+      "tableNote": "Le tableau est marqué « {{level}} » : toutes les colonnes sont donc masquées, quel que soit votre choix ici."
+    }
   }
 }
