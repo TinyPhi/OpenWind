@@ -155,4 +155,27 @@ describe("SandboxesTable", () => {
     fireEvent.click(screen.getByText("Actions for Bravo Sandbox"));
     expect(onSelect).not.toHaveBeenCalled();
   });
+
+  it("shows the demo pack and its version under the name of a sandbox that has one, and nothing for the others (#1261)", () => {
+    const first = SANDBOXES[0] as SandboxView;
+    render(
+      <SandboxesTable
+        sandboxes={[
+          {
+            ...first,
+            demoPack: "housekeeping-residential",
+            demoPackVersion: "3",
+          },
+          ...SANDBOXES.slice(1),
+        ]}
+        onSelect={vi.fn()}
+        onActionDone={vi.fn()}
+      />,
+    );
+
+    expect(screen.getAllByText(/^Pack: /)).toHaveLength(1);
+    expect(
+      screen.getByText("Pack: housekeeping-residential (v3)"),
+    ).toBeTruthy();
+  });
 });
