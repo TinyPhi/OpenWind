@@ -221,10 +221,10 @@ describe("saved columns are protected (A3)", () => {
     d = setRetired(d, qty, false);
     expect(d.columns[1]?.retired).toBe(false);
 
-    let added = addColumn(d);
+    const added = addColumn(d);
     const fresh = added.columns[added.columns.length - 1]?.uid ?? "";
     expect(setRetired(added, fresh, true)).toBe(added);
-    added = removeColumn(added, fresh);
+    expect(removeColumn(added, fresh).columns).toHaveLength(d.columns.length);
     expect(setRetired(d, "no-such-uid", true)).toBe(d);
   });
 
