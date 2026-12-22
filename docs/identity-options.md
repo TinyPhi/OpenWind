@@ -28,9 +28,9 @@ Two different jobs, which matter when you compare options:
 
 ### Zitadel Cloud, what to check before relying on it
 
-Pricing and limits as read from the vendor's pricing page on 2026-12-09; check the page again before you plan:
-the free plan is $0 with unlimited users and organisations and 100 daily active users, in the EU, US, Switzerland or
-Australia; the Pro plan is $100 a month for 25,000 daily active users and is the plan that lists a custom domain.
+Prices and limits change, so they are not copied here; read the vendor's pricing page before you plan. What to look for:
+the daily-active-user limit of the free plan against the number of people who will sign in, the regions on offer, and
+which plan lists a custom domain (you need one if the sign-in page should carry your own host name).
 
 To use it, set the Zitadel settings (`ZITADEL_URL` or the issuer, JWKS and introspection URLs, and the client ids) to
 the Cloud instance, and create a service account for provisioning. These parts have **not** been run against a Cloud
@@ -57,6 +57,10 @@ OpenWind rather than in the Zitadel profile.
   skipped, a prospect's upload is stored unscanned and served to others in that sandbox from a host under OpenWind's name.
   Skip it only on a laptop or a presenter-only demo (see `docs/local-setup.md` and `docs/deployment-hardening.md`).
 - **Prospects:** each gets a sandbox with seeded accounts, a login link and a password. No email is involved.
+  The passwords are random and made for that sandbox, so one password is never shared between prospects. The platform
+  admin who creates the sandbox reads them once on the handover screen (they are kept for 7 days, then gone) and gives
+  them to the prospect directly. Nothing rotates them after the demo, and deleting a sandbox does not yet remove its
+  accounts from Zitadel (#1265): when a demo is over, remove them there.
 
 ## Decisions, 2026-12-09
 

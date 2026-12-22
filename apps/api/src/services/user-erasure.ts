@@ -164,7 +164,7 @@ export type UserErasureResult = {
   reportingAuditRowsPseudonymised: number;
   /**
    * The WhatsApp number the user had agreed to (ADR-025 Decision 5), now
-   * removed from tenants.config with their consent and summary entries. The
+   * removed from the tenant config with their consent and summary entries. The
    * caller opts it out at NMS once the erasure has committed; null if none.
    */
   whatsappPhone: string | null;
@@ -734,7 +734,7 @@ export async function eraseUserFromTenant(
     );
 
   // ADR-025 Decision 5: the user's WhatsApp consent (with the number they
-  // agreed to) and summary schedule live in tenants.config, per user. Only
+  // agreed to) and summary schedule live in the tenant config, per user. Only
   // those two entries are removed; the rest of config is left alone.
   const whatsappPhone = await removeWhatsAppUserEntries(
     tx,

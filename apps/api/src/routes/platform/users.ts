@@ -274,7 +274,7 @@ usersRouter.delete(
       return erased.whatsappPhone;
     });
 
-    // ADR-025 Decision 5: the WhatsApp number is gone from tenants.config; opt it out at the
+    // ADR-025 Decision 5: the WhatsApp number is gone from the tenant config; opt it out at the
     // organisation's NMS project too. Best effort, logged by masked number only, never thrown.
     if (whatsappPhone !== null) {
       await optOutWhatsAppNumber(tenantId, whatsappPhone, {

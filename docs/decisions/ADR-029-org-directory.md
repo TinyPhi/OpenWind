@@ -1,8 +1,8 @@
 # ADR-029: Org Directory — A Read-Only, Tenant-Scoped Mirror of Reporting Lines From the Identity Provider
 
-**Status:** Proposed
+**Status:** Accepted (owner, 2026-12-21, as written). The directory shipped on 2026-09-30 to 10-01 (`docs/specs/org-directory.md`).
 **Date:** 2026-12-08
-**Deciders:** Engineering Lead and project owner (acceptance pending)
+**Deciders:** Engineering Lead and project owner (accepted 2026-12-21)
 **Related to:** ADR-001 (tenancy, RLS), ADR-016 (teams as plain tables, not modules), ADR-015 (erasure, retention), `docs/specs/org-directory.md`
 **Supersedes:** —
 **Superseded by:** —

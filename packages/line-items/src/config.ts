@@ -26,6 +26,15 @@ export const COLUMN_TYPES = [
 ] as const;
 export type ColumnType = (typeof COLUMN_TYPES)[number];
 
+/** The same four levels a field has. Only `pii` and `financial` redact. */
+export const SENSITIVITY_LEVELS = [
+  "public",
+  "internal",
+  "pii",
+  "financial",
+] as const;
+export type Sensitivity = (typeof SENSITIVITY_LEVELS)[number];
+
 export const AGGREGATES = ["sum", "count", "min", "max"] as const;
 export type Aggregate = (typeof AGGREGATES)[number];
 
@@ -41,6 +50,11 @@ export interface ColumnDef {
   compute?: string;
   /** Hidden from forms; values already stored stay in the record (Decision 9). */
   retired?: boolean;
+  /**
+   * This column's own level (ADR-026 Amendment 1). Absent means "same as the table". It can raise what is
+   * redacted but never lowers the table's level; see `redactedColumnKeys`.
+   */
+  sensitivity?: Sensitivity;
 }
 
 export interface TotalDef {
@@ -65,6 +79,7 @@ export type ConfigErrorCode =
   | "DUPLICATE_KEY"
   | "BAD_LABEL"
   | "BAD_TYPE"
+  | "BAD_SENSITIVITY"
   | "BAD_OPTIONS"
   | "BAD_RANGE"
   | "BAD_DECIMALS"
@@ -108,6 +123,7 @@ const COLUMN_PROPERTIES = new Set([
   "decimals",
   "compute",
   "retired",
+  "sensitivity",
 ]);
 const TOTAL_PROPERTIES = new Set(["column", "aggregate", "label"]);
 const CONFIG_PROPERTIES = new Set(["columns", "totals", "maxRows"]);
@@ -208,6 +224,18 @@ function checkColumn(
   }
   if (raw["retired"] !== undefined && typeof raw["retired"] !== "boolean") {
     fail("BAD_TYPE", `Column '${key}': retired must be true or false.`);
+  }
+
+  const sensitivity = raw["sensitivity"];
+  if (
+    sensitivity !== undefined &&
+    (typeof sensitivity !== "string" ||
+      !(SENSITIVITY_LEVELS as readonly string[]).includes(sensitivity))
+  ) {
+    fail(
+      "BAD_SENSITIVITY",
+      `Column '${key}' has sensitivity '${shown(sensitivity)}'; use one of ${SENSITIVITY_LEVELS.join(", ")}.`,
+    );
   }
 
   const options = raw["options"];
