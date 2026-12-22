@@ -26,12 +26,15 @@ import { getCacheRedis } from "@platform/redis";
 import {
   overviewHandler,
   buildOverview,
+  OVERVIEW_MAX_WORKFLOWS,
 } from "../../src/routes/dashboard/overview.js";
 
 const TENANT_A = "aaaaaaaa-0000-4000-a000-000000000081";
 const TENANT_B = "bbbbbbbb-0000-4000-b000-000000000082";
 const TENANT_C = "cccccccc-0000-4000-c000-000000000083";
 const TENANT_D = "dddddddd-0000-4000-d000-000000000084";
+const TENANT_E = "eeeeeeee-0000-4000-e000-000000000085"; // no workflows at all
+const TENANT_F = "ffffffff-0000-4000-f000-000000000086"; // 260 workflows, and states that share a label
 const NOW = new Date("2026-12-10T12:00:00Z");
 const U1 = "ovw-user-1";
 
@@ -40,6 +43,7 @@ let workflowA: string;
 let workflowB: string;
 let workflowC: string;
 let workflowD: string;
+let workflowFAlpha: string;
 
 function at(iso: string): Date {
   return new Date(`${iso}Z`);
@@ -85,6 +89,45 @@ async function addWorkflow(tenantId: string): Promise<string> {
       sortOrder: 2,
     },
   ]);
+  return wf.id;
+}
+
+/** A workflow whose states are given as [name, label, colour], none terminal, in that order. */
+async function addStates(
+  tenantId: string,
+  name: string,
+  states: Array<[string, string, string]>,
+): Promise<string> {
+  const [type] = await db
+    .insert(entityTypes)
+    .values({
+      tenantId,
+      name: `ovw_${name.toLowerCase()}`,
+      plural: `ovw_${name.toLowerCase()}s`,
+      allowCustomFields: true,
+    })
+    .returning({ id: entityTypes.id });
+  if (!type) throw new Error("entity type insert failed");
+  const [wf] = await db
+    .insert(workflows)
+    .values({
+      tenantId,
+      entityTypeId: type.id,
+      name,
+      initialState: states[0]?.[0] ?? "open",
+    })
+    .returning({ id: workflows.id });
+  if (!wf) throw new Error("workflow insert failed");
+  await db.insert(workflowStates).values(
+    states.map(([stateName, label, color], i) => ({
+      tenantId,
+      workflowId: wf.id,
+      name: stateName,
+      label,
+      color,
+      sortOrder: i,
+    })),
+  );
   return wf.id;
 }
 
@@ -171,7 +214,14 @@ async function overviewCacheKeys(pattern: string): Promise<string[]> {
 }
 
 async function clearOverviewCache(): Promise<void> {
-  for (const tenantId of [TENANT_A, TENANT_B, TENANT_C, TENANT_D]) {
+  for (const tenantId of [
+    TENANT_A,
+    TENANT_B,
+    TENANT_C,
+    TENANT_D,
+    TENANT_E,
+    TENANT_F,
+  ]) {
     const keys = await overviewCacheKeys(`overview:*:${tenantId}:*`);
     if (keys.length > 0) await getCacheRedis().del(...keys);
   }
@@ -184,6 +234,8 @@ beforeAll(async () => {
     { id: TENANT_B, name: "OVW B", slug: `ovw-b-${Date.now()}` },
     { id: TENANT_C, name: "OVW C", slug: `ovw-c-${Date.now()}` },
     { id: TENANT_D, name: "OVW D", slug: `ovw-d-${Date.now()}` },
+    { id: TENANT_E, name: "OVW E", slug: `ovw-e-${Date.now()}` },
+    { id: TENANT_F, name: "OVW F", slug: `ovw-f-${Date.now()}` },
   ]);
   const [et] = await db
     .insert(entityTypes)
@@ -213,6 +265,56 @@ beforeAll(async () => {
     assignedTo: "ovw-low",
   });
   await ticket(TENANT_D, workflowD, "open", "2026-12-09T10:00:00");
+
+  // Tenant F: more active workflows than the filter lists, and states that share a label. Names sort
+  // Alpha, Beta, Bulk 000 onward, and Gamma after the last Bulk one.
+  // A tenant has one workflow per entity type, so each workflow here gets an entity type of its own.
+  const bulkTypes = await db
+    .insert(entityTypes)
+    .values(
+      Array.from({ length: 260 }, (_, i) => ({
+        tenantId: TENANT_F,
+        name: `ovw_bulk_${i}`,
+        plural: `ovw_bulks_${i}`,
+        allowCustomFields: true,
+      })),
+    )
+    .returning({ id: entityTypes.id });
+  await db.insert(workflows).values(
+    bulkTypes.map((t, i) => ({
+      tenantId: TENANT_F,
+      entityTypeId: t.id,
+      name: `Bulk ${String(i).padStart(3, "0")}`,
+      initialState: "open",
+    })),
+  );
+  const blue = "#3b82f6";
+  const amber = "#f59e0b";
+  const alpha = await addStates(TENANT_F, "Alpha", [
+    ["open", "Open", blue],
+    ["review_a", "Review", amber],
+    ["review_b", "Review", amber],
+  ]);
+  const beta = await addStates(TENANT_F, "Beta", [
+    ["open", "Open", blue],
+    ["waiting", "Waiting", "#ef4444"],
+  ]);
+  const gamma = await addStates(TENANT_F, "Gamma", [
+    ["waiting", "Waiting", "#10b981"],
+  ]);
+  workflowFAlpha = alpha;
+  for (const [wf, state, times] of [
+    [alpha, "open", 2],
+    [alpha, "review_a", 1],
+    [alpha, "review_b", 1],
+    [beta, "open", 1],
+    [beta, "waiting", 1],
+    [gamma, "waiting", 1],
+  ] as const) {
+    for (let i = 0; i < times; i++) {
+      await ticket(TENANT_F, wf, state, "2026-12-09T10:00:00");
+    }
+  }
 
   // Tenant C: three open states, one with no SLA, one with a zero SLA and one with a real SLA, and an old
   // open record in each. Only the last may count as past SLA.
@@ -361,13 +463,14 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await clearOverviewCache();
-  const all = [TENANT_A, TENANT_B, TENANT_C, TENANT_D];
+  const all = [TENANT_A, TENANT_B, TENANT_C, TENANT_D, TENANT_E, TENANT_F];
   await db.delete(workflowEvents).where(inArray(workflowEvents.tenantId, all));
   await db
     .delete(entityInstances)
     .where(inArray(entityInstances.tenantId, all));
   await db.delete(workflowStates).where(inArray(workflowStates.tenantId, all));
   await db.delete(workflows).where(inArray(workflows.tenantId, all));
+  await db.delete(entityTypes).where(inArray(entityTypes.tenantId, all));
   await db.delete(tenantUsers).where(inArray(tenantUsers.tenantId, all));
   await db.delete(tenants).where(inArray(tenants.id, all));
   await db.delete(entityTypes).where(eq(entityTypes.id, entityTypeId));
@@ -638,6 +741,110 @@ describe("workload by person is for admins (#1341, owner decision 2026-12-21)", 
     const other = await get(["agent"], "ovw-nobody");
     expect(other).toHaveLength(1);
     expect(other).not.toEqual(await get(["agent"], "ovw-low"));
+  });
+});
+
+describe("a tenant with no workflows (#1341)", () => {
+  it("returns zero counts, empty lists and a zero-filled series", async () => {
+    const o = await buildOverview(TENANT_E, 7, undefined, NOW);
+    expect(o.kpis).toEqual({
+      open: 0,
+      overdue: 0,
+      pastSla: 0,
+      created: { current: 0, previous: 0 },
+      resolved: { current: 0, previous: 0 },
+      avgResolutionHours: null,
+    });
+    expect(o.series).toHaveLength(7);
+    expect(o.series.every((d) => d.created === 0 && d.resolved === 0)).toBe(
+      true,
+    );
+    // The age buckets are always listed, all at zero.
+    expect(o.aging.every((b) => b.count === 0)).toBe(true);
+    for (const list of [
+      o.workflows,
+      o.byState,
+      o.bySeverity,
+      o.workload,
+      o.byWorkflow,
+      o.recent,
+      o.needsAttention,
+    ]) {
+      expect(list).toEqual([]);
+    }
+  });
+
+  it("answers 200 through the route, for an admin and for an agent", async () => {
+    for (const roles of [["admin"], ["agent"]]) {
+      const res = await app({ tenantId: TENANT_E, roles }).request(
+        "/overview?days=30",
+      );
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        data: { workflows: unknown[]; byState: unknown[]; series: unknown[] };
+      };
+      expect(body.data.workflows).toEqual([]);
+      expect(body.data.byState).toEqual([]);
+      expect(body.data.series).toHaveLength(30);
+    }
+  });
+});
+
+describe("the workflow filter and the per-workflow table list up to the cap (#1341 S1)", () => {
+  it("lists more than the 50 it used to, up to the cap, by name", async () => {
+    const o = await buildOverview(TENANT_F, 7, undefined, NOW);
+    expect(OVERVIEW_MAX_WORKFLOWS).toBe(200);
+    expect(o.workflows).toHaveLength(OVERVIEW_MAX_WORKFLOWS);
+    // By name: Alpha, Beta, then the Bulk ones; "Gamma" sorts after all 260 of them and is past the cap.
+    expect(o.workflows.slice(0, 4).map((w) => w.name)).toEqual([
+      "Alpha",
+      "Beta",
+      "Bulk 000",
+      "Bulk 001",
+    ]);
+    expect(o.workflows.at(-1)?.name).toBe("Bulk 197");
+    expect(o.byWorkflow).toHaveLength(OVERVIEW_MAX_WORKFLOWS);
+  });
+
+  it("still lists every workflow of a tenant that has fewer than the cap", async () => {
+    const o = await buildOverview(TENANT_A, 7, undefined, NOW);
+    expect(o.workflows).toHaveLength(1);
+  });
+});
+
+describe("records by state (#1341 S2)", () => {
+  it("with no workflow selected, groups by label and colour across workflows", async () => {
+    const o = await buildOverview(TENANT_F, 30, undefined, NOW);
+    expect(
+      o.byState
+        .map((s) => `${s.label} ${s.color} ${s.count}`)
+        .sort((a, b) => a.localeCompare(b)),
+    ).toEqual([
+      // Alpha and Beta share "Open" in the same colour: one bar. The two Review states of Alpha share a
+      // label and a colour too: one bar. "Waiting" in two colours: two bars.
+      "Open #3b82f6 3",
+      "Review #f59e0b 2",
+      "Waiting #10b981 1",
+      "Waiting #ef4444 1",
+    ]);
+  });
+
+  it("with a workflow selected, gives one bar per state even when two share a label", async () => {
+    const o = await buildOverview(TENANT_F, 30, workflowFAlpha, NOW);
+    expect(o.byState.map((s) => `${s.label} ${s.count}`)).toEqual([
+      "Open 2",
+      "Review 1",
+      "Review 1",
+    ]);
+  });
+
+  it("keeps the order of the workflow's own states when one is selected", async () => {
+    const o = await buildOverview(TENANT_A, 7, workflowA, NOW);
+    expect(o.byState.map((s) => s.label)).toEqual([
+      "Open",
+      "In progress",
+      "Resolved",
+    ]);
   });
 });
 
