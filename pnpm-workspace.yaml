@@ -134,5 +134,15 @@ overrides:
   # export tests exercise a written workbook read back through exceljs. Revisit (drop) when exceljs
   # moves to a patched unzipper or is replaced.
   unzipper: ">=0.12.4 <0.13"
+  # GHSA-2m3w-6mh6-8j3w (high): PapaParse quadratic-time parsing of quoted CSV fields (denial of
+  # service); patched in 5.7.1. Pulled in only by @refinedev/core (it asks for ^5.3.0), for its CSV
+  # import hook, which admin-ui does not call. Pinned so the daily audit stays green; 5.7.x is
+  # inside refine's range. Revisit (drop) when refine's own range starts at a patched version.
+  papaparse: ">=5.7.1 <6"
+  # GHSA-wp8c-jm64-5g84 (high): parse5 denial of service through incorrect parsing; patched in 8.1.1.
+  # Dev-only: reached through jsdom (vitest's test environment in the api and admin-ui tests), never
+  # shipped. jsdom 29 asks for ^8.0.1, so 8.1.x is inside its range. Pinned so the daily audit stays
+  # green. Revisit (drop) when jsdom's own range starts at a patched version.
+  parse5: ">=8.1.1 <9"
   #
   # Deferred — NOT overridden, need major-version coordination first:
