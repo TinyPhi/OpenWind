@@ -16,6 +16,16 @@ import {
   updateTenantSettingsHandler,
 } from "./tenant-settings.js";
 import {
+  getWhatsAppSettingsHandler,
+  updateWhatsAppSettingsHandler,
+  saveWhatsAppCredentialsHandler,
+  removeWhatsAppCredentialsHandler,
+} from "./whatsapp-settings.js";
+import {
+  getWhatsAppTicketNameHandler,
+  updateWhatsAppTicketNameHandler,
+} from "./whatsapp-ticket-name.js";
+import {
   listTenantsHandlers,
   createTenantHandlers,
   getTenantHandlers,
@@ -37,6 +47,18 @@ router.get("/platform-settings", ...getPlatformSettingsHandler);
 router.patch("/platform-settings", ...updatePlatformSettingsHandler);
 router.get("/tenant-settings", ...getTenantSettingsHandler);
 router.patch("/tenant-settings", ...updateTenantSettingsHandler);
+router.get("/whatsapp-settings", ...getWhatsAppSettingsHandler);
+router.put("/whatsapp-settings", ...updateWhatsAppSettingsHandler);
+router.put("/whatsapp-settings/credentials", ...saveWhatsAppCredentialsHandler);
+router.delete(
+  "/whatsapp-settings/credentials",
+  ...removeWhatsAppCredentialsHandler,
+);
+router.get("/whatsapp-settings/ticket-name", ...getWhatsAppTicketNameHandler);
+router.put(
+  "/whatsapp-settings/ticket-name",
+  ...updateWhatsAppTicketNameHandler,
+);
 
 // Tenant lifecycle
 router.get("/tenants", ...listTenantsHandlers);

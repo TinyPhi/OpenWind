@@ -3,6 +3,10 @@
 > Handoff spec for the team building the email/SMS/WhatsApp delivery service.
 > OpenWind calls **your** endpoint; you own everything downstream of this contract.
 
+> **WhatsApp ticket alerts do not go through this contract.** They are sent by OpenWind's own
+> worker to each organisation's NMS project, with the organisation's own key and templates
+> (ADR-025). This contract stays the path for email, SMS and voice.
+
 Status: **draft — request format is stable, response contract needs your input** (see
 "Open questions" at the bottom).
 

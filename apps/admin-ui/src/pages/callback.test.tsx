@@ -59,6 +59,22 @@ describe("AuthCallback", () => {
     expect(fetchWithAuth).not.toHaveBeenCalled();
   });
 
+  // A ticket link opened while signed out (e.g. from a WhatsApp alert) lands on that ticket.
+  it("returns to the page saved before sign-in, once", async () => {
+    const { saveReturnPath, takeReturnPath } =
+      await import("../lib/return-path.js");
+    saveReturnPath("/records/ticket/e60c8865-f9ad-4b42-9582-baba969eb37d");
+    signinCallback.mockResolvedValue({ state: undefined });
+    renderCallback();
+
+    await waitFor(() => {
+      expect(navigateSpy).toHaveBeenCalledWith(
+        "/records/ticket/e60c8865-f9ad-4b42-9582-baba969eb37d",
+      );
+    });
+    expect(takeReturnPath()).toBeNull();
+  });
+
   // docs/specs/multi-org-sandbox.md R1 -- a code on every platform-admin sign-in.
   it("ends the previous sign-in's platform-admin MFA session on the server, then drops it", async () => {
     setPlatformAdminMfaSession("old-session");

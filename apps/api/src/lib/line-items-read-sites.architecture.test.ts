@@ -55,6 +55,7 @@ const SITES: Record<string, Verdict> = {
   // Count, delete or scrub: never returned to a caller.
   "packages/entity-engine/src/line-items-usage.ts": "audited",
   "apps/worker/src/retention-sweep.ts": "audited",
+  "apps/worker/src/whatsapp-summary.ts": "audited", // counts open/high/overdue tickets via FROM entity_instances; never reads fields
   "apps/api/src/services/user-erasure.ts": "audited",
   // Selects named columns (ids, dates, state, severity, assignee) and counts or groups them. The one read of
   // `fields` is the title of a needs-attention row: `subject`, `title` or `name`, taken only when the stored
@@ -98,6 +99,7 @@ const SITES: Record<string, Verdict> = {
   "apps/api/src/routes/dashboard/my-view.ts": "audited", // deriveTitle: `title`, `subject` or `name`, only if text
   "apps/api/src/routes/dashboard/view-builder.ts": "audited", // deriveTitle, as above
   "apps/worker/src/demo-pack/verify.ts": "audited", // matches a record by `fields->>'title'`; returns nothing
+  "apps/worker/src/whatsapp-alert-worker.ts": "audited", // reads fields.title only when typeof === "string" (opt-in per org)
   "packages/automation-engine/src/actions/dispatch-severity-notification.ts":
     "audited", // reads `team_id`
   // Evaluates transition conditions against the stored fields; never returns them.

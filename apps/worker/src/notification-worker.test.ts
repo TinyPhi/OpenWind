@@ -32,12 +32,19 @@ vi.mock("bullmq", () => ({
 }));
 
 const mockNotifyOutboundQueueAdd = vi.fn().mockResolvedValue(undefined);
+const mockNotifyWhatsAppQueueAdd = vi.fn().mockResolvedValue(undefined);
 vi.mock("./queues.js", () => ({
   connection: {},
   notifyOutboundQueue: {
     add: (...args: unknown[]) => mockNotifyOutboundQueueAdd(...args),
   },
+  notifyWhatsAppQueue: {
+    add: (...args: unknown[]) => mockNotifyWhatsAppQueueAdd(...args),
+  },
 }));
+
+const mockEnv = { NOTIFY_WHATSAPP_ENABLED: false };
+vi.mock("@platform/config", () => ({ env: mockEnv }));
 
 const mockInsertValues = vi.fn().mockReturnValue({
   onConflictDoNothing: vi.fn().mockResolvedValue(undefined),
@@ -162,6 +169,46 @@ describe("notificationWorker processor", () => {
     expect(mockNotifyOutboundQueueAdd).not.toHaveBeenCalled();
     // in-app inserts (notification + recipients) still happen
     expect(mockInsertValues).toHaveBeenCalled();
+  });
+
+  describe("WhatsApp ticket alert", () => {
+    beforeEach(() => {
+      mockNotifyWhatsAppQueueAdd.mockClear();
+      mockEnv.NOTIFY_WHATSAPP_ENABLED = true;
+    });
+
+    it("queues one alert for ticket activity, keyed by the notification", async () => {
+      await capturedProcessor!(job);
+      expect(mockNotifyWhatsAppQueueAdd).toHaveBeenCalledWith(
+        "send",
+        {
+          tenantId: "t-1",
+          notificationId: "evt-1",
+          instanceId: "i-1",
+          eventType: "entity.assigned",
+        },
+        { jobId: "whatsapp-evt-1" },
+      );
+    });
+
+    it("queues nothing while WhatsApp is off for the server", async () => {
+      mockEnv.NOTIFY_WHATSAPP_ENABLED = false;
+      await capturedProcessor!(job);
+      expect(mockNotifyWhatsAppQueueAdd).not.toHaveBeenCalled();
+    });
+
+    it("queues nothing while the outbound kill switch is off", async () => {
+      outboundEnabled = false;
+      await capturedProcessor!(job);
+      expect(mockNotifyWhatsAppQueueAdd).not.toHaveBeenCalled();
+    });
+
+    it("queues nothing for an event that isn't ticket activity", async () => {
+      await capturedProcessor!({
+        data: { ...job.data, eventType: "access.granted" },
+      });
+      expect(mockNotifyWhatsAppQueueAdd).not.toHaveBeenCalled();
+    });
   });
 });
 

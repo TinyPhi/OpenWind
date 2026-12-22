@@ -150,6 +150,10 @@ Retry/exhaustion for these channels follows ADR-014's existing policy unchanged 
 attempts, exponential backoff, system note + admin alert on exhaustion). No cross-channel
 failover (ADR-014 Decision #5 explicitly deferred this — no new evidence to revisit it yet).
 
+**WhatsApp is answered by [ADR-025](ADR-025-whatsapp-ticket-alerts.md) (2026-12-08).** WhatsApp
+ticket alerts go through each organisation's own NMS project, not through Novu, with the user's
+recorded consent. SMS and voice delivery stay as decided here (#570).
+
 ---
 
 ## Consequences

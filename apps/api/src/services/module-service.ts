@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   db,
   withTenantContext,
@@ -14,6 +14,50 @@ import {
   entityTypes,
 } from "@platform/db";
 import { logger } from "@platform/logger";
+import type { DbOrTx } from "@platform/db";
+
+/**
+ * The tenant's installed module list, read under a row lock so two writers of
+ * the list take turns.
+ */
+async function lockInstalledModules(
+  tx: DbOrTx,
+  tenantId: string,
+): Promise<string[] | null> {
+  const [row] = await tx
+    .select({ list: sql<unknown>`config -> 'installed_modules'` })
+    .from(tenants)
+    .where(eq(tenants.id, tenantId))
+    .limit(1)
+    .for("update");
+  if (!row) return null;
+  return Array.isArray(row.list) ? (row.list as string[]) : [];
+}
+
+/**
+ * Writes only `installed_modules`. The config also holds other features' keys,
+ * such as each user's WhatsApp consent and number (ADR-025), and writing the
+ * whole object back would undo a change made to them since it was read
+ * (#1220 review B-1).
+ */
+async function writeInstalledModules(
+  tx: DbOrTx,
+  tenantId: string,
+  list: string[],
+): Promise<void> {
+  await tx
+    .update(tenants)
+    .set({
+      config: sql`jsonb_set(
+        COALESCE(config, '{}'::jsonb),
+        '{installed_modules}',
+        ${JSON.stringify(list)}::jsonb,
+        true
+      )`,
+      updatedAt: new Date(),
+    })
+    .where(eq(tenants.id, tenantId));
+}
 
 // Allowlist for module slugs — prevents path traversal via slug param
 const SLUG_RE = /^[a-z0-9-]+$/;
@@ -327,17 +371,13 @@ export class ModuleService {
     // 3. Update installed modules list and record the module version in one transaction. A
     //    reinstall resets the row: the seed just run is the current one, so nothing is behind.
     await withTenantContext(tenantId, async (tx) => {
-      installedList.push(slug);
-      await tx
-        .update(tenants)
-        .set({
-          config: {
-            ...config,
-            installed_modules: installedList,
-          },
-          updatedAt: new Date(),
-        })
-        .where(eq(tenants.id, tenantId));
+      // Re-read the list under the lock: the seed took seconds.
+      const current = (await lockInstalledModules(tx, tenantId)) ?? [];
+      await writeInstalledModules(
+        tx,
+        tenantId,
+        current.includes(slug) ? current : [...current, slug],
+      );
       await tx
         .insert(tenantModuleVersions)
         .values({
@@ -382,38 +422,21 @@ export class ModuleService {
     }
 
     await withTenantContext(tenantId, async (tx) => {
-      const [tenant] = await tx
-        .select()
-        .from(tenants)
-        .where(eq(tenants.id, tenantId))
-        .limit(1);
+      const installedList = await lockInstalledModules(tx, tenantId);
 
-      if (!tenant) {
+      if (installedList === null) {
         throw new Error(`Tenant not found: ${tenantId}`);
       }
-
-      const config = (tenant.config ?? {}) as Record<string, unknown>;
-      const rawList = config.installed_modules;
-      const installedList: string[] = Array.isArray(rawList)
-        ? (rawList as string[])
-        : [];
 
       if (!installedList.includes(slug)) {
         return; // Already uninstalled
       }
 
-      const newInstalledList = installedList.filter((m) => m !== slug);
-
-      await tx
-        .update(tenants)
-        .set({
-          config: {
-            ...config,
-            installed_modules: newInstalledList,
-          },
-          updatedAt: new Date(),
-        })
-        .where(eq(tenants.id, tenantId));
+      await writeInstalledModules(
+        tx,
+        tenantId,
+        installedList.filter((m) => m !== slug),
+      );
     });
   }
 }

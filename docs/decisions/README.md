@@ -41,7 +41,7 @@ status and what amends it. Update it, including the routing table below, in the 
 | [013](ADR-013-unified-rate-limiting-strategy.md)                 | Unified rate limiting                      | Accepted                              | —                               | 3A            |
 | [014](ADR-014-notification-sla-retry-escalation.md)              | Notification SLA, retry, escalation        | Accepted                              | —                               | 3E            |
 | [015](ADR-015-observability-compliance.md)                       | Observability and compliance               | Accepted                              | —                               | 3D            |
-| [016](ADR-016-oncall-routing.md)                                 | On-call routing and severity dispatch      | Accepted                              | —                               | 3E            |
+| [016](ADR-016-oncall-routing.md)                                 | On-call routing and severity dispatch      | Accepted                              | ADR-025 (WhatsApp delivery)     | 3E            |
 | [017](ADR-017-temporal-scheduler.md)                             | Temporal scheduler                         | Accepted                              | —                               | 3F            |
 | [018](ADR-018-ai-layer.md)                                       | AI layer                                   | Accepted (2026-12-21; 3C not started) | —                               | 3C            |
 | [019](ADR-019-reporting-tenant-isolation.md)                     | Reporting tenant isolation (Superset)      | Accepted (Stage 2 gated)              | — (amended in place 2026-11-02) | 3G            |
