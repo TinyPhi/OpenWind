@@ -105,7 +105,10 @@ export function prepareLineItemsOnCreate(
     if (rows === null && field.isRequired) throw requiredError(field.name);
     out[field.name] = rows;
     written.push(field.name);
-    changes.set(field.name, lineItemsChange(config, null, rows));
+    changes.set(
+      field.name,
+      lineItemsChange(config, null, rows, field.sensitivity),
+    );
   }
   return { fields: withBumpedRevs(out, written), written, changes };
 }
@@ -146,7 +149,12 @@ export function prepareLineItemsOnUpdate(
     written.push(field.name);
     changes.set(
       field.name,
-      lineItemsChange(config, existingFields[field.name], rows),
+      lineItemsChange(
+        config,
+        existingFields[field.name],
+        rows,
+        field.sensitivity,
+      ),
     );
   }
   return { fields: out, written, changes };
@@ -191,7 +199,12 @@ export function lineItemsSummaryView(
         ? summary
         : {
             ...summary,
-            diff: lineItemsChange(config, against?.[key], value).diff,
+            diff: lineItemsChange(
+              config,
+              against?.[key],
+              value,
+              field.sensitivity,
+            ).diff,
           };
   }
   return out;

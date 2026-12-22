@@ -11,12 +11,14 @@
 import { randomUUID } from "node:crypto";
 import {
   computeTable,
+  redactedColumnKeys,
   validateConfig,
   validateRows,
   type ColumnDef,
   type ConfigError,
   type LineItemsConfig,
   type RowError,
+  type Sensitivity,
   type StoredRow,
 } from "@platform/line-items";
 import { EntityError, ValidationError, type FieldError } from "./errors.js";
@@ -426,6 +428,9 @@ export interface LineItemsChange {
     | { added: number; removed: number; changed: number; truncated: true };
 }
 
+/** What replaces the value of a redacted cell in a diff: the cell's key stays, so a reader sees that it changed. */
+const REDACTED_CELL = "[REDACTED]";
+
 function sameCell(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
@@ -435,12 +440,19 @@ function sameCell(a: unknown, b: unknown): boolean {
  * totals before and after, and a row-level diff by id listing only the cells that changed. The size
  * follows the change, not the table; if even the diff would pass `MAX_AUDIT_BYTES` it is replaced by
  * counts and `truncated: true`, so an entry stays small however many rows were replaced.
+ *
+ * A cell of a redacted column (ADR-026 Amendment 1: `redactedColumnKeys` of the definition and of the
+ * field's own level) is recorded as `[REDACTED]` on both sides, found by comparing the real values first,
+ * so a change to it still shows as a change. Row ids, the count and the totals are kept. Every audit entry,
+ * event and outbox payload takes its table diff from here, so this is the one place the cells are cut.
  */
 export function lineItemsChange(
   config: LineItemsConfig,
   before: unknown,
   after: unknown,
+  fieldSensitivity?: Sensitivity,
 ): LineItemsChange {
+  const redacted = redactedColumnKeys(config, fieldSensitivity);
   const was = storedRows(before);
   const now = storedRows(after);
   const wasTable = computeTable(config, was);
@@ -468,7 +480,9 @@ export function lineItemsChange(
     keys.delete("id");
     for (const key of [...keys].sort()) {
       if (!sameCell(previous[key], row[key])) {
-        cells[key] = { old: previous[key] ?? null, new: row[key] ?? null };
+        cells[key] = redacted.has(key)
+          ? { old: REDACTED_CELL, new: REDACTED_CELL }
+          : { old: previous[key] ?? null, new: row[key] ?? null };
         any = true;
       }
     }

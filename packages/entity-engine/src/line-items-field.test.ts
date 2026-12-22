@@ -706,3 +706,209 @@ describe("a corrupted stored table never makes a read or an audit diff throw (#1
     });
   });
 });
+
+describe("lineItemsChange redacts the cells of redacted columns (ADR-026 Amendment 1, R2, R3)", () => {
+  const rowsBefore = [
+    { id: "r1", code: "PL-1", qty: 1, unit_price: 18500, lot: "L-77" },
+    { id: "r2", code: "SC-2", qty: 8, unit_price: 1200, lot: "L-78" },
+  ];
+  const rowsAfter = [
+    { id: "r1", code: "PL-1", qty: 2, unit_price: 19999, lot: "L-77" },
+    { id: "r2", code: "SC-2", qty: 8, unit_price: 1200, lot: "L-90" },
+  ];
+  const withLevels = (levels: Record<string, string>): LineItemsConfig => ({
+    ...config,
+    columns: config.columns.map((c) =>
+      levels[c.key] === undefined
+        ? c
+        : { ...c, sensitivity: levels[c.key] as "pii" },
+    ),
+  });
+  const REDACTED = { old: "[REDACTED]", new: "[REDACTED]" };
+
+  it("gives exactly the old diff when no column has a level and the field is ordinary", () => {
+    const plain = lineItemsChange(config, rowsBefore, rowsAfter);
+    for (const level of [undefined, "public", "internal"] as const) {
+      expect(lineItemsChange(config, rowsBefore, rowsAfter, level)).toEqual(
+        plain,
+      );
+    }
+    expect(plain.diff).toEqual({
+      added: [],
+      removed: [],
+      changed: [
+        {
+          id: "r1",
+          qty: { old: 1, new: 2 },
+          unit_price: { old: 18500, new: 19999 },
+        },
+        { id: "r2", lot: { old: "L-78", new: "L-90" } },
+      ],
+    });
+  });
+
+  it("keeps the key and the row, hides both values of a financial column, and shows the other cells", () => {
+    const change = lineItemsChange(
+      withLevels({ unit_price: "financial" }),
+      rowsBefore,
+      rowsAfter,
+    );
+    expect(change.diff).toEqual({
+      added: [],
+      removed: [],
+      changed: [
+        { id: "r1", qty: { old: 1, new: 2 }, unit_price: REDACTED },
+        { id: "r2", lot: { old: "L-78", new: "L-90" } },
+      ],
+    });
+    const text = JSON.stringify(change);
+    expect(text).not.toContain("18500");
+    expect(text).not.toContain("19999");
+  });
+
+  it("still lists a row whose only change is in a redacted cell, and omits a redacted cell that did not change", () => {
+    const change = lineItemsChange(
+      withLevels({ unit_price: "financial" }),
+      rowsBefore,
+      [
+        rowsBefore[0] as (typeof rowsBefore)[0],
+        { ...rowsBefore[1]!, unit_price: 1300 },
+      ],
+    );
+    expect(change.diff).toEqual({
+      added: [],
+      removed: [],
+      changed: [{ id: "r2", unit_price: REDACTED }],
+    });
+  });
+
+  it("keeps the count and the totals, including a total of a column that uses a redacted one", () => {
+    const hidden = lineItemsChange(
+      withLevels({ unit_price: "financial" }),
+      rowsBefore,
+      rowsAfter,
+    );
+    const open = lineItemsChange(config, rowsBefore, rowsAfter);
+    expect(hidden.rowCount).toEqual(open.rowCount);
+    expect(hidden.totals).toEqual(open.totals);
+  });
+
+  it("redacts a computed column that uses a redacted column, if a cell is stored under it", () => {
+    const stored = (amount: number) => [
+      { id: "r1", code: "PL-1", qty: 1, unit_price: 5, amount },
+    ];
+    const change = lineItemsChange(
+      withLevels({ unit_price: "financial" }),
+      stored(111),
+      stored(222),
+    );
+    expect(change.diff).toEqual({
+      added: [],
+      removed: [],
+      changed: [{ id: "r1", amount: REDACTED }],
+    });
+    expect(JSON.stringify(change.diff)).not.toMatch(/111|222/);
+  });
+
+  it("carries the level through a chain of computed columns", () => {
+    const chained: LineItemsConfig = {
+      columns: [
+        { key: "base", label: "Base", type: "currency", sensitivity: "pii" },
+        { key: "mid", label: "Mid", type: "currency", compute: "base * 2" },
+        { key: "top", label: "Top", type: "currency", compute: "mid + 1" },
+        { key: "open", label: "Open", type: "text" },
+      ],
+      totals: [],
+    };
+    const change = lineItemsChange(
+      chained,
+      [{ id: "r1", base: 1, mid: 2, top: 3, open: "a" }],
+      [{ id: "r1", base: 9, mid: 8, top: 7, open: "b" }],
+    );
+    expect(change.diff).toEqual({
+      added: [],
+      removed: [],
+      changed: [
+        {
+          id: "r1",
+          base: REDACTED,
+          mid: REDACTED,
+          open: { old: "a", new: "b" },
+          top: REDACTED,
+        },
+      ],
+    });
+  });
+
+  it("redacts a text column tagged pii", () => {
+    const change = lineItemsChange(
+      withLevels({ code: "pii" }),
+      [{ id: "r1", code: "Asha Rao", qty: 1 }],
+      [{ id: "r1", code: "Meera Nair", qty: 2 }],
+    );
+    expect(change.diff).toEqual({
+      added: [],
+      removed: [],
+      changed: [{ id: "r1", code: REDACTED, qty: { old: 1, new: 2 } }],
+    });
+  });
+
+  it("redacts every cell when the field itself is pii or financial, and still keeps ids, count and totals", () => {
+    for (const level of ["pii", "financial"] as const) {
+      const change = lineItemsChange(config, rowsBefore, rowsAfter, level);
+      expect(change.diff).toEqual({
+        added: [],
+        removed: [],
+        changed: [
+          { id: "r1", qty: REDACTED, unit_price: REDACTED },
+          { id: "r2", lot: REDACTED },
+        ],
+      });
+      expect(change.totals).toEqual(
+        lineItemsChange(config, rowsBefore, rowsAfter).totals,
+      );
+    }
+  });
+
+  it("does not let a column's own public level lower the field's", () => {
+    const change = lineItemsChange(
+      withLevels({ lot: "public" }),
+      rowsBefore,
+      rowsAfter,
+      "pii",
+    );
+    expect(JSON.stringify(change)).not.toContain("L-90");
+  });
+
+  it("still replaces a diff that is too large by counts, and the counts carry no cell", () => {
+    const many = (price: number) =>
+      Array.from({ length: 200 }, (_, i) => ({
+        id: `row-${String(i).padStart(3, "0")}`,
+        unit_price: price + i,
+      }));
+    const change = lineItemsChange(
+      withLevels({ unit_price: "financial" }),
+      many(1000),
+      many(5000),
+    );
+    expect(change.diff).toEqual({
+      added: 0,
+      removed: 0,
+      changed: 200,
+      truncated: true,
+    });
+  });
+
+  it("names a row added or removed by id only, whatever its cells hold", () => {
+    const change = lineItemsChange(
+      withLevels({ unit_price: "financial", code: "pii" }),
+      [{ id: "r1", code: "Asha Rao", unit_price: 777 }],
+      [{ id: "r2", code: "Meera Nair", unit_price: 888 }],
+    );
+    expect(change.diff).toEqual({
+      added: ["r2"],
+      removed: ["r1"],
+      changed: [],
+    });
+  });
+});

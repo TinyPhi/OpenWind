@@ -6,7 +6,7 @@
  * read surface is shaped), so the field row is inserted directly, as module seed SQL would.
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
-import { eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import {
   db,
   withTenantContext,
@@ -15,6 +15,9 @@ import {
   entityFields,
   entityInstances,
   outboxEvents,
+  workflows,
+  workflowStates,
+  workflowEvents,
 } from "@platform/db";
 import {
   createEntity,
@@ -812,3 +815,394 @@ describe("the gate (#1259)", () => {
     });
   });
 });
+
+// ── Column sensitivity (ADR-026 Amendment 1, spec R2 and R3, #1259 T2) ───────────────────────────────
+
+describe("a column's sensitivity in the audit entry, the event and the outbox (#1259 T2)", () => {
+  const REDACTED = { old: "[REDACTED]", new: "[REDACTED]" };
+  const COLUMNS = [
+    { key: "code", label: "Code", type: "text", required: true },
+    { key: "qty", label: "Qty", type: "number" },
+    {
+      key: "unit_price",
+      label: "Unit price",
+      type: "currency",
+      sensitivity: "financial",
+    },
+    {
+      key: "amount",
+      label: "Amount",
+      type: "currency",
+      compute: "qty * unit_price",
+    },
+    { key: "note", label: "Note", type: "text" },
+  ];
+  const TOTALS = [
+    { column: "qty", aggregate: "sum" },
+    { column: "amount", aggregate: "sum" },
+  ];
+  let sensType = "";
+  let sensWorkflow = "";
+  const sensIds: string[] = [];
+
+  beforeAll(async () => {
+    const [type] = await db
+      .insert(entityTypes)
+      .values({
+        tenantId: TENANT,
+        name: `line_items_sens_${Date.now()}`,
+        plural: "line_items_senss",
+        allowCustomFields: true,
+      })
+      .returning({ id: entityTypes.id });
+    if (!type) throw new Error("type insert failed");
+    sensType = type.id;
+    await db.insert(entityFields).values([
+      {
+        entityTypeId: sensType,
+        tenantId: TENANT,
+        name: "title",
+        label: "Title",
+        fieldType: "text",
+        config: {},
+      },
+      {
+        entityTypeId: sensType,
+        tenantId: TENANT,
+        name: "used",
+        label: "Items used",
+        fieldType: "line_items",
+        config: { columns: COLUMNS, totals: TOTALS },
+      },
+      {
+        entityTypeId: sensType,
+        tenantId: TENANT,
+        name: "billed",
+        label: "Billed",
+        fieldType: "line_items",
+        sensitivity: "pii",
+        config: { columns: COLUMNS, totals: TOTALS },
+      },
+    ]);
+    const [wf] = await db
+      .insert(workflows)
+      .values({
+        tenantId: TENANT,
+        entityTypeId: sensType,
+        name: "Sensitive items",
+        initialState: "open",
+      })
+      .returning({ id: workflows.id });
+    if (!wf) throw new Error("workflow insert failed");
+    sensWorkflow = wf.id;
+    await db.insert(workflowStates).values({
+      tenantId: TENANT,
+      workflowId: sensWorkflow,
+      name: "open",
+      label: "Open",
+      sortOrder: 0,
+    });
+  });
+
+  afterAll(async () => {
+    await db
+      .delete(workflowEvents)
+      .where(inArray(workflowEvents.instanceId, sensIds));
+    await db
+      .delete(entityInstances)
+      .where(eq(entityInstances.entityTypeId, sensType));
+    await db
+      .delete(workflowStates)
+      .where(eq(workflowStates.workflowId, sensWorkflow));
+    await db.delete(workflows).where(eq(workflows.id, sensWorkflow));
+    await db
+      .delete(entityFields)
+      .where(eq(entityFields.entityTypeId, sensType));
+    await db.delete(entityTypes).where(eq(entityTypes.id, sensType));
+  });
+
+  async function makeSens(fields: Record<string, unknown>): Promise<string> {
+    const created = await as((tx) =>
+      createEntity(tx, TENANT, {
+        entityTypeId: sensType,
+        workflowId: sensWorkflow,
+        fields: { title: "t", ...fields },
+        createdBy: "u-1",
+      }),
+    );
+    sensIds.push(created.id);
+    return created.id;
+  }
+
+  async function eventsOf(id: string): Promise<{
+    audit: EntityAuditHookParams | undefined;
+    metadata: Record<string, unknown> | undefined;
+    outbox: Record<string, unknown> | undefined;
+  }> {
+    const [event] = await db
+      .select({ metadata: workflowEvents.metadata })
+      .from(workflowEvents)
+      .where(eq(workflowEvents.instanceId, id))
+      .orderBy(sql`created_at desc`)
+      .limit(1);
+    const outbox = await db
+      .select({ payload: outboxEvents.payload })
+      .from(outboxEvents)
+      .where(eq(outboxEvents.eventType, "entity.updated"));
+    const mine = outbox.find(
+      (o) => (o.payload as { instanceId?: string }).instanceId === id,
+    );
+    return {
+      audit: audit.find((a) => a.resourceId === id && a.action === "updated"),
+      metadata: event?.metadata as Record<string, unknown> | undefined,
+      outbox: mine?.payload as Record<string, unknown> | undefined,
+    };
+  }
+
+  /** What the audit hook was given, without its db handle (which is circular). */
+  const given = (entry: EntityAuditHookParams | undefined): string =>
+    JSON.stringify({
+      before: entry?.beforeSnapshot ?? null,
+      after: entry?.afterSnapshot ?? null,
+    });
+
+  const FIRST = [
+    { code: "PL-1", qty: 1, unit_price: 18500, note: "first lot" },
+    { code: "SC-2", qty: 8, unit_price: 1200, note: "n2" },
+  ];
+
+  it("hides a financial column and the computed column that uses it, in all three places, and keeps the rest and the totals", async () => {
+    const id = await makeSens({ used: FIRST });
+    const [r1, r2] = tableOf2(
+      (await as((tx) => getEntity(tx, TENANT, id))).fields,
+      "used",
+    ).rows;
+    audit.length = 0;
+    await as((tx) =>
+      updateEntity(tx, TENANT, id, {
+        fields: {
+          used: [
+            {
+              id: r1?.["id"],
+              code: "PL-1",
+              qty: 2,
+              unit_price: 19999,
+              note: "second lot",
+            },
+            { id: r2?.["id"], ...FIRST[1] },
+          ],
+        },
+        expectedRevs: { used: 1 },
+        actorId: "u-1",
+      }),
+    );
+    const { audit: entry, metadata, outbox } = await eventsOf(id);
+
+    const expectedDiff = {
+      added: [],
+      removed: [],
+      changed: [
+        {
+          id: r1?.["id"],
+          note: { old: "first lot", new: "second lot" },
+          qty: { old: 1, new: 2 },
+          unit_price: REDACTED,
+        },
+      ],
+    };
+    const after = entry?.afterSnapshot?.["used"] as Record<string, unknown>;
+    expect(after["diff"]).toEqual(expectedDiff);
+    expect(after).toMatchObject({
+      rowCount: 2,
+      totals: { qty: 10, amount: 39998 + 9600 },
+    });
+
+    const inEvent = (
+      metadata?.["changed"] as Record<
+        string,
+        { old: unknown; new: Record<string, unknown> }
+      >
+    )["used"];
+    expect(inEvent?.new["diff"]).toEqual(expectedDiff);
+    const inOutbox = (
+      outbox?.["changed"] as Record<
+        string,
+        { old: unknown; new: Record<string, unknown> }
+      >
+    )["used"];
+    expect(inOutbox?.new["diff"]).toEqual(expectedDiff);
+
+    for (const text of [
+      given(entry),
+      JSON.stringify(metadata),
+      JSON.stringify(outbox),
+    ]) {
+      expect(text).not.toContain("18500");
+      expect(text).not.toContain("19999");
+    }
+  });
+
+  it("a row added with a financial cell is named by id and its price appears nowhere", async () => {
+    const id = await makeSens({ used: FIRST });
+    const kept = tableOf2(
+      (await as((tx) => getEntity(tx, TENANT, id))).fields,
+      "used",
+    ).rows.map((r) => ({
+      id: r["id"],
+      code: r["code"],
+      qty: r["qty"],
+      unit_price: r["unit_price"],
+      note: r["note"],
+    }));
+    audit.length = 0;
+    await as((tx) =>
+      updateEntity(tx, TENANT, id, {
+        fields: {
+          used: [...kept, { code: "NEW-9", qty: 1, unit_price: 424242 }],
+        },
+        expectedRevs: { used: 1 },
+        actorId: "u-1",
+      }),
+    );
+    const { audit: entry, metadata, outbox } = await eventsOf(id);
+    const after = entry?.afterSnapshot?.["used"] as {
+      diff: { added: string[] };
+    };
+    expect(after.diff.added).toHaveLength(1);
+    for (const text of [
+      given(entry),
+      JSON.stringify(metadata),
+      JSON.stringify(outbox),
+    ]) {
+      expect(text).not.toContain("424242");
+    }
+  });
+
+  it("a table tagged pii has every cell redacted in the diff, and its event and outbox entry keep count and totals", async () => {
+    const id = await makeSens({
+      billed: [
+        { code: "ZZ-1", qty: 3, unit_price: 777001, note: "private note" },
+      ],
+    });
+    const [row] = tableOf2(
+      (await as((tx) => getEntity(tx, TENANT, id))).fields,
+      "billed",
+    ).rows;
+    audit.length = 0;
+    await as((tx) =>
+      updateEntity(tx, TENANT, id, {
+        fields: {
+          billed: [
+            {
+              id: row?.["id"],
+              code: "ZZ-1",
+              qty: 4,
+              unit_price: 888002,
+              note: "other note",
+            },
+          ],
+        },
+        expectedRevs: { billed: 1 },
+        actorId: "u-1",
+      }),
+    );
+    const { audit: entry, metadata, outbox } = await eventsOf(id);
+    const after = entry?.afterSnapshot?.["billed"] as Record<string, unknown>;
+    expect(after["diff"]).toMatchObject({
+      changed: [
+        {
+          id: row?.["id"],
+          note: REDACTED,
+          qty: REDACTED,
+          unit_price: REDACTED,
+        },
+      ],
+    });
+    const inEvent = (
+      metadata?.["changed"] as Record<string, { new: Record<string, unknown> }>
+    )["billed"];
+    expect(inEvent?.new).toMatchObject({ rowCount: 1, diff: "[REDACTED]" });
+    for (const text of [
+      given(entry),
+      JSON.stringify(metadata),
+      JSON.stringify(outbox),
+    ]) {
+      for (const raw of ["777001", "888002", "private note", "other note"]) {
+        expect(text).not.toContain(raw);
+      }
+    }
+  });
+
+  it("a table with no column level behaves as before: the diff shows every changed cell", async () => {
+    const id = await make({ used: THREE_ITEMS });
+    const [r1] = tableOf(
+      (await as((tx) => getEntity(tx, TENANT, id))).fields,
+    ).rows;
+    audit.length = 0;
+    await as((tx) =>
+      updateEntity(tx, TENANT, id, {
+        fields: {
+          used: [
+            { id: r1?.["id"], code: "PL-1", qty: 1, unit_price: 20000 },
+            ...THREE_ITEMS.slice(1),
+          ],
+        },
+        expectedRevs: { used: 1 },
+      }),
+    );
+    const entry = audit.find(
+      (a) => a.resourceId === id && a.action === "updated",
+    );
+    const after = entry?.afterSnapshot?.["used"] as {
+      diff: { changed: unknown[] };
+    };
+    expect(after.diff.changed).toEqual([
+      { id: r1?.["id"], unit_price: { old: 18500, new: 20000 } },
+    ]);
+  });
+
+  it("a stored definition that cannot be read produces no diff at all, and the cells appear nowhere", async () => {
+    const id = await makeSens({ used: FIRST });
+    await db
+      .update(entityFields)
+      .set({ config: { columns: "broken" } })
+      .where(
+        and(
+          eq(entityFields.entityTypeId, sensType),
+          eq(entityFields.name, "used"),
+        ),
+      );
+    try {
+      audit.length = 0;
+      await as((tx) =>
+        updateEntity(tx, TENANT, id, {
+          fields: { title: "renamed" },
+          actorId: "u-1",
+        }),
+      );
+      const entry = audit.find(
+        (a) => a.resourceId === id && a.action === "updated",
+      );
+      expect(entry?.afterSnapshot?.["used"]).toEqual({
+        rev: 1,
+        rowCount: 0,
+        totals: {},
+      });
+      expect(given(entry)).not.toContain("18500");
+    } finally {
+      await db
+        .update(entityFields)
+        .set({ config: { columns: COLUMNS, totals: TOTALS } })
+        .where(
+          and(
+            eq(entityFields.entityTypeId, sensType),
+            eq(entityFields.name, "used"),
+          ),
+        );
+    }
+  });
+});
+
+function tableOf2(fields: Record<string, unknown>, name: string): Table {
+  return fields[name] as Table;
+}
