@@ -148,6 +148,14 @@ export function SandboxesTable({
                     <div className="pa-name-cell">
                       <span className="pa-name">{s.name}</span>
                       <span className="pa-id">{shortId(s.id)}</span>
+                      {s.demoPack && (
+                        <span className="pa-muted">
+                          {t("platformAdmin.demoPackOnList", {
+                            pack: s.demoPack,
+                            version: s.demoPackVersion ?? "?",
+                          })}
+                        </span>
+                      )}
                     </div>
                   </td>
                   <td>
@@ -179,6 +187,7 @@ export function SandboxesTable({
                         trialEndsAt={s.trialEndsAt}
                         logo={s.logo}
                         loginKey={s.loginKey}
+                        demoPack={s.demoPack ?? null}
                         onDone={onActionDone}
                       />
                     </div>

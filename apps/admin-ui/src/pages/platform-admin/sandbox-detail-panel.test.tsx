@@ -78,6 +78,20 @@ describe("SandboxDetailPanel", () => {
     expect(screen.queryByText(/\/login\?org=/)).toBeNull();
   });
 
+  it("shows the demo pack and its version when the sandbox has one, and no row when it does not (#1261)", () => {
+    renderPanel({
+      ...SANDBOX,
+      demoPack: "kit-consignment",
+      demoPackVersion: "2",
+    });
+    expect(screen.getByText("Demo pack")).toBeTruthy();
+    expect(screen.getByText("kit-consignment (v2)")).toBeTruthy();
+
+    cleanup();
+    renderPanel(SANDBOX);
+    expect(screen.queryByText("Demo pack")).toBeNull();
+  });
+
   it("says when no trial end is set", () => {
     renderPanel({ ...SANDBOX, trialStatus: "none", trialEndsAt: null });
     expect(screen.getByText("No trial end set")).toBeTruthy();

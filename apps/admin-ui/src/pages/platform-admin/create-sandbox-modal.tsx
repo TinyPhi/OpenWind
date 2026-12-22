@@ -16,6 +16,15 @@ interface ProvisioningProgress {
   error: string | null;
 }
 
+/** One entry of GET /platform-admin/demo-packs: a pack installed on the server (ADR-022 Amendment 1). */
+interface DemoPackOption {
+  id: string;
+  title: string;
+  version: string;
+  /** Standard modules the pack needs. None means it brings its own configuration. */
+  requiresModules: string[];
+}
+
 interface SandboxHandover {
   tenantId: string;
   /** The sandbox's login key, for its login link (R13); null if it could not be read back. */
@@ -72,6 +81,9 @@ export function CreateSandboxModal({
   const [orgName, setOrgName] = React.useState("");
   const [trialDays, setTrialDays] = React.useState("14");
   const [installCoreModules, setInstallCoreModules] = React.useState(true);
+  const [packs, setPacks] = React.useState<DemoPackOption[]>([]);
+  // "" is no pack. The id of a pack on this server otherwise.
+  const [pack, setPack] = React.useState("");
   const [jobId, setJobId] = React.useState<string | null>(null);
   const [progress, setProgress] = React.useState<ProvisioningProgress | null>(
     null,
@@ -93,6 +105,40 @@ export function CreateSandboxModal({
     };
   }, []);
 
+  // The packs installed on the server, fetched each time the dialog opens. A server with none (production has no
+  // packs mount), or a failed fetch, simply shows no picker: the form works as it always did.
+  React.useEffect(() => {
+    if (!open) return;
+    // An object, not a `let`: the linter narrows a plain flag set only in the cleanup to "always false".
+    const request = { cancelled: false };
+    void (async () => {
+      try {
+        // fetchWithAuth returns unknown; { data: DemoPackOption[] } is GET /platform-admin/demo-packs.
+        const res = (await fetchWithAuth(
+          `${API_URL}/platform-admin/demo-packs`,
+        )) as { data: DemoPackOption[] };
+        if (!request.cancelled)
+          setPacks(Array.isArray(res.data) ? res.data : []);
+      } catch {
+        if (!request.cancelled) setPacks([]);
+      }
+    })();
+    return () => {
+      request.cancelled = true;
+    };
+  }, [open]);
+
+  const chosenPack = packs.find((p) => p.id === pack);
+
+  // A pack decides the standard-modules box: one that lists required modules needs them, one that does not brings
+  // its own configuration and must not share the sandbox with their sample data. The API refuses the other
+  // combination, so the box follows the pack instead of letting the admin build a request that is refused.
+  function handlePackChange(id: string): void {
+    setPack(id);
+    const chosen = packs.find((p) => p.id === id);
+    if (chosen) setInstallCoreModules(chosen.requiresModules.length > 0);
+  }
+
   const trialDaysNumber = Number(trialDays);
   const trialDaysValid =
     Number.isInteger(trialDaysNumber) &&
@@ -104,6 +150,7 @@ export function CreateSandboxModal({
     setOrgName("");
     setTrialDays("14");
     setInstallCoreModules(true);
+    setPack("");
     setJobId(null);
     setProgress(null);
     setHandover(null);
@@ -158,6 +205,7 @@ export function CreateSandboxModal({
           orgName: orgName.trim(),
           trialDays: trialDaysNumber,
           installCoreModules,
+          ...(chosenPack ? { pack: chosenPack.id } : {}),
         }),
       })) as { data: { jobId: string } };
       setJobId(res.data.jobId);
@@ -445,6 +493,33 @@ export function CreateSandboxModal({
                   onChange={(e) => setTrialDays(e.target.value)}
                 />
               </div>
+              {packs.length > 0 && (
+                <div className="form-group">
+                  <label htmlFor="demo-pack">
+                    {t("platformAdmin.demoPack")}
+                  </label>
+                  <select
+                    id="demo-pack"
+                    className="form-input"
+                    value={pack}
+                    onChange={(e) => handlePackChange(e.target.value)}
+                    aria-describedby="demo-pack-hint"
+                  >
+                    <option value="">{t("platformAdmin.demoPackNone")}</option>
+                    {packs.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.title} (v{p.version})
+                      </option>
+                    ))}
+                  </select>
+                  <p
+                    id="demo-pack-hint"
+                    style={{ margin: "4px 0 0", opacity: 0.75, fontSize: 13 }}
+                  >
+                    {t("platformAdmin.demoPackHint")}
+                  </p>
+                </div>
+              )}
               <div className="form-group">
                 <label
                   htmlFor="install-core-modules"
@@ -454,6 +529,8 @@ export function CreateSandboxModal({
                     id="install-core-modules"
                     type="checkbox"
                     checked={installCoreModules}
+                    // A pack sets this itself (see handlePackChange), so it cannot be changed against the pack.
+                    disabled={chosenPack !== undefined}
                     onChange={(e) => setInstallCoreModules(e.target.checked)}
                     aria-describedby="install-core-modules-hint"
                   />
@@ -463,7 +540,13 @@ export function CreateSandboxModal({
                   id="install-core-modules-hint"
                   style={{ margin: "4px 0 0", opacity: 0.75, fontSize: 13 }}
                 >
-                  {t("platformAdmin.installCoreModulesHint")}
+                  {chosenPack
+                    ? chosenPack.requiresModules.length > 0
+                      ? t("platformAdmin.demoPackNeedsModules", {
+                          modules: chosenPack.requiresModules.join(", "),
+                        })
+                      : t("platformAdmin.demoPackOwnConfig")
+                    : t("platformAdmin.installCoreModulesHint")}
                 </p>
               </div>
               {error && (

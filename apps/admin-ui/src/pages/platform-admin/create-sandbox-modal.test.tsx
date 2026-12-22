@@ -13,9 +13,17 @@ const mockFetchWithAuth = vi.fn(
   (_url: string, _options?: RequestInit): Promise<unknown> =>
     Promise.resolve({ data: {} }),
 );
+// The pack list the dialog loads when it opens (GET /platform-admin/demo-packs) has its own mock, so the queued
+// responses the tests below set up for the create, progress and handover calls are not consumed by it. A server
+// with no packs (the default here) shows no picker.
+const mockPacksFetch = vi.fn(
+  (): Promise<unknown> => Promise.resolve({ data: [] }),
+);
 vi.mock("../../lib/api.js", () => ({
   fetchWithAuth: (url: string, options?: RequestInit) =>
-    mockFetchWithAuth(url, options),
+    url.endsWith("/platform-admin/demo-packs")
+      ? mockPacksFetch()
+      : mockFetchWithAuth(url, options),
   API_URL: "/api",
 }));
 
@@ -731,5 +739,157 @@ describe("CreateSandboxModal", () => {
     mockDownloadHandoverCsv.mockImplementationOnce(() => undefined);
     fireEvent.click(screen.getByText("Download CSV"));
     expect(screen.queryByText(/Could not copy credentials/)).toBeNull();
+  });
+});
+
+describe("CreateSandboxModal demo pack picker (ADR-022 Amendment 1, #1261)", () => {
+  const OWN_CONFIG = {
+    id: "own-config-pack",
+    title: "Own configuration pack",
+    version: "2",
+    requiresModules: [],
+  };
+  const NEEDS_MODULES = {
+    id: "needs-modules-pack",
+    title: "Needs modules pack",
+    version: "1",
+    requiresModules: ["helpdesk", "crm"],
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+    mockPacksFetch.mockImplementation(() => Promise.resolve({ data: [] }));
+    vi.useRealTimers();
+  });
+
+  const modulesBox = (): HTMLInputElement =>
+    screen.getByLabelText(
+      "Include the standard business modules",
+    ) as HTMLInputElement;
+
+  function packsAre(...packs: unknown[]): void {
+    mockPacksFetch.mockImplementation(() => Promise.resolve({ data: packs }));
+  }
+
+  it("shows no picker when the server has no packs, as production has none", async () => {
+    renderModal();
+    await waitFor(() => expect(mockPacksFetch).toHaveBeenCalled());
+
+    expect(screen.queryByLabelText("Demo pack")).toBeNull();
+    expect(modulesBox().disabled).toBe(false);
+  });
+
+  it("shows no picker, and still works, when the pack list cannot be loaded", async () => {
+    mockPacksFetch.mockImplementation(() => Promise.reject(new Error("boom")));
+    renderModal();
+    await waitFor(() => expect(mockPacksFetch).toHaveBeenCalled());
+
+    expect(screen.queryByLabelText("Demo pack")).toBeNull();
+    expect(screen.getByLabelText("Organization name")).toBeTruthy();
+  });
+
+  it("lists the packs with their versions, and None first", async () => {
+    packsAre(OWN_CONFIG, NEEDS_MODULES);
+    renderModal();
+
+    const select = (await screen.findByLabelText(
+      "Demo pack",
+    )) as HTMLSelectElement;
+
+    expect([...select.options].map((o) => o.textContent)).toEqual([
+      "None",
+      "Own configuration pack (v2)",
+      "Needs modules pack (v1)",
+    ]);
+    expect(select.value).toBe("");
+  });
+
+  it("unticks and locks the standard-modules box for a pack that brings its own configuration, and sends the pack", async () => {
+    packsAre(OWN_CONFIG, NEEDS_MODULES);
+    mockFetchWithAuth.mockResolvedValueOnce({ data: { jobId: "job-1" } });
+    mockFetchWithAuth.mockResolvedValue({
+      data: {
+        status: "running",
+        currentStep: "applying_pack",
+        completedSteps: 5,
+        totalSteps: 9,
+        error: null,
+      },
+    });
+    renderModal();
+    const select = await screen.findByLabelText("Demo pack");
+
+    fireEvent.change(select, { target: { value: "own-config-pack" } });
+
+    expect(modulesBox().checked).toBe(false);
+    expect(modulesBox().disabled).toBe(true);
+    expect(
+      screen.getByText(/brings its own configuration, so the standard modules/),
+    ).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Organization name"), {
+      target: { value: "Acme Sandbox" },
+    });
+    fireEvent.click(screen.getByText("Create sandbox"));
+    await waitFor(() => screen.getByText("applying_pack"));
+
+    const body = JSON.parse(
+      String(mockFetchWithAuth.mock.calls[0]?.[1]?.body),
+    ) as Record<string, unknown>;
+    expect(body).toMatchObject({
+      orgName: "Acme Sandbox",
+      installCoreModules: false,
+      pack: "own-config-pack",
+    });
+  });
+
+  it("ticks and locks the box, naming the modules, for a pack that needs them", async () => {
+    packsAre(OWN_CONFIG, NEEDS_MODULES);
+    renderModal();
+    const select = await screen.findByLabelText("Demo pack");
+
+    fireEvent.change(select, { target: { value: "needs-modules-pack" } });
+
+    expect(modulesBox().checked).toBe(true);
+    expect(modulesBox().disabled).toBe(true);
+    expect(
+      screen.getByText(/needs the standard business modules \(helpdesk, crm\)/),
+    ).toBeTruthy();
+  });
+
+  it("gives the box back when None is chosen again, and sends no pack", async () => {
+    packsAre(OWN_CONFIG);
+    mockFetchWithAuth.mockResolvedValueOnce({ data: { jobId: "job-1" } });
+    mockFetchWithAuth.mockResolvedValue({
+      data: {
+        status: "running",
+        currentStep: "creating_org",
+        completedSteps: 0,
+        totalSteps: 9,
+        error: null,
+      },
+    });
+    renderModal();
+    const select = await screen.findByLabelText("Demo pack");
+    fireEvent.change(select, { target: { value: "own-config-pack" } });
+    expect(modulesBox().disabled).toBe(true);
+
+    fireEvent.change(select, { target: { value: "" } });
+
+    expect(modulesBox().disabled).toBe(false);
+    fireEvent.change(screen.getByLabelText("Organization name"), {
+      target: { value: "Acme Sandbox" },
+    });
+    fireEvent.click(screen.getByText("Create sandbox"));
+    await waitFor(() => expect(mockFetchWithAuth).toHaveBeenCalled());
+    const body = JSON.parse(
+      String(mockFetchWithAuth.mock.calls[0]?.[1]?.body),
+    ) as Record<string, unknown>;
+    expect("pack" in body).toBe(false);
   });
 });

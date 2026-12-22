@@ -241,6 +241,21 @@ class VerifiedEmailOnly(unittest.TestCase):
         del body["email"]
         self.assertEqual(zitadel_info(self.config, body)["email"], "")
 
+    def test_the_first_and_last_name_come_from_the_given_and_family_name_claims(self):
+        # #1329 S3: the profile name is the person's own claims, never the login name.
+        info = zitadel_info(self.config, self.body(email_verified=True,
+                                                   given_name="Asha", family_name="Verma"))
+        self.assertEqual((info["first_name"], info["last_name"]), ("Asha", "Verma"))
+        self.assertNotIn("testUser2", (info["first_name"], info["last_name"]))
+
+    def test_a_missing_name_claim_is_an_empty_name_not_the_login_name(self):
+        for body in (self.body(email_verified=True),
+                     self.body(email_verified=True, given_name="Asha")):
+            with self.subTest(claims=sorted(body)):
+                info = zitadel_info(self.config, body)
+                self.assertNotIn("testUser2", (info["first_name"], info["last_name"]))
+                self.assertEqual(info["last_name"], "")
+
     def test_a_new_account_with_an_unverified_address_gets_flask_appbuilders_placeholder(self):
         from flask_appbuilder.security.manager import BaseSecurityManager
 

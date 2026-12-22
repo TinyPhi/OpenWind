@@ -201,6 +201,15 @@ export interface OverviewData {
   }>;
 }
 
+/**
+ * Who is asking. "Workload by person" is for admins (owner decision on #1341, 2026-12-21): any other viewer
+ * gets only their own row and the unassigned row. Left out, the figures are unrestricted.
+ */
+export interface OverviewViewer {
+  userId: string;
+  isAdmin: boolean;
+}
+
 /** What the one statement in buildOverview returns: counts arrive as JSON numbers, a few as text. */
 type Num = number | string;
 interface RawOverview {
@@ -259,6 +268,7 @@ export async function buildOverview(
   days: number,
   workflowId: string | undefined,
   now: Date = new Date(),
+  viewer?: OverviewViewer,
 ): Promise<OverviewData> {
   const DAY_MS = 24 * 60 * 60 * 1000;
   const since = new Date(now.getTime() - days * DAY_MS);
@@ -268,6 +278,12 @@ export async function buildOverview(
   const nowTs = sql`${now.toISOString()}::timestamptz`;
   const sinceTs = sql`${since.toISOString()}::timestamptz`;
   const previousTs = sql`${previousSince.toISOString()}::timestamptz`;
+
+  // In the query, not after it: the top-assignees limit would otherwise drop a viewer who is not among them.
+  const onlyOwnRows =
+    viewer && !viewer.isAdmin
+      ? sql`AND (s.assigned_to = ${viewer.userId} OR s.assigned_to IS NULL)`
+      : sql``;
 
   return withTenantContext(tenantId, async (tx) => {
     // One statement, not one per section: the records in scope and the breached set are each built once (the
@@ -338,7 +354,7 @@ export async function buildOverview(
             FROM scope s
             LEFT JOIN tenant_users tu
               ON tu.tenant_id = ${tenantId} AND tu.user_id = s.assigned_to
-           WHERE NOT s.is_terminal
+           WHERE NOT s.is_terminal ${onlyOwnRows}
            GROUP BY s.assigned_to
         ) t WHERE ord <= ${TOP_ASSIGNEES}
       ), q_workflow_list AS (
@@ -505,13 +521,20 @@ export const overviewHandler = factory.createHandlers(
   requireRole("admin", "agent"),
   zValidator("query", QuerySchema),
   async (c) => {
-    const { tenantId } = c.get("auth");
+    const { tenantId, userId, roles } = c.get("auth");
     const { days, workflowId } = c.req.valid("query");
     try {
-      // Every caller of this route sees the same figures today; see overviewCacheKey before that changes.
+      // Who sees which workload rows decides the answer, so the viewer is part of the cache key: all admins
+      // share one entry, and every other viewer has their own.
+      const viewer = { userId, isAdmin: roles.includes("admin") };
       const data = await cachedOverview(
-        { tenantId, days, workflowId, audience: "staff" },
-        () => buildOverview(tenantId, days, workflowId),
+        {
+          tenantId,
+          days,
+          workflowId,
+          audience: viewer.isAdmin ? "admin" : `user:${userId}`,
+        },
+        () => buildOverview(tenantId, days, workflowId, new Date(), viewer),
       );
       return c.json({ data });
     } catch (err) {

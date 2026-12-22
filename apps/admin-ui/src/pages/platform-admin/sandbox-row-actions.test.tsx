@@ -581,3 +581,155 @@ describe("SandboxRowActions", () => {
     resolveRequest();
   });
 });
+
+describe("SandboxRowActions reset with a demo pack (ADR-022 Amendment 1, #1261)", () => {
+  const RESET_URL = `/api/platform-admin/sandboxes/${TENANT_ID}/reset`;
+
+  function renderWithPack(onDone: () => void = vi.fn()): () => void {
+    render(
+      <SandboxRowActions
+        tenantId={TENANT_ID}
+        tenantName="Acme Sandbox"
+        trialEndsAt={TRIAL_ENDS_AT}
+        logo={null}
+        loginKey="3f9a1c7e2b4d8a60"
+        demoPack="housekeeping-residential"
+        onDone={onDone}
+      />,
+    );
+    return onDone;
+  }
+
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it("says the pack will be loaded again, and offers to forget it instead", () => {
+    renderWithPack();
+    choose("Reset");
+
+    expect(
+      screen.getByText(/loads its demo pack, housekeeping-residential, again/),
+    ).toBeTruthy();
+    const forget = screen.getByLabelText(
+      "Forget the demo pack instead of putting it back",
+    ) as HTMLInputElement;
+    expect(forget.checked).toBe(false);
+  });
+
+  it("sends the same plain request as before when the pack is to be put back", async () => {
+    const onDone = renderWithPack();
+    choose("Reset");
+    fireEvent.click(getConfirmButton("Reset"));
+
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+    expect(mockFetchWithAuth).toHaveBeenCalledWith(RESET_URL, {
+      method: "POST",
+    });
+  });
+
+  it("sends a pack of null when the admin ticks 'forget the pack', and says it will stay empty", async () => {
+    const onDone = renderWithPack();
+    choose("Reset");
+    fireEvent.click(
+      screen.getByLabelText("Forget the demo pack instead of putting it back"),
+    );
+    expect(screen.getByText(/will no longer be put back/)).toBeTruthy();
+    fireEvent.click(getConfirmButton("Reset"));
+
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+    expect(mockFetchWithAuth).toHaveBeenCalledWith(RESET_URL, {
+      method: "POST",
+      body: JSON.stringify({ pack: null }),
+    });
+  });
+
+  it("does not remember the choice after cancelling", () => {
+    renderWithPack();
+    choose("Reset");
+    fireEvent.click(
+      screen.getByLabelText("Forget the demo pack instead of putting it back"),
+    );
+    fireEvent.click(screen.getByText("Cancel"));
+
+    choose("Reset");
+
+    expect(
+      (
+        screen.getByLabelText(
+          "Forget the demo pack instead of putting it back",
+        ) as HTMLInputElement
+      ).checked,
+    ).toBe(false);
+  });
+
+  it("keeps the choice through the code prompt, so the retry still forgets the pack", async () => {
+    const err = new Error("Enter a new verification code") as Error & {
+      status?: number;
+      code?: string;
+    };
+    err.status = 403;
+    err.code = "MFA_REAUTH_REQUIRED";
+    mockFetchWithAuth.mockRejectedValueOnce(err);
+    const onDone = renderWithPack();
+    choose("Reset");
+    fireEvent.click(
+      screen.getByLabelText("Forget the demo pack instead of putting it back"),
+    );
+    fireEvent.click(getConfirmButton("Reset"));
+    await waitFor(() => screen.getByText("Verify dialog"));
+
+    fireEvent.click(screen.getByText("Mock verify"));
+
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+    const calls = mockFetchWithAuth.mock.calls.filter(
+      (c) => c[0] === RESET_URL,
+    );
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.[1]).toEqual({
+      method: "POST",
+      body: JSON.stringify({ pack: null }),
+    });
+  });
+
+  it("adds what to do when a reset that puts a pack back fails, since the sandbox may be empty", async () => {
+    mockFetchWithAuth.mockRejectedValue(
+      new Error("Sandbox reset did not complete successfully"),
+    );
+    renderWithPack();
+    choose("Reset");
+    fireEvent.click(getConfirmButton("Reset"));
+
+    await waitFor(() => expect(mockShowAlert).toHaveBeenCalled());
+    expect(mockShowAlert.mock.calls[0]?.[0]).toBe(
+      "Sandbox reset did not complete successfully The sandbox may now be empty. Run the reset again, and check that the pack is still installed on the server.",
+    );
+  });
+
+  it("does not add that hint for 'already in progress', where nothing was wiped", async () => {
+    const err = new Error("conflict") as Error & { status?: number };
+    err.status = 409;
+    mockFetchWithAuth.mockRejectedValue(err);
+    renderWithPack();
+    choose("Reset");
+    fireEvent.click(getConfirmButton("Reset"));
+
+    await waitFor(() => expect(mockShowAlert).toHaveBeenCalled());
+    expect(String(mockShowAlert.mock.calls[0]?.[0])).not.toContain(
+      "may now be empty",
+    );
+  });
+
+  it("keeps the plain reset text and no checkbox for a sandbox without a pack", () => {
+    renderComponent();
+    choose("Reset");
+
+    expect(
+      screen.queryByLabelText(
+        "Forget the demo pack instead of putting it back",
+      ),
+    ).toBeNull();
+    expect(screen.getByText(/wipes and re-seeds all module data/)).toBeTruthy();
+  });
+});

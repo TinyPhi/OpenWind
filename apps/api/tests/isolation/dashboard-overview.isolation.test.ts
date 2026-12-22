@@ -31,6 +31,7 @@ import {
 const TENANT_A = "aaaaaaaa-0000-4000-a000-000000000081";
 const TENANT_B = "bbbbbbbb-0000-4000-b000-000000000082";
 const TENANT_C = "cccccccc-0000-4000-c000-000000000083";
+const TENANT_D = "dddddddd-0000-4000-d000-000000000084";
 const NOW = new Date("2026-12-10T12:00:00Z");
 const U1 = "ovw-user-1";
 
@@ -38,6 +39,7 @@ let entityTypeId: string;
 let workflowA: string;
 let workflowB: string;
 let workflowC: string;
+let workflowD: string;
 
 function at(iso: string): Date {
   return new Date(`${iso}Z`);
@@ -169,7 +171,7 @@ async function overviewCacheKeys(pattern: string): Promise<string[]> {
 }
 
 async function clearOverviewCache(): Promise<void> {
-  for (const tenantId of [TENANT_A, TENANT_B, TENANT_C]) {
+  for (const tenantId of [TENANT_A, TENANT_B, TENANT_C, TENANT_D]) {
     const keys = await overviewCacheKeys(`overview:*:${tenantId}:*`);
     if (keys.length > 0) await getCacheRedis().del(...keys);
   }
@@ -181,6 +183,7 @@ beforeAll(async () => {
     { id: TENANT_A, name: "OVW A", slug: `ovw-a-${Date.now()}` },
     { id: TENANT_B, name: "OVW B", slug: `ovw-b-${Date.now()}` },
     { id: TENANT_C, name: "OVW C", slug: `ovw-c-${Date.now()}` },
+    { id: TENANT_D, name: "OVW D", slug: `ovw-d-${Date.now()}` },
   ]);
   const [et] = await db
     .insert(entityTypes)
@@ -195,6 +198,21 @@ beforeAll(async () => {
   entityTypeId = et.id;
   workflowA = await addWorkflow(TENANT_A);
   workflowB = await addWorkflow(TENANT_B);
+  workflowD = await addWorkflow(TENANT_D);
+
+  // Tenant D: nine assignees, so one is outside the top 8. Eight have two open records each, "ovw-low" has one,
+  // and one record is unassigned.
+  for (let i = 1; i <= 8; i++) {
+    for (let j = 0; j < 2; j++) {
+      await ticket(TENANT_D, workflowD, "open", "2026-12-09T10:00:00", {
+        assignedTo: `ovw-top-${i}`,
+      });
+    }
+  }
+  await ticket(TENANT_D, workflowD, "open", "2026-12-09T10:00:00", {
+    assignedTo: "ovw-low",
+  });
+  await ticket(TENANT_D, workflowD, "open", "2026-12-09T10:00:00");
 
   // Tenant C: three open states, one with no SLA, one with a zero SLA and one with a real SLA, and an old
   // open record in each. Only the last may count as past SLA.
@@ -343,7 +361,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await clearOverviewCache();
-  const all = [TENANT_A, TENANT_B, TENANT_C];
+  const all = [TENANT_A, TENANT_B, TENANT_C, TENANT_D];
   await db.delete(workflowEvents).where(inArray(workflowEvents.tenantId, all));
   await db
     .delete(entityInstances)
@@ -521,6 +539,108 @@ describe("buildOverview numbers (tenant A, 7 days, fixed clock)", () => {
   });
 });
 
+describe("workload by person is for admins (#1341, owner decision 2026-12-21)", () => {
+  const asAdmin = { userId: "ovw-low", isAdmin: true };
+  const asAgent = (userId: string) => ({ userId, isAdmin: false });
+
+  it("shows an admin the top 8 assignees, whoever the admin is", async () => {
+    const o = await buildOverview(TENANT_D, 7, undefined, NOW, asAdmin);
+    expect(o.workload).toHaveLength(8);
+    expect(o.workload.every((w) => w.count === 2)).toBe(true);
+    expect(o.workload.map((w) => w.userId)).not.toContain("ovw-low");
+  });
+
+  it("shows an agent only their own row and the unassigned row", async () => {
+    const o = await buildOverview(
+      TENANT_D,
+      7,
+      undefined,
+      NOW,
+      asAgent("ovw-top-3"),
+    );
+    expect(o.workload).toEqual([
+      { userId: "ovw-top-3", name: null, count: 2 },
+      { userId: null, name: null, count: 1 },
+    ]);
+  });
+
+  it("still shows an agent who is outside the top 8 their own count", async () => {
+    const o = await buildOverview(
+      TENANT_D,
+      7,
+      undefined,
+      NOW,
+      asAgent("ovw-low"),
+    );
+    expect(o.workload).toEqual([
+      { userId: "ovw-low", name: null, count: 1 },
+      { userId: null, name: null, count: 1 },
+    ]);
+  });
+
+  it("shows an agent with no work only the unassigned row, and no one else's", async () => {
+    const o = await buildOverview(
+      TENANT_D,
+      7,
+      undefined,
+      NOW,
+      asAgent("ovw-nobody"),
+    );
+    expect(o.workload).toEqual([{ userId: null, name: null, count: 1 }]);
+  });
+
+  it("does not change any other figure for an agent", async () => {
+    const all = await buildOverview(TENANT_D, 7, undefined, NOW, asAdmin);
+    const mine = await buildOverview(
+      TENANT_D,
+      7,
+      undefined,
+      NOW,
+      asAgent("ovw-low"),
+    );
+    expect({ ...mine, workload: [] }).toEqual({ ...all, workload: [] });
+  });
+
+  it("applies through the route: an agent gets their own row, an admin the top 8, a user with both roles is an admin", async () => {
+    const get = async (roles: string[]) => {
+      const res = await app({
+        tenantId: TENANT_D,
+        roles,
+        userId: "ovw-low",
+      }).request("/overview?days=90");
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { data: { workload: unknown[] } }).data
+        .workload;
+    };
+    expect(await get(["agent"])).toHaveLength(2);
+    expect(await get(["admin"])).toHaveLength(8);
+    expect(await get(["agent", "admin"])).toHaveLength(8);
+  });
+
+  it("never serves one viewer the workload that was kept for another (cache key)", async () => {
+    await clearOverviewCache();
+    const get = async (roles: string[], userId: string) => {
+      const res = await app({ tenantId: TENANT_D, roles, userId }).request(
+        "/overview?days=90",
+      );
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { data: { workload: unknown[] } }).data
+        .workload;
+    };
+    // The admin's answer is kept first; the agent must not be handed it, and the reverse.
+    expect(await get(["admin"], "ovw-admin")).toHaveLength(8);
+    expect(await get(["agent"], "ovw-low")).toHaveLength(2);
+    expect(await get(["admin"], "ovw-admin-2")).toHaveLength(8);
+    await clearOverviewCache();
+    expect(await get(["agent"], "ovw-low")).toHaveLength(2);
+    expect(await get(["admin"], "ovw-admin")).toHaveLength(8);
+    // Two agents have their own entries: the second sees only their own row and the unassigned one.
+    const other = await get(["agent"], "ovw-nobody");
+    expect(other).toHaveLength(1);
+    expect(other).not.toEqual(await get(["agent"], "ovw-low"));
+  });
+});
+
 describe("tenant isolation", () => {
   it("shows tenant B its own numbers and its own name for the shared user id", async () => {
     const o = await buildOverview(TENANT_B, 7, undefined, NOW);
@@ -601,9 +721,11 @@ describe("GET /dashboard/overview", () => {
   });
 
   it("keeps the answer for at most a minute, under the caller's own tenant", async () => {
-    const res = await app({ tenantId: TENANT_A, roles: ["agent"] }).request(
-      "/overview?days=7",
-    );
+    const res = await app({
+      tenantId: TENANT_A,
+      roles: ["admin"],
+      userId: "ovw-admin-1",
+    }).request("/overview?days=7");
     expect(res.status).toBe(200);
     const keys = await overviewCacheKeys(`overview:*:${TENANT_A}:7:*`);
     expect(keys.length).toBeGreaterThan(0);
@@ -612,9 +734,12 @@ describe("GET /dashboard/overview", () => {
       expect(ttl).toBeGreaterThan(0);
       expect(ttl).toBeLessThanOrEqual(60);
     }
-    const again = await app({ tenantId: TENANT_A, roles: ["admin"] }).request(
-      "/overview?days=7",
-    );
+    // A second admin shares the first admin's entry; the answer is the same.
+    const again = await app({
+      tenantId: TENANT_A,
+      roles: ["admin"],
+      userId: "ovw-admin-2",
+    }).request("/overview?days=7");
     expect(await again.json()).toEqual(await res.json());
   });
 

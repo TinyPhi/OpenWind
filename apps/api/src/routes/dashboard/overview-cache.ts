@@ -18,8 +18,9 @@ const KEY_VERSION = "v1";
 
 /**
  * Everything the answer depends on is in the key. `audience` is whatever decides which figures a caller may
- * see (today every caller of the route sees the same ones); a change that lets two callers of one tenant
- * see different figures must put that difference here, or one caller is served the other's.
+ * see: the route uses "admin" for every admin and `user:<id>` for anyone else, because workload by person is
+ * for admins and another viewer gets only their own row. A change that lets two callers of one tenant see
+ * different figures must put that difference here, or one caller is served the other's.
  */
 export function overviewCacheKey(
   tenantId: string,

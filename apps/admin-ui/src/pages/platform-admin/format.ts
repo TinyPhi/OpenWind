@@ -16,6 +16,10 @@ export interface SandboxView {
   trialEndsAt: string | null;
   logo: string | null;
   loginKey: string | null;
+  /** The demo pack the sandbox was built from and a Reset re-applies (ADR-022 Amendment 1), or null. */
+  demoPack?: string | null;
+  /** The version of that pack last applied. */
+  demoPackVersion?: string | null;
 }
 
 export type PlatformAdminAction =
