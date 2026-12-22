@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { computeOrder, validateConfig, type ConfigError } from "./config.js";
+import {
+  computeOrder,
+  RESERVED_KEYS,
+  validateConfig,
+  type ConfigError,
+} from "./config.js";
 
 const base = {
   columns: [
@@ -330,6 +335,26 @@ describe("validateConfig does not echo a huge string back", () => {
     for (const e of errors) {
       expect(e.message.length).toBeLessThan(300);
       expect((e.column ?? "").length).toBeLessThan(100);
+    }
+  });
+});
+
+describe("the reserved keys", () => {
+  it("are exported, and each one is refused as a column key", () => {
+    expect([...RESERVED_KEYS].sort()).toEqual([
+      "constructor",
+      "id",
+      "prototype",
+      "round",
+    ]);
+    for (const key of RESERVED_KEYS) {
+      const result = validateConfig({
+        columns: [{ key, label: "X", type: "text" }],
+      });
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.errors.map((e) => e.code)).toContain("RESERVED_KEY");
+      }
     }
   });
 });
