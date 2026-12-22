@@ -2209,6 +2209,18 @@
       "min": "{{column}} minimo",
       "max": "{{column}} massimo"
     },
-    "differsFromTotal": "L'importo salvato {{stored}} differisce dal totale degli articoli {{total}}"
+    "differsFromTotal": "L'importo salvato {{stored}} differisce dal totale degli articoli {{total}}",
+    "sensitivity": {
+      "label": "Sensibilità",
+      "sameAsTable": "Come la tabella",
+      "levels": {
+        "public": "Pubblico",
+        "internal": "Interno",
+        "pii": "Dati personali",
+        "financial": "Finanziario"
+      },
+      "hint": "Una colonna personale o finanziaria viene oscurata nell’audit e nelle letture dei partner, così come una colonna calcolata che la usa. La ricerca ne trova ancora il testo e la cancellazione non lo rimuove.",
+      "tableNote": "La tabella è contrassegnata come «{{level}}», quindi ogni colonna viene oscurata qualunque cosa scegliate qui."
+    }
   }
 }

@@ -5361,6 +5361,16 @@ select.form-input {
 .line-items-computed {
   min-height: 44px;
 }
+.column-sensitivity {
+  min-width: 0;
+}
+.column-sensitivity-select {
+  width: 100%;
+  min-height: 44px;
+}
+.column-sensitivity .form-hint {
+  overflow-wrap: anywhere;
+}
 .line-items-computed {
   display: flex;
   align-items: center;

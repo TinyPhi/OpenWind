@@ -2209,6 +2209,18 @@
       "min": "Lowest {{column}}",
       "max": "Highest {{column}}"
     },
-    "differsFromTotal": "The stored amount {{stored}} differs from the items total {{total}}"
+    "differsFromTotal": "The stored amount {{stored}} differs from the items total {{total}}",
+    "sensitivity": {
+      "label": "Sensitivity",
+      "sameAsTable": "Same as the table",
+      "levels": {
+        "public": "Public",
+        "internal": "Internal",
+        "pii": "Personal data",
+        "financial": "Financial"
+      },
+      "hint": "A personal or financial column is redacted in the audit and in partner reads, and so is a calculated column that uses it. Search still finds its text, and erasure does not remove it.",
+      "tableNote": "The table is marked “{{level}}”, so every column is redacted whatever you choose here."
+    }
   }
 }
