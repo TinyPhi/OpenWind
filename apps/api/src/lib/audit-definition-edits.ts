@@ -309,6 +309,48 @@ export async function auditFieldRemoved(
 }
 
 /** Writes nothing when none of label, config, required, indexed, order or sensitivity changed. */
+export interface ColumnSensitivityChange {
+  column: string;
+  /** null: the column had no level of its own ("same as the table"). */
+  old: string | null;
+  new: string | null;
+}
+
+function columnLevels(config: unknown): Map<string, string | null> {
+  const levels = new Map<string, string | null>();
+  const columns =
+    typeof config === "object" && config !== null
+      ? (config as Record<string, unknown>)["columns"]
+      : undefined;
+  if (!Array.isArray(columns)) return levels;
+  for (const column of columns) {
+    if (typeof column !== "object" || column === null) continue;
+    const { key, sensitivity } = column as Record<string, unknown>;
+    if (typeof key !== "string") continue;
+    levels.set(key, typeof sensitivity === "string" ? sensitivity : null);
+  }
+  return levels;
+}
+
+/**
+ * The columns of a line-items field whose own sensitivity changed between two definitions (spec R5).
+ * A column that is new or gone is not a change of level: the definition diff in the same entry shows it.
+ * Takes any stored config, never throws, and returns nothing for a config that has no columns.
+ */
+export function columnSensitivityChanges(
+  before: unknown,
+  after: unknown,
+): ColumnSensitivityChange[] {
+  const was = columnLevels(before);
+  const changes: ColumnSensitivityChange[] = [];
+  for (const [column, level] of columnLevels(after)) {
+    if (!was.has(column)) continue;
+    const old = was.get(column) ?? null;
+    if (old !== level) changes.push({ column, old, new: level });
+  }
+  return changes;
+}
+
 export async function auditFieldUpdated(
   tx: AuditDb,
   input: Actor & {
@@ -321,6 +363,12 @@ export async function auditFieldUpdated(
     (k) => !sameJson(input.before[k], input.after[k]),
   );
   if (changed.length === 0) return;
+  // A column's level sits inside `config`, where a plain diff would bury it: name it, as a field's
+  // own level is named in `changed` (spec R5). Definitions only, never a row.
+  const columnSensitivity =
+    input.after.fieldType === "line_items"
+      ? columnSensitivityChanges(input.before.config, input.after.config)
+      : [];
   await writeAuditEntry(tx, {
     tenantId: input.tenantId,
     actorId: input.actorId,
@@ -336,6 +384,7 @@ export async function auditFieldUpdated(
       entityTypeId: input.entityTypeId,
       fieldName: input.after.name,
       changed: [...changed],
+      ...(columnSensitivity.length > 0 ? { columnSensitivity } : {}),
     },
   });
 }
