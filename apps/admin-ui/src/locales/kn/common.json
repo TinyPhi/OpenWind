@@ -2221,6 +2221,58 @@
       },
       "hint": "ವೈಯಕ್ತಿಕ ಅಥವಾ ಆರ್ಥಿಕ ಕಾಲಂ ಅನ್ನು ಆಡಿಟ್‌ನಲ್ಲಿ ಮತ್ತು ಪಾಲುದಾರರ ಓದುಗಳಲ್ಲಿ ಮರೆಮಾಡಲಾಗುತ್ತದೆ, ಅದನ್ನು ಬಳಸುವ ಲೆಕ್ಕಹಾಕಿದ ಕಾಲಂ ಕೂಡ. ಹುಡುಕಾಟ ಇನ್ನೂ ಅದರ ಪಠ್ಯವನ್ನು ಕಂಡುಕೊಳ್ಳುತ್ತದೆ, ಅಳಿಸುವಿಕೆ ಅದನ್ನು ತೆಗೆದುಹಾಕುವುದಿಲ್ಲ.",
       "tableNote": "ಕೋಷ್ಟಕವನ್ನು “{{level}}” ಎಂದು ಗುರುತಿಸಲಾಗಿದೆ, ಆದ್ದರಿಂದ ನೀವು ಇಲ್ಲಿ ಏನನ್ನು ಆರಿಸಿದರೂ ಪ್ರತಿ ಕಾಲಂ ಅನ್ನು ಮರೆಮಾಡಲಾಗುತ್ತದೆ."
+    },
+    "builder": {
+      "columns": "Columns",
+      "addColumn": "Add column",
+      "columnCount": "{{count}} of {{max}} columns",
+      "untitled": "Column {{n}}",
+      "retiredSuffix": "retired",
+      "label": "Label",
+      "key": "Key",
+      "keyHintNew": "Used in calculations. Lower-case letters, digits and underscores.",
+      "keyHintSaved": "Fixed once saved, so rows already stored stay valid.",
+      "type": "Type",
+      "typeHintSaved": "Fixed once saved.",
+      "types": {
+        "text": "Text",
+        "number": "Number",
+        "currency": "Currency",
+        "date": "Date",
+        "enum": "Choice list"
+      },
+      "required": "Required",
+      "options": "Choices (one per line)",
+      "min": "Minimum",
+      "max": "Maximum",
+      "decimals": "Decimal places",
+      "compute": "Calculated from other columns (optional)",
+      "computeHint": "For example qty * unit_price. A calculated column is filled in automatically; people cannot type into it.",
+      "moveUp": "Move {{label}} up",
+      "moveDown": "Move {{label}} down",
+      "remove": "Remove column",
+      "retire": "Retire column",
+      "restore": "Restore column",
+      "savedNote": "A saved column can be retired but not removed, because records may hold values in it.",
+      "retireDropsTotal": "Retiring this column also removes its total.",
+      "retiredNote": "Retired: hidden from forms and totals. Restoring it does not bring its total back.",
+      "totals": "Totals",
+      "totalNumber": "Total {{n}}",
+      "totalColumn": "Column",
+      "chooseColumn": "Choose a column",
+      "aggregate": "Calculation",
+      "aggregates": {
+        "sum": "Sum",
+        "count": "Count",
+        "min": "Lowest",
+        "max": "Highest"
+      },
+      "totalLabel": "Label (optional)",
+      "addTotal": "Add total",
+      "removeTotal": "Remove total",
+      "noTotals": "No totals yet.",
+      "maxRows": "Maximum rows (optional)",
+      "maxRowsHint": "Leave empty to allow up to {{max}} rows."
     }
   }
 }
