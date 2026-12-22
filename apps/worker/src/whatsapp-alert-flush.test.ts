@@ -18,8 +18,9 @@ type Template = {
 const { env, org, nms, lists, strings, flushQueue, state } = vi.hoisted(() => ({
   state: {
     available: true,
-    // The platform-wide outbound kill switch (platform_settings).
-    outbound: true,
+    // The platform-wide outbound kill switch (platform_settings);
+    // "unreadable" = the lookup fails.
+    outbound: true as boolean | "unreadable",
     credentials: true,
     orgEnabled: true,
     active: true,
@@ -118,7 +119,13 @@ vi.mock("./tenant-guard.js", () => ({
 vi.mock("@platform/db", () => ({
   withTenantContext: (_tenantId: string, fn: (tx: unknown) => unknown) =>
     fn({}),
-  isOutboundNotificationsEnabled: () => Promise.resolve(state.outbound),
+  // Fail-closed, as in @platform/db: an unreadable switch reads as off.
+  isOutboundNotificationsEnabled: () =>
+    Promise.resolve(state.outbound === true),
+  readOutboundNotificationsEnabled: () =>
+    state.outbound === "unreadable"
+      ? Promise.reject(new Error("platform_settings unreadable"))
+      : Promise.resolve(state.outbound),
 }));
 
 vi.mock("./whatsapp-membership.js", async (importOriginal) => {
@@ -358,6 +365,20 @@ describe("flushWhatsAppAlerts", () => {
     await flushWhatsAppAlerts({ tenantId: TENANT, userId: "u-bob" }, JOB, wait);
     expect(nms.send).not.toHaveBeenCalled();
     expect(lists.size).toBe(0);
+  });
+
+  it("keeps what was collected and fails for a retry when the kill switch cannot be read", async () => {
+    await queue(alert(1), alert(2));
+    state.outbound = "unreadable";
+    await expect(
+      flushWhatsAppAlerts({ tenantId: TENANT, userId: "u-bob" }, JOB, wait),
+    ).rejects.toThrow("platform_settings unreadable");
+    expect(nms.send).not.toHaveBeenCalled();
+
+    // The retry finds the alerts it took and sends them.
+    state.outbound = true;
+    await flushWhatsAppAlerts({ tenantId: TENANT, userId: "u-bob" }, JOB, wait);
+    expect(nms.send).toHaveBeenCalled();
   });
 
   it("drops what was collected when an admin turned WhatsApp off for the organisation", async () => {

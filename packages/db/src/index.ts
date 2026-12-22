@@ -35,7 +35,10 @@ export {
 } from "./middleware.js";
 export type { DbOrTx } from "./middleware.js";
 export * from "./schema/index.js";
-export { isOutboundNotificationsEnabled } from "./platform-settings.js";
+export {
+  isOutboundNotificationsEnabled,
+  readOutboundNotificationsEnabled,
+} from "./platform-settings.js";
 export {
   connectorInstallationFilter,
   connectorDefinitionExists,

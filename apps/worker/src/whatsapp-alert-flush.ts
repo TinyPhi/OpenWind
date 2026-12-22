@@ -3,7 +3,7 @@ import { Worker } from "@platform/telemetry";
 import { getRedis } from "@platform/redis";
 import { env } from "@platform/config";
 import {
-  isOutboundNotificationsEnabled,
+  readOutboundNotificationsEnabled,
   withTenantContext,
 } from "@platform/db";
 import { logger } from "@platform/logger";
@@ -276,8 +276,9 @@ export async function flushWhatsAppAlerts(
 
   // The outbound kill switch is checked when queueing, and again here: alerts
   // already collected, or retrying, must not go out once an operator turned
-  // outbound notifications off.
-  if (!(await isOutboundNotificationsEnabled())) {
+  // outbound notifications off. A failed lookup throws, so the retry finds
+  // these alerts under the job's key instead of losing them.
+  if (!(await readOutboundNotificationsEnabled())) {
     logger.info(
       { tenantId, userId, jobId, alerts: items.length },
       "WhatsApp alert: dropped — outbound notifications are off",

@@ -30,7 +30,8 @@ const { state, org, env, nms, queue, sweep } = vi.hoisted(() => ({
     credentials: true,
     // Tenants whose credentials cannot be decrypted.
     unreadable: [] as string[],
-    outbound: true,
+    // The outbound kill switch; "unreadable" = the lookup fails.
+    outbound: true as boolean | "unreadable",
     // Tenants whose consent read fails (one tenant must not stop the rest).
     failingTenants: new Set<string>(),
     tenants: [{ id: "t-1", trialEndsAt: null }] as Array<{
@@ -122,7 +123,13 @@ vi.mock("@platform/db", () => ({
     }),
   },
   tenants: {},
-  isOutboundNotificationsEnabled: () => Promise.resolve(state.outbound),
+  // Fail-closed, as in @platform/db: an unreadable switch reads as off.
+  isOutboundNotificationsEnabled: () =>
+    Promise.resolve(state.outbound === true),
+  readOutboundNotificationsEnabled: () =>
+    state.outbound === "unreadable"
+      ? Promise.reject(new Error("platform_settings unreadable"))
+      : Promise.resolve(state.outbound),
   withTenantContext: (_t: string, fn: (tx: unknown) => unknown) =>
     fn({
       execute: () => Promise.resolve([state.counts[currentUser]]),
@@ -269,6 +276,14 @@ describe("runWhatsAppSummary", () => {
       "transit unavailable",
     );
     expect(nms.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails for a retry, sending nothing, when the kill switch cannot be read", async () => {
+    state.outbound = "unreadable";
+    await expect(runWhatsAppSummary(RUN)).rejects.toThrow(
+      "platform_settings unreadable",
+    );
+    expect(nms.send).not.toHaveBeenCalled();
   });
 
   it("uses one key per scheduled send, so a retry is deduped", async () => {

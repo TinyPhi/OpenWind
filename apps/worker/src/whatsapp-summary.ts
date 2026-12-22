@@ -1,7 +1,7 @@
 import { Worker } from "@platform/telemetry";
 import { sql, type SQL } from "drizzle-orm";
 import {
-  isOutboundNotificationsEnabled,
+  readOutboundNotificationsEnabled,
   withTenantContext,
 } from "@platform/db";
 import { isTenantTrialActive } from "@platform/auth";
@@ -186,7 +186,8 @@ export async function runWhatsAppSummary(
   now: Date = new Date(),
 ): Promise<void> {
   if (!isWhatsAppServerEnabled()) return;
-  if (!(await isOutboundNotificationsEnabled())) {
+  // A failed lookup throws, so the slot is retried instead of skipped.
+  if (!(await readOutboundNotificationsEnabled())) {
     logger.info(
       {},
       "WhatsApp summary: skipped — outbound notifications are off",
