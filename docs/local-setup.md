@@ -534,7 +534,9 @@ WHERE id = '<tenant-id>';
 
 `version` is 1–32 characters and `text` at most 20,000; a value that does not fit is ignored and
 the built-in policy shows. A new `version` asks every user again the next time they open OpenWind, and their
-WhatsApp alerts stop until they agree.
+WhatsApp alerts stop until they agree. Change `text` and `version` together, in the same statement:
+new text under the old version is never shown to anyone as a change, and a new version with the
+old text asks everyone again for nothing.
 
 **Why two database URLs?**
 `app_user` connects via PgBouncer in transaction mode, which is required for
