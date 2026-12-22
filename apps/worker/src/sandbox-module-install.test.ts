@@ -24,7 +24,6 @@ vi.mock("node:fs/promises", () => ({
 const mockSelect = vi.fn();
 const mockFrom = vi.fn();
 const mockWhere = vi.fn();
-const mockLimit = vi.fn();
 const mockUpdate = vi.fn();
 const mockSet = vi.fn();
 const mockUpdateWhere = vi.fn().mockResolvedValue(undefined);
@@ -62,14 +61,12 @@ const CORE_MODULES = [
 beforeEach(() => {
   vi.clearAllMocks();
 
-  // First select() call: core modules list. Second: tenant config read before update.
+  // The one select() call: the core modules list.
   mockSelect.mockImplementation(() => ({ from: mockFrom }));
   mockFrom.mockImplementation(() => ({ where: mockWhere }));
   mockWhere.mockImplementation(() => ({
-    limit: mockLimit,
     then: (resolve: (v: unknown) => void) => resolve(CORE_MODULES),
   }));
-  mockLimit.mockResolvedValue([{ config: {} }]);
 
   mockUpdate.mockImplementation(() => ({ set: mockSet }));
   mockSet.mockImplementation(() => ({ where: mockUpdateWhere }));
@@ -129,11 +126,12 @@ describe("installCoreModulesForSandbox", () => {
 
     await installCoreModulesForSandbox("tenant-1");
 
-    expect(mockSet).toHaveBeenCalledWith(
-      expect.objectContaining({
-        config: expect.objectContaining({ installed_modules: ["crm"] }),
-      }),
-    );
+    // Only installed_modules is written, with jsonb_set (#1220 review B-1): the
+    // list is the bound parameter of that SQL.
+    const written = mockSet.mock.calls[0]?.[0] as {
+      config: { queryChunks: unknown[] };
+    };
+    expect(written.config.queryChunks).toContain(JSON.stringify(["crm"]));
   });
 
   it("does not update tenant config when no module succeeded", async () => {

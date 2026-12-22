@@ -18,7 +18,7 @@
 import fs from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   db,
   executeRawInTenantContext,
@@ -152,19 +152,21 @@ export async function installCoreModulesForSandbox(
   }
 
   if (succeeded.length > 0) {
-    const [tenantRow] = await db
-      .select({ config: tenants.config })
-      .from(tenants)
-      .where(eq(tenants.id, tenantId))
-      .limit(1);
-    const existingConfig = (tenantRow?.config ?? {}) as Record<string, unknown>;
     // One transaction with the version rows: tenant_module_versions has RLS, so its insert needs
     // the tenant context that a plain db write does not carry.
     await withTenantContext(tenantId, async (tx) => {
       await tx
         .update(tenants)
         .set({
-          config: { ...existingConfig, installed_modules: succeeded },
+          // Only installed_modules: the config also holds other keys, such as
+          // each user's WhatsApp consent (ADR-025), that a write of the whole
+          // object read earlier would undo (#1220 review B-1).
+          config: sql`jsonb_set(
+            COALESCE(config, '{}'::jsonb),
+            '{installed_modules}',
+            ${JSON.stringify(succeeded)}::jsonb,
+            true
+          )`,
           updatedAt: new Date(),
         })
         .where(eq(tenants.id, tenantId));
