@@ -1,7 +1,7 @@
 import {
   listOrgUsers,
-  listUserRolesByUserId,
   lookupOrgIdByTenantId,
+  readUserRoles,
 } from "@platform/auth";
 
 /**
@@ -15,8 +15,9 @@ import {
  * removal takes effect within that time.
  *
  * Returns null when membership cannot be known right now: no org mapped to
- * the tenant, or Zitadel answered with no users or no role grants (an outage
- * or a missing service account; a real org always has at least its admin).
+ * the tenant, Zitadel answered with no users or no role grants (an outage or a
+ * missing service account; a real org always has at least its admin), or the
+ * list of role grants may miss someone.
  * Callers must not send then; they retry later instead of dropping.
  */
 export async function getWhatsAppMemberIds(
@@ -25,11 +26,11 @@ export async function getWhatsAppMemberIds(
   const orgId = await lookupOrgIdByTenantId(tenantId);
   if (!orgId) return null;
 
-  const [users, rolesByUserId] = await Promise.all([
+  const [users, { rolesByUserId, complete }] = await Promise.all([
     listOrgUsers(orgId),
-    listUserRolesByUserId(orgId),
+    readUserRoles(orgId),
   ]);
-  if (users.length === 0 || rolesByUserId.size === 0) return null;
+  if (users.length === 0 || !complete || rolesByUserId.size === 0) return null;
 
   const members = new Set<string>();
   for (const user of users) {
