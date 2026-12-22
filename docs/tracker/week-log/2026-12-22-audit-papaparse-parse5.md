@@ -1,0 +1,6 @@
+# 2026-12-22 — pin papaparse and parse5 so the dependency audit is green again
+
+- **Why:** the audit on main went red at 2026-12-22 01:55 UTC with two new high advisories: GHSA-2m3w-6mh6-8j3w (papaparse, quadratic-time CSV parsing, fixed in 5.7.1) and GHSA-wp8c-jm64-5g84 (parse5, denial of service, fixed in 8.1.1). Neither came from a change of ours. The audit step is blocking on main and on PRs that change dependencies, so Dependabot's cron-parser bump (#1424) was red for it too.
+- **Done:** two pins in `pnpm-workspace.yaml` `overrides:` with the advisory and the reason, and the lockfile (papaparse 5.5.3 → 5.7.2, parse5 8.0.1 → 8.1.1, and parse5's own `entities` 8.0.0 → 9.0.0). Both new versions are inside what the parent packages ask for (refine `^5.3.0`, jsdom `^8.0.1`).
+- **Reachability:** papaparse comes in only through `@refinedev/core`'s CSV import hook, which admin-ui does not call (no `useImport` anywhere). parse5 is reached only through jsdom, the test environment, and is never shipped.
+- **Checked:** `pnpm audit --audit-level=high` now reports no high findings (3 low, 15 moderate remain, as before). The admin-ui suite passes with the new versions (124 files, 1399 tests; one earlier run had 2 failures from chunk-load timeouts under load that did not repeat).
