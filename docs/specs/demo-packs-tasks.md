@@ -8,7 +8,7 @@
 **In scope:** pack format + validator, apply engine, `demo:apply` CLI (interim apply path), the residential housekeeping pack, `demo:verify`, phone audit + path fixes.
 **Out of scope here:** rollup (T5–T7, superseded by line items), consignment-kit (T14–T17: built as a flow-only pack, items table waits for #1259; its status is in the spec's §T table), sandbox createSandbox/reset integration (T8–T13; ADR-022 Amendment 1 was accepted on 2026-12-08, tracked in #1261, not built), mall variant (N12), QR (N9), checklist rounds (N10). Spec requirements R5–R11 are therefore not covered by this plan.
 
-**Where the spec and this file disagree, the spec's §T table is the source of truth**, and this file follows it. See [Where this stands](#where-this-stands-2026-12-15) and [Documents and run order](#documents-and-run-order).
+**Where the spec and this file disagree, the spec's §T table is the source of truth**, and this file follows it. See [Where this stands](#where-this-stands-2026-12-22) and [Documents and run order](#documents-and-run-order).
 
 Requirements covered: R1, R2, R3, R4 (interim), R12, R13, R14, R15, R16.
 
@@ -80,7 +80,7 @@ Pack lives in gitignored `demo-packs/housekeeping-residential/`; names are synth
 | T21: **human** rehearsal ×2 (one on a phone), from the laptop, start to finish, with `--wipe` re-apply between runs                                                             | R12, R16    | todo                                                               |
 | T29: docs: spec status → in-progress, row in `docs/specs/README.md`, week-log entry, roadmap-tracker row (no-track-ID efforts list), `docs/local-setup.md` pack section         | —           | done 2026-12-08                                                    |
 
-## Where this stands (2026-12-15)
+## Where this stands (2026-12-22)
 
 | Phase                   | Result                                                                                                                                                                                                                                                              |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -94,9 +94,9 @@ Pack lives in gitignored `demo-packs/housekeeping-residential/`; names are synth
 1. **T21**: two rehearsals of the housekeeping pack (one on a phone), with `--wipe` between runs. This is the real gate.
 2. **S4**: can a real phone sign in to the stack on the laptop? Decides whether the phone path is a real phone or a browser at phone width.
 3. **T25**: decide whether QR-to-request is wanted (N9). Only then is it specified. (T25 is in the spec's §T table, not in this plan's 19 items, so it is not in the "17 of 19" count.)
-4. Not this plan, but part of "all demo work": the kit-consignment rehearsal (T17) and its phone audit, the items table (#1259), pack selection on sandbox create and reset (#1261, T8–T13), promoting a generic pack into the repo (T22, blocked on ADR-020).
+4. Not this plan, but part of "all demo work": the kit-consignment rehearsal (T17) and its phone audit, the items table (#1259), pack selection on sandbox create and reset (#1261, T8–T13: backend #1384 and #1396 and the dashboard #1413 are merged; open are the handover persona label, which needs the worker to write persona names to the handover store, and the two-pack and cross-tenant isolation tests), promoting a generic pack into the repo (T22, blocked on ADR-020).
 
-**Since this plan was written:** a sandbox can be created without the core modules (`installCoreModules`, #1365 and #1366), which removes the sample data that otherwise mixes into a vertical demo's dashboard.
+**Since this plan was written:** pack selection on sandbox create and reset is merged (see item 4); a sandbox can be created without the core modules (`installCoreModules`, #1365 and #1366), which removes the sample data that otherwise mixes into a vertical demo's dashboard.
 
 ## Documents and run order
 
