@@ -6,6 +6,7 @@ import {
 } from "@platform/db";
 import { isTenantTrialActive } from "@platform/auth";
 import { env } from "@platform/config";
+import { getRedis } from "@platform/redis";
 import { logger } from "@platform/logger";
 import {
   NmsError,
@@ -36,8 +37,9 @@ import {
  * monthly at a time, or off); a user who never chose gets the server default,
  * NOTIFY_WHATSAPP_SUMMARY_CRON (every Monday 10:00), all in
  * NOTIFY_WHATSAPP_SUMMARY_TIMEZONE. A sweep every 5 minutes sends the
- * summaries whose time fell in the last 5 minutes. Nothing is sent to a user
- * whose counts are all 0.
+ * summaries whose time fell since the sweep before it, so a late sweep still
+ * sends what was due, up to 6 hours late. Nothing is sent to a user whose
+ * counts are all 0.
  *
  *   summary.date          today, e.g. "Mon 2 Nov"
  *   summary.open          open tickets assigned to them (not in a final state)
@@ -60,6 +62,18 @@ const SCHEDULER_ID = "whatsapp-summary";
 const SWEEP_MINUTES = 5;
 const SWEEP_MS = SWEEP_MINUTES * 60_000;
 const SWEEP_CRON = `*/${SWEEP_MINUTES} * * * *`;
+
+// A summary later than this is not sent any more. Must stay under the 24 h that
+// NMS remembers an idempotency key: that key stops a second send.
+const MAX_CATCH_UP_MS = 6 * 60 * 60_000;
+
+// The end of the time the sweeps have covered, in ms.
+const COVERED_KEY = "whatsapp-summary:covered-until";
+
+function rangeKey(jobId: string): string {
+  return `whatsapp-summary:range:${jobId}`;
+}
+const RANGE_TTL_SECONDS = 86_400;
 
 export interface SummaryCounts {
   open: number;
@@ -85,6 +99,49 @@ export function shortDate(date: Date, timeZone: string): string {
 /** The sweep slot `now` falls in, so a retried sweep sees the same slot. */
 export function sweepSlot(now: Date): Date {
   return new Date(Math.floor(now.getTime() / SWEEP_MS) * SWEEP_MS);
+}
+
+/**
+ * The time this sweep covers, (from, to]: since the last sweep, or one slot
+ * when there was none. Kept per job, so a retry covers the same time although
+ * later sweeps have moved on. The range is written before the shared mark: a
+ * crash in between makes two sweeps overlap, which NMS dedupes, not a gap.
+ */
+async function claimRange(
+  slot: Date,
+  jobId: string,
+): Promise<{ from: number; to: Date }> {
+  const redis = getRedis();
+  const oldest = slot.getTime() - MAX_CATCH_UP_MS;
+  const claimed = await redis.get(rangeKey(jobId));
+  if (claimed !== null) {
+    const [from = 0, to = 0] = claimed.split(":").map(Number);
+    // A retry can run hours later, when the worker was down in between.
+    return { from: Math.max(from, oldest), to: new Date(to) };
+  }
+
+  const to = slot.getTime();
+  const covered = await redis.get(COVERED_KEY);
+  // A mark far ahead comes from a wrong clock. Trusting it would stop every
+  // summary until that time.
+  const usable = covered !== null && Number(covered) <= to + SWEEP_MS;
+  const last = usable ? Number(covered) : to - SWEEP_MS;
+  const from = Math.min(Math.max(last, oldest), to);
+  if (to - from > SWEEP_MS) {
+    logger.warn(
+      { lateMinutes: (to - from) / 60_000 - SWEEP_MINUTES },
+      "WhatsApp summary: sweep is late, catching up",
+    );
+  }
+  if (from > last) {
+    logger.error(
+      { skippedMinutes: (from - last) / 60_000 },
+      "WhatsApp summary: outage longer than the catch-up limit, older summaries are not sent",
+    );
+  }
+  await redis.set(rangeKey(jobId), `${from}:${to}`, "EX", RANGE_TTL_SECONDS);
+  if (to > last) await redis.set(COVERED_KEY, to);
+  return { from, to: slot };
 }
 
 /** The user's cron, the server default when they never chose, null when off. */
@@ -179,15 +236,20 @@ function isEmpty(c: SummaryCounts): boolean {
 }
 
 /**
- * Sends the summary to every user whose own schedule fired in the 5-minute
- * slot ending at `now`. Throws only when a retry can help.
+ * Sends the summary to every user whose own schedule fired since the last
+ * sweep. Throws only when a retry can help. A retry must pass the same `jobId`.
  */
 export async function runWhatsAppSummary(
   now: Date = new Date(),
+  jobId = `slot-${sweepSlot(now).getTime()}`,
 ): Promise<void> {
   if (!isWhatsAppServerEnabled()) return;
-  // A failed lookup throws, so the slot is retried instead of skipped.
-  if (!(await readOutboundNotificationsEnabled())) {
+  // Both lookups come before the claim: when one throws, no time is claimed
+  // and a later sweep still covers it.
+  const outboundEnabled = await readOutboundNotificationsEnabled();
+  const tenants = outboundEnabled ? await listSweepTenants() : [];
+  const { from, to: slot } = await claimRange(sweepSlot(now), jobId);
+  if (!outboundEnabled) {
     logger.info(
       {},
       "WhatsApp summary: skipped — outbound notifications are off",
@@ -195,14 +257,13 @@ export async function runWhatsAppSummary(
     return;
   }
 
-  const slot = sweepSlot(now);
   const timeZone = env.NOTIFY_WHATSAPP_SUMMARY_TIMEZONE;
   const today = shortDate(slot, timeZone);
 
   // Tenants come from the shared sweep helpers (issue #1078): every tenant
   // that is not deleted, each one's work in its own tenant context, and one
   // tenant's failure is logged without stopping the others.
-  const activeTrial = (await listSweepTenants()).filter((tenant) =>
+  const activeTrial = tenants.filter((tenant) =>
     isTenantTrialActive(tenant.trialEndsAt?.getTime() ?? null),
   );
 
@@ -215,14 +276,13 @@ export async function runWhatsAppSummary(
       const targets = await withTenantContext(tenantId, (tx) =>
         getAllWhatsAppSummaryTargets(tx, tenantId),
       );
-      // Only users whose summary time is in this slot: (slot - 5 min, slot].
+      // Only users whose summary time is in this sweep's range. When it passed
+      // more than once, only the latest is sent.
       const due = targets.flatMap((target) => {
         const cron = summaryCron(target.schedule);
         if (cron === null) return [];
         const firedAt = computePreviousFireAt(cron, timeZone, slot);
-        return firedAt.getTime() > slot.getTime() - SWEEP_MS
-          ? [{ ...target, cron, firedAt }]
-          : [];
+        return firedAt.getTime() > from ? [{ ...target, cron, firedAt }] : [];
       });
       if (due.length === 0) return;
       if (!(await validateActiveTenant(tenantId, "WhatsApp summary"))) return;
@@ -357,7 +417,7 @@ export async function runWhatsAppSummary(
 
 export const whatsAppSummaryWorker = new Worker(
   "notify-whatsapp-summary",
-  async () => runWhatsAppSummary(),
+  async (job) => runWhatsAppSummary(new Date(), job.id),
   { connection },
 );
 
@@ -375,6 +435,8 @@ whatsAppSummaryWorker.on("failed", (job, err) => {
 export async function scheduleWhatsAppSummary(): Promise<void> {
   if (!env.NOTIFY_WHATSAPP_ENABLED) {
     await notifyWhatsAppSummaryQueue.removeJobScheduler(SCHEDULER_ID);
+    // Turned on again, it must not catch up on the time it was off.
+    await getRedis().del(COVERED_KEY);
     return;
   }
   await notifyWhatsAppSummaryQueue.upsertJobScheduler(
