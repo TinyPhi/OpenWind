@@ -2221,6 +2221,58 @@
       },
       "hint": "वैयक्तिक किंवा आर्थिक स्तंभ ऑडिटमध्ये आणि भागीदारांच्या वाचनात लपवला जातो, तसेच तो वापरणारा गणना केलेला स्तंभही. शोध अजूनही त्याचा मजकूर शोधतो आणि मिटवल्याने तो काढला जात नाही.",
       "tableNote": "तक्ता “{{level}}” म्हणून चिन्हांकित आहे, म्हणून तुम्ही येथे काहीही निवडले तरी प्रत्येक स्तंभ लपवला जाईल."
+    },
+    "builder": {
+      "columns": "Columns",
+      "addColumn": "Add column",
+      "columnCount": "{{count}} of {{max}} columns",
+      "untitled": "Column {{n}}",
+      "retiredSuffix": "retired",
+      "label": "Label",
+      "key": "Key",
+      "keyHintNew": "Used in calculations. Lower-case letters, digits and underscores.",
+      "keyHintSaved": "Fixed once saved, so rows already stored stay valid.",
+      "type": "Type",
+      "typeHintSaved": "Fixed once saved.",
+      "types": {
+        "text": "Text",
+        "number": "Number",
+        "currency": "Currency",
+        "date": "Date",
+        "enum": "Choice list"
+      },
+      "required": "Required",
+      "options": "Choices (one per line)",
+      "min": "Minimum",
+      "max": "Maximum",
+      "decimals": "Decimal places",
+      "compute": "Calculated from other columns (optional)",
+      "computeHint": "For example qty * unit_price. A calculated column is filled in automatically; people cannot type into it.",
+      "moveUp": "Move {{label}} up",
+      "moveDown": "Move {{label}} down",
+      "remove": "Remove column",
+      "retire": "Retire column",
+      "restore": "Restore column",
+      "savedNote": "A saved column can be retired but not removed, because records may hold values in it.",
+      "retireDropsTotal": "Retiring this column also removes its total.",
+      "retiredNote": "Retired: hidden from forms and totals. Restoring it does not bring its total back.",
+      "totals": "Totals",
+      "totalNumber": "Total {{n}}",
+      "totalColumn": "Column",
+      "chooseColumn": "Choose a column",
+      "aggregate": "Calculation",
+      "aggregates": {
+        "sum": "Sum",
+        "count": "Count",
+        "min": "Lowest",
+        "max": "Highest"
+      },
+      "totalLabel": "Label (optional)",
+      "addTotal": "Add total",
+      "removeTotal": "Remove total",
+      "noTotals": "No totals yet.",
+      "maxRows": "Maximum rows (optional)",
+      "maxRowsHint": "Leave empty to allow up to {{max}} rows."
     }
   }
 }

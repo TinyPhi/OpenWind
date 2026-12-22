@@ -5371,6 +5371,58 @@ select.form-input {
 .column-sensitivity .form-hint {
   overflow-wrap: anywhere;
 }
+/* The line-items field builder (line-items-field T8): cards of stacked fields that wrap, never a wide table. */
+.line-items-builder {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.line-items-builder-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.line-items-builder-heading {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 0;
+}
+.line-items-builder-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.line-items-builder-field .form-hint {
+  overflow-wrap: anywhere;
+}
+.line-items-builder-wide {
+  grid-column: 1 / -1;
+}
+.line-items-builder-textarea {
+  min-height: 88px;
+  width: 100%;
+  resize: vertical;
+}
+/* A checkbox and its label are one 44px target. */
+.line-items-builder-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+.line-items-builder-check input {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+.line-items-builder select,
+.line-items-builder input[type="text"] {
+  min-height: 44px;
+  width: 100%;
+}
 .line-items-computed {
   display: flex;
   align-items: center;
