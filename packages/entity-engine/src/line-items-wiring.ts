@@ -17,6 +17,7 @@
 import { logger } from "@platform/logger";
 import type { EntityField } from "./types.js";
 import { ValidationError, type FieldError } from "./errors.js";
+import { redactedColumnKeys } from "@platform/line-items";
 import {
   REVISION_KEY,
   assertExpectedRevs,
@@ -42,6 +43,8 @@ export function lineItemFields(
 ): EntityField[] {
   return allFields.filter((f) => f.fieldType === "line_items");
 }
+
+const REDACTED_CELL = "[REDACTED]";
 
 /** The stored definition, or null (and a log line) if it is no longer valid: a read must not throw on it. */
 function configOf(field: EntityField): LineItemsConfig | null {
@@ -241,6 +244,71 @@ export function shapeLineItemsForRead(
     if (!(field.name in out)) out[field.name] = shape(field, undefined);
   }
   return out;
+}
+
+/**
+ * What a third party is allowed to see of a record's tables (spec R4, ADR-026 Amendment 1). It takes the
+ * fields a get already shaped (`{ rev, rows, rowCount, totals }` per table) and replaces, in every row,
+ * the cell of each redacted column with "[REDACTED]". The cell keys, the row ids, `rowCount` and `totals`
+ * stay, as in the audit diff. A table tagged `pii` or `financial` has every column redacted, so a reader
+ * still sees its shape and not its content.
+ *
+ * It fails closed. A table whose stored definition cannot be read, or whose value is not the rows a get
+ * returns, is replaced as a whole: `redactedColumnKeys` gives an empty set for input that is not a
+ * definition, which would otherwise mean "redact nothing". A cell under a key the definition does not
+ * name (a row written around the API) is redacted too, so only the row id and the named, unredacted
+ * columns are ever passed on.
+ */
+export function redactLineItemsForThirdParty(
+  allFields: readonly EntityField[],
+  fields: Record<string, unknown>,
+): Record<string, unknown> {
+  const tables = lineItemFields(allFields);
+  if (tables.length === 0) return fields;
+  const out: Record<string, unknown> = { ...fields };
+  for (const field of tables) {
+    if (!(field.name in out)) continue;
+    const config = configOf(field);
+    if (config === null) {
+      out[field.name] = REDACTED_CELL;
+      continue;
+    }
+    const redacted = redactedColumnKeys(config, field.sensitivity);
+    // A cell is shown only if it is the row id or a column the definition names that is not redacted: a
+    // stored key outside the definition (a row written around the API) is redacted, never passed on.
+    const visible = new Set<string>(["id"]);
+    for (const column of config.columns) {
+      if (!redacted.has(column.key)) visible.add(column.key);
+    }
+    out[field.name] = redactTableCells(out[field.name], visible);
+  }
+  return out;
+}
+
+function redactTableCells(
+  value: unknown,
+  visible: ReadonlySet<string>,
+): unknown {
+  if (typeof value === "string" && value === REDACTED_CELL) return value;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return REDACTED_CELL;
+  }
+  const table = value as Record<string, unknown>;
+  const rows = table["rows"];
+  if (!Array.isArray(rows)) return REDACTED_CELL;
+  const redacted: unknown[] = [];
+  for (const row of rows) {
+    if (typeof row !== "object" || row === null || Array.isArray(row)) {
+      return REDACTED_CELL;
+    }
+    const cells: Record<string, unknown> = {};
+    // narrowed above to a non-null, non-array object; the compiler widens `unknown` to `any` after `isArray`
+    for (const [key, cell] of Object.entries(row as Record<string, unknown>)) {
+      cells[key] = visible.has(key) ? cell : REDACTED_CELL;
+    }
+    redacted.push(cells);
+  }
+  return { ...table, rows: redacted };
 }
 
 /**
