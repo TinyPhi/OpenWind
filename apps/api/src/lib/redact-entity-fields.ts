@@ -2,6 +2,10 @@ import { eq, and, or, isNull } from "drizzle-orm";
 import type { DbOrTx } from "@platform/db";
 import { entityFields } from "@platform/db";
 import {
+  redactLineItemsForThirdParty,
+  type EntityField,
+} from "@platform/entity-engine";
+import {
   buildSensitivityMap,
   redactMetadata,
   type FieldSensitivity,
@@ -29,7 +33,7 @@ export async function redactEntityFieldsForThirdParty(
   if (!entityTypeId || Object.keys(payload).length === 0) return payload;
 
   const fieldRows = await tx
-    .select({ name: entityFields.name, sensitivity: entityFields.sensitivity })
+    .select()
     .from(entityFields)
     .where(
       and(
@@ -48,5 +52,18 @@ export async function redactEntityFieldsForThirdParty(
     })),
   );
 
-  return redactMetadata(payload, sensitivityMap);
+  // A line-items table goes first, cell by cell (spec R4); the field-level pass then replaces a whole
+  // table tagged pii or financial. `fieldType` and `config` come from the stored row, never the client.
+  const withTables = redactLineItemsForThirdParty(
+    fieldRows.map(
+      (r): EntityField => ({
+        ...r,
+        config: r.config as Record<string, unknown>, // jsonb column; the engine parses it as a definition
+        fieldType: r.fieldType as EntityField["fieldType"], // text column holding a known field type
+        sensitivity: r.sensitivity as FieldSensitivity,
+      }),
+    ),
+    payload,
+  );
+  return redactMetadata(withTables, sensitivityMap);
 }

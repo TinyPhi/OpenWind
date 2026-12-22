@@ -26,6 +26,8 @@ export const OVERVIEW_DAYS = [7, 14, 30, 90] as const;
 const TOP_ASSIGNEES = 8;
 const NEEDS_ATTENTION = 5;
 const RECENT_RECORDS = 8;
+/** Workflows listed in the filter and in the per-workflow table; past this, the later names are left out. */
+export const OVERVIEW_MAX_WORKFLOWS = 200;
 
 /**
  * A record's title: `subject`, `title` or `name`, only when the stored value is text, so a line-items table
@@ -60,6 +62,26 @@ export const OVERVIEW_AGING_BUCKETS = [
 function n(value: unknown): number {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : 0;
+}
+
+/**
+ * Records per state. With one workflow selected the scope is that workflow, so the bars are its states, one
+ * each by state name, even if two states share a label. With none selected the same state of different
+ * workflows is one bar when the label and the colour match, so the same label in two colours is two bars.
+ */
+function byStateCte(workflowId: string | undefined): SQL {
+  if (workflowId !== undefined) {
+    return sql`SELECT min(state_label) AS label, min(state_color) AS color, bool_or(is_terminal) AS is_terminal,
+               count(*) AS count,
+               row_number() OVER (ORDER BY min(sort_order), current_state) AS ord
+          FROM scope
+         GROUP BY current_state`;
+  }
+  return sql`SELECT state_label AS label, state_color AS color, bool_or(is_terminal) AS is_terminal,
+               count(*) AS count,
+               row_number() OVER (ORDER BY min(sort_order), state_label) AS ord
+          FROM scope
+         GROUP BY state_label, state_color`;
 }
 
 /** The records in scope, with their state's terminal flag. Shared by every query below. */
@@ -328,11 +350,7 @@ export async function buildOverview(
           LEFT JOIN q_created_per_day c ON c.day = q_days.start::date
           LEFT JOIN q_resolved_per_day r ON r.day = q_days.start::date
       ), q_by_state AS (
-        SELECT state_label AS label, state_color AS color, bool_or(is_terminal) AS is_terminal,
-               count(*) AS count,
-               row_number() OVER (ORDER BY min(sort_order), state_label) AS ord
-          FROM scope
-         GROUP BY state_label, state_color
+        ${byStateCte(workflowId)}
       ), q_by_severity AS (
         SELECT COALESCE(severity, 'unset') AS severity, count(*) AS count
           FROM scope WHERE NOT is_terminal
@@ -362,7 +380,7 @@ export async function buildOverview(
           SELECT w.id, w.name, row_number() OVER (ORDER BY w.name, w.id) AS ord
             FROM workflows w
            WHERE w.tenant_id = ${tenantId} AND w.is_active
-        ) t WHERE ord <= 50
+        ) t WHERE ord <= ${OVERVIEW_MAX_WORKFLOWS}
       ), q_breach_counts AS (
         SELECT workflow_id, count(*) AS n FROM breached GROUP BY workflow_id
       ), q_scope_per_workflow AS (
@@ -386,7 +404,7 @@ export async function buildOverview(
             LEFT JOIN q_breach_counts b ON b.workflow_id = w.id
            WHERE w.tenant_id = ${tenantId}
              AND (${workflowId ?? null}::uuid IS NULL OR w.id = ${workflowId ?? null}::uuid)
-        ) t WHERE ord <= 200
+        ) t WHERE ord <= ${OVERVIEW_MAX_WORKFLOWS}
       ), q_needs_attention AS (
         SELECT * FROM (
           SELECT b.id,
