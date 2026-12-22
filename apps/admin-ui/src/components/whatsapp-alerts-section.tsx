@@ -460,7 +460,9 @@ export function WhatsAppAlertsSection(): React.ReactElement {
         hint={
           state.enabled
             ? "On — you can turn WhatsApp alerts off at any time."
-            : "Off — your alerts in OpenWind and by email continue."
+            : state.consentStored
+              ? "Paused — the communication policy changed. Turn on to agree to the new version, or turn off to withdraw your consent."
+              : "Off — your alerts in OpenWind and by email continue."
         }
         control={
           state.enabled ? (
@@ -490,14 +492,31 @@ export function WhatsAppAlertsSection(): React.ReactElement {
               </button>
             </span>
           ) : (
-            <button
-              type="button"
-              className="btn btn-secondary"
-              disabled={saving}
-              onClick={onTurnOn}
+            <span
+              style={{ display: "inline-flex", alignItems: "center", gap: 10 }}
             >
-              Turn on
-            </button>
+              {/* A consent to an older policy version is still stored, with
+                  its number: the user can always withdraw it (ADR-025
+                  Decision 4), even with no number on their profile. */}
+              {state.consentStored ? (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={saving}
+                  onClick={() => setDialog("off")}
+                >
+                  Turn off
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={saving}
+                onClick={onTurnOn}
+              >
+                Turn on
+              </button>
+            </span>
           )
         }
       >

@@ -219,6 +219,31 @@ describe("WhatsAppAlertsSection (each user's own setting)", () => {
     expect(await screen.findByText("WhatsApp alerts turned off")).toBeTruthy();
   });
 
+  it("lets a user who agreed to an older policy version withdraw, even with no profile number (#1220 review N-2)", async () => {
+    // The policy moved to version 2; the consent to version 1, with its
+    // number, is still stored and opted in at NMS.
+    pref = {
+      ...pref,
+      enabled: false,
+      phone: null,
+      profilePhone: null,
+      policy: { version: "2", text: "New policy text" },
+      agreedPolicyVersion: "1",
+      consentStored: true,
+    };
+    render(<WhatsAppAlertsSection />);
+    fireEvent.click(await screen.findByRole("button", { name: "Turn off" }));
+    expect(await screen.findByText("Turn off WhatsApp alerts?")).toBeTruthy();
+    const confirm = screen
+      .getAllByRole("button", { name: "Turn off" })
+      .at(-1) as HTMLButtonElement;
+    fireEvent.click(confirm);
+    await waitFor(() => expect(putBodies).toEqual([{ enabled: false }]));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Turn off" })).toBeNull(),
+    );
+  });
+
   it("asks a user who said No thanks to agree to the policy when turning on", async () => {
     pref = {
       ...pref,
