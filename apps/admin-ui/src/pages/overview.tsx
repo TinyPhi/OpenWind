@@ -385,8 +385,9 @@ export function Overview(): React.ReactElement {
                 name={t("overview.records")}
                 isAnimationActive={false}
               >
-                {data.byState.map((s) => (
-                  <Cell key={s.label} fill={s.color ?? ACCENT} />
+                {data.byState.map((s, i) => (
+                  // The list is replaced as a whole, so the position is stable; the label alone can repeat.
+                  <Cell key={`${s.label}:${i}`} fill={s.color ?? ACCENT} />
                 ))}
               </Bar>
             </BarChart>

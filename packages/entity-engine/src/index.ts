@@ -130,4 +130,5 @@ export {
   LINE_ITEMS_FIELD_ENABLED,
   bulkLineItemErrors,
   lineItemFields,
+  redactLineItemsForThirdParty,
 } from "./line-items-wiring.js";

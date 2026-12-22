@@ -64,15 +64,15 @@ R6: the field builder says what the level does and does not do, where it is chos
 
 ## §T Tasks
 
-T0, T1 and T5 are done (T5 as a control only, not yet mounted: it waits for the column builder, line-items-field T8). T2 (#1431), T3 (#1432) and T4 (#1433) are in review; T2 and T3 need `/security-review` before they merge.
+T0 to T5 are done. T5 is the control only, not yet mounted: it waits for the column builder (line-items-field T8).
 
 | id  | task                                                                                                    | phase | status           | depends |
 | --- | ------------------------------------------------------------------------------------------------------- | ----- | ---------------- | ------- |
 | T0  | owner accepts ADR-026 Amendment 1 and answers Q1                                                        | 0     | done 2026-12-14  | —       |
 | T1  | `sensitivity` on the column schema; `redactedColumnKeys` with the compute rule; unit and fuzz tests     | 1     | done 2026-12-22  | T0      |
-| T2  | audit diff: redact cells of redacted columns; isolation test with a financial column and a computed one | 1     | todo             | T1      |
-| T3  | third-party read: redact the same cells; test through the real route                                    | 2     | todo             | T1      |
-| T4  | definition edit: allow and audit a column's sensitivity change                                          | 2     | todo             | T1      |
+| T2  | audit diff: redact cells of redacted columns; isolation test with a financial column and a computed one | 1     | done 2026-12-22  | T1      |
+| T3  | third-party read: redact the same cells; test through the real route                                    | 2     | done 2026-12-22  | T1      |
+| T4  | definition edit: allow and audit a column's sensitivity change                                          | 2     | done 2026-12-22  | T1      |
 | T5  | admin-ui builder control and hint (R6), phone width                                                     | 3     | built 2026-12-22 | T4      |
 
 phase gate: tests of the phase pass before the next; `/security-review` before T2 and T3 merge, because they decide what leaves the system.
