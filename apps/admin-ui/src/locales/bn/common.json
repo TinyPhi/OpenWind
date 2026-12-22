@@ -2272,7 +2272,9 @@
       "removeTotal": "Remove total",
       "noTotals": "No totals yet.",
       "maxRows": "Maximum rows (optional)",
-      "maxRowsHint": "Leave empty to allow up to {{max}} rows."
+      "maxRowsHint": "Leave empty to allow up to {{max}} rows.",
+      "tableSensitivity": "Sensitivity of the table",
+      "tableSensitivityHint": "Personal or financial redacts every column in the audit trail and in partner reads, whatever the column says. Public and internal leave each column to its own setting."
     }
   }
 }

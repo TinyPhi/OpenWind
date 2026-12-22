@@ -18,6 +18,15 @@ import {
 } from "@platform/ui";
 import { fetchWithAuth, API_URL } from "../../lib/api.js";
 import { isRenderableIcon } from "../../lib/icon.js";
+import { LINE_ITEMS_BUILDER_ENABLED } from "../../lib/line-items-builder-flag.js";
+import {
+  emptyLineItemsForm,
+  lineItemsFormFromField,
+  lineItemsRequest,
+  withServerRefusal,
+  type LineItemsForm,
+} from "../../lib/line-items-field-form.js";
+import { LineItemsFieldSection } from "../../components/line-items-field-section.js";
 import {
   showAlert,
   showConfirm,
@@ -47,6 +56,8 @@ type EntityField = {
   label: string;
   fieldType: string;
   config: FieldConfig;
+  /** The field's own level; for a line-items field, the table's. */
+  sensitivity?: string | undefined;
   isRequired: boolean;
   isIndexed: boolean;
   isSystem: boolean;
@@ -73,7 +84,12 @@ const FIELD_TYPES = [
   "lookup",
 ] as const;
 
-type FieldTypeVal = (typeof FIELD_TYPES)[number];
+type FieldTypeVal = (typeof FIELD_TYPES)[number] | "line_items";
+
+// The line-items type is offered only once the engine accepts it (`LINE_ITEMS_BUILDER_ENABLED`).
+const OFFERED_FIELD_TYPES: readonly FieldTypeVal[] = LINE_ITEMS_BUILDER_ENABLED
+  ? [...FIELD_TYPES, "line_items"]
+  : FIELD_TYPES;
 
 type EnumRow = { label: string };
 
@@ -198,6 +214,8 @@ export function EntityTypeDetail(): React.ReactElement {
   const [fieldsError, setFieldsError] = useState<string | null>(null);
   const [showAddField, setShowAddField] = useState(false);
   const [fieldForm, setFieldForm] = useState<AddFieldForm>(EMPTY_FIELD);
+  const [addLineItems, setAddLineItems] =
+    useState<LineItemsForm>(emptyLineItemsForm);
   const [savingField, setSavingField] = useState(false);
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [deletingFieldId, setDeletingFieldId] = useState<string | null>(null);
@@ -210,6 +228,8 @@ export function EntityTypeDetail(): React.ReactElement {
     sortOrder: 0,
     enumRows: [{ label: "" }] as EnumRow[],
   });
+  const [editLineItems, setEditLineItems] =
+    useState<LineItemsForm>(emptyLineItemsForm);
   const [savingEdit, setSavingEdit] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
 
@@ -240,6 +260,14 @@ export function EntityTypeDetail(): React.ReactElement {
   async function handleAddField(e: React.FormEvent): Promise<void> {
     e.preventDefault();
     if (!id) return;
+    const isLineItems = fieldForm.fieldType === "line_items";
+    // The definition is checked with the same validator the server runs, so a refusal names its column
+    // without a round trip. Nothing is sent while there is an error.
+    const lineItems = isLineItems ? lineItemsRequest(addLineItems) : null;
+    if (lineItems && !lineItems.ok) {
+      setAddLineItems(lineItems.form);
+      return;
+    }
     setSavingField(true);
     setFieldError(null);
     try {
@@ -255,6 +283,7 @@ export function EntityTypeDetail(): React.ReactElement {
             value: labelToValue(r.label),
           }));
       }
+      if (lineItems?.ok) Object.assign(config, lineItems.config);
       await fetchWithAuth(`${API_URL}/entity-types/${id}/fields`, {
         method: "POST",
         body: JSON.stringify({
@@ -265,12 +294,15 @@ export function EntityTypeDetail(): React.ReactElement {
           isIndexed: fieldForm.isIndexed,
           sortOrder: fieldForm.sortOrder,
           config,
+          ...(lineItems?.ok ? { sensitivity: lineItems.sensitivity } : {}),
         }),
       });
       setShowAddField(false);
       setFieldForm(EMPTY_FIELD);
+      setAddLineItems(emptyLineItemsForm());
       loadFields();
     } catch (err) {
+      if (isLineItems) setAddLineItems(withServerRefusal(addLineItems, err));
       setFieldError(
         err instanceof Error ? err.message : t("entityTypes.failedToAddField"),
       );
@@ -310,6 +342,9 @@ export function EntityTypeDetail(): React.ReactElement {
       sortOrder: field.sortOrder,
       enumRows,
     });
+    if (field.fieldType === "line_items") {
+      setEditLineItems(lineItemsFormFromField(field));
+    }
     setEditingField(field);
     setEditError(null);
   }
@@ -317,6 +352,13 @@ export function EntityTypeDetail(): React.ReactElement {
   async function handleSaveField(e: React.FormEvent): Promise<void> {
     e.preventDefault();
     if (!id || !editingField) return;
+    const isLineItems =
+      LINE_ITEMS_BUILDER_ENABLED && editingField.fieldType === "line_items";
+    const lineItems = isLineItems ? lineItemsRequest(editLineItems) : null;
+    if (lineItems && !lineItems.ok) {
+      setEditLineItems(lineItems.form);
+      return;
+    }
     setSavingEdit(true);
     setEditError(null);
     try {
@@ -337,6 +379,11 @@ export function EntityTypeDetail(): React.ReactElement {
           }));
         body["config"] = { ...editingField.config, options };
       }
+      if (lineItems?.ok) {
+        // The whole definition: the server checks each change against the rules for a field that has rows.
+        body["config"] = lineItems.config;
+        body["sensitivity"] = lineItems.sensitivity;
+      }
       await fetchWithAuth(
         `${API_URL}/entity-types/${id}/fields/${editingField.id}`,
         {
@@ -347,6 +394,7 @@ export function EntityTypeDetail(): React.ReactElement {
       setEditingField(null);
       loadFields();
     } catch (err) {
+      if (isLineItems) setEditLineItems(withServerRefusal(editLineItems, err));
       setEditError(
         err instanceof Error ? err.message : t("entityTypes.saveFailed"),
       );
@@ -754,7 +802,7 @@ export function EntityTypeDetail(): React.ReactElement {
                       }))
                     }
                   >
-                    {FIELD_TYPES.map((ft) => (
+                    {OFFERED_FIELD_TYPES.map((ft) => (
                       <option key={ft} value={ft}>
                         {ft}
                       </option>
@@ -793,6 +841,17 @@ export function EntityTypeDetail(): React.ReactElement {
                   />
                 </div>
               )}
+              {LINE_ITEMS_BUILDER_ENABLED &&
+                fieldForm.fieldType === "line_items" && (
+                  <div className="form-group">
+                    <LineItemsFieldSection
+                      form={addLineItems}
+                      onChange={setAddLineItems}
+                      disabled={savingField}
+                      idPrefix="add-line-items"
+                    />
+                  </div>
+                )}
               <div style={{ display: "flex", gap: "24px" }}>
                 <label className="form-checkbox">
                   <input
@@ -928,6 +987,18 @@ export function EntityTypeDetail(): React.ReactElement {
                   />
                 </div>
               )}
+
+              {LINE_ITEMS_BUILDER_ENABLED &&
+                editingField?.fieldType === "line_items" && (
+                  <div className="form-group">
+                    <LineItemsFieldSection
+                      form={editLineItems}
+                      onChange={setEditLineItems}
+                      disabled={savingEdit}
+                      idPrefix="edit-line-items"
+                    />
+                  </div>
+                )}
 
               <label className="form-checkbox">
                 <input

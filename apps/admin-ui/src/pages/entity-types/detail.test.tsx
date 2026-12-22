@@ -96,6 +96,25 @@ describe("EntityTypeDetail — protected fields", () => {
     expect(options).toContain("lookup");
   });
 
+  it("does not offer the line_items type while the builder flag is off (docs/specs/line-items-field.md T8)", async () => {
+    render(
+      <MemoryRouter initialEntries={["/entity-types/et-1"]}>
+        <Routes>
+          <Route path="/entity-types/:id" element={<EntityTypeDetail />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("Notes")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: /\+.*Add Field/i }));
+
+    const options = [
+      ...(screen.getByRole("combobox") as HTMLSelectElement).options,
+    ].map((o) => o.value);
+    expect(options).not.toContain("line_items");
+    expect(screen.queryByTestId("line-items-field-section")).toBeNull();
+  });
+
   it("renders enum option placeholders with index (e.g. Option 1, Option 2)", async () => {
     render(
       <MemoryRouter initialEntries={["/entity-types/et-1"]}>
