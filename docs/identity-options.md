@@ -57,6 +57,10 @@ OpenWind rather than in the Zitadel profile.
   skipped, a prospect's upload is stored unscanned and served to others in that sandbox from a host under OpenWind's name.
   Skip it only on a laptop or a presenter-only demo (see `docs/local-setup.md` and `docs/deployment-hardening.md`).
 - **Prospects:** each gets a sandbox with seeded accounts, a login link and a password. No email is involved.
+  The passwords are random and made for that sandbox, so one password is never shared between prospects. The platform
+  admin who creates the sandbox reads them once on the handover screen (they are kept for 7 days, then gone) and gives
+  them to the prospect directly. Nothing rotates them after the demo, and deleting a sandbox does not yet remove its
+  accounts from Zitadel (#1265): when a demo is over, remove them there.
 
 ## Decisions, 2026-12-09
 
