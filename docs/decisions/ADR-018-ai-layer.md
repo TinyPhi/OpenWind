@@ -1,8 +1,8 @@
 # ADR-018: AI Layer (Phase 3C) — Assistive Generation Behind a Single Metered Gateway
 
-**Status:** Proposed (drafted 2026-09-28; accepting it does not start 3C — that remains a separate human scope decision).  
+**Status:** Accepted (owner, 2026-12-21, as written; drafted 2026-09-28). Accepting it does not start 3C: that remains a separate human scope decision. OQ-1, OQ-2 and OQ-6 below stay open and must be settled before the first slice.  
 **Date:** 2026-09-28.  
-**Deciders:** Engineering Lead (acceptance pending).  
+**Deciders:** Engineering Lead; accepted by the project owner on 2026-12-21.  
 **Related to:** ADR-004 (config-first module design — automation rules are data), ADR-006
 (per-workflow ownership — `__accessUsers` guard gap), ADR-008 (API-key lifecycle — Decision #5,
 agent/delegation identity gate), ADR-012 (third-party ticket API — Decision #5, human-approved
@@ -309,8 +309,8 @@ OQ-4 and OQ-8 were resolved and folded into the Decisions; see _Resolved open qu
 
 Not started. No 3C feature is authorised by this ADR (see Status). When a human starts 3C:
 
-1. Accept or amend this ADR, confirm the proposed answers to OQ-1 and OQ-2, and close OQ-6. These
-   three block the first slice. OQ-8 is already resolved.
+1. Confirm the proposed answers to OQ-1 and OQ-2, and close OQ-6 (the ADR itself was accepted on
+   2026-12-21). These three block the first slice. OQ-8 is already resolved.
 2. Pick the first slice (Decision 6, step 1). Write its spec under `docs/specs/`, covering
    Decisions 2–5 plus #618 metering in the same plan-lock.
 3. Re-apply ADR-008 Decision #5's re-evaluation at that kickoff, as ADR-008 requires, and record the

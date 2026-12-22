@@ -358,7 +358,9 @@ This convention is enforced at the CI level; the `ALTER DEFAULT PRIVILEGES` in m
 
 The per-table table above was written before migrations 0113 to 0124 and before the event-log hardening. A review on 2026-12-08 read the grants directly (a database migrated through 0171, `has_column_privilege('analytics_user', …)`) and found the table still correct about which tables are open but wrong about which columns, and silent about the view and the row policy.
 
-### Measured grant set (through migration 0171)
+### Measured grant set (through migration 0171, with one later change)
+
+**Update 2026-12-21:** the `workflow_events` row below is the current set. The measurement through 0171 listed `comment` as readable; migration 0178 withdrew it (owner decision 2026-12-09, #1325), because it is free text the platform cannot mask and no dataset reads it. A future report on comment text needs a deliberate grant, edited into the grant-set test in the same PR.
 
 `analytics_user` can read exactly seven relations. Migrations 0172 and 0173, which came after the database that was measured, change no analytics access (checked by reading them):
 
@@ -367,7 +369,7 @@ The per-table table above was written before migrations 0113 to 0124 and before 
 | `entity_instances`                                     | `id`, `entity_type_id`, `tenant_id`, `workflow_id`, `current_state`, `created_by`, `assigned_to`, `created_at`, `updated_at`, `deleted_at`, `due_date`, `reporting_title`, `reporting_department`, `reporting_priority` | `fields`, `search_vector`, `severity`, `remark`, `origin_mechanism`, `origin_oidc_client_id`, `origin_performer_user_id` |
 | `reporting_instances` (view, `security_invoker`, 0124) | the same columns as above                                                                                                                                                                                               | the same                                                                                                                 |
 | `entity_types`, `workflows`, `workflow_states`         | all columns                                                                                                                                                                                                             | none                                                                                                                     |
-| `workflow_events`                                      | `id`, `instance_id`, `workflow_id`, `from_state`, `to_state`, `triggered_by`, `actor_id`, `comment`, `created_at`, `tenant_id`, `idempotency_key`, `event_type`                                                         | `metadata`, `origin_*`                                                                                                   |
+| `workflow_events`                                      | `id`, `instance_id`, `workflow_id`, `from_state`, `to_state`, `triggered_by`, `actor_id`, `created_at`, `tenant_id`, `idempotency_key`, `event_type`                                                                    | `metadata`, `comment`, `origin_*`                                                                                        |
 | `tenant_users`                                         | `tenant_id`, `user_id`, `display_name`                                                                                                                                                                                  | `id`, `created_at`, `email`                                                                                              |
 
 Notes:

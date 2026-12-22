@@ -1,8 +1,8 @@
 # ADR-020: Module Ownership Model — Coordination-Native Modules vs. Domain-Deep Verticals
 
-**Status:** Proposed (drafted 2026-09-28; direction confirmed 2026-09-18 in #622).  
+**Status:** Accepted (owner, 2026-12-21, as written; drafted 2026-09-28, direction confirmed 2026-09-18 in #622). It describes shipped behaviour. OQ-1 to OQ-4 below stay open with their proposed answers.  
 **Date:** 2026-09-28.  
-**Deciders:** Engineering Lead (acceptance pending).  
+**Deciders:** Engineering Lead; accepted by the project owner on 2026-12-21.  
 **Related to:** ADR-004 (config-first module design), ADR-005 (core vs. optional modules),
 ADR-009 (connector runtime / webhook gateway), ADR-016 (on-call routing), ADR-017 (temporal
 scheduler), issue #622 (direction), #606 / #680 (first case), #613 (3H tracker), #673 (module
@@ -259,6 +259,6 @@ Concretely:
 - There are no code or schema changes for this ADR itself. `MODULE_CATALOG` categories are
   unchanged. The #622 acceptance item "module-service.ts category updates (if any)" resolves to
   "none" unless a Deferred reclassification is later accepted.
-- On acceptance: tick #622's ADR criterion, update the 3H row in
-  `docs/tracker/roadmap-tracker.md` to cite ADR-020, and add the ADR to CLAUDE.md's "Read before
-  touching" table for `modules/`.
+- On acceptance (2026-12-21): the 3H row in `docs/tracker/roadmap-tracker.md` and CLAUDE.md cite ADR-020 as
+  accepted, and #622's ADR criterion is ticked. The routing to this ADR for `modules/` is in the "Read when
+  touching" table of `docs/decisions/README.md`.
