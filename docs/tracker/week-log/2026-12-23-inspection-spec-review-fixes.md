@@ -1,0 +1,19 @@
+# 2026-12-23: inspection module spec, review fixes (#1442)
+
+Docs only. No code, no migration, no ADR. Answers PrabhuVijit's changes-requested review of `04773565`.
+
+## Done
+
+- **M-1, fixed.** The spec said `started_at` and `submitted_at` are engine-written and refuse a client value. They are not: `readOnly` on a field is a form hint that no server code reads, and nothing in the workflow or automation engine writes tender's `submitted_at` either (checked: `set-field` writes a fixed value, and no non-test code under `packages/` or the API and worker apps mentions the column). The two fields are removed from the `inspection` record. The times are read from `workflow_events`, which is append-only and written by the engine at each transition (G14, D14, open, recommended).
+- **M-2, fixed.** "Only the assignee can start and submit" cannot be configured: the engine has three actor conditions (`actor_is_creator`, `actor_not_creator`, `actor_not_prior_actor`) and none refers to the assignee. R4 is relaxed for phase 1 the way R10 is, and an `actor_is_assignee` condition is added to P5 so it is built once with worker scoping (G15, D15, open, recommended).
+- **G-1 to G-4, fixed.** Each is now a gap and an open decision, with the spec's own claims corrected to match: who may download the evidence file, because its EXIF carries the GPS position (G16, D16); the 10 MB image cap, against the 100 MB the spec quoted (G17, D17); catch-up for fan-out rules, which a regulated cycle cannot lose silently (G18, D18, matching #1444's rule for WhatsApp summaries); and retention against erasure for worker location, which now has a decision row (G19, D19).
+- **S-1 to S-3, fixed.** The P2 unique guard is keyed on `(rule, subject, period_key)`, not `scheduled_at`, so editing a schedule mid-cycle cannot make a second inspection. P4 now says solution packs keep the `app_user` and tenant guard and drop only the sandbox check. T19 and T20 follow T18 in the task table.
+- Two backprop entries (B5, B6) record how the spec got these two claims wrong. Both were copied from a comment or assumed, not read from the code.
+
+## Open for the owner
+
+D14 to D19 are open decisions with a recommendation each; none is decided here. D19 needs legal input before the first customer.
+
+## Found along the way, not fixed here
+
+Tender has the same gap as M-1: its seed calls `submitted_at` and `submitted_by` engine-written, but nothing writes them. A tender record's two fields stay empty unless a client sets them. This is outside this PR; it goes through `docs/reviews/pending-review-findings.md` before anyone picks it up.

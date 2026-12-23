@@ -4,7 +4,7 @@
 
 status: review
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
 
 ---
 
@@ -13,7 +13,7 @@ updated: 2026-12-22
 - Each proposal answers one decision of the main spec (D-numbers) and the gaps it closes (G-numbers).
 - "Touch points" are files read on 2026-12-22. Nothing here is built. Sizes are relative (S, M, L), not estimates.
 - Every proposal ends with the questions the reviewer is asked. ADRs and amendments are written by the owner (task T20).
-- Not proposed because no engine change is needed in v1: G4/G5 (D3, re-pull and diff), G6 (D4, client checks first), G7 (D8, retry the whole file), G9 (range check stays with the client and supervisor).
+- Not proposed because no engine change is needed in v1: G4/G5 (D3, re-pull and diff), G6 (D4, client checks first), G7 (D8, retry the whole file), G9 (range check stays with the client and supervisor), G14 (D14, the two times are read from `workflow_events`).
 
 | proposal                                            | closes      | decision | owner writes          | size |
 | --------------------------------------------------- | ----------- | -------- | --------------------- | ---- |
@@ -21,7 +21,7 @@ updated: 2026-12-22
 | P2 subject-group schedule rules and unique guard    | G2, G3, G11 | D2, D13  | ADR-017 amendment     | L    |
 | P3 locked column and every-row condition            | G8, G10     | D6       | ADR-026 amendment     | M    |
 | P4 solution packs for real tenants                  | G13         | D11      | ADR-022 amendment     | M    |
-| P5 worker scoping (later, before the mobile client) | G12         | D10      | ADR-006 amendment     | M    |
+| P5 worker scoping (later, before the mobile client) | G12, G15    | D10, D15 | ADR-006 amendment     | M    |
 | P6 module catalog entry and skeleton                | —           | D9, D12  | ADR-020 catalogue row | S    |
 
 ## P1 File metadata and evidence policy (G1; D1, D8)
@@ -33,18 +33,18 @@ updated: 2026-12-22
 - Migration `0185_files_metadata.sql`: `files.metadata jsonb NULL` with a size check (at most 2 KB) and `files.sha256 text NULL`. `created_at` already records the receipt time. The migration carries its analytics annotation (excluded) and keeps the existing RLS.
 - `metadata` is validated against a closed allow-list (unknown keys are refused): `rowId` (uuid), `capturedAt` (ISO time), `latitude`, `longitude`, `accuracyM`, `deviceModel`, `appVersion`, `captureSource` (`camera` or `gallery`), `clientSha256`.
 - `POST /files` accepts an optional `metadata` form field (a JSON string). `saveUpload` computes the SHA-256 from the bytes it already holds and stores it.
-- Evidence policy lives in the config of the files field (`entity_fields.config.evidencePolicy`): `location`, `capturedAt` (each `required`, `optional` or `off`), `device` (`optional` or `off`), `detailsVisibleTo` (roles; default `admin`, `agent`). `source` and `quality` are instructions to the client and are not enforced by the server.
+- Evidence policy lives in the config of the files field (`entity_fields.config.evidencePolicy`): `location`, `capturedAt` (each `required`, `optional` or `off`), `device` (`optional` or `off`), `detailsVisibleTo` (roles; default `admin`, `agent`), and `maxBytes` (default 25 MB, at most 100 MB; it overrides the 10 MB image cap in `maxBytesForMime` for this field, D17). `source` and `quality` are instructions to the client and are not enforced by the server.
 - Enforcement is at link time: when a file is linked to an inspection through the attachments route (which gains an optional `field` name), the file's metadata is checked against the field's policy; a missing required detail is refused with a typed error naming it.
-- The attachment list returns `metadata`, `sha256`, the receipt time and `hashMatches` (client hash equals server hash). Roles outside `detailsVisibleTo` get `rowId` and `capturedAt` only. The stored original is never altered, so embedded details stay for forensic audit.
+- The attachment list returns `metadata`, `sha256`, the receipt time and `hashMatches` (client hash equals server hash). Roles outside `detailsVisibleTo` cannot download the original, because its embedded GPS position and device would defeat the setting (D16, recommended); they get `rowId` and `capturedAt` only. Serving them a stripped copy is the alternative and costs image processing and a second stored copy. The stored original is never altered, so embedded details stay for forensic audit.
 - Audit: linking writes an audit entry carrying the file id and `sha256`.
 
 **Touch points.** `packages/db/migrations` (next number 0185) and `schema/platform.ts`; `packages/files/src/index.ts` (`saveUpload`); `apps/api/src/routes/files/initiate.ts` (the single-shot `POST /files` upload); `apps/api/src/routes/entities/create-attachment.ts` and `list-attachments.ts`; `packages/entity-engine/src/validation/schema-builder.ts` (the `file` and `files` cases, for the policy config); admin-ui attachment display.
 
 **Tests.** metadata allow-list and size bound; required-detail refusal names the detail; role-based exposure; hash mismatch is reported; tenant isolation on `files` unchanged; a file without metadata still uploads for every other module.
 
-**Risks.** Client-reported time and place are claims; a modified client can forge them (the spec says so). Worker location is personal data: retention (ADR-015, `retention-classes.md`) must allow a long forensic class and still honour erasure; that tension needs an owner decision before the first customer. Embedded location in the original file is readable by anyone who may download it.
+**Risks.** Client-reported time and place are claims; a modified client can forge them (the spec says so). Worker location is personal data: retention (ADR-015, `retention-classes.md`) must allow a long forensic class and still honour erasure; that tension needs an owner decision before the first customer (D19, recommended: clear the personal keys in `metadata` on erasure and keep the hash and receipt time). Embedded location in the original file is readable by anyone who may download it.
 
-**Questions for the reviewer.** Is a JSON column on `files` acceptable, or should metadata sit in a side table? Do the `file` and `files` field values link photos through the attachments route or through the field value (to confirm in T19)? Is the 2 KB bound right?
+**Questions for the reviewer.** Is a JSON column on `files` acceptable, or should metadata sit in a side table? Do the `file` and `files` field values link photos through the attachments route or through the field value (to confirm in T19)? Is the 2 KB bound right? Is a per-field `maxBytes` the right way past the 10 MB image cap?
 
 ## P2 Subject-group schedule rules and the unique guard (G2, G3, G11; D2, D13)
 
@@ -53,20 +53,20 @@ updated: 2026-12-22
 **Proposal.**
 
 - Migration: `schedule_rules.target jsonb NULL`: `{ entityTypeId, filters, max }`. `filters` reuses the entity list's field-filter semantics; `max` is at most 500. A null `target` keeps today's behaviour exactly.
-- Migration: `schedule_executions.target_instance_id uuid NULL` and a partial unique index on `(rule_id, scheduled_at, target_instance_id)` where the target is not null. This is the D13 guard: a retry or catch-up cannot create a second inspection for the same (rule, subject, instant).
+- Migration: `schedule_executions.target_instance_id uuid NULL` and `period_key text NULL` (rendered from the template, for example `{{isoWeek}}`), and a partial unique index on `(rule_id, target_instance_id, period_key)` where the target is not null. This is the D13 guard: a retry, a catch-up or an edit of the rule's schedule mid-cycle cannot create a second inspection for the same (rule, subject, period). Keying on `scheduled_at` would not stop that last case.
 - Fire path: `claimRule` is unchanged (once per due fire). `fireRule` evaluates `target` at fire time, pages through the members, and for each member renders the template and calls `createEntity`, writing one execution row per member in its own small transaction so one bad member does not roll back the others. A second attempt for a member that already has an execution row returns that record and counts as success.
 - Template variables: `{{target.<field>}}` for scalar text fields of the member, plus period variables for the key (`{{isoWeek}}`, `{{month}}`), all inside the existing closed whitelist (no template engine, so no injection surface). Unknown tokens stay literal, as today.
 - The checklist is authored once in `template.fields.checklist` and copied into each record (rows get server-assigned ids). Authoring in the UI later reuses the line-items builder (#1259); until then packs seed it.
 - Assignment: all members of one rule share the rule's assignee or team. Per-site teams mean one rule per site group (a filter on `site`).
-- Caps and failure: zero members records a `skipped` execution (`NO_TARGETS`); a deleted or moved member is skipped. Catch-up is disabled for fan-out rules in v1, because 24 missed fires of 500 members is 12,000 records in one tick; a combined cap is the alternative.
+- Caps and failure: zero members records a `skipped` execution (`NO_TARGETS`); a deleted or moved member is skipped. Catch-up for fan-out rules covers the latest missed fire only (D18). Older missed fires are written as `skipped` executions (`MISSED`) and raise an alert, so a regulated cycle is never lost silently. Catching up every missed fire stays off: 24 missed fires of 500 members is 12,000 records in one tick.
 
 **Touch points.** `packages/db/schema/schedule*.ts` and a migration; `apps/worker/src/schedule-tick-worker.ts` (`fireRule`, around lines 340 to 460); `packages/scheduler/src/template.ts` (whitelist, schema) and `cross-tenant-refs.ts` (the target entity type must belong to the tenant); `apps/api/src/routes/admin/schedule-rules.ts`; admin-ui schedule rule form (minimum: show and edit the target as JSON).
 
-**Tests.** one record per member per fire; retry creates none; catch-up off for fan-out; cross-tenant target refused; a failing member does not stop the others; zero members; template tokens limited to the whitelist; isolation suite for the new columns.
+**Tests.** one record per member per fire; retry creates none; catch-up covers the latest missed fire only and older ones are recorded as `MISSED` and alerted; an edit to the schedule mid-cycle makes no second record; cross-tenant target refused; a failing member does not stop the others; zero members; template tokens limited to the whitelist; isolation suite for the new columns.
 
 **Risks.** Fire time grows with members: a per-tick budget is needed. The target set is evaluated at fire time, so edits to subjects take effect on the next fire (document it). The existing `schedule_executions (rule_id, scheduled_at)` index is non-unique today, so the guard is new behaviour, not a tightening.
 
-**Questions for the reviewer.** Is a JSON `target` acceptable, or should it be a table? Per-member transactions or one per fire? Right cap and tick budget? Is catch-up off for fan-out acceptable?
+**Questions for the reviewer.** Is a JSON `target` acceptable, or should it be a table? Per-member transactions or one per fire? Right cap and tick budget? Is catching up the latest fire only, with older ones recorded and alerted, acceptable?
 
 ## P3 Locked column and every-row condition (G8, G10; D6)
 
@@ -95,15 +95,16 @@ updated: 2026-12-22
 
 **Proposal.** `pack.json` gains `mode: "demo" | "solution"` (default `demo`, so nothing existing changes).
 
-|               | demo                           | solution                                                                                         |
-| ------------- | ------------------------------ | ------------------------------------------------------------------------------------------------ |
-| tenant        | sandbox only                   | non-sandbox only, named explicitly                                                               |
-| content       | config, demo records, personas | config only (entity types, workflows, rules, schedule rules, views); no demo records or personas |
-| wipe or reset | yes                            | never                                                                                            |
-| apply         | idempotent after reset         | additive and idempotent; a version row per tenant and pack                                       |
-| automations   | suppressed                     | live                                                                                             |
-| who applies   | platform admin                 | platform admin or CLI, with an audit entry (who, pack, version, tenant)                          |
-| lint          | trusted SQL rules              | the same rules (no role or session change, no `DO` block, no grants, no `COPY`)                  |
+|               | demo                           | solution                                                                                          |
+| ------------- | ------------------------------ | ------------------------------------------------------------------------------------------------- |
+| tenant        | sandbox only                   | non-sandbox only, named explicitly                                                                |
+| content       | config, demo records, personas | config only (entity types, workflows, rules, schedule rules, views); no demo records or personas  |
+| wipe or reset | yes                            | never                                                                                             |
+| apply         | idempotent after reset         | additive and idempotent; a version row per tenant and pack                                        |
+| automations   | suppressed                     | live                                                                                              |
+| who applies   | platform admin                 | platform admin or CLI, with an audit entry (who, pack, version, tenant)                           |
+| lint          | trusted SQL rules              | the same rules (no role or session change, no `DO` block, no grants, no `COPY`)                   |
+| guard         | `app_user` and sandbox check   | the same `current_user = 'app_user'` and `app.tenant_id` check; only the sandbox check is dropped |
 
 A `tenant_pack_versions` table (by analogy with `tenant_module_versions`, migration 0182) records what is applied, so a re-apply is a no-op and an upgrade is additive only, like module upgrades. Pack SQL stays trusted code reviewed like a seed, in a private repository, applied only by platform staff, never by tenant admins.
 
@@ -123,6 +124,8 @@ A `tenant_pack_versions` table (by analogy with `tenant_module_versions`, migrat
 
 - `restrict_agents` (default false): for that workflow, `agent` is treated like a non-privileged user for listing, reading, attachments and files.
 - `assignee_editable_fields` (default empty): for that workflow, the plain assignee may edit the named fields. This reverses, only for flagged workflows, the deliberate rule in the comment of `apps/api/src/routes/entities/update.ts` (the plain assignee is excluded). That comment cites `docs/specs/due-date.md`, which is not in the repository, so the rule's written source needs confirming.
+
+- `actor_is_assignee` (D15): a transition condition beside `actor_is_creator`, so "only the assignee, or an admin, can start and submit" can be configured. `ActorContext` gains the instance's assignee, which the engine already holds; like the other actor rules it fails closed when the context is missing and cannot sit under `not`.
 
 A single helper replaces the inline `roles.includes("agent")` checks. 21 route files carry that check today (list, update, update-severity, the access routes, files status and download, reporting guest-token, and others), so the work is finding and testing every one.
 
