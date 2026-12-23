@@ -20,7 +20,7 @@ if (!plan) {
   lines.push("- Unmet acceptance criteria: " + (open.length ? "" : "none"));
   for (const c of open) lines.push("  - " + c.id + ": " + c.text);
 }
-lines.push("- Gates: review, docs marker, ship marker and the human approve-ship must all match the final diff before commit. Never run a bare git commit.");
+lines.push("- Gates: review, docs marker and the human approve-ship must all match the final diff before commit (a docs-only diff needs none of them). Never run a bare git commit.");
 process.stdout.write(lines.join("\n") + "\n");
 process.exit(0);
 '

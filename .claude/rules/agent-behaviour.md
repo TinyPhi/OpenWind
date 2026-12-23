@@ -62,8 +62,12 @@ The hooks are guardrails, not a security boundary — CI + human PR review are t
 - **Docs:** add a dated file under `docs/tracker/week-log/`, update your track's own row in
   `roadmap-tracker.md` and any other doc touched, then `write-docs-marker.sh --touched` (or
   `--skip "<reason>"` when the diff has no doc surface).
-- **Ship:** exit condition, ship marker, the human types `approve-ship`, commit, push, PR. Never a
-  bare commit. `/ultrareview` before merge on non-trivial PRs.
+- **Ship:** exit condition, the human types `approve-ship`, commit, push, PR. Never a bare commit.
+  `/ultrareview` before merge on non-trivial PRs.
+- **Docs-only diff:** a diff of only Markdown or PNG images under `docs/` or `changelog.d/` skips the plan-lock,
+  review, docs marker and `approve-ship`. Run prettier on the changed files, `pnpm check-adr-references` if an ADR
+  changed, and `pnpm pr:preflight`; CI and the PR review are the gate. It does not cover `.claude/`, `.github/`,
+  `CLAUDE.md`, code or config.
 
 **Scale review effort to diff size and risk.** Full `/review` fan-out is for large or
 security-sensitive diffs (new tables/routes/auth paths, multi-file features). For a small,
@@ -72,8 +76,8 @@ pass per meaningfully-changed diff — don't re-run it once clean. (Unscaled rev
 hit the org's spend limit once.)
 
 **Standing trust (owner-set only):** `OPENWIND_PLAN_AUTOPASS=1` removes the `approve-plan`
-keypress and `OPENWIND_AUTOPASS=1` removes `approve-ship` — the plan-lock, review, docs marker and
-ship marker are all still required, so neither is logged as a bypass. `OPENWIND_GATE=off` /
+keypress and `OPENWIND_AUTOPASS=1` removes `approve-ship` — the plan-lock, review and docs marker
+are all still required, so neither is logged as a bypass. `OPENWIND_GATE=off` /
 `SHIP_BYPASS=1` skip the artifact itself and are logged to `.claude/state/bypass.log`.
 
 ---

@@ -1,0 +1,36 @@
+## 2026-12-23 — Delivery gate: a docs-only fast path, and the ship marker removed
+
+**Session type:** DX
+**PR:** the one that carries this file
+**Branch:** `chore/dx-docs-only-fast-path`
+
+The owner asked for less friction in the Claude Code delivery gate. In one session a docs-only merge commit
+was blocked four times (missing ship marker, a stale review, `dod_met` not a boolean, a review needing a plan-lock),
+and the bypass log holds 179 entries. The hooks are a seatbelt; CI, a required approval and code-owner review
+are the gate (`.claude/README.md`), so two parts were cut that added friction without adding a check CI lacks.
+
+### Done
+
+- **Docs-only fast path:** a commit whose whole diff is Markdown or PNG images under `docs/` or `changelog.d/` needs no
+  plan-lock, review, docs marker or `approve-ship`. It is refused when the command also changes the index, amends,
+  runs during a merge, or touches any other file, and it does not cover `.claude/`, `.github/`, `CLAUDE.md`, scripts,
+  code or config.
+- **Ship marker removed:** the review is already bound to `git diff HEAD`, and the gate already requires everything
+  staged, so the marker's staged-tree hash checked the same thing a second time. `approve-ship` now binds to the
+  review of the current diff, `write-review.sh` records the HEAD it ran at, and `ship-cleanup` uses that to tell a
+  commit landed. `write-ship-marker.sh` and every mention of it are gone.
+- Tests in `scripts/test-claude-hooks.sh`: five block assertions and one allow assertion for the fast path, and the
+  ship-cleanup and approve-ship tests moved from the marker to the review.
+
+### Good to know
+
+- Not changed: the plan-lock and review for code, `/security-review` on sensitive paths, `protected-paths`,
+  `destructive-guard`, the push gate's commit-message check, and `OPENWIND_AUTOPASS` and `OPENWIND_PLAN_AUTOPASS`.
+- Not done, as possible follow-ups: a fast path for a merge commit that only resolves a docs conflict, and a single
+  `pnpm ship` wrapper that runs the checks and writes the remaining markers.
+- Any PR touching `.claude/` needs a code-owner approval from someone other than its author.
+
+### Verification
+
+- `bash scripts/test-claude-hooks.sh`: 96 passed, 0 failed locally; the ALLOW assertions skip on a dirty tree and run
+  in CI's clean checkout.

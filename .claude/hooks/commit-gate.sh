@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
 # commit-gate.sh — PreToolUse(Bash)
 # Hard-blocks `git commit` unless ALL of these are fresh for this branch:
-#   - ship-ready.json    (staged_tree_sha matches `git diff --staged`, age <= 60m)
+#   - everything is staged (`git diff HEAD` equals `git diff --staged`), so the review covers exactly what lands
 #   - review.json        (diff_sha matches `git diff HEAD` — review covers the committed code)
 #   - docs-updated.json  (diff_sha matches `git diff HEAD` — docs kept in sync, or an explicit skip reason)
-# Realises the "Ship stage needs a passing Review + Docs + marker". Exit 2 = block.
+#   - the human's `approve-ship` for this diff, unless OPENWIND_AUTOPASS=1
+# Exit 2 = block.
+#
+# Docs-only fast path: a commit whose whole diff is Markdown or PNG images under docs/ or changelog.d/ needs
+# none of the above. CI and the PR review are the gate for prose. The path is refused when the same
+# command changes the index or the repo it targets (`git add && git commit`, `GIT_INDEX_FILE=`), amends, adds a
+# symlink or an executable, or touches anything else, so it cannot be used to carry code through. It does not apply to .claude/, .github/, CLAUDE.md or any code or config.
 #
 # Worktree-aware: this hook is spawned with cwd == the main checkout regardless of what
 # the actual Bash command targets (the harness resets the session shell's cwd after every
@@ -45,16 +51,24 @@ if (process.env.SHIP_BYPASS === "1" || /(?:^|[;&|]|\s)SHIP_BYPASS=1\s+(?:[A-Za-z
 function sha(gitArgs) {
   return ctx.sha256(ctx.shBuf("git " + gitArgs, repo));
 }
+// Docs-only fast path (see the header). The gate runs BEFORE the command, so anything the same command
+// does to the index is invisible here: refuse the fast path when it could change what gets committed.
+function docsOnlyCommit() {
+  if (/--amend\b/.test(noStr)) return false;
+  if (/\bGIT_(?:INDEX_FILE|DIR|WORK_TREE|COMMON_DIR)=|\s-c\s+core\./.test(noStr)) return false;
+  for (const s of ["add", "rm", "mv", "restore", "checkout", "switch", "reset", "stash", "apply", "cherry-pick", "merge", "rebase", "pull"]) {
+    if (gitSub(noStr, s)) return false;
+  }
+  const mergeHead = ctx.sh("git rev-parse --git-path MERGE_HEAD", repo);
+  if (mergeHead && fs.existsSync(require("path").resolve(repo, mergeHead))) return false;
+  // A symlink, a submodule or an executable named like a doc is not prose.
+  if (ctx.sh("git diff HEAD --raw --no-renames", repo).split("\n").some((l) => /^:(?:120000|160000|100755) |^:\d{6} (?:120000|160000|100755) /.test(l))) return false;
+  const files = ctx.sh("git diff HEAD --name-only --no-renames", repo).split("\n").filter(Boolean);
+  return files.length > 0 && files.every((f) => /^(docs|changelog\.d)\/.+\.(md|png)$/i.test(f));
+}
+if (docsOnlyCommit()) process.exit(0);
 const branch = ctx.branchOf(repo);
 const fails = [];
-// Marker
-const marker = ctx.readJSON(ctx.statePath(repo, "ship-ready", branch));
-if (!marker) fails.push("no ship marker (run the commit procedure: it writes the marker right before commit)");
-else {
-  const ageMin = (Date.now() - Date.parse(marker.timestamp_iso || 0)) / 60000;
-  if (!(ageMin <= 60)) fails.push("ship marker is " + Math.round(ageMin) + " min old (>60); re-run the commit procedure");
-  else if (marker.staged_tree_sha !== sha("diff --staged")) fails.push("staged tree changed since the marker was written; re-stage and re-run the commit procedure");
-}
 // Everything must be staged: the reviewed tree (diff HEAD) must equal the committed tree
 // (diff --staged), so the review covers exactly what lands. Blocks partial/forgotten staging.
 if (sha("diff HEAD") !== sha("diff --staged")) fails.push("unstaged changes present - stage or stash them so the review covers exactly what is committed");
@@ -81,7 +95,8 @@ if (process.env.OPENWIND_AUTOPASS !== "1") {
 if (fails.length === 0) process.exit(0);
 process.stderr.write(
   "COMMIT GATE - blocked git commit on " + branch + " (repo: " + repo + ")\n- " + fails.join("\n- ") + "\n" +
-  "Complete the pipeline: finish all edits -> /review (writes review.json) -> write-docs-marker.sh -> write-ship-marker.sh -> commit.\n" +
+  "Complete the pipeline: finish all edits -> stage every change -> /review, then write-review.sh -> write-docs-marker.sh -> commit.\n" +
+  "A diff of only Markdown or PNG images under docs/ or changelog.d/ needs none of this.\n" +
   "Bootstrap/hotfix bypass (logged): SHIP_BYPASS=1 git commit ...\n"
 );
 process.exit(2);

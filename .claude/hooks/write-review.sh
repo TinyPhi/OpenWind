@@ -39,6 +39,7 @@ let p={}; try{p=JSON.parse(raw);}catch(e){console.error("payload is not valid JS
 const review={
   branch, reviewed_iso:new Date().toISOString(),
   diff_sha:ctx.sha256(diffBuf),
+  head_sha:ctx.sh("git rev-parse HEAD",repo),
   verdict:p.verdict||"pass",
   findings_triaged:p.findings_triaged||{accepted:[],deferred:[],rejected:[]},
   tests_present:testsPresent,

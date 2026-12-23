@@ -11,7 +11,7 @@
 # Worktree-aware: this hook fires with cwd == the main checkout no matter which worktree the
 # agent has actually been editing/shipping in (a plain chat message carries no file path or
 # command to anchor on, unlike edit-gate/commit-gate). So it scans the main checkout AND every
-# linked `git worktree` for a pending plan-lock / ship-ready marker on ITS OWN checked-out
+# linked `git worktree` for a pending plan-lock / a review of the current diff on ITS OWN checked-out
 # branch, and approves whichever single one matches. If more than one location has a pending
 # item, it reports the ambiguity instead of guessing which branch the human meant; the human
 # then names it ("approve-plan <branch>"), which narrows the candidates to that exact branch.
@@ -82,12 +82,12 @@ if (isApprove("approve-ship")) {
   for (const dir of locations) {
     const branch = ctx.branchOf(dir);
     if (!branch) continue;
-    const marker = ctx.readJSON(ctx.statePath(dir, "ship-ready", branch));
-    if (marker && marker.staged_tree_sha === sha("diff --staged", dir)) candidates.push({ dir, branch });
+    const review = ctx.readJSON(ctx.statePath(dir, "review", branch));
+    if (review && review.diff_sha === sha("diff HEAD", dir) && sha("diff HEAD", dir) === sha("diff --staged", dir)) candidates.push({ dir, branch });
   }
-  const picked = candidates.length === 0 ? null : choose("approve-ship", "matching ship marker", candidates);
+  const picked = candidates.length === 0 ? null : choose("approve-ship", "review of the current diff", candidates);
   if (candidates.length === 0) {
-    out.push("[approval-gate] Cannot record approve-ship: no ship marker matches the current staged diff in " + locations.length + " checked location(s). Run the commit procedure (write-ship-marker.sh) first, then type \x27approve-ship\x27.");
+    out.push("[approval-gate] Cannot record approve-ship: no review matches the current diff in " + locations.length + " checked location(s). Stage everything and run write-review.sh first, then type \x27approve-ship\x27.");
   } else if (picked) {
     const { dir, branch } = picked;
     const rec = { branch, diff_sha: sha("diff HEAD", dir), approved_iso: new Date().toISOString(), approved_by: "human:UserPromptSubmit" };

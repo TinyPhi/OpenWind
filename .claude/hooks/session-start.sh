@@ -8,7 +8,8 @@ They are best-effort guardrails, NOT a security boundary. The real gate is CI + 
 
 Flow: PLAN (frozen plan-lock; human types "approve-plan") -> CODE (edits + tests, no mid-review) ->
 REVIEW (one /review, + /security-review for auth/db/routes/files/secrets) -> DOCS (docs marker) ->
-SHIP (exit condition, ship marker, human types "approve-ship"). Never run a bare `git commit`.
+SHIP (exit condition, human types "approve-ship"). Never run a bare `git commit`.
+Docs-only diff (Markdown or PNG images under docs/ or changelog.d/): no plan, review or marker; CI and the PR review gate it.
 Bypass envs (OPENWIND_GATE, SHIP_BYPASS, OPENWIND_OFFLIMITS) are logged to .claude/state/bypass.log.
 When the unit is done, run .claude/hooks/mark-done.sh; the Stop hook then checks it is all committed.
 
