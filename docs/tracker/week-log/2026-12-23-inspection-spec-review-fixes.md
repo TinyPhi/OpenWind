@@ -17,3 +17,13 @@ D14 to D19 are open decisions with a recommendation each; none is decided here. 
 ## Found along the way, not fixed here
 
 Tender has the same gap as M-1: its seed calls `submitted_at` and `submitted_by` engine-written, but nothing writes them. A tender record's two fields stay empty unless a client sets them. This is outside this PR; it goes through `docs/reviews/pending-review-findings.md` before anyone picks it up.
+
+## Round 2: re-review of `22147bf7` (approved)
+
+PrabhuVijit approved with no must-fix items. His two good-to-fix points and three suggestions are folded in, each as a proposal for the owner, not a decision:
+
+- **G-1 (D14).** The retention sweep deletes the transition history that the times now come from, once the evidence window passes (default 2555 days, per tenant 365 to 7300). D14 now lists three options and leans to stating the loss for phase 1.
+- **G-2 (D13, P2).** A NULL `period_key` defeats the unique guard because Postgres treats NULLs as distinct. P2 and D13 now require the key whenever a target is set, enforced at rule save and by a check constraint, with tests. Added while folding: a mistyped period token renders the same text every cycle and would block every later cycle, so unknown tokens are rejected at save. §V and B7 record it.
+- **S-1.** List views and reports cannot read the times from the list response. T5 and D14 say so.
+- **S-2.** Tender's never-written `submitted_at` and `submitted_by` are now in `docs/reviews/pending-review-findings.md`.
+- **S-3.** D16 says every worker holding `agent` can download every evidence file with its GPS position, which follows from D10.
