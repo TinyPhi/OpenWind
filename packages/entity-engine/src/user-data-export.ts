@@ -47,6 +47,7 @@ import {
   teamMembers,
   teams,
   tenantMessagingCredentials,
+  tenants,
   tenantUsers,
   ticketAlerts,
   ticketLabels,
@@ -636,6 +637,39 @@ async function selectSection(
   });
 }
 
+/**
+ * The subject's own WhatsApp consent (with the number they agreed to) and summary
+ * schedule (ADR-025 Decision 4). They are entries in tenants.config, keyed by user
+ * id, not rows, so no section above reaches them. The database picks out the two
+ * entries: the rest of config, with other people's numbers, is never read. Each is
+ * exported as stored, so an entry of an older shape is not left out.
+ *
+ * The keys are those of @platform/notifications (whatsapp-tenant.ts), which this
+ * package does not depend on; the isolation test writes with its setters.
+ */
+async function selectWhatsAppEntries(
+  tx: DbOrTx,
+  tenantId: string,
+  userId: string,
+): Promise<Record<string, UserDataExportSectionRows>> {
+  const [row] = await tx
+    .select({
+      consent: sql<unknown>`${tenants.config} -> 'whatsapp_consent' -> ${userId}::text`,
+      summary: sql<unknown>`${tenants.config} -> 'whatsapp_summary' -> ${userId}::text`,
+    })
+    .from(tenants)
+    .where(eq(tenants.id, tenantId))
+    .limit(1);
+  const asRows = (entry: unknown): UserDataExportSectionRows =>
+    entry !== null && typeof entry === "object"
+      ? [entry as Record<string, unknown>]
+      : [];
+  return {
+    whatsappConsent: asRows(row?.consent),
+    whatsappSummary: asRows(row?.summary),
+  };
+}
+
 export type CollectUserDataOptions = {
   tenantId: string;
   userId: string;
@@ -690,6 +724,8 @@ export async function collectUserDataBundle(
             ),
           )
           .orderBy(asc(notifications.id));
+
+  Object.assign(data, await selectWhatsAppEntries(tx, tenantId, userId));
 
   return {
     metadata: {
