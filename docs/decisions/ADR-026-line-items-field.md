@@ -360,7 +360,7 @@ Both were accepted for the first phase of the inspection module, with an amendme
 
 ### Decision B1 — a column may be locked
 
-Decision 2's column definition gains an optional `locked: true`. Once a row exists, a locked cell can be changed only by a user with the `admin` role. A locked cell may be set when its row is created, by a template or by the system. A write that changes a locked cell without that right is refused with a typed error that names the row and the column. Absent means the column is not locked, as today. Removing a row that holds a locked cell counts as changing it and is refused the same way for a non-admin; a new row may set its locked cells when it is created (owner decision, Q-A2).
+Decision 2's column definition gains an optional `locked: true`. Once a row exists, a locked cell can be changed only by a user with the `admin` role. A locked cell may be set when its row is created, by a template or by the system. A write that changes a locked cell without that right is refused with a typed error that names the row and the column, and never repeats the cell's value: for a column at `pii` or `financial` sensitivity (Amendment 1) the message carries the column key only. Absent means the column is not locked, as today. Removing a row that holds a locked cell counts as changing it and is refused the same way for a non-admin; a new row may set its locked cells when it is created (owner decision, Q-A2).
 
 Because the check needs the previous rows and the actor's roles, it is a separate step from row validation, run in the entity-engine write path where the previous value and revision are already read. That path does not receive the actor's roles today; passing them in is part of the work.
 
@@ -374,7 +374,7 @@ The transition condition language gains two operators, `every_row` and `some_row
 
 `{ op, field, column, test: { op, value } }`, where `test.op` is one of `eq`, `neq`, `in` and `not_empty`.
 
-- `every_row` is true when the test holds for every row. It is **false for an empty table**: there is no vacuous pass. An optional `minRows` raises the number of rows required.
+- `every_row` is true when the test holds for every row. It is **false for an empty table**: there is no vacuous pass. An optional `minRows` raises the number of rows required: with `minRows: 3`, at least three rows must exist and every one must pass the test, so a table of two passing rows is still false.
 - `some_row` is true when the test holds for at least one row, so it is false for an empty table too.
 - The test reads the stored cell. A computed column is not stored (Decision 9: it recomputes on read), so a condition that names a computed or an unknown column is refused when the workflow is saved.
 
@@ -391,7 +391,7 @@ Decision 7's per-table revision guard, the audit redaction of Decision 8 and Ame
 - No migration: the lock lives in the field's config JSON and the conditions live in the workflow config. The type is not yet enabled in production (the build is #1259), so no stored data needs checking.
 - Both changes are additive, but they reopen two accepted contracts: the column property set of Decision 2 and the transition condition operator list. The new operators carry a compile-time drift guard in the transition schema, like the existing ones.
 - The lock is advisory against an admin by design. An admin can change a locked cell, and the audit diff records who did.
-- Work and tests: the column property set in `packages/line-items`; a locked-change check called from the entity-engine write path, with the actor's roles passed in; the two operators in `packages/workflow-engine` and in the transition condition schema; the transition editor's labels in every locale. Tests: a locked cell change is refused for an agent and allowed for an admin; template-created rows may set locked cells; `every_row` with all, some and no rows answered and with an empty table; a condition on a computed column is refused at save; an automation rule that uses the operators is refused at save; the schema drift guard.
+- Work and tests: the column property set in `packages/line-items`; a locked-change check called from the entity-engine write path, with the actor's roles passed in; the two operators in `packages/workflow-engine` and in the transition condition schema; the transition editor's labels in every locale. Tests: a locked cell change is refused for an agent and allowed for an admin; removing a locked row, or removing it and adding one with the same text, is refused for an agent; template-created rows may set locked cells; `every_row` with all, some and no rows answered and with an empty table; a condition on a computed column is refused at save; an automation rule that uses the operators is refused at save; the schema drift guard.
 
 ### Open questions
 
@@ -400,3 +400,5 @@ Decision 7's per-table revision guard, the audit redaction of Decision 8 and Ame
 **Q-A2: does removing or adding a row count as changing a locked cell?** Status: answered (owner, 2026-12-23). Removing a row that holds a locked cell is refused for a non-admin, and a new row may set its locked cells at creation. B1 says so.
 
 **Q-A3: should automation rules get `every_row` and `some_row` too?** Status: answered (owner, 2026-12-23). No, only transitions for now, as B4 says. Revisit when an automation rule needs to read the rows of a table.
+
+**Q-A4: may a workflow admin change a locked cell?** Status: open. Owner: the project owner. Trigger: before B1 is built, or when the first pack author needs to correct a locked item. B1 lets only the `admin` role change one, so the admin of an inspection workflow (ADR-006) cannot fix a typo in a checklist item. Recommendation: keep `admin` only for the first phase, because it is the narrower rule; the write path already knows the workflow admin role, so widening it later is small.
