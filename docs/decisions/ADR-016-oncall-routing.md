@@ -7,6 +7,7 @@
 SLA/retry), issue #16 (3A tracker), issue #12 (2A — Novu wire-up).  
 **Supersedes:** —  
 **Superseded by:** —
+**Amended by:** ADR-025 (WhatsApp delivery, noted at the end of Decision 6); Addendum 2026-10-28 (Decisions A1 to A4), at the end of this document
 
 ---
 
@@ -154,6 +155,8 @@ failover (ADR-014 Decision #5 explicitly deferred this — no new evidence to re
 ticket alerts go through each organisation's own NMS project, not through Novu, with the user's
 recorded consent. SMS and voice delivery stay as decided here (#570).
 
+> **Owner decision (2026-12-23, in conversation; linked from the index):** SMS and voice delivery go through NMS, as an extension of ADR-025's channel and `tenant_messaging_credentials`, not through Novu. The ADR-025 amendment is not yet written, and ADR-025 says nothing about voice, which stays open. The Novu wording in this Decision is kept as decided on 2026-09-16.
+
 ---
 
 ## Consequences
@@ -201,25 +204,37 @@ ends_at`) on a GIST-indexed column; p99 target ≤ 100 ms enforced by an integra
 | Multi-timezone DST handling (schedule windows auto-adjust on DST change)                | Complaint from a multi-timezone team                                 | v1 stores UTC; teams are expected to account for DST when creating schedules           |
 | Coverage-gap auto-fill with a fallback user                                             | Admin requests it                                                    | Fail-open (leave ticket unassigned) is safer than a wrong auto-assignment              |
 
+> **Update (2026-12-23).** The row "Recurring roster templates" was decided and built: see Addendum 2026-10-28, Decision A2. It is kept here for history.
+
 ---
 
 ## Open Questions
 
-| ID   | Question                                                                                                 | Status           | Evidence / answer                                                                                                                                                                                                                                                                                                                                                                                                             |
-| ---- | -------------------------------------------------------------------------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| OQ-1 | Should `services` have their own on-call schedule independent of their owning team?                      | Accepted default | v1: services inherit routing from their team only. A service-level schedule is a natural extension but adds complexity without a clear customer requirement yet. Review 2026-09-28: confirmed unchanged — no `serviceId`/`service_id` scoping on any schedule-related type in `packages/teams/src`. **Recommended (2026-09-28), pending acceptance:** keep the v1 default; revisit only when a concrete requirement surfaces. |
-| OQ-2 | Should `tags` support a tenant-managed vocabulary or remain fully free-text?                             | Resolved         | Decided: labels table with required name + hex color + optional description. Free-text tags removed. See Decision 3.                                                                                                                                                                                                                                                                                                          |
-| OQ-3 | Should `dispatch_severity_notification` also fire on initial ticket creation (not just severity change)? | Resolved         | v1: yes, if severity is set at creation time. The trigger checks "severity is being set from null to a value" — same as "changed". Review 2026-09-28: implemented — `dispatch_severity_notification` shipped in PR #600 (`3c778be`), and the trigger condition matches the current automation action. No further action.                                                                                                      |
+### OQ-1: Should `services` have their own on-call schedule independent of their owning team?
+
+**Status:** Accepted default. Trigger: a concrete requirement for service-level schedules
+
+v1: services inherit routing from their team only. A service-level schedule is a natural extension but adds complexity without a clear customer requirement yet. Review 2026-09-28: confirmed unchanged — no `serviceId`/`service_id` scoping on any schedule-related type in `packages/teams/src`. **Recommended (2026-09-28), pending acceptance:** keep the v1 default; revisit only when a concrete requirement surfaces.
+
+**Owner decision (2026-12-23, in conversation; linked from the index):** the recommendation is accepted.
+
+### OQ-2: Should `tags` support a tenant-managed vocabulary or remain fully free-text?
+
+**Status:** Resolved
+
+Decided: labels table with required name + hex color + optional description. Free-text tags removed. See Decision 3.
+
+### OQ-3: Should `dispatch_severity_notification` also fire on initial ticket creation (not just severity change)?
+
+**Status:** Resolved
+
+v1: yes, if severity is set at creation time. The trigger checks "severity is being set from null to a value" — same as "changed". Review 2026-09-28: implemented — `dispatch_severity_notification` shipped in PR #600 (`3c778be`), and the trigger condition matches the current automation action. No further action.
 
 ---
 
 ## Implementation status
 
-_Historical (noted 2026-12-08): this list was written when the ADR was accepted. Items are not re-verified here. Current delivery state is in `docs/tracker/roadmap-tracker.md` and `docs/tracker/week-log/`._
-
-1. Create GitHub issues linking to this ADR for the 4-phase task breakdown in
-   `docs/specs/oncall-routing.md`.
-2. Begin Phase 1 (DB migrations) once the ADR is accepted — see `§T` in the spec. **Done: Phases 1–4 are merged (CLAUDE.md, track 3E).**
+Removed 2026-12-23. This list was written when the ADR was accepted and was never re-verified; it carried a "Historical" banner since 2026-12-08. Delivery state is in [roadmap-tracker.md](../tracker/roadmap-tracker.md) and `docs/tracker/week-log/`. The removed text is in the git history of this file.
 
 ---
 
@@ -227,6 +242,8 @@ _Historical (noted 2026-12-08): this list was written when the ADR was accepted.
 
 **Status:** Proposed. Source: `docs/specs/oncall-team-rotation.md`. Delivered as two PRs:
 A (team membership), B (recurring rotation).
+
+> **Owner decision (2026-12-23, in conversation; linked from the index):** accepted as written (Decisions A1 to A4). The tables and the rotation worker are built (`packages/db/src/schema/teams.ts`, `apps/worker/src/oncall-rotation-worker.ts`). The status line above changes in a separate PR, after the decision comment is posted.
 
 ### Context
 

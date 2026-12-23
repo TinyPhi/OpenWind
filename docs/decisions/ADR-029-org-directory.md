@@ -97,8 +97,20 @@ Dotted-line or multiple managers; team or service nodes; manual edits; using the
 
 ## Open questions for the human reviewer
 
-| #   | Question                                                                               | Recommendation                                                                                                        |
-| --- | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| 1   | Add `org-directory` to the dependency rule in CLAUDE.md and the ESLint boundaries now. | Yes: `org-directory → db, auth, config, logger`.                                                                      |
-| 2   | Do purge and erasure tests cover `org_employees`?                                      | `tenant-purge.ts` and `user-erasure.ts` both reference the table (verified 2026-12-08); confirm each path has a test. |
-| 3   | Stale-chain behaviour for approvals.                                                   | Decide in the consumer's ADR amendment, not here.                                                                     |
+### Question 1: Add `org-directory` to the dependency rule in CLAUDE.md and the ESLint boundaries now.
+
+**Status:** Done: CLAUDE.md lists `org-directory → db, auth, config, logger` and `pnpm dep:check` enforces it (checked 2026-12-23)
+
+Yes: `org-directory → db, auth, config, logger`.
+
+### Question 2: Do purge and erasure tests cover `org_employees`?
+
+**Status:** Accepted as written (owner, 2026-12-21); coverage is enforced by the tenant-purge and erasure table-coverage guard tests
+
+`tenant-purge.ts` and `user-erasure.ts` both reference the table (verified 2026-12-08); confirm each path has a test.
+
+### Question 3: Stale-chain behaviour for approvals.
+
+**Status:** Accepted as written (owner, 2026-12-21); decided in the consumer's ADR amendment
+
+Decide in the consumer's ADR amendment, not here.

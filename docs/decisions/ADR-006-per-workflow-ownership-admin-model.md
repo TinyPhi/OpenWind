@@ -8,6 +8,10 @@
 **Superseded by:** —
 **Amended by:** Amendment 1 (2026-12-08), at the end of this document
 
+> **Status of the gaps (2026-12-23).** Known gaps 2 and 3, and Decision 6, are closed: see Amendment 1 at the end (ADR-007 and migration 0037 for gap 2, PR #172 for gap 3). In WA-02, ADR-007 has since been written and accepted.
+>
+> **Owner decision (2026-12-23, in conversation; linked from the index):** department roles, held alongside `agent`, are sanctioned for gating a workflow stage. `vendor-approval` ships three (`it_security`, `legal`, `finance_approver`). The sentence quoted below from `docs/specs/tender-management.md`, that no custom module roles exist, described July 2026 and is no longer the rule. Two things are not yet settled and are in the index's waiting table: nothing checks a transition's role names against the roles a tenant has, and no ADR records how department roles are provisioned.
+
 ---
 
 ## Context
@@ -246,14 +250,41 @@ scoped alternative to global RBAC roles, not a workaround or a bug. Specifically
 The questions below were raised during drafting and resolved with the human decider on
 2026-07-23. Each is settled as follows; none are still open.
 
-| ID    | Question                                                                                                                | Status   | Evidence / answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| ----- | ----------------------------------------------------------------------------------------------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| WA-01 | Should `executeTransition` be extended to consult `__accessUsers`/ownership at transition time, closing Known gap #1?   | Resolved | **Resolved: no, not now.** Role-only transition gating stands as **permanent, accepted policy**, not a temporary gap — it matches ADR-004's escape-hatch philosophy (add an engine primitive only when a concrete requirement demands it; none has). No tracked issue filed for this — the existing `tender-management.md` v1-limitation language already documents the accepted boundary, and this ADR is the second, platform-level place it's now recorded. Revisit only if a future module has a concrete case that role-only gating actually blocks.                                                                                                                                                         |
-| WA-02 | Should #136's RLS policy design be its own ADR, or an addendum to this one?                                             | Resolved | **Resolved: its own ADR (ADR-007, not yet drafted).** RLS policy shape for `entity_types`/`workflows`/`workflow_states`/`workflow_transitions` requires real schema decisions (adding `tenant_id` to `workflow_states`/`workflow_transitions`, or a subquery-based policy; how to keep `tenant_id = NULL` system/template rows visible tenant-wide under RLS) — enough surface area to deserve its own document, consistent with this repo's one-decision-per-ADR pattern (ADR-001 vs ADR-002, etc.), rather than being buried as a subsection here. Recorded as a comment on #136 for visibility. Whoever picks up #136 drafts ADR-007; recommend before Phase 3A per the existing hardening-checklist ordering. |
-| WA-03 | Should `grant-access.ts` accept workflow-admin callers the same way `resolve-access-request.ts` does?                   | Resolved | **Resolved: yes.** Filed as a small, low-risk follow-up (workflow admins already have equivalent-to-`admin`/`agent` access on these records under this ADR's ratified model, so letting them direct-grant too closes a consistency gap without creating new escalation surface). See the tracked issue filed alongside this ADR.                                                                                                                                                                                                                                                                                                                                                                                  |
-| WA-04 | Should `docs/specs/workflow-ownership-admin.md` be written now, retroactively?                                          | Resolved | **Resolved: yes.** Drafted alongside this ADR at `docs/specs/workflow-ownership-admin.md`, referencing it, so migration `0035`'s dangling reference now points at a real document and the spec/ADR/code triangle is complete.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| WA-05 | Should this ADR's acceptance be delayed until #168 (Known gap #3, found by this ADR's own adversarial review) is fixed? | Resolved | **Resolved: no — proceed now, fix separately, tracked, not swept under anything.** The human decider's explicit call: ratifying the ownership model as an architecture decision and fixing a bug in how workflow↔entity-type governance gets established are separate concerns. Delaying this ADR wouldn't make #168 get fixed any faster, and leaving the model undocumented while #168 is worked is strictly worse than documenting it now with the gap tracked in the open. #168 is filed, referenced from Known gap #3/Decision/Consequences above, and carries its own urgency recommendation (before Phase 3A) independent of this ADR's acceptance timeline.                                               |
-| WA-06 | Was the WA-03 follow-up (workflow admins may issue a direct grant via `grant-access.ts`) actually shipped?              | Resolved | Yes. Issue #167 (`gh issue view 167`) closed 2026-07-24 via PR #179 ("allow workflow admins to grant direct access on their own records"). `apps/api/src/routes/entities/grant-access.ts` now takes `requireRole("admin", "agent", "user")` plus an `isWorkflowAdmin` check on the record's workflow; covered by `apps/api/tests/isolation/grant-access-workflow-admin.isolation.test.ts`. The Context paragraph and Decision item 5 above were reworded on 2026-10-09 (#703) to say the gap is resolved. Surfaced as ADR-021 OQ-11 (2026-09-28).                                                                                                                                                                 |
+### WA-01: Should `executeTransition` be extended to consult `__accessUsers`/ownership at transition time, closing Known gap #1?
+
+**Status:** Resolved
+
+**Resolved: no, not now.** Role-only transition gating stands as **permanent, accepted policy**, not a temporary gap — it matches ADR-004's escape-hatch philosophy (add an engine primitive only when a concrete requirement demands it; none has). No tracked issue filed for this — the existing `tender-management.md` v1-limitation language already documents the accepted boundary, and this ADR is the second, platform-level place it's now recorded. Revisit only if a future module has a concrete case that role-only gating actually blocks.
+
+### WA-02: Should #136's RLS policy design be its own ADR, or an addendum to this one?
+
+**Status:** Resolved
+
+**Resolved: its own ADR (ADR-007, not yet drafted).** RLS policy shape for `entity_types`/`workflows`/`workflow_states`/`workflow_transitions` requires real schema decisions (adding `tenant_id` to `workflow_states`/`workflow_transitions`, or a subquery-based policy; how to keep `tenant_id = NULL` system/template rows visible tenant-wide under RLS) — enough surface area to deserve its own document, consistent with this repo's one-decision-per-ADR pattern (ADR-001 vs ADR-002, etc.), rather than being buried as a subsection here. Recorded as a comment on #136 for visibility. Whoever picks up #136 drafts ADR-007; recommend before Phase 3A per the existing hardening-checklist ordering.
+
+### WA-03: Should `grant-access.ts` accept workflow-admin callers the same way `resolve-access-request.ts` does?
+
+**Status:** Resolved
+
+**Resolved: yes.** Filed as a small, low-risk follow-up (workflow admins already have equivalent-to-`admin`/`agent` access on these records under this ADR's ratified model, so letting them direct-grant too closes a consistency gap without creating new escalation surface). See the tracked issue filed alongside this ADR.
+
+### WA-04: Should `docs/specs/workflow-ownership-admin.md` be written now, retroactively?
+
+**Status:** Resolved
+
+**Resolved: yes.** Drafted alongside this ADR at `docs/specs/workflow-ownership-admin.md`, referencing it, so migration `0035`'s dangling reference now points at a real document and the spec/ADR/code triangle is complete.
+
+### WA-05: Should this ADR's acceptance be delayed until #168 (Known gap #3, found by this ADR's own adversarial review) is fixed?
+
+**Status:** Resolved
+
+**Resolved: no — proceed now, fix separately, tracked, not swept under anything.** The human decider's explicit call: ratifying the ownership model as an architecture decision and fixing a bug in how workflow↔entity-type governance gets established are separate concerns. Delaying this ADR wouldn't make #168 get fixed any faster, and leaving the model undocumented while #168 is worked is strictly worse than documenting it now with the gap tracked in the open. #168 is filed, referenced from Known gap #3/Decision/Consequences above, and carries its own urgency recommendation (before Phase 3A) independent of this ADR's acceptance timeline.
+
+### WA-06: Was the WA-03 follow-up (workflow admins may issue a direct grant via `grant-access.ts`) actually shipped?
+
+**Status:** Resolved
+
+Yes. Issue #167 (`gh issue view 167`) closed 2026-07-24 via PR #179 ("allow workflow admins to grant direct access on their own records"). `apps/api/src/routes/entities/grant-access.ts` now takes `requireRole("admin", "agent", "user")` plus an `isWorkflowAdmin` check on the record's workflow; covered by `apps/api/tests/isolation/grant-access-workflow-admin.isolation.test.ts`. The Context paragraph and Decision item 5 above were reworded on 2026-10-09 (#703) to say the gap is resolved. Surfaced as ADR-021 OQ-11 (2026-09-28).
 
 ---
 

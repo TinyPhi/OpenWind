@@ -169,6 +169,8 @@ live via the provisioning-progress UI (R5), not duplicated into a separate audit
 decision must be finalized before T16 is implemented; recorded here as an open item rather than a
 silent gap.
 
+> **Note (2026-12-23).** The audit table was finalised and built as `platform_admin_audit_log` (migration 0141). The paragraph above is kept as the design record.
+
 ### Decision 8 — Rate limiting on `/platform-admin/*`
 
 Two independent layers, consistent with ADR-013's unified rate-limiting strategy: the global
@@ -304,6 +306,8 @@ new architectural decision).
 
 **Follow-up:** `/spec-tasks` runs for real against `docs/specs/multi-org-sandbox.md` once this
 ADR is accepted, to freeze Phase 2's plan-lock.
+
+> **Note (2026-12-23).** The ADR is accepted and the sandbox lifecycle has shipped (see Status). The "Enables" and "Follow-up" paragraphs above describe the order of work at the time. Amendment 1's implementation is tracked by #1261, still open.
 
 ---
 

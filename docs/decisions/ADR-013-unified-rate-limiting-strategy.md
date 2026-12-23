@@ -119,26 +119,26 @@ general-case tenant ceiling, rate-limit-exceeded logging) were resolved above by
 mechanisms (`scopes_format`, `RATE_LIMIT_TENANT_PER_MIN`) or moved to Deferred Decisions pending a
 real prerequisite (#19).
 
-| ID   | Question                                                                                           | Status           | Evidence / answer                                                                                                                                                                                                                                                                                                                                                                            |
-| ---- | -------------------------------------------------------------------------------------------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| OQ-1 | Internal-key tier: which rate-limit tier do internal API keys get vs. third-party keys?            | Resolved         | Resolved by Decision #4 — tier assignment reuses `api_keys.scopes_format` as the discriminator, no new column.                                                                                                                                                                                                                                                                               |
-| OQ-2 | General-case tenant ceiling: what per-tenant aggregate ceiling applies to non-third-party traffic? | Resolved         | Resolved by Decision #5 — reuses the existing `RATE_LIMIT_TENANT_PER_MIN` env default (600/min).                                                                                                                                                                                                                                                                                             |
-| OQ-3 | Rate-limit-exceeded logging/alerting.                                                              | Accepted default | Moved to Deferred Decisions pending a real prerequisite (#19 — 3D observability shipping actual code). 2026-09-28 review: no open items remain in this ADR. The _implementation_ of Decision #4 tier assignment is tracked under ADR-012 OQ-2 (a per-key aggregate tier is now wired in `packages/auth/src/middleware.ts`), an implementation step rather than an open question of this ADR. |
+### OQ-1: Internal-key tier: which rate-limit tier do internal API keys get vs. third-party keys?
+
+**Status:** Resolved
+
+Resolved by Decision #4 — tier assignment reuses `api_keys.scopes_format` as the discriminator, no new column.
+
+### OQ-2: General-case tenant ceiling: what per-tenant aggregate ceiling applies to non-third-party traffic?
+
+**Status:** Resolved
+
+Resolved by Decision #5 — reuses the existing `RATE_LIMIT_TENANT_PER_MIN` env default (600/min).
+
+### OQ-3: Rate-limit-exceeded logging/alerting.
+
+**Status:** Accepted default
+
+Moved to Deferred Decisions pending a real prerequisite (#19 — 3D observability shipping actual code). 2026-09-28 review: no open items remain in this ADR. The _implementation_ of Decision #4 tier assignment is tracked under ADR-012 OQ-2 (a per-key aggregate tier is now wired in `packages/auth/src/middleware.ts`), an implementation step rather than an open question of this ADR.
 
 ---
 
 ## Implementation status
 
-_Historical (noted 2026-12-08): this list was written when the ADR was accepted. Items are not re-verified here. Current delivery state is in `docs/tracker/roadmap-tracker.md` and `docs/tracker/week-log/`._
-
-1. This draft should be reviewed and formally accepted (moved into
-   `docs/decisions/ADR-013-unified-rate-limiting-strategy.md` with `Status: Accepted`) by a human,
-   per this repo's own rule that ADR files are human-authored/committed. **Done: Status is Accepted.**
-2. Wire tier assignment (Decision #4) into whichever middleware/service currently checks
-   `api_keys` for a request — likely `packages/auth/src/middleware.ts` alongside the existing
-   tenant-scoped check, reading `scopes_format` to pick the tier shape.
-3. Confirm `RATE_LIMIT_TENANT_PER_MIN`'s existing 600/min default is still the intended
-   general-case ceiling before wiring Decision #5 — it was tuned for interactive-session traffic;
-   revisit only if internal-API-key traffic patterns turn out to differ materially once measured.
-4. Add isolation-test coverage for the tier-selection logic (per this repo's
-   `testing-conventions.md` mandate for new enforcement paths).
+Removed 2026-12-23. This list was written when the ADR was accepted and was never re-verified; it has carried a "Historical" banner since 2026-12-08 and some of it was out of date. Delivery state is in [roadmap-tracker.md](../tracker/roadmap-tracker.md) and `docs/tracker/week-log/`. The removed list is in the git history of this file.

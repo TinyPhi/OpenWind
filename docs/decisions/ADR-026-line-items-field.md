@@ -13,6 +13,8 @@ item lines), `docs/specs/line-items-field.md` and
 **Superseded by:** —
 **Amended by:** Amendment 1 (2026-12-13, accepted 2026-12-14), at the end of this document
 
+> **Note (2026-12-23).** `docs/specs/line-items-field.md` and `docs/specs/demo-packs.md` are now on `main`. Implementation is tracked in #1259, still open.
+
 ---
 
 ## Context
@@ -174,6 +176,8 @@ empty result or an error code, so a caller can tell "no value" from "failed" (AD
 package serves tables and formulas, `@platform/line-items` is a working name; reviewers may prefer a neutral
 name such as `@platform/expressions` before the package is created.
 
+> **Note (2026-12-23).** The package was created as `@platform/line-items` (`packages/line-items`).
+
 ---
 
 ## Alternatives considered
@@ -253,16 +257,53 @@ modules (Invoice, Purchase Order) adopt the field.
 
 ## Open questions for the human reviewer
 
-| #   | Question                                                                             | Recommendation                                                                                                                                |
-| --- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Accept JSON-in-`fields` now with A1 as the stated exit?                              | **Owner: yes (2026-12-08, recorded on PR #1245).**                                                                                            |
-| 2   | Guard: per-table revision, required on every table write?                            | **Owner: yes (2026-12-08, recorded on PR #1245).**                                                                                            |
-| 3   | Shared package name and location, and who updates the dependency rule and CLAUDE.md. | **Owner: new zero-dependency package (2026-12-08, recorded on PR #1245);** name `packages/line-items`, updated in the same PR as the package. |
-| 4   | Default sensitivity `internal`, or `financial`?                                      | `internal`; admins can raise it per field.                                                                                                    |
-| 5   | Row cap 200 and payload cap 256 KB: right numbers?                                   | Yes for v1; revisit with data.                                                                                                                |
-| 6   | Allow `entity_ref` columns in a later version?                                       | Not in v1; revisit when a second consumer asks.                                                                                               |
-| 7   | Export format.                                                                       | Totals as columns plus one text cell per record; a second sheet of rows in Excel.                                                             |
-| 8   | Accept that item-level analytics is out of scope and is designed in ADR-027?         | Yes; ADR-027 (Proposed) records the projection. State it in the module docs.                                                                  |
+### Question 1: Accept JSON-in-`fields` now with A1 as the stated exit?
+
+**Status:** Decided (owner, 2026-12-08)
+
+**Owner: yes (2026-12-08, recorded on PR #1245).**
+
+### Question 2: Guard: per-table revision, required on every table write?
+
+**Status:** Decided (owner, 2026-12-08)
+
+**Owner: yes (2026-12-08, recorded on PR #1245).**
+
+### Question 3: Shared package name and location, and who updates the dependency rule and CLAUDE.md.
+
+**Status:** Decided (owner, 2026-12-08)
+
+**Owner: new zero-dependency package (2026-12-08, recorded on PR #1245);** name `packages/line-items`, updated in the same PR as the package.
+
+### Question 4: Default sensitivity `internal`, or `financial`?
+
+**Status:** Accepted as written (owner, 2026-12-08)
+
+`internal`; admins can raise it per field.
+
+### Question 5: Row cap 200 and payload cap 256 KB: right numbers?
+
+**Status:** Accepted as written (owner, 2026-12-08)
+
+Yes for v1; revisit with data.
+
+### Question 6: Allow `entity_ref` columns in a later version?
+
+**Status:** Accepted as written (owner, 2026-12-08)
+
+Not in v1; revisit when a second consumer asks.
+
+### Question 7: Export format.
+
+**Status:** Accepted as written (owner, 2026-12-08)
+
+Totals as columns plus one text cell per record; a second sheet of rows in Excel.
+
+### Question 8: Accept that item-level analytics is out of scope and is designed in ADR-027?
+
+**Status:** Accepted as written (owner, 2026-12-08)
+
+Yes; ADR-027 (Proposed) records the projection. State it in the module docs.
 
 ---
 

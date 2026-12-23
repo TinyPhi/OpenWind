@@ -107,6 +107,8 @@ forgotten. This changes what can be deferred:
    platform-level feature, not a `modules/`-style seed — it's core integration infrastructure for
    every tenant, not a business-domain config like the actual modules are.
 
+   > **Note (2026-12-23).** WhatsApp ticket alerts to OpenWind's own users are not this connector: ADR-025 Decision 1 made them a platform notification channel. A customer-facing WhatsApp connector, for inbound or action use, remains #368.
+
 3. **Inbound webhook gateway:** `POST /webhooks/{connectorId}/{tenantId}`. Order of operations:
    (a) an unauthenticated, IP-keyed, fail-_open_ flood guard (reusing the existing pre-auth pattern
    in `apps/api/src/middleware/rate-limit.ts` — not the fail-closed tier, see Deferred Decisions);
@@ -294,34 +296,46 @@ Named explicitly, each with a trigger condition — not silent omissions, and no
    advanced workflow builder instead. Whoever is told to "coordinate with 3D" needs the right one.
 4. Issue #143 ("automation-triggered transitions absent from outbox — Phase 3A connector gap") is
    open, assigned, and unreferenced by any revision of this draft until now — confirm its
-   resolution status before or alongside implementing Decision #3.
+   resolution status before or alongside implementing Decision #3. **Update 2026-12-23:** #143 is closed.
 
 ---
 
 ## Open Questions
 
-| ID   | Question                                                                                                           | Status     | Evidence / answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| ---- | ------------------------------------------------------------------------------------------------------------------ | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| OQ-1 | Are WhatsApp Business system-user tokens long-lived, as Decision #4 assumes?                                       | Resolved   | **Resolved (2026-08-05):** Meta's official docs (developers.facebook.com/documentation/business-messaging/whatsapp/access-tokens/) confirm system-user tokens are designed as long-lived, matching Decision #4's assumption — a regular user token expires in ~24h, a system-user token does not on that same timescale. "Long-lived" is not "never expires" — Meta doesn't document a guarantee of eternal validity, and app permission changes or Meta policy shifts could still invalidate one. Decision #4's "periodic manual/administrative token regeneration" needs an actual monitoring/alerting mechanism (e.g. alert on a sustained WhatsApp API auth-failure rate) so "periodic" doesn't mean "whenever someone happens to notice it's broken" — see OQ-5.                                  |
-| OQ-2 | Is the generic fallback connector a platform-level feature or a `modules/`-style seed config?                      | Resolved   | **Resolved (2026-08-05):** Platform-level feature, not a `modules/`-style seed config. It's core integration infrastructure available to every tenant regardless of installed modules — not a business-domain config like helpdesk/CRM seed data. Modules per ADR-004 are domain-specific; the generic fallback connector isn't. Decision #2's "declarative JSON field-mapping, not code" framing already fits this — it just doesn't live under `modules/`.                                                                                                                                                                                                                                                                                                                                           |
-| OQ-3 | Is basic-auth-only email (no Gmail/Office 365 OAuth) acceptable for v1?                                            | Resolved   | **Resolved (2026-08-05):** acceptable as scoped — confirmed against actual pilot-customer mail-provider distribution, proceed with basic-auth-only email for v1. No revisit needed before implementation; Gmail/Office 365 OAuth support stays in Deferred Decisions per its existing trigger.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| OQ-4 | Who owns the new connector queues operationally?                                                                   | Resolved   | **Resolved (2026-08-05):** same owner as the existing BullMQ queues. No new ownership structure needed.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| OQ-5 | How is WhatsApp token health monitored so "periodic" regeneration (Decision #4) is not "whenever someone notices"? | Still open | **Proposed default, not yet confirmed:** alert on a sustained WhatsApp API auth-failure rate (reusing existing logging/monitoring infra), rather than building bespoke token-health tracking. Cheapest mechanism that still avoids "silently broken with no alert" — confirm at implementation time that the existing monitoring stack can actually express this alert condition. **Review 2026-09-28:** proposed default only; no connector implementation exists yet to alert on (email/WhatsApp connectors are "not started" per the 3A tracker status). **Recommended (2026-09-28), pending acceptance:** confirm at connector-build time, not before — this is an implementation detail, not an architecture decision, and building alerting for a connector that doesn't exist yet is premature. |
+### OQ-1: Are WhatsApp Business system-user tokens long-lived, as Decision #4 assumes?
+
+**Status:** Resolved
+
+**Resolved (2026-08-05):** Meta's official docs (developers.facebook.com/documentation/business-messaging/whatsapp/access-tokens/) confirm system-user tokens are designed as long-lived, matching Decision #4's assumption — a regular user token expires in ~24h, a system-user token does not on that same timescale. "Long-lived" is not "never expires" — Meta doesn't document a guarantee of eternal validity, and app permission changes or Meta policy shifts could still invalidate one. Decision #4's "periodic manual/administrative token regeneration" needs an actual monitoring/alerting mechanism (e.g. alert on a sustained WhatsApp API auth-failure rate) so "periodic" doesn't mean "whenever someone happens to notice it's broken" — see OQ-5.
+
+### OQ-2: Is the generic fallback connector a platform-level feature or a `modules/`-style seed config?
+
+**Status:** Resolved
+
+**Resolved (2026-08-05):** Platform-level feature, not a `modules/`-style seed config. It's core integration infrastructure available to every tenant regardless of installed modules — not a business-domain config like helpdesk/CRM seed data. Modules per ADR-004 are domain-specific; the generic fallback connector isn't. Decision #2's "declarative JSON field-mapping, not code" framing already fits this — it just doesn't live under `modules/`.
+
+### OQ-3: Is basic-auth-only email (no Gmail/Office 365 OAuth) acceptable for v1?
+
+**Status:** Resolved
+
+**Resolved (2026-08-05):** acceptable as scoped — confirmed against actual pilot-customer mail-provider distribution, proceed with basic-auth-only email for v1. No revisit needed before implementation; Gmail/Office 365 OAuth support stays in Deferred Decisions per its existing trigger.
+
+### OQ-4: Who owns the new connector queues operationally?
+
+**Status:** Resolved
+
+**Resolved (2026-08-05):** same owner as the existing BullMQ queues. No new ownership structure needed.
+
+### OQ-5: How is WhatsApp token health monitored so "periodic" regeneration (Decision #4) is not "whenever someone notices"?
+
+**Status:** Open. Trigger: the email and WhatsApp connectors (#368) are built
+
+**Proposed default, not yet confirmed:** alert on a sustained WhatsApp API auth-failure rate (reusing existing logging/monitoring infra), rather than building bespoke token-health tracking. Cheapest mechanism that still avoids "silently broken with no alert" — confirm at implementation time that the existing monitoring stack can actually express this alert condition. **Review 2026-09-28:** proposed default only; no connector implementation exists yet to alert on (email/WhatsApp connectors are "not started" per the 3A tracker status). **Recommended (2026-09-28), pending acceptance:** confirm at connector-build time, not before — this is an implementation detail, not an architecture decision, and building alerting for a connector that doesn't exist yet is premature.
+
+**Owner decision (2026-12-23, in conversation; linked from the index):** the recommendation is accepted. The question stays open with a trigger: it is answered when the email and WhatsApp connectors (#368) are built. WhatsApp ticket alerts (ADR-025) use a separate path and are not affected.
 
 ---
 
 ## Implementation status
 
-_Historical (noted 2026-12-08): this list was written when the ADR was accepted. Items are not re-verified here. Current delivery state is in `docs/tracker/roadmap-tracker.md` and `docs/tracker/week-log/`._
-
-1. Fix the four independent housekeeping items above in their own small pass — don't gate them on
-   this ADR's acceptance.
-2. Confirm issue #143's status and account for it before implementing Decision #3.
-3. Update `packages/connector-sdk/src/types.ts` per Decision #5/#6 as an early, cheap PR — the
-   breaking changes cost nothing today and get more expensive with every day of delay.
-4. Build email + WhatsApp connectors and the shared runtime together — the runtime decisions above
-   (callApi, egress allowlist, polling scheduler, dedicated inbound queue, delivery-attempt
-   record, kill switch) are sized for exactly these two, not sized for a five-connector launch.
-5. Add isolation tests for `connector_definitions` and `connector_credentials` (Decision #8) in the
-   same PR that creates them, per this repo's own `testing-conventions.md` mandate for new
-   tenant-scoped tables.
+Removed 2026-12-23. This list was written when the ADR was accepted and was never re-verified; it has carried a "Historical" banner since 2026-12-08 and some of it was out of date. Delivery state is in [roadmap-tracker.md](../tracker/roadmap-tracker.md) and `docs/tracker/week-log/`. The removed list is in the git history of this file.

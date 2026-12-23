@@ -14,6 +14,8 @@ gate recorded, criterion 9 names `SUPERSET_DEPLOYMENT`, status changed from Prop
 **Supersedes:** —  
 **Superseded by:** —
 
+> **Owner decision (2026-12-23, in conversation; linked from the index):** Superset is out of scope for current deployments and prospects, and stays an optional component; reporting for them is in-app dashboards. The merged Stage 1 and Stage 2 code stays as it is and Stage 2 stays off. This ADR's isolation design is unchanged and applies wherever Superset is enabled.
+
 ---
 
 ## Context
@@ -295,14 +297,41 @@ options`), and adding the parameter to `ignore_startup_parameters` would drop it
 
 ## Open Questions
 
-| ID   | Question                                                                                                             | Notes                                                                                                                                                                                                                                           |
-| ---- | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| OQ-1 | ~~Is CSV download reachable in Stage 2 even though `can_export_csv` is deliberately withheld?~~ **Resolved: yes.**   | Verified 2026-09-28 on a running 6.1.0 instance: chart CSV (`can_csv`) and SQL Lab streaming CSV (`can_read` on SQLLab) return 200; plain SQL Lab export returns 403. Export is an intended capability (spec R7); see Negative and mitigations. |
-| OQ-2 | Should the free-text `workflow_events.comment` column, which stays granted, get its own treatment?                   | **Resolved (owner, 2026-12-09): withdrawn.** Migration 0178 revokes the grant; see `reporting-metadata-masking-repair.md` OQ-1.                                                                                                                 |
-| OQ-3 | Is Superset (metadata DB, result cache, export volume) covered by backups and by ADR-015's retention/erasure sweeps? | `scripts/backup.sh` does not mention Superset today. ADR-015's sweeps are Postgres row-level; the Redis result cache (300 s TTL) is not swept, so erasure cannot be declared complete until it expires.                                         |
-| OQ-4 | Should roles be re-checked when a pass is minted, rather than only at sign-in?                                       | Known gap; bounded by the 60 s pass lifetime.                                                                                                                                                                                                   |
-| OQ-5 | Single-logout and MFA for Stage 2 sessions?                                                                          | Session lifetime is capped (480 min); single-logout and MFA are open in `superset-standalone-with-zitadel.md`.                                                                                                                                  |
-| OQ-6 | ~~Does the Stage 2 boundary (Decisions 2 and 6) hold against user-written SQL?~~ **Resolved 2026-09-30.**            | The private review closed with advisory GHSA-28jx-36cp-g34h; the fix (`1047f03`) adds the binding signature recorded in Decisions 2 and 6. The separate SQL Lab 0-row bug (#716) was fixed in #798 (2026-10-07).                                |
+### OQ-1: Is CSV download reachable in Stage 2 even though `can_export_csv` is deliberately withheld?
+
+**Status:** Resolved: yes
+
+Verified 2026-09-28 on a running 6.1.0 instance: chart CSV (`can_csv`) and SQL Lab streaming CSV (`can_read` on SQLLab) return 200; plain SQL Lab export returns 403. Export is an intended capability (spec R7); see Negative and mitigations.
+
+### OQ-2: Should the free-text `workflow_events.comment` column, which stays granted, get its own treatment?
+
+**Status:** Resolved (owner, 2026-12-09)
+
+**Resolved (owner, 2026-12-09): withdrawn.** Migration 0178 revokes the grant; see `reporting-metadata-masking-repair.md` OQ-1.
+
+### OQ-3: Is Superset (metadata DB, result cache, export volume) covered by backups and by ADR-015's retention/erasure sweeps?
+
+**Status:** Open. Resolved when the Stage 2 gate is signed (see "Related ADR edits when the gate is signed")
+
+`scripts/backup.sh` does not mention Superset today. ADR-015's sweeps are Postgres row-level; the Redis result cache (300 s TTL) is not swept, so erasure cannot be declared complete until it expires.
+
+### OQ-4: Should roles be re-checked when a pass is minted, rather than only at sign-in?
+
+**Status:** Open. Known gap, bounded by the 60 s pass lifetime
+
+Known gap; bounded by the 60 s pass lifetime.
+
+### OQ-5: Single-logout and MFA for Stage 2 sessions?
+
+**Status:** Open. Not required for Stage 2
+
+Session lifetime is capped (480 min); single-logout and MFA are open in `superset-standalone-with-zitadel.md`.
+
+### OQ-6: Does the Stage 2 boundary (Decisions 2 and 6) hold against user-written SQL?
+
+**Status:** Resolved 2026-09-30
+
+The private review closed with advisory GHSA-28jx-36cp-g34h; the fix (`1047f03`) adds the binding signature recorded in Decisions 2 and 6. The separate SQL Lab 0-row bug (#716) was fixed in #798 (2026-10-07).
 
 ---
 

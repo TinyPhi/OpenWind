@@ -396,37 +396,59 @@ status" at the end. The "Fixed by" column still names the decision that governs 
 
 ## Open questions
 
-| ID   | Question                                                                           | Status                      | Evidence / answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| ---- | ---------------------------------------------------------------------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| OQ-1 | Exact non-secret allowlist per service for Decision 2                              | Closed (2026-12-09)         | **Settled in the loader PR (#938, #939):** the allowlist is `ALLOWED_ENV` in `packages/openbao-deploy/src/check-prod-compose.ts`, derived from the config schema and compose wiring, and the check script fails on anything else. Derived from the config schema and compose wiring                                                                                                                                                                                                                                                 |
-| OQ-2 | Deliver the secret ID as a file (`*_FILE`, compose secrets) instead of env         | Deferred — tracked in #1275 | Tracked in #1275. Removes exposure via `docker inspect`; needs loader, `env.ts`, client changes                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| OQ-3 | Move pgbouncer's password into OpenBao                                             | Deferred — tracked in #1276 | Tracked in #1276. Meanwhile pgbouncer reads a server-only file (`docker-compose.prod.yml`), as Decision 3 says. Image has no Node/Python; options: shell loader, `auth_query`                                                                                                                                                                                                                                                                                                                                                       |
-| OQ-4 | Let the backend run in production without Transit when no connectors are installed | Deferred — tracked in #1277 | Tracked in #1277. Today `SECRETS_PROVIDER` is `openbao` or `local` only                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| OQ-5 | Does Superset OAuth (#731, ADR-019 Stage 2) need per-tenant secrets?               | Closed — no                 | `SUPERSET_OAUTH_CLIENT_ID` / secret are one value per deployment (one Superset OAuth client per Zitadel instance); `superset_config.py` reads a single env var; ADR-019 Decision 9 resolves the tenant at login from the org claim (`tenant_for_org()`), not from a per-tenant secret. Covered by Decision 3 (`superset` path). #731's draft wording "the tenant's secrets" is loose. Truly per-tenant secrets are out of scope for this ADR and would need their own design                                                        |
-| OQ-6 | Unseal model and availability target (RTO, on-call beyond one owner, auto-unseal)  | Open — operations repo      | Manual Shamir unseal today                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| OQ-7 | Pin the OpenBao server certificate issuer or key                                   | Deferred — tracked in #1278 | Tracked in #1278. Public CA today                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| OQ-8 | Pin bootstrap image tooling (`--frozen-lockfile`, pinned global tools)             | Closed (2026-12-09)         | **Settled in #1279 (#1296):** `Dockerfile.bootstrap` takes pnpm from the `packageManager` field through corepack (as the api and worker images do), no longer installs `tsx` or `turbo` globally (the lockfile's `tsx` is on `PATH`), and runs `pnpm install --frozen-lockfile`. A regression test in `packages/openbao-deploy` (`check-bootstrap-image.ts`) refuses a global install or an unfrozen install. The base image stays a floating `node:22-alpine`, like the other images; pinning it by digest is a separate decision. |
+### OQ-1: Exact non-secret allowlist per service for Decision 2
+
+**Status:** Closed (2026-12-09)
+
+**Settled in the loader PR (#938, #939):** the allowlist is `ALLOWED_ENV` in `packages/openbao-deploy/src/check-prod-compose.ts`, derived from the config schema and compose wiring, and the check script fails on anything else. Derived from the config schema and compose wiring
+
+### OQ-2: Deliver the secret ID as a file (`*_FILE`, compose secrets) instead of env
+
+**Status:** Deferred — tracked in #1275
+
+Tracked in #1275. Removes exposure via `docker inspect`; needs loader, `env.ts`, client changes
+
+### OQ-3: Move pgbouncer's password into OpenBao
+
+**Status:** Deferred — tracked in #1276
+
+Tracked in #1276. Meanwhile pgbouncer reads a server-only file (`docker-compose.prod.yml`), as Decision 3 says. Image has no Node/Python; options: shell loader, `auth_query`
+
+### OQ-4: Let the backend run in production without Transit when no connectors are installed
+
+**Status:** Deferred — tracked in #1277
+
+Tracked in #1277. Today `SECRETS_PROVIDER` is `openbao` or `local` only
+
+### OQ-5: Does Superset OAuth (#731, ADR-019 Stage 2) need per-tenant secrets?
+
+**Status:** Closed — no
+
+`SUPERSET_OAUTH_CLIENT_ID` / secret are one value per deployment (one Superset OAuth client per Zitadel instance); `superset_config.py` reads a single env var; ADR-019 Decision 9 resolves the tenant at login from the org claim (`tenant_for_org()`), not from a per-tenant secret. Covered by Decision 3 (`superset` path). #731's draft wording "the tenant's secrets" is loose. Truly per-tenant secrets are out of scope for this ADR and would need their own design
+
+### OQ-6: Unseal model and availability target (RTO, on-call beyond one owner, auto-unseal)
+
+**Status:** Open — operations repo
+
+Manual Shamir unseal today
+
+### OQ-7: Pin the OpenBao server certificate issuer or key
+
+**Status:** Deferred — tracked in #1278
+
+Tracked in #1278. Public CA today
+
+### OQ-8: Pin bootstrap image tooling (`--frozen-lockfile`, pinned global tools)
+
+**Status:** Closed (2026-12-09)
+
+**Settled in #1279 (#1296):** `Dockerfile.bootstrap` takes pnpm from the `packageManager` field through corepack (as the api and worker images do), no longer installs `tsx` or `turbo` globally (the lockfile's `tsx` is on `PATH`), and runs `pnpm install --frozen-lockfile`. A regression test in `packages/openbao-deploy` (`check-bootstrap-image.ts`) refuses a global install or an unfrozen install. The base image stays a floating `node:22-alpine`, like the other images; pinning it by digest is a separate decision.
 
 ---
 
 ## Implementation plan
 
-One PR each, after this ADR is accepted:
-
-1. `@platform/secrets` client hardening + tests + README, **and the `.claude/rules/security.md`
-   amendment (Decision 2)**, so every later PR is reviewed against accurate guidance.
-2. `env.ts` production guards, `.env.local` handling, `local:` decrypt rejection, and the read-only
-   `local:` row check that must pass before the guard is enabled (Decision 7).
-3. Loaders (Node, Python) with tests, baked into images; the OQ-1 allowlist; `OPENBAO_NETWORK_CIDR`
-   check.
-4. Bootstrap: no regeneration without an explicit flag; no `.env.local` writes in production.
-5. Compose base: Superset secrets no longer required from `.env`; Superset key checks;
-   `.dockerignore`. The dev OpenBao stays as it is in the base file.
-6. `docker-compose.prod.yml` (dev OpenBao disabled by profile + `depends_on` reset, Decision 1),
-   `.env.production.example`, pgbouncer file, Novu, config check script.
-7. Admin CLI to create connector credentials (Transit encrypt), coordinated with #368.
-8. Remaining docs and runbook: `.env.example`, `local-setup.md`, `deployment-hardening.md`,
-   backup/DR runbook, OpenBao health alert.
+Removed 2026-12-23. This list was the plan at acceptance. Every item is in the "Implementation status" table below, with its state. The removed list is in the git history of this file.
 
 ---
 

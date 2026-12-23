@@ -10,6 +10,8 @@ upgrade workflow), #695 (ADR backlog).
 **Supersedes:** —  
 **Superseded by:** —
 
+> **Update (2026-12-23).** OQ-1, OQ-3 and OQ-4 are accepted as proposed, and OQ-2's class is accepted (owner decisions under each question). Only OQ-2's origin question stays open.
+
 ---
 
 ## Context
@@ -116,6 +118,8 @@ confirm every row at acceptance (OQ-1, OQ-2).
 | `projects`        | core               | Domain-deep vertical (proposed, OQ-1) |
 | `tender`          | optional           | Domain-deep vertical (proposed, OQ-2) |
 
+> **Note (2026-12-23).** The inspection module spec (PR #1442) proposes `inspection` as an `optional`, coordination-native module. No row is added here until that spec is accepted and the owner amends this catalogue.
+
 **Boundary rule (proposed).** The four coordination-native criteria are conjunctive, so a module
 that fails any one of them is treated as domain-deep for ownership purposes. It is then maintained
 on demand, not owned outright. Applying the criteria to each seed:
@@ -152,6 +156,8 @@ on demand, not owned outright. Applying the criteria to each seed:
   Until #673 lands, any seed change to an installed module must ship with an explicit backfill
   note in its PR (proposed PR-template line, OQ-4). This ADR does not choose the #673 mechanism.
 
+> **Update (2026-12-23).** #673 is closed. The per-tenant version table exists (migration 0182, #1386) and the upgrade spec is accepted (#1253, still open), but there is no upgrade runner and no upgrade file yet. So this Decision's backfill-note rule still applies.
+
 ### Decision 3 — New flagship workflows ship as separate `optional` modules
 
 A new coordination-native workflow ships as a **new module with `category: "optional"`**. It does
@@ -180,6 +186,9 @@ named requirement from a tenant** (proposed definition in OQ-3). It is neither f
 1. It is seed configuration per ADR-004. There is no TypeScript in `modules/`, no module routes
    and no module tables.
 2. The ADR-004 script action and plugin escape hatches apply unchanged.
+
+   > **Note (2026-12-23).** The `script` action was never built and ADR-004 Amendment 1 withdrew it. Only the plugin escape hatch and new engine primitives remain.
+
 3. An engine primitive is added only when config genuinely cannot express the need. It follows
    ADR-004 Decision item 6 (engine PR, tests, ADR entry) and must be generic across tenants. An
    engine feature that only one vertical can ever use is a signal to reconsider the plugin path.
@@ -243,12 +252,37 @@ Concretely:
 
 ## Open Questions
 
-| ID   | Question                                                                                                                   | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| ---- | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| OQ-1 | Is each catalogue row in Decision 1 correct, especially `projects` (undecided) and `reimbursements` (coordination-native)? | **Proposed:** `reimbursements` is coordination-native and `projects` is domain-deep, under the boundary rule. Why: the seeds meet or fail criterion 1 as shown under the catalogue, and #622 names neither module. Needs human confirmation of both rows and of the boundary rule itself.                                                                                                                                                                                                                                                        |
-| OQ-2 | Are `invoicing` and `tender` domain-deep, and were they built for the same pilot requirements as CRM/HRMS/procurement?     | **Proposed (class):** both are domain-deep. Both fail criterion 1, and `tender` also fails 2. Needs human confirmation. **Still open (origin):** git history cannot answer it, because the earliest commit touching either module here is the docs commit `9192d9e` (2026-08-07). The project owner's statement on #622 closes it. It changes only Decision 5's wording, not the class.                                                                                                                                                          |
-| OQ-3 | What counts as a "concrete ask" for Decision 4: a signed tenant, a named requirement, or an internal sponsor?              | **Proposed:** a concrete ask is a GitHub issue that (a) identifies an existing or contracted tenant as the requester (an internal reference is fine where the name is confidential), (b) states the requirement as acceptance criteria and (c) was confirmed by the project owner. An internal sponsor alone, or a hypothetical future tenant, does not qualify. Why: it can be checked at review time and leaves an audit trail on the issue, and it matches #622's "a real customer asks". Needs human confirmation.                           |
-| OQ-4 | Should the Decision 2 backfill note become a PR-template or guardrail check until #673 lands?                              | **Proposed:** yes, as a PR-template line only. Add an "If this PR touches `modules/*/seed/`" block to `.github/pull_request_template.md` asking how installed tenants receive the change (or "new installs only") and whether re-running the seed resets tenant-edited states or transitions (#673). The template is not a workflow file, so it is in scope. A CI guardrail in `scripts/check-contribution-guardrails.sh` runs from a human-owned workflow and is left to a human. Follow-up PR, not part of this ADR. Needs human confirmation. |
+### OQ-1: Is each catalogue row in Decision 1 correct, especially `projects` (undecided) and `reimbursements` (coordination-native)?
+
+**Status:** Accepted (owner decision 2026-12-23)
+
+**Proposed:** `reimbursements` is coordination-native and `projects` is domain-deep, under the boundary rule. Why: the seeds meet or fail criterion 1 as shown under the catalogue, and #622 names neither module. Needs human confirmation of both rows and of the boundary rule itself.
+
+**Owner decision (2026-12-23, in conversation; linked from the index):** accepted: `reimbursements` is coordination-native, `projects` is domain-deep, and the boundary rule stands.
+
+### OQ-2: Are `invoicing` and `tender` domain-deep, and were they built for the same pilot requirements as CRM/HRMS/procurement?
+
+**Status:** Class accepted (owner decision 2026-12-23). Origin open; trigger: the owner states whether invoicing and tender were built for the pilot
+
+**Proposed (class):** both are domain-deep. Both fail criterion 1, and `tender` also fails 2. Needs human confirmation. **Still open (origin):** git history cannot answer it, because the earliest commit touching either module here is the docs commit `9192d9e` (2026-08-07). The project owner's statement on #622 closes it. It changes only Decision 5's wording, not the class.
+
+**Owner decision (2026-12-23, in conversation; linked from the index):** the class is accepted (`invoicing` and `tender` are domain-deep). The origin question stays open until the owner states it.
+
+### OQ-3: What counts as a "concrete ask" for Decision 4: a signed tenant, a named requirement, or an internal sponsor?
+
+**Status:** Accepted (owner decision 2026-12-23)
+
+**Proposed:** a concrete ask is a GitHub issue that (a) identifies an existing or contracted tenant as the requester (an internal reference is fine where the name is confidential), (b) states the requirement as acceptance criteria and (c) was confirmed by the project owner. An internal sponsor alone, or a hypothetical future tenant, does not qualify. Why: it can be checked at review time and leaves an audit trail on the issue, and it matches #622's "a real customer asks". Needs human confirmation.
+
+**Owner decision (2026-12-23, in conversation; linked from the index):** accepted as proposed.
+
+### OQ-4: Should the Decision 2 backfill note become a PR-template or guardrail check until #673 lands?
+
+**Status:** Accepted (owner decision 2026-12-23); the PR-template line is not yet added
+
+**Proposed:** yes, as a PR-template line only. Add an "If this PR touches `modules/*/seed/`" block to `.github/pull_request_template.md` asking how installed tenants receive the change (or "new installs only") and whether re-running the seed resets tenant-edited states or transitions (#673). The template is not a workflow file, so it is in scope. A CI guardrail in `scripts/check-contribution-guardrails.sh` runs from a human-owned workflow and is left to a human. Follow-up PR, not part of this ADR. Needs human confirmation.
+
+**Owner decision (2026-12-23, in conversation; linked from the index):** accepted. The block is not yet in `.github/pull_request_template.md` (checked 2026-12-23); it is a small follow-up PR.
 
 ---
 
