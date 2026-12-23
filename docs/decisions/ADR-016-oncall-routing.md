@@ -240,10 +240,10 @@ Removed 2026-12-23. This list was written when the ADR was accepted and was neve
 
 ## Addendum 2026-10-28 — Team membership and recurring on-call rosters
 
-**Status:** Proposed. Source: `docs/specs/oncall-team-rotation.md`. Delivered as two PRs:
+**Status:** Accepted (owner, 2026-12-23). Source: `docs/specs/oncall-team-rotation.md`. Delivered as two PRs:
 A (team membership), B (recurring rotation).
 
-> **Owner decision (2026-12-23, in conversation; linked from the index):** accepted as written (Decisions A1 to A4). The tables and the rotation worker are built (`packages/db/src/schema/teams.ts`, `apps/worker/src/oncall-rotation-worker.ts`). The status line above changes in a separate PR, after the decision comment is posted.
+> **Owner decision (2026-12-23, in conversation; linked from the index):** accepted as written (Decisions A1 to A4). The tables and the rotation worker are built (`packages/db/src/schema/teams.ts`, `apps/worker/src/oncall-rotation-worker.ts`).
 
 ### Context
 

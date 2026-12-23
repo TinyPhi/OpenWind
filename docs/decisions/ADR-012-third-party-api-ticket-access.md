@@ -8,7 +8,8 @@
 (Inbound Partner API — this is the concrete Tier-1 implementation ADR-010 anticipated),
 ADR-001 (Multitenancy/RLS — tenant-match enforcement here reuses that model).  
 **Supersedes:** —  
-**Superseded by:** —
+**Superseded by:** —  
+**Amended by:** Amendment 1 (2026-12-23, Proposed), at the end of this document
 
 > **Naming note (2026-12-23).** "Tier 2" means two different things in the accepted ADRs. In ADR-010 it is trusted in-house sibling products with cross-tenant or platform-level access (deferred). In ADR-012 Decision 2 it was a dropped fallback list of approved identities for applications without Zitadel login. Neither is the other.
 
@@ -228,7 +229,7 @@ annotations and change log — not reproduced here.
 | Field-level read redaction beyond existing workflow RBAC                                              | A partner integration needing partial field masking within a ticket it can otherwise fully read                                                    | Existing workflow RBAC + the sensitivity redactor (ADR-009 Decision #10) already governs what a read-scoped key sees, matching an equivalent-role human — sufficient for v1.                       |
 | Active outbound notification to a third party when its own uploaded attachment fails an async AV scan | A general-purpose outbound webhook/callback channel exists for this API (would ride on the separate connector/webhook-gateway initiative, ADR-009) | Building a one-off notification channel for this single case is disproportionate; the third party can already see the failure by reading the ticket/comment back through the API it already uses.  |
 
-> **Update (2026-12-23).** The first row's trigger has fired for single-tenant use. AssetFlow and FieldFlow are in-house sibling products that need non-interactive calls inside one tenant, for example a maintenance plan coming due and creating a task, and Decision 1's person token cannot be present there. The owner chose to build this as an in-tenant service key, with the audit log naming the service. It is not cross-tenant, so ADR-010's Tier 2 stays deferred. The amendment is not yet written, and it must carry its own credential lifecycle (rotation, revocation, monitoring), as ADR-010's deferred row requires.
+> **Update (2026-12-23).** The first row's trigger has fired for single-tenant use. AssetFlow and FieldFlow are in-house sibling products that need non-interactive calls inside one tenant, for example a maintenance plan coming due and creating a task, and Decision 1's person token cannot be present there. The owner chose to build this as an in-tenant service key, with the audit log naming the service. It is not cross-tenant, so ADR-010's Tier 2 stays deferred. The amendment is drafted as Amendment 1 (Proposed, at the end of this document) and carries its own credential lifecycle (rotation, revocation, monitoring), as ADR-010's deferred row requires.
 
 ---
 
@@ -261,3 +262,81 @@ Current policy is believed DPDP/GDPR-consistent; revisit if a concrete external 
 ## Implementation status
 
 Removed 2026-12-23. This list was written when the ADR was accepted and was never re-verified; it has carried a "Historical" banner since 2026-12-08 and some of it was out of date. Delivery state is in [roadmap-tracker.md](../tracker/roadmap-tracker.md) and `docs/tracker/week-log/`. The removed list is in the git history of this file.
+
+---
+
+## Amendment 1 (2026-12-23): an in-tenant service key
+
+**Status:** Proposed. Drafted at the owner's instruction on 2026-12-23. The owner decided the direction the same day (an in-tenant service key, single-tenant, the audit log naming the service, its own credential lifecycle); everything below is the design that follows from it and is not accepted until the owner accepts it. Until then nothing here is built.
+
+**Amends:** Decision 1 (two identities), Decision 3 (scopes), Decision 7 (Access Logs), Decision 8 (rate limits), Decision 9 (idempotency) and Decision 10 (key lifecycle), for one new kind of caller. Resolves the first Deferred Decisions row for single-tenant use. ADR-010's Tier 2 (cross-tenant or platform-level callers) stays deferred.
+
+### Context
+
+Decision 1 says every request carries two verified identities, an application and a real person. That holds for a partner whose people log in to the partner's own product. It cannot hold for a product that acts with no person present: a maintenance plan comes due and the product creates a task. The trigger on the first deferred row (a concrete in-house sibling product needing non-interactive calls) has fired for AssetFlow and FieldFlow, inside one tenant at a time.
+
+Four facts about the code shape the design:
+
+- A third-party key without a registered Client ID is refused by `requireActingPerson`, so today a person-less key cannot work at all.
+- Access to a ticket through this API is the creator, assignee or `__accessUsers` list only, because the acting person is given no roles. Whoever creates a ticket must therefore be a stable identity, or it cannot read it back.
+- Rotation inserts a **new** key row with a new id (`rotatedFrom` points at the old one), and the key's own actor id is `apikey:<id>`. That id changes at every rotation and cannot be the creator.
+- The Access Log is filtered on actor type `api_key`, so a row with any other actor type would not appear in it.
+
+### Decision S1 — a service key is a distinct kind, set by a human at minting, never inferred
+
+A key is a service key only because a human administrator minted it as one. A missing person token is never a reason to treat a request as a service call: a third-party key sent without its person token is refused exactly as today. A service key never accepts a person token; a request that carries one is refused, so a leaked service key cannot be turned into a person's action. Minting stays human-only, as in Decision 10.
+
+### Decision S2 — the service has one stable identity, which is the creator
+
+Each service key belongs to a registered service: a name (the product), the one tenant, and an administrator contact. The service has a stable id that survives rotation, written as `service:<id>`. That id, and not the key's id, is what the service's tickets, comments and idempotency records carry as their creator and actor, and what the Access Log resolves to the registered service name. A ticket the service creates shows as "created by" that name on its timeline. How the registered service is stored is Q-A1.
+
+### Decision S3 — verification is the key and the registered service, with no audience check
+
+There is no person token, so there is no Client ID and no audience to check. The key is verified as every key is (hash, expiry, revocation, tenant from the key row), and it is bound to its registered service. A service key works in one tenant only; nothing in this amendment lets it name or reach another.
+
+### Decision S4 — the audit names the service
+
+A service call is written with a new actor type, `service`, beside `user`, `api_key` and `system`. The actor id is the key that authenticated, the acting-person column stays empty (it is already empty for every non-third-party actor), and the Access Log shows the registered service name. The Access Log's filter on `api_key` is widened so a service row is not silently hidden from the screen that exists to show it.
+
+### Decision S5 — scopes are the existing six verbs, and access is what the service created
+
+A service key may hold only the six ticket verbs of Decision 3 (create, read, comment, transition, subticket, attach). There is no delete verb, so a service can never delete. The rule "scope intersected with the person's own rights" becomes "scope intersected with the service's own access", which under the access model above is the tickets it created and any it is assigned. It reads and acts on nothing else. It holds no roles, so there is no administrator bypass.
+
+### Decision S6 — a service cannot grant access
+
+Decision 5 says no API can grant elevated access. A comment written by a service has no human intent behind a tag, so a mention in it is stored as text and resolves to nothing: no auto-grant and no access request. This is open to the owner (Q-A3).
+
+### Decision S7 — lifecycle
+
+A service key is minted by a human, has its own expiry, rotates with the 24-hour grace of Decision 10 (a service can switch keys without stopping), is revoked instantly, and has Emergency Rotate for a leaked key. Three differences from a partner key, because a service must not stop:
+
+- **Its lifetime is its own**, not the fixed three months that today applies to every action-scoped key (Q-A2).
+- **The expiry notice must reach more than one person.** Today the notice (in-app and e-mail at 14 and 3 days, ADR-012 OQ-1) goes to the person who created the key. A service outlives that person's role, so the notice also goes to the registered service's contact address.
+- **Rotating or revoking a key never changes the service id**, so the service's tickets stay readable by its next key.
+
+### Decision S8 — rate limits and idempotency
+
+The per-key and per-tenant tiers of Decision 8 apply unchanged, and the owner's 2026-12-23 decision that the per-key tier is the ceiling stands. The per-(key, person) tier has no person and does not apply. For a service call the service id fills the person slot of the idempotency key, so a retried batch does not create duplicates; the `Idempotency-Key` header is **mandatory** on a service's create and transition calls. It stays optional for partners.
+
+### Decision S9 — provisioning stays manual
+
+One service per product per tenant. Creating the tenant and minting the key stay a human act (a platform administrator or a tenant administrator, as for any key); there is no self-service. Nothing here lets a product mint its own key.
+
+### Decision S10 — retention and erasure need no change; the misuse alerts apply unchanged
+
+User erasure pseudonymises a row only when its acting person or actor equals the erased user's id, and a `service:` id is never a user id, so a service's rows are untouched and need no scrub. The Access Log keeps its 90-day detail window. The scope-denial and request-volume alerts are keyed on the tenant and the key's actor id, not on a person, so they cover a service key as they stand.
+
+### Consequences
+
+- **Build work, none of it started:** a way to mark a key as a service and to register the service (Q-A1); `requireActingPerson` becomes a choice between person and service, with the S1 refusals; the routes that read `actingPerson` (tickets, comments, transitions, attachments, children, workflow fields, idempotency) read a caller identity that is either a person or a service; the Access Log filter and display; the expiry notice to the service contact; and the mandatory idempotency header for service calls. The admin screen that mints keys gains a service option.
+- **Tests:** a service key creates and then reads its own ticket, before and after a rotation; it cannot read a ticket it did not create; tenant A's service key cannot reach tenant B; a third-party key without its person token is still refused; a service key that carries a person token is refused; a service's rows survive an erasure sweep untouched; a service row appears in the Access Log; a retried create with the same idempotency key does not duplicate; a service key's mention resolves to nothing. The usual tenant-isolation test for the new table or column.
+- **Security review:** this touches auth, a key kind and the audit log, so `/security-review` is required on the build.
+- **Risks:** a service key is a long-lived secret with no person behind it. A leaked key can create tickets in its tenant until it is rotated, which is why the lifetime is bounded, the scopes are narrow, nothing can be deleted, and the alerts and Emergency Rotate apply.
+
+### Open questions
+
+**Q-A1: how is the registered service stored?** Status: open. Owner: the project owner. Trigger: before the build starts. Recommendation: a small tenant-scoped table (id, name, contact, status), with the key row pointing at it. The alternative is to reuse the application name that already groups a key's rotations on the Key Management screen, which needs no table but ties the stable id to a name that an admin can rename.
+
+**Q-A2: how long does a service key live?** Status: open. Owner: the project owner. Trigger: before the first service key is minted. Recommendation: 12 months, with the notice at 14 and 3 days to both addresses. Longer lifetimes reduce outage risk and lengthen the exposure of a leaked key; shorter ones need a rotation the product can do unattended, which this amendment does not provide.
+
+**Q-A3: should a mention in a service's comment do anything?** Status: open. Owner: the project owner. Trigger: the first service comment that tags someone. Recommendation: nothing, as S6 says. If a product needs to notify a person, that is a notification, not an access grant.
