@@ -9,7 +9,7 @@ code involved), ADR-013 (unified rate-limiting strategy), `docs/specs/multi-org-
 spec this ADR unblocks).
 **Supersedes:** —
 **Superseded by:** —
-**Amended by:** Amendment 1 (2026-12-08), at the end of this document
+**Amended by:** Amendment 1 (2026-12-08) and Amendment 2 (2026-12-23, Proposed), at the end of this document
 
 ---
 
@@ -360,3 +360,82 @@ Packs are local files, gitignored (`/demo-packs/`), until a pack is promoted int
 - One schema change (two nullable columns), one DTO change, one provisioning change (the `agent` grant).
 - Reset becomes a wipe followed by a re-apply, so a failed apply leaves a sandbox with config but no data; the provisioning progress UI must show it.
 - Until this amendment is implemented, the CLI remains the only apply path and nothing here is required for laptop demos.
+
+---
+
+## Amendment 2 (2026-12-23): solution packs — configuration for real tenants
+
+**Status:** Proposed. Drafted at the owner's instruction on 2026-12-23 from decision D11 of the inspection
+module spec (PR #1442). Acceptance is the owner's. Until then nothing here is built.
+
+**Amends:** the trust model of Amendment 1. Amendment 1 lets a pack run only on sandbox tenants; this one lets a
+second kind of pack, which carries configuration only, run on a real tenant.
+
+### Context
+
+Demo packs make a sandbox look like a business. The inspection module and the other vertical content (railway,
+telecom) need the opposite: the same pack format delivering entity types, workflows, rules, schedule rules and
+views to a real customer's tenant, repeatably, by platform staff, with no demo data. Today
+`apps/worker/src/demo-pack/apply.ts` refuses any tenant that is not a sandbox, writes demo records and personas,
+marks every outbox row it writes as delivered so that no automation or notification fires, and expects a reset
+first. Hand-configuring each customer is not repeatable.
+
+### Decision 1 — A pack has a mode: `demo` (the default) or `solution`
+
+`pack.json` gains `mode: "demo" | "solution"`. A pack without the field is a demo pack, so nothing that exists
+today changes. One loader, one validator and one lint serve both modes.
+
+### Decision 2 — A solution pack is configuration only, additive, and never wipes
+
+- It applies only to a non-sandbox tenant named explicitly. It refuses a sandbox, and a demo pack still refuses
+  a real tenant.
+- It contains configuration only: entity types, workflows, automation rules, schedule rules and view configs.
+  It carries no demo records and no personas.
+- It never wipes or resets. Applying it is additive and idempotent.
+- Automations are live, because the point is a working tenant. Applying configuration writes no records, so no
+  event fires from the apply itself.
+
+### Decision 3 — A version row per tenant and pack makes re-apply a no-op
+
+A new tenant-scoped table, `tenant_pack_versions`, records which pack and version were last fully applied to a
+tenant, by analogy with `tenant_module_versions` (migration 0182). Applying the same version again does
+nothing. An upgrade is additive only: a content fix ships as a new version, not as an edit in place. The table
+carries a row-level security policy, an explicit `tenant_id` filter in every query, and an analytics exclusion
+annotation.
+
+### Decision 4 — Who applies, and the audit entry
+
+Platform staff apply a solution pack, through the worker CLI or a platform-admin route. A tenant admin never
+does. Every apply writes an audit entry naming who applied it, the pack, the version and the tenant. The pack
+still runs as the tenant, never as `platform_admin_role` (Amendment 1, Decision 3).
+
+### Decision 5 — The trust model is unchanged; only the sandbox check changes
+
+Pack SQL is trusted code, reviewed like a seed and kept in a private repository, never written by a tenant
+admin. The same lint applies to both modes: no role or session change, no `DO` block, no grants, no `COPY`. The
+same guard prepended to every config file applies: `current_user = 'app_user'` and the `app.tenant_id` check.
+For `mode: solution` the sandbox requirement is replaced by its opposite. Content that is not customer-specific
+is still promoted into `modules/` under ADR-020 and ADR-005.
+
+### Consequences
+
+- This widens the trust model from sandboxes to real tenants. The platform-admin boundary and the lint are the
+  controls, so Decisions 4 and 5 need the owner's explicit acceptance before anything is built.
+- A content fix needs a new version. A wrong pack is corrected forward, not edited.
+- Because automations are live, a pack's automation or schedule rule starts working on the first matching event
+  or fire. A pack that should not act yet has to ship its rules switched off.
+- Work and tests: a migration for `tenant_pack_versions` and its isolation test; `apps/worker/src/demo-pack/`
+  (`apply.ts`, `apply-config.ts`, the validator, the loader) and `apps/api/src/routes/platform-admin/demo-packs.ts`
+  or a new route or CLI. Tests: a solution pack refuses a sandbox; a demo pack still refuses a real tenant;
+  re-apply is a no-op; no records are written; the lint rejects a dangerous file; the audit entry exists.
+
+### Open questions
+
+**Q-1: is `mode` the right switch, or should solution packs be a separate loader?** Status: open. Owner: the
+project owner. Trigger: before the first solution pack is applied. Recommendation: one loader with a mode, so
+the lint and the guard cannot drift apart.
+
+**Q-2: is the lint, together with code review in a private repository, enough for a production tenant?**
+Status: open. Owner: the project owner. Trigger: before the first production apply. The lint stops a pack
+changing roles or sessions, but it cannot judge what an automation rule will do once live. A dry run that prints
+the configuration it would add, and a second reviewer, are options.
