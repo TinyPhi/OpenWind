@@ -46,6 +46,8 @@ A transition may name a department role in `allowedRoles` next to `agent` and `a
 
 A department role is a project role. The role list is project-wide (`listProjectRoles()` takes no organisation), and a person's grant is per organisation. Creating the role and granting it to people is an identity-provider act, done by platform staff on a managed deployment and by the operator on a self-hosted one. OpenWind does not create, rename or grant roles, except for the sandbox's three.
 
+A role names a function (`legal`, `finance_approver`), never a customer (owner decision, Q-4). The role list is project-wide, so a role named for one customer would show in every organisation's list and pass every organisation's Decision 3 check. Limiting the list by organisation waits until one project serves customers whose role names must differ.
+
 The alternative, creating roles from OpenWind through the management client at module install, gives OpenWind more power over the identity provider and ties roles to it. That conflicts with keeping the identity provider replaceable (issue #1456). It is not decided against for ever: the trigger to revisit is a managed deployment where role creation by platform staff becomes the bottleneck.
 
 ### Decision 3 — A transition may name only roles the project defines
@@ -88,7 +90,7 @@ A new tenant-wide capability setting is a typed column on `tenant_settings`, one
 - **Security:** the new read lists who holds which role across an organisation, which is personal data. It is admin-only and scoped to the caller's organisation, and the build gets `/security-review`.
 - **The inspection module** documents its supervisor and worker roles in its README and uses the module page, as a department role of any module does. It adds no role of its own to the engine.
 - **Risk:** the check is only as current as the project-role read. It is cached for five minutes (`CACHE_TTL_MS` in `packages/auth/src/zitadel-management.ts`), so a role created a moment ago may be refused for up to five minutes, and an admin can be told to try again after that.
-- **Risk:** the role list is project-wide, so a role created for one customer appears in every organisation's check and in `GET /platform/roles` (Q-4).
+- **Risk:** the role list is project-wide, so a role created for one customer appears in every organisation's check and in `GET /platform/roles`, which is why Decision 2 sets the naming rule.
 
 ## Open questions
 
@@ -98,4 +100,4 @@ A new tenant-wide capability setting is a typed column on `tenant_settings`, one
 
 **Q-3: is Decision 6 right to leave the manifest out?** Status: answered (owner, 2026-12-23). Yes, as Decision 6 says. A manifest is cheap to add once the Templates page needs a role list before a module is installed, or a second module needs to declare a setting, and a second declaration of what a seed already says is a standing cost until then.
 
-**Q-4: should role names be generic, or should the check and the list be limited to the caller's organisation?** Status: open. Owner: the project owner. Trigger: before the first role is created for one customer only. Roles are project-wide, so a role named for a customer (`acme_legal`) would show in every organisation's role list and pass every organisation's Decision 3 check, a small cross-tenant leak of a name, and a typo could land on another customer's role. Recommendation: a naming rule, that a role names a function (`legal`, `finance_approver`) and never a customer, which also follows the project's rule against customer names in shared documents; limiting the list by organisation waits until one project serves customers whose role names must differ.
+**Q-4: should role names be generic, or should the check and the list be limited to the caller's organisation?** Status: answered (owner, 2026-12-23). A naming rule, as Decision 2 says: a role names a function and never a customer. Limiting the list by organisation waits until one project serves customers whose role names must differ.

@@ -11,7 +11,7 @@ upgrade workflow), #695 (ADR backlog).
 **Superseded by:** —  
 **Amended by:** Amendment 1 (2026-12-23, Accepted), at the end of this document
 
-> **Update (2026-12-23).** OQ-1, OQ-3 and OQ-4 are accepted as proposed, and OQ-2's class is accepted (owner decisions under each question). Only OQ-2's origin question stays open.
+> **Update (2026-12-23).** OQ-1, OQ-3 and OQ-4 are accepted as proposed, and OQ-2's class and origin are answered (owner decisions under each question). No open question remains.
 
 ---
 
@@ -199,7 +199,7 @@ named requirement from a tenant** (proposed definition in OQ-3). It is neither f
 ### Decision 5 — Existing bespoke modules remain production configuration
 
 `crm`, `hrms` and `procurement` were built for a pilot customer's actual requirements (#622);
-whether `invoicing` and `tender` share that origin is OQ-2. They are **real production configuration, not a sandbox or a reference sample.**
+`invoicing` and `tender` were built on spec, with no partner asking (OQ-2). They are **real production configuration, not a sandbox or a reference sample.**
 Concretely:
 
 - They are not deprecated, frozen, migrated or reclassified by this ADR. Their `category` stays
@@ -263,11 +263,11 @@ Concretely:
 
 ### OQ-2: Are `invoicing` and `tender` domain-deep, and were they built for the same pilot requirements as CRM/HRMS/procurement?
 
-**Status:** Class accepted (owner decision 2026-12-23). Origin open; trigger: the owner states whether invoicing and tender were built for the pilot
+**Status:** Accepted (owner decisions 2026-12-23): the class, and the origin
 
 **Proposed (class):** both are domain-deep. Both fail criterion 1, and `tender` also fails 2. Needs human confirmation. **Still open (origin):** git history cannot answer it, because the earliest commit touching either module here is the docs commit `9192d9e` (2026-08-07). The project owner's statement on #622 closes it. It changes only Decision 5's wording, not the class.
 
-**Owner decision (2026-12-23, in conversation; linked from the index):** the class is accepted (`invoicing` and `tender` are domain-deep). The origin question stays open until the owner states it.
+**Owner decision (2026-12-23, in conversation; linked from the index):** the class is accepted (`invoicing` and `tender` are domain-deep). The origin is also answered: both were built on spec and no partner asked for either, so under Decision 4 they are speculative verticals and nothing further is built on them without a concrete ask.
 
 ### OQ-3: What counts as a "concrete ask" for Decision 4: a signed tenant, a named requirement, or an internal sponsor?
 
