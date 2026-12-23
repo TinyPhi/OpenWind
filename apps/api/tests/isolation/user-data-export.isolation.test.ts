@@ -38,6 +38,10 @@ import {
   collectUserDataBundle,
   serializeUserDataBundle,
 } from "@platform/entity-engine";
+import {
+  setSummarySchedule,
+  setWhatsAppConsent,
+} from "@platform/notifications";
 
 const TENANT = "aaaaaaaa-0642-4000-a000-0000000000e1";
 const OTHER_TENANT = "bbbbbbbb-0642-4000-b000-0000000000e2";
@@ -246,6 +250,36 @@ describe("collector against real Postgres (#642)", () => {
     expect(text).not.toContain(`hash-${TENANT}`);
     expect(text).not.toContain(`h-${TENANT}`);
     expect(text).not.toContain(`${TENANT}/a`);
+  });
+
+  it("returns the subject's own WhatsApp entries, never another user's or tenant's (#1411)", async () => {
+    const consent = (phone: string) => ({
+      enabled: true,
+      phone,
+      updatedAt: "2026-12-23T00:00:00.000Z",
+      policyVersion: "2",
+    });
+    const own = consent("+15550001411");
+    const schedule = { frequency: "daily", time: "09:00" } as const;
+    await setWhatsAppConsent(db, TENANT, SUBJECT, own);
+    await setSummarySchedule(db, TENANT, SUBJECT, schedule);
+    await setWhatsAppConsent(db, TENANT, ONLY_IN_A, consent("+15550001412"));
+    await setWhatsAppConsent(
+      db,
+      OTHER_TENANT,
+      SUBJECT,
+      consent("+15550001413"),
+    );
+
+    const b = await bundleFor(TENANT);
+    expect(b.data.whatsappConsent).toEqual([own]);
+    expect(b.data.whatsappSummary).toEqual([schedule]);
+    const text = serializeUserDataBundle(b).toString("utf-8");
+    expect(text).not.toContain("+15550001412");
+    expect(text).not.toContain("+15550001413");
+
+    const other = await bundleFor(OTHER_TENANT);
+    expect(other.data.whatsappSummary).toEqual([]);
   });
 
   it("restores app.user_id after reading saved_views", async () => {

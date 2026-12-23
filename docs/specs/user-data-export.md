@@ -2,7 +2,7 @@
 
 status: in-progress
 created: 2026-10-20
-updated: 2026-10-20
+updated: 2026-12-23
 
 Related: ADR-015, ADR-001, [gdpr-erasure-coverage](gdpr-erasure-coverage.md), [retention-classes](retention-classes.md).
 No new ADR: ADR-015 covers the area and the decisions below were approved by the owner on #642.
@@ -54,6 +54,11 @@ Collected (rows where the subject is the user column): `tenant_users`, `saved_vi
 `org_directory_sync_runs`, and `admin_audit_log` (actor or acting person; `metadata` but not the
 before/after snapshots, which describe resources others may have written) when
 `USER_EXPORT_INCLUDE_AUDIT=true`.
+
+Also collected, from `tenants.config` rather than a table: the subject's own `whatsapp_consent` entry
+(with the number they agreed to) and `whatsapp_summary` entry (ADR-025), as `whatsappConsent` and
+`whatsappSummary`. Only those two entries are read, so no other person's number is loaded. The coverage
+guard compares columns, so it does not see personal data stored inside `tenants.config`.
 
 Excluded: records written by others that merely mention the subject, the recipient list on someone
 else's alert (`ticket_alerts.recipients_snapshot`), the live Zitadel profile, file bytes, and secrets

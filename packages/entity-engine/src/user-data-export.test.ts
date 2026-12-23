@@ -46,6 +46,7 @@ function fakeTx(rowsByTable: Record<string, Record<string, unknown>[]>): {
         queried.push(table);
         return {
           where: () => ({
+            limit: result,
             orderBy: () => ({
               limit: result,
               then: (
@@ -153,6 +154,22 @@ describe("collectUserDataBundle", () => {
     const bundle = await collectUserDataBundle(tx, base);
     expect(queried).toContain("notifications");
     expect(bundle.data.notifications).toEqual([{ id: "n1", title: "t" }]);
+  });
+
+  it("includes the subject's WhatsApp consent and summary schedule as stored", async () => {
+    const consent = { enabled: true, phone: "+15550001411", updatedAt: "t" };
+    const summary = { frequency: "daily", time: "09:00" };
+    const { tx } = fakeTx({ tenants: [{ consent, summary }] });
+    const bundle = await collectUserDataBundle(tx, base);
+    expect(bundle.data.whatsappConsent).toEqual([consent]);
+    expect(bundle.data.whatsappSummary).toEqual([summary]);
+  });
+
+  it("leaves the WhatsApp sections empty for a user who never answered", async () => {
+    const { tx } = fakeTx({ tenants: [{ consent: null, summary: null }] });
+    const bundle = await collectUserDataBundle(tx, base);
+    expect(bundle.data.whatsappConsent).toEqual([]);
+    expect(bundle.data.whatsappSummary).toEqual([]);
   });
 
   it("sets availableUntil from the TTL", async () => {
