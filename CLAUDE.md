@@ -62,7 +62,7 @@ only when a track's headline changes (started / done / blocked).
 | 3D    | Observability + compliance — OTel, Prometheus, GDPR             | ✅ Done (#503–507, ADR-015)                                                                                   |
 | 3E    | On-call routing & severity-based notification                   | 🟡 Phases 1–4 merged (ADR-016); WhatsApp ticket alerts (ADR-025, #1220); gap: SMS/voice delivery (#570)       |
 | 3F    | Temporal scheduler — auto-create tickets on schedule            | 🟡 Phases 1–4 merged (ADR-017); schedule alert rules shipped (#867); no open gap issues                       |
-| 3G    | MIS reporting — embedded Superset + standalone/Zitadel SSO      | 🟡 Stages 1–2 merged (#663–671); ADR-019 accepted (#707); Stage 2 stays off pending review                    |
+| 3G    | MIS reporting — in-app dashboards; Superset optional            | 🟡 Stages 1–2 merged (#663–671); ADR-019 accepted (#707); Stage 2 off; Superset out of scope now (ADR-019)    |
 | 3H    | Cross-functional workflow visibility                            | 🟡 Phase 1 merged — vendor-approval seed module (#680); live walk-through #691; ADR-020 Accepted (2026-12-21) |
 | 3-OPS | Deferred ops/infra concerns                                     | 🔴 Not started (#6)                                                                                           |
 
@@ -151,7 +151,7 @@ is not what CI or servers run.
 docker compose up -d                          # default stack
 docker compose --profile notifications up -d  # + Novu
 docker compose --profile observability up -d  # + Prometheus/Grafana/Alertmanager/OTel collector
-docker compose --profile reporting up -d      # + Superset (3G)   (also: tools, bootstrap)
+docker compose --profile reporting up -d      # + Superset (3G, optional) (also: tools, bootstrap)
 pnpm typecheck && pnpm lint && pnpm test && pnpm test:isolation   # exit condition
 pnpm test:e2e         # end-to-end API tests (needs the stack)
 pnpm db:migrate       # run pending migrations
