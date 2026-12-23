@@ -141,6 +141,7 @@ Decisions taken by the owner outside the ADR text are recorded here, with where 
 | Identity provider direction                        | Simpler alternatives to Zitadel are being explored. Any change needs a human-written ADR and touches ADR-001, 019, 022 and 029. No decision yet.                                                                               |
 | ADR-022 Amendment 1, implementation                | Accepted; the build is tracked by #1261 and has not started.                                                                                                                                                                   |
 | ADR-019 Stage 2 gate                               | Stays off. Criterion 21 needs a production-configured environment whose owner and date are TBD, and the gate owner has set no deadline.                                                                                        |
+| ADR-022 Amendment 2                                | Proposed (inspection spec D11): solution packs, configuration for real tenants. Accept, change or reject; open questions Q-1 and Q-2.                                                                                          |
 
 ## Form-only edits
 
