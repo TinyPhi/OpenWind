@@ -1,6 +1,6 @@
 import type { ClientRequest, IncomingMessage } from "node:http";
 import { EventEmitter } from "node:events";
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 
 const { mockEnv } = vi.hoisted(() => ({
   mockEnv: {
@@ -87,6 +87,8 @@ const {
   authorizeUser,
   ensureSandboxUserRoles,
   listUserRolesByUserId,
+  readUserRoles,
+  invalidateUserCache,
   getUserById,
   deleteUser,
 } = await import("./zitadel-management.js");
@@ -1249,6 +1251,190 @@ describe("getUserById", () => {
     } finally {
       zitadel.status = 200;
       mockHttpRequest.mockReset();
+    }
+  });
+});
+
+describe("user role grants pagination (#1410)", () => {
+  interface Grant {
+    id: string;
+    userId: string;
+    roleKeys: string[];
+  }
+  const grants = (count: number): Grant[] =>
+    Array.from({ length: count }, (_, i) => ({
+      id: `g-${i}`,
+      userId: `u-${i}`,
+      roleKeys: ["agent"],
+    }));
+
+  /** A fake Zitadel: `page` answers one grants search; a token of null is refused. */
+  function serve(
+    page: (
+      offset: number,
+      limit: number,
+    ) => { status?: number; result?: Grant[]; total?: number },
+    token: () => string | null = () => "read-token",
+  ): string[] {
+    mockEnv.ZITADEL_SERVICE_ACCOUNT_KEY = JSON.stringify({
+      type: "serviceaccount",
+      keyId: "key-1",
+      key: "-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----",
+      userId: "service-user-1",
+    });
+    const offsets: string[] = [];
+    mockHttpRequest.mockImplementation(
+      (
+        options: { path?: string },
+        callback?: (res: IncomingMessage) => void,
+      ) => {
+        let written = "";
+        const req: Partial<ClientRequest> = {
+          setTimeout: vi.fn() as unknown as ClientRequest["setTimeout"],
+          on: vi.fn() as unknown as ClientRequest["on"],
+          write: ((chunk: string) => {
+            written += chunk;
+            return true;
+          }) as unknown as ClientRequest["write"],
+          end: (() => {
+            let status = 200;
+            let body: unknown = {};
+            if (options.path?.includes("/oauth/v2/token")) {
+              const value = token();
+              if (value === null) status = 503;
+              else body = { access_token: value, expires_in: 60 };
+            } else if (options.path?.includes("/users/grants/_search")) {
+              const { query } = JSON.parse(written) as {
+                query: { offset?: string; limit: number };
+              };
+              offsets.push(query.offset ?? "0");
+              const answer = page(Number(query.offset ?? "0"), query.limit);
+              status = answer.status ?? 200;
+              body = {
+                result: answer.result,
+                details: { totalResult: String(answer.total ?? 0) },
+              };
+            }
+            const response = new EventEmitter() as EventEmitter & {
+              statusCode: number;
+            };
+            response.statusCode = status;
+            queueMicrotask(() => {
+              callback?.(response as IncomingMessage);
+              response.emit("data", Buffer.from(JSON.stringify(body)));
+              response.emit("end");
+            });
+          }) as unknown as ClientRequest["end"],
+        };
+        return req as ClientRequest;
+      },
+    );
+    return offsets;
+  }
+
+  afterEach(() => {
+    mockHttpRequest.mockReset();
+    invalidateUserCache();
+  });
+
+  it("reads every page, so members past the first 1,000 grants keep their roles", async () => {
+    const all = grants(2500);
+    const offsets = serve((offset, limit) => ({
+      result: all.slice(offset, offset + limit),
+      total: all.length,
+    }));
+
+    const { rolesByUserId, complete } = await readUserRoles("org-large");
+
+    expect(offsets).toEqual(["0", "1000", "2000"]);
+    expect(complete).toBe(true);
+    expect(rolesByUserId.size).toBe(2500);
+    expect(rolesByUserId.get("u-2499")).toEqual(["agent"]);
+    // Kept for the next caller.
+    expect((await listUserRolesByUserId("org-large")).size).toBe(2500);
+    expect(offsets).toHaveLength(3);
+  });
+
+  it("joins the roles of a user whose grants are on different pages", async () => {
+    const all = grants(1001);
+    all[1000] = { id: "g-1000", userId: "u-0", roleKeys: ["admin"] };
+    serve((offset, limit) => ({
+      result: all.slice(offset, offset + limit),
+      total: all.length,
+    }));
+
+    const roles = await listUserRolesByUserId("org-two-grants");
+
+    expect(roles.get("u-0")).toEqual(["agent", "admin"]);
+  });
+
+  // Zitadel does not sort this search, so a page can repeat a grant and miss another.
+  it("reports a list as incomplete, and does not keep it, when pages overlap", async () => {
+    const all = grants(1500);
+    let overlap = true;
+    serve((offset, limit) => {
+      const start = overlap && offset > 0 ? offset - 1 : offset;
+      return {
+        result: all.slice(
+          start,
+          Math.min(start + limit, start + 1500 - offset),
+        ),
+        total: all.length,
+      };
+    });
+
+    const first = await readUserRoles("org-overlap");
+    expect(first.complete).toBe(false);
+    expect(first.rolesByUserId.has("u-1499")).toBe(false);
+
+    overlap = false;
+    const second = await readUserRoles("org-overlap");
+    expect(second.complete).toBe(true);
+    expect(second.rolesByUserId.has("u-1499")).toBe(true);
+  });
+
+  it("reports a list as incomplete when grants changed between two pages", async () => {
+    // One grant of the first page is removed after it was read: the rest move up by one.
+    const before = grants(1500);
+    const after = before.slice(1);
+    serve((offset, limit) => {
+      const now = offset === 0 ? before : after;
+      return { result: now.slice(offset, offset + limit), total: now.length };
+    });
+
+    expect((await readUserRoles("org-changing")).complete).toBe(false);
+  });
+
+  it("returns what was read, incomplete and not kept, when a later page fails", async () => {
+    const all = grants(1500);
+    let failing = true;
+    serve((offset, limit) =>
+      failing && offset > 0
+        ? { status: 503 }
+        : { result: all.slice(offset, offset + limit), total: all.length },
+    );
+
+    const first = await readUserRoles("org-page-fails");
+    expect(first.complete).toBe(false);
+    expect(first.rolesByUserId.size).toBe(1000);
+    failing = false;
+    expect((await readUserRoles("org-page-fails")).complete).toBe(true);
+  });
+
+  it("asks again after the service account token could not be fetched", async () => {
+    vi.useFakeTimers({ now: Date.now() + 86_400_000, toFake: ["Date"] });
+    try {
+      let tokenDown = true;
+      serve(
+        () => ({ result: grants(1), total: 1 }),
+        () => (tokenDown ? null : "read-token"),
+      );
+      expect((await listUserRolesByUserId("org-token")).size).toBe(0);
+
+      tokenDown = false;
+      expect((await listUserRolesByUserId("org-token")).size).toBe(1);
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

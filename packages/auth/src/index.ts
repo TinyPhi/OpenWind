@@ -66,6 +66,7 @@ export {
   listOrgUsers,
   listUserIdsWithRole,
   listUserRolesByUserId,
+  readUserRoles,
   getUserById,
   getOrgMetadataForUser,
   invalidateUserCache,

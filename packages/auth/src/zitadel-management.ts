@@ -1231,24 +1231,41 @@ async function _fetchOrgUsers(
 const _userRolesCache = new Map<
   string,
   | { rolesByUserId: Map<string, string[]>; expiresAt: number }
-  | Promise<Map<string, string[]>>
+  | Promise<UserRoleList>
 >();
+
+export interface UserRoleList {
+  rolesByUserId: Map<string, string[]>;
+  /** False when Zitadel could not be read, or a grant may be missing from the list. */
+  complete: boolean;
+}
+
+/**
+ * The roles of every user of the org who holds a project role. Check `complete` before
+ * treating a user who is not listed as someone without a role.
+ */
+export async function readUserRoles(orgId: string): Promise<UserRoleList> {
+  if (!orgId) return { rolesByUserId: new Map(), complete: false };
+
+  const now = Date.now();
+  const cached = _userRolesCache.get(orgId);
+  if (cached instanceof Promise) return cached;
+  if (cached && now < cached.expiresAt)
+    return { rolesByUserId: cached.rolesByUserId, complete: true };
+
+  const pending = _fetchUserRoles(orgId, now);
+  _userRolesCache.set(orgId, pending);
+  // A complete list replaces this entry with a timed one. Anything else must not stay cached.
+  void pending.finally(() => {
+    if (_userRolesCache.get(orgId) === pending) _userRolesCache.delete(orgId);
+  });
+  return pending;
+}
 
 export async function listUserRolesByUserId(
   orgId: string,
 ): Promise<Map<string, string[]>> {
-  if (!orgId) return new Map();
-
-  const cacheKey = orgId;
-  const now = Date.now();
-  const cached = _userRolesCache.get(cacheKey);
-  if (cached && !(cached instanceof Promise) && now < cached.expiresAt)
-    return cached.rolesByUserId;
-  if (cached instanceof Promise) return cached;
-
-  const pending = _fetchUserRolesByUserId(orgId, now, cacheKey);
-  _userRolesCache.set(cacheKey, pending);
-  return pending;
+  return (await readUserRoles(orgId)).rolesByUserId;
 }
 
 export async function listUserIdsWithRole(
@@ -1263,83 +1280,106 @@ export async function listUserIdsWithRole(
   return userIds;
 }
 
-async function _fetchUserRolesByUserId(
+async function _fetchUserRoles(
   orgId: string,
   now: number,
-  cacheKey: string,
-): Promise<Map<string, string[]>> {
+): Promise<UserRoleList> {
+  const rolesByUserId = new Map<string, string[]>();
+  // What was read so far: nothing, or the pages before the one that failed.
+  const incomplete = { rolesByUserId, complete: false };
   const token = await getAccessToken();
   if (!token) {
     logger.warn(
       { orgId },
       "listUserRolesByUserId: no service account token — check ZITADEL_SERVICE_ACCOUNT_KEY",
     );
-    return new Map();
+    return incomplete;
   }
 
   const projectId = env.ZITADEL_PROJECT_ID ?? env.ZITADEL_AUDIENCE;
-  if (!projectId) return new Map();
+  if (!projectId) return incomplete;
 
   try {
     const url = `${internalBase()}/management/v1/users/grants/_search`;
     const PAGE_LIMIT = 1000;
-    const payload = {
-      query: { limit: PAGE_LIMIT, asc: true },
-      queries: [{ projectIdQuery: { projectId } }],
-    };
+    // Only bounds the loop (100,000 grants).
+    const MAX_PAGES = 100;
 
-    const result = await httpPost(
-      url,
-      issuerHost(),
-      {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-        // The v1 management API searches the caller's own org unless told otherwise. Without
-        // this, a sandbox org's user grants were never found (only the main org's), so every
-        // sandbox user looked role-less and the Users page came back empty.
-        "x-zitadel-orgid": orgId,
-      },
-      JSON.stringify(payload),
-    );
-
-    if (result.status < 200 || result.status >= 300) {
-      logger.error(
-        { status: result.status },
-        "listUserRolesByUserId: Zitadel grants search failed",
+    const grantIds = new Set<string>();
+    let fetched = 0;
+    let totalResult = 0;
+    let pages = 0;
+    let changed = false;
+    while (pages < MAX_PAGES) {
+      const result = await httpPost(
+        url,
+        issuerHost(),
+        {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          // The v1 management API searches the caller's own org unless told otherwise. Without
+          // this, a sandbox org's user grants were never found (only the main org's), so every
+          // sandbox user looked role-less and the Users page came back empty.
+          "x-zitadel-orgid": orgId,
+        },
+        JSON.stringify({
+          query: { offset: String(fetched), limit: PAGE_LIMIT, asc: true },
+          queries: [{ projectIdQuery: { projectId } }],
+        }),
       );
-      _userRolesCache.delete(cacheKey);
-      return new Map();
+
+      if (result.status < 200 || result.status >= 300) {
+        logger.error(
+          { status: result.status },
+          "listUserRolesByUserId: Zitadel grants search failed",
+        );
+        return incomplete;
+      }
+
+      // JSON.parse returns any; the fields read below are all optional-chained.
+      const data = JSON.parse(result.text) as {
+        result?: Array<{ id: string; userId: string; roleKeys?: string[] }>;
+        details?: { totalResult?: string };
+      };
+      const grants = data.result ?? [];
+      const total = parseInt(data.details?.totalResult ?? "0", 10);
+      if (pages > 0 && total !== totalResult) changed = true;
+      totalResult = total;
+      pages += 1;
+      fetched += grants.length;
+      for (const grant of grants) {
+        grantIds.add(grant.id);
+        const existing = rolesByUserId.get(grant.userId) ?? [];
+        rolesByUserId.set(
+          grant.userId,
+          Array.from(new Set([...existing, ...(grant.roleKeys ?? [])])),
+        );
+      }
+      if (grants.length === 0 || fetched >= totalResult) break;
     }
 
-    const data = JSON.parse(result.text) as {
-      result?: Array<{ userId: string; roleKeys?: string[] }>;
-      details?: { totalResult?: string };
-    };
-    const totalResult = parseInt(data.details?.totalResult ?? "0", 10);
-    if (totalResult > PAGE_LIMIT) {
+    // Zitadel does not sort this search and it has no option to (the v2 authorization search
+    // has), so pages can overlap and leave a grant out. Fewer different grants than the total,
+    // or a total that moved, shows it.
+    const complete =
+      pages === 1
+        ? fetched >= totalResult
+        : !changed && grantIds.size >= totalResult;
+    if (!complete) {
       logger.warn(
-        { orgId, totalResult, fetched: PAGE_LIMIT },
-        "listUserRolesByUserId: result truncated — total exceeds page limit",
+        { orgId, totalResult, fetched: grantIds.size },
+        "listUserRolesByUserId: list is incomplete, not cached",
       );
+      return incomplete;
     }
-
-    const rolesByUserId = new Map<string, string[]>();
-    for (const grant of data.result ?? []) {
-      const existing = rolesByUserId.get(grant.userId) ?? [];
-      rolesByUserId.set(
-        grant.userId,
-        Array.from(new Set([...existing, ...(grant.roleKeys ?? [])])),
-      );
-    }
-    _userRolesCache.set(cacheKey, {
+    _userRolesCache.set(orgId, {
       rolesByUserId,
       expiresAt: now + CACHE_TTL_MS,
     });
-    return rolesByUserId;
+    return { rolesByUserId, complete: true };
   } catch (err) {
     logger.error({ err }, "Failed to list Zitadel user grants");
-    _userRolesCache.delete(cacheKey);
-    return new Map();
+    return incomplete;
   }
 }
 
