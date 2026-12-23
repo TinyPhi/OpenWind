@@ -12,6 +12,9 @@
  * made from another connection exactly where a user could withdraw during the
  * seed. For uninstall the write is made inside the uninstall's own
  * transaction, between its read and its write.
+ *
+ * Also here, because they need the same stand-in for the seed: a tenant that is
+ * gone by the time the list is written, and two installs at once (#1438).
  */
 import { describe, it, expect, beforeEach, afterAll, vi } from "vitest";
 import { eq, sql } from "drizzle-orm";
@@ -157,5 +160,52 @@ describe("module install and uninstall change only installed_modules (#1220 B-1)
     const after = await config();
     expect(after["installed_modules"]).toEqual(["crm"]);
     expect(after["whatsapp_consent"]).toEqual({ [USER]: WITHDRAWN });
+  });
+});
+
+describe("a tenant that no longer exists (#1438)", () => {
+  it("install fails when the tenant is deleted while the seed runs", async () => {
+    hooks.duringSeed = cleanUp;
+
+    await expect(ModuleService.installModule(TENANT, SLUG)).rejects.toThrow(
+      `Tenant not found: ${TENANT}`,
+    );
+  });
+
+  it("uninstall fails when the tenant is gone", async () => {
+    await cleanUp();
+
+    await expect(ModuleService.uninstallModule(TENANT, SLUG)).rejects.toThrow(
+      `Tenant not found: ${TENANT}`,
+    );
+  });
+});
+
+describe("two installs for one tenant at once (#1438)", () => {
+  it("keeps both modules in installed_modules", async () => {
+    // Neither seed ends until both installs are past their first check.
+    let waiting = 0;
+    let release = (): void => undefined;
+    const bothSeeding = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    hooks.duringSeed = async () => {
+      waiting += 1;
+      if (waiting === 2) release();
+      await bothSeeding;
+    };
+    // The first to write pauses between its read and its write. The other must
+    // wait for the row lock; without it, it would read the same list and one of
+    // the two modules would be lost.
+    hooks.beforeUpdate = () =>
+      new Promise((resolve) => setTimeout(resolve, 500));
+
+    await Promise.all([
+      ModuleService.installModule(TENANT, SLUG),
+      ModuleService.installModule(TENANT, "crm"),
+    ]);
+
+    const installed = (await config())["installed_modules"] as string[];
+    expect([...installed].sort()).toEqual(["crm", SLUG]);
   });
 });

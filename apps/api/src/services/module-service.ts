@@ -372,7 +372,10 @@ export class ModuleService {
     //    reinstall resets the row: the seed just run is the current one, so nothing is behind.
     await withTenantContext(tenantId, async (tx) => {
       // Re-read the list under the lock: the seed took seconds.
-      const current = (await lockInstalledModules(tx, tenantId)) ?? [];
+      const current = await lockInstalledModules(tx, tenantId);
+      if (current === null) {
+        throw new Error(`Tenant not found: ${tenantId}`); // Row removed during the seed
+      }
       await writeInstalledModules(
         tx,
         tenantId,
