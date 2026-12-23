@@ -86,6 +86,15 @@ requirements more likely to surface, not less. Row updated below, not removed.
   (`entity_instances.remark`), but the comment thread misses it. Fix: report the failure in the
   response (a non-fatal warning) and show it in the UI, or retry the comment from the outbox.
 
+### Found during the inspection spec review (2026-12-23)
+
+- **Tender's `submitted_at` and `submitted_by` are never written.** The tender seed calls both
+  engine-written, but `readOnly` on a field is a form hint that only admin-ui reads, `set-field`
+  writes a fixed value, and no engine code stamps either field. A tender record's two fields stay
+  empty unless a client sets them through the update route. Fix options: read the times from
+  `GET /entities/:id/transitions/history` (as the inspection spec does), or stamp them at transition
+  (an engine change). Tracked in #1455.
+
 ### ADR backlog (all from the 2026-06-29 consulting review, still open)
 
 ADRs are human-authored per `CLAUDE.md` convention — these are intentionally **not**
