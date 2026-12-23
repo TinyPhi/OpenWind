@@ -153,9 +153,10 @@ failover (ADR-014 Decision #5 explicitly deferred this — no new evidence to re
 
 **WhatsApp is answered by [ADR-025](ADR-025-whatsapp-ticket-alerts.md) (2026-12-08).** WhatsApp
 ticket alerts go through each organisation's own NMS project, not through Novu, with the user's
-recorded consent. SMS and voice delivery stay as decided here (#570).
+recorded consent. SMS is answered by [ADR-025](ADR-025-whatsapp-ticket-alerts.md) Amendment 1
+(2026-12-23) in the same way. Voice delivery stays as decided here and is open (#570).
 
-> **Owner decision (2026-12-23, in conversation; linked from the index):** SMS and voice delivery go through NMS, as an extension of ADR-025's channel and `tenant_messaging_credentials`, not through Novu. The ADR-025 amendment is not yet written, and ADR-025 says nothing about voice, which stays open. The Novu wording in this Decision is kept as decided on 2026-09-16.
+> **Owner decision (2026-12-23, in conversation; linked from the index):** SMS delivery goes through NMS, as an extension of ADR-025's channel and `tenant_messaging_credentials`, not through Novu. [ADR-025](ADR-025-whatsapp-ticket-alerts.md) Amendment 1 (Accepted) is the design. It says nothing is built until NMS is confirmed to send SMS on the same project key, and that voice stays open. The Novu and Twilio wording in this Decision is kept as decided on 2026-09-16, and it no longer applies to SMS.
 
 ---
 
