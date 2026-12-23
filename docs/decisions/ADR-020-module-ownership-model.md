@@ -8,7 +8,8 @@ ADR-009 (connector runtime / webhook gateway), ADR-016 (on-call routing), ADR-01
 scheduler), issue #622 (direction), #606 / #680 (first case), #613 (3H tracker), #673 (module
 upgrade workflow), #695 (ADR backlog).  
 **Supersedes:** —  
-**Superseded by:** —
+**Superseded by:** —  
+**Amended by:** Amendment 1 (2026-12-23, Proposed), at the end of this document
 
 > **Update (2026-12-23).** OQ-1, OQ-3 and OQ-4 are accepted as proposed, and OQ-2's class is accepted (owner decisions under each question). Only OQ-2's origin question stays open.
 
@@ -118,7 +119,7 @@ confirm every row at acceptance (OQ-1, OQ-2).
 | `projects`        | core               | Domain-deep vertical (proposed, OQ-1) |
 | `tender`          | optional           | Domain-deep vertical (proposed, OQ-2) |
 
-> **Note (2026-12-23).** The inspection module spec (PR #1442) proposes `inspection` as an `optional`, coordination-native module. No row is added here until that spec is accepted and the owner amends this catalogue.
+> **Note (2026-12-23).** The inspection module spec (PR #1442) proposes `inspection` as an `optional`, coordination-native module. No row is added here until that spec is accepted and the owner accepts Amendment 1 (Proposed, at the end of this document).
 
 **Boundary rule (proposed).** The four coordination-native criteria are conjunctive, so a module
 that fails any one of them is treated as domain-deep for ownership purposes. It is then maintained
@@ -296,3 +297,48 @@ Concretely:
 - On acceptance (2026-12-21): the 3H row in `docs/tracker/roadmap-tracker.md` and CLAUDE.md cite ADR-020 as
   accepted, and #622's ADR criterion is ticked. The routing to this ADR for `modules/` is in the "Read when
   touching" table of `docs/decisions/README.md`.
+
+---
+
+## Amendment 1 (2026-12-23): `inspection` joins the catalogue
+
+**Status:** Proposed. Drafted at the owner's instruction on 2026-12-23 from decisions D9 and D12 of the inspection module spec (PR #1442). Acceptance is the owner's. Until then no row is added to the catalogue above and nothing is built.
+
+**Amends:** the provisional catalogue in Decision 1, and applies Decisions 2 and 3 to one new module.
+
+### Context
+
+The inspection module spec proposes a generic module for scheduled checks on things in the field: a checklist per inspection, a supervisor review, photo evidence, a recurring cycle. Its content for a given industry (railway, telecom) is not part of the module; it ships as a private pack. The owner decided on 2026-12-22 that it is a public module under `modules/`, in the same shape as `vendor-approval`, and that it is `optional` with a minimum plan of standard. The catalogue needs the owner's classification before any platform investment is committed to it, because Decision 2 makes a coordination-native module the platform's to maintain without a customer request.
+
+### Decision A1 — the catalogue row
+
+| Module       | `category` (today) | Proposed class                                    |
+| ------------ | ------------------ | ------------------------------------------------- |
+| `inspection` | optional           | Coordination-native (proposed, Amendment 1, Q-A1) |
+
+`category` is `optional`, as Decision 3 says for a new coordination-native workflow. Promoting it to `core` stays a separate ADR-005 amendment.
+
+### Decision A2 — the four criteria applied
+
+The criteria are conjunctive (the boundary rule), so a failure on any one makes the module domain-deep. Read against the spec:
+
+1. **Moves a record between roles.** Holds, with a caveat. The module's own job is an inspection record that goes from drafted, to filled, to submitted, to approved or returned, with a supervisor who is not the person who submitted it. The capture on a phone is done by a separate client and is not part of the module. See Q-A1.
+2. **Thin data model.** Holds, with a caveat. Two entity types: the inspection, whose checklist is a line-items table, and a subject record that is a thin reference (a code, a name, a place, `source_system` and `external_ref`). The register of the things themselves stays in the source system. See Q-A2.
+3. **Expressible in the three engines, with no engine change specific to one tenant.** Holds. The engine work the spec lists (a schedule rule over a group of subjects, a locked column and row conditions, file metadata, packs for real tenants) is generic: any tenant benefits and none is special. It is a prerequisite for the full flow, not for an install; the first phase runs with the gaps the spec records.
+4. **Works when the record comes from an external system.** Holds. The subject carries `source_system` and `external_ref`, as `vendor` does in vendor-approval.
+
+### Decision A3 — what classification commits the platform to
+
+Under Decision 2 the platform owns the module's seed outright and evolves it without a specific customer request, and reviews it as it reviews engine code. It does **not** own vertical content: checklists, subject lists and rules for one industry stay in private packs, applied under ADR-022 Amendment 2 (Proposed). A pack that needs a field or a state the module does not have is a request for the module, not a fork of it.
+
+### Consequences
+
+- The catalogue entry is one new row in `MODULE_CATALOG` and the test that pins the optional list to `tender` and `vendor-approval` must be updated. This is build work for the inspection module, not for this amendment.
+- A seed change to an installed `inspection` module follows Decision 2's backfill-note rule until the upgrade runner exists.
+- The classification binds the platform's maintenance, not a customer's. A pack remains the customer's configuration.
+
+### Open questions
+
+**Q-A1: is criterion 1 satisfied, given that much of the value is capture in the field?** Status: open. Owner: the project owner. Trigger: acceptance of the inspection spec. Recommendation: yes. The module is the record and its review, and the capture client is a separate product, so the module's own job is to move a record between roles. If the owner reads criterion 1 as the value of the whole offering, the module is domain-deep and Decision 4 applies: built on a concrete ask, engine last.
+
+**Q-A2: does a bulk-loaded list of subjects cross the "thin data model" line?** Status: open. Owner: the project owner. Trigger: the subject record gaining any field beyond reference data (history, ownership, condition). Recommendation: no, while the subject stays a thin reference to a register that lives in the source system. Past that point the module holds a department's master data, which criterion 2 excludes.
