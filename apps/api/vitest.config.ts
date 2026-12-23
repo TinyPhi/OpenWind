@@ -55,7 +55,10 @@ export default defineConfig({
         "postgresql://platform:platform_test_password@localhost:5432/platform_test",
       DATABASE_POOL_MIN: "1",
       DATABASE_POOL_MAX: "3",
-      REDIS_URL: "redis://localhost:6379",
+      // An already set REDIS_URL wins, so the suite can use a disposable Redis (#1426).
+      REDIS_URL: process.env["REDIS_URL"] ?? "redis://localhost:6379",
+      // The same one, so a REDIS_CACHE_URL in .env.local cannot send cache keys elsewhere.
+      REDIS_CACHE_URL: process.env["REDIS_URL"] ?? "redis://localhost:6379",
       NODE_ENV: "test",
       ZITADEL_ISSUER: "http://localhost:8080",
       ZITADEL_AUDIENCE: "platform-api",

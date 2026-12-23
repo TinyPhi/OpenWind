@@ -218,6 +218,19 @@ pnpm test && pnpm test:isolation
 after it, create a second fresh database first. A few tests count rows or keys they wrote
 themselves and assume they start from zero.
 
+**Redis.** The `apps/api` and `apps/worker` suites use `REDIS_URL` if it is set, else
+`redis://localhost:6379`, which is usually the dev stack's `ow-cache`. To keep test keys and jobs out
+of it, start a disposable Redis on a free port, and set `REDIS_URL` in the same shell before the test
+commands above:
+
+```bash
+docker run --rm -d --name ow-test-redis -p 127.0.0.1:6399:6379 redis:7-alpine
+export REDIS_URL=redis://127.0.0.1:6399
+```
+
+`docker stop ow-test-redis` removes it when you're done. `pnpm test:isolation` still checks first that
+the dev stack's `postgres` and `redis` services are running.
+
 **Advisory-lock integration test.** `packages/db/src/advisory-lock.integration.test.ts` is opt-in.
 Set `ADVISORY_LOCK_TEST_URL` to a direct Postgres URL (port 5432, not PgBouncer) to run it. Point it
 at PgBouncer instead to reproduce #752.
