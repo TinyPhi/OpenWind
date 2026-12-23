@@ -1,8 +1,8 @@
 # ADR-030: Department Roles — Where They Come From, How They Are Checked, and What a Module Declares
 
-**Status:** Proposed (drafted 2026-12-23 at the owner's instruction; acceptance is the owner's)
+**Status:** Accepted (owner, 2026-12-23: approval is acceptance; [decision comment](https://github.com/TinyPhi/OpenWind/pull/1464#issuecomment-8003441306)), with [owner's answers](https://github.com/TinyPhi/OpenWind/pull/1464#issuecomment-7998355606). Drafted 2026-12-23 at the owner's instruction. Nothing here is built yet.
 **Date:** 2026-12-23
-**Deciders:** Project owner (acceptance pending)
+**Deciders:** Project owner
 **Tracking issue:** #1463 (number claimed there)
 **Related to:** ADR-006 (per-workflow ownership and admin model), ADR-004 (config-first modules), ADR-020 (module ownership model and the catalogue), ADR-005 (core and optional modules)
 **Supersedes:** —
@@ -50,9 +50,11 @@ The alternative, creating roles from OpenWind through the management client at m
 
 ### Decision 3 — A transition may name only roles the project defines
 
-When a workflow is saved through the canvas route, each name in `allowedRoles` is checked against the project's roles. An unknown name is refused with a typed error that names the role. A role the project defines but nobody in this organisation holds yet is **accepted**, with a warning in the response, because the admin may grant it afterwards.
+When a workflow is saved through the canvas route or a transition route (`create-transition.ts` and `update-transition.ts` under `apps/api/src/routes/workflows/transitions/`), each name in `allowedRoles` is checked against the project's roles. An unknown name is refused with a typed error that names the role. A role the project defines but nobody in this organisation holds yet is **accepted**, with a warning in the response, because the admin may grant it afterwards.
 
 When the project's roles cannot be read (the management token or project id is missing, or the identity provider is unreachable, so the list is empty), the check is skipped and the response says the roles are unverified. A save is never blocked by an outage, and the fallback list of `/platform/roles` is never treated as the project's real roles.
+
+Module seed SQL, and a solution pack once ADR-022 Amendment 2 is built, write role names without going through the API, so a refusal is impossible there. For those, Decision 4's screen is the check: it shows a role the project does not define.
 
 ### Decision 4 — The module page shows the roles in use, with a status for each
 
@@ -68,7 +70,7 @@ A catalogue entry keeps the fields it has. Declaring required roles or settings 
 
 ### Decision 7 — Where a new capability setting lives
 
-A new tenant-wide capability setting is a typed column on `tenant_settings`, one row per tenant, tenant-scoped like every tenant table. A per-workflow setting is a column on the workflow table, as `allow_state_override` and `max_child_depth` are. The free JSON `tenants.config` is not used for a new capability setting, because it is untyped and a key added there has no migration to review. Existing keys stay where they are.
+A new tenant-wide capability setting is a typed column on `tenant_settings`, one row per tenant, tenant-scoped like every tenant table. A per-workflow setting is a column on the workflow table, as `allow_state_override` and `max_child_depth` are. The free JSON `tenants.config` is not used for a new capability setting, because it is untyped and a key added there has no migration to review. Existing keys stay where they are. The first setting to follow this is the SMS switch of ADR-025 Amendment 1.
 
 ## Alternatives considered
 
@@ -85,12 +87,15 @@ A new tenant-wide capability setting is a typed column on `tenant_settings`, one
 - **Tests:** an unknown role is refused at save; a defined role held by nobody is accepted with a warning; an unreadable project list allows the save and reports unverified; the fallback list is never used as truth; the module page lists only the signed-in organisation's holders (a tenant-isolation test); a seed with a typo shows as not defined.
 - **Security:** the new read lists who holds which role across an organisation, which is personal data. It is admin-only and scoped to the caller's organisation, and the build gets `/security-review`.
 - **The inspection module** documents its supervisor and worker roles in its README and uses the module page, as a department role of any module does. It adds no role of its own to the engine.
-- **Risk:** the check is only as current as the project-role read. It is cached, so a role created a moment ago may be refused until the cache expires.
+- **Risk:** the check is only as current as the project-role read. It is cached for five minutes (`CACHE_TTL_MS` in `packages/auth/src/zitadel-management.ts`), so a role created a moment ago may be refused for up to five minutes, and an admin can be told to try again after that.
+- **Risk:** the role list is project-wide, so a role created for one customer appears in every organisation's check and in `GET /platform/roles` (Q-4).
 
 ## Open questions
 
-**Q-1: should Decision 3's refusal of an unknown role be relaxed to a warning?** Status: open. Owner: the project owner. Trigger: before the build starts. Decision 3 refuses it. Recommendation: keep the refusal. Such a role can never be held by anyone, so the transition would certainly be unreachable. A warning is right only for a role that is defined but not yet held, which Decision 3 already accepts.
+**Q-1: should Decision 3's refusal of an unknown role be relaxed to a warning?** Status: answered (owner, 2026-12-23). No: keep the refusal, as Decision 3 says. Such a role can never be held by anyone, so the transition would certainly be unreachable. A warning is right only for a role that is defined but not yet held, which Decision 3 already accepts.
 
-**Q-2: is anything other than a transition's `allowedRoles` in scope?** Status: open. Owner: the project owner. Trigger: the first module whose automation rules or install options name a role (the vendor-approval install takes notify targets by role name). Recommendation: no. This ADR covers transitions, where an unreachable stage is silent; a role named elsewhere is a separate, smaller check.
+**Q-2: is anything other than a transition's `allowedRoles` in scope?** Status: answered (owner, 2026-12-23). No. This ADR covers transitions, where an unreachable stage is silent; a role named elsewhere (the vendor-approval install takes notify targets by role name) is a separate, smaller check, raised when a module needs it.
 
-**Q-3: is Decision 6 right to leave the manifest out?** Status: open. Owner: the project owner. Trigger: the Templates page needing a role list before a module is installed, or a second module needing to declare a setting. Recommendation: yes. A manifest is cheap to add once one of those needs exists, and a second declaration of what a seed already says is a standing cost.
+**Q-3: is Decision 6 right to leave the manifest out?** Status: answered (owner, 2026-12-23). Yes, as Decision 6 says. A manifest is cheap to add once the Templates page needs a role list before a module is installed, or a second module needs to declare a setting, and a second declaration of what a seed already says is a standing cost until then.
+
+**Q-4: should role names be generic, or should the check and the list be limited to the caller's organisation?** Status: open. Owner: the project owner. Trigger: before the first role is created for one customer only. Roles are project-wide, so a role named for a customer (`acme_legal`) would show in every organisation's role list and pass every organisation's Decision 3 check, a small cross-tenant leak of a name, and a typo could land on another customer's role. Recommendation: a naming rule, that a role names a function (`legal`, `finance_approver`) and never a customer, which also follows the project's rule against customer names in shared documents; limiting the list by organisation waits until one project serves customers whose role names must differ.
