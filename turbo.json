@@ -47,22 +47,48 @@
     },
     "test": {
       "dependsOn": ["^build"],
-      "inputs": ["src/**", "tests/**", "vitest.config.*"],
+      "inputs": [
+        "src/**",
+        "tests/**",
+        "vitest.config.*",
+        "$TURBO_ROOT$/scripts/lib/test-redis*.ts"
+      ],
       "outputs": [],
-      "env": ["DATABASE_URL", "ANALYTICS_DATABASE_URL", "REDIS_URL", "NODE_ENV"]
+      "env": [
+        "DATABASE_URL",
+        "ANALYTICS_DATABASE_URL",
+        "REDIS_URL",
+        "ALLOW_REMOTE_TEST_REDIS",
+        "NODE_ENV"
+      ]
     },
     "test:isolation": {
       "dependsOn": ["^build"],
-      "inputs": ["tests/isolation/**"],
+      "inputs": [
+        "tests/isolation/**",
+        "$TURBO_ROOT$/scripts/lib/test-redis*.ts"
+      ],
       "outputs": [],
-      "env": ["DATABASE_URL", "ANALYTICS_DATABASE_URL", "REDIS_URL", "NODE_ENV"]
+      "env": [
+        "DATABASE_URL",
+        "ANALYTICS_DATABASE_URL",
+        "REDIS_URL",
+        "ALLOW_REMOTE_TEST_REDIS",
+        "NODE_ENV"
+      ]
     },
     "test:e2e": {
       "dependsOn": ["^build"],
       "inputs": ["tests/e2e/**"],
       "outputs": [],
       "cache": false,
-      "env": ["DATABASE_URL", "REDIS_URL", "API_URL", "NODE_ENV"]
+      "env": [
+        "DATABASE_URL",
+        "REDIS_URL",
+        "ALLOW_REMOTE_TEST_REDIS",
+        "API_URL",
+        "NODE_ENV"
+      ]
     },
     "db:migrate": {
       "cache": false,

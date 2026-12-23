@@ -1,8 +1,10 @@
 import { defineConfig } from "vitest/config";
 import path from "path";
 import os from "os";
+import { testRedisUrl } from "../../scripts/lib/test-redis";
 
 const packages = path.resolve(__dirname, "../../packages");
+const redisUrl = testRedisUrl();
 
 export default defineConfig({
   resolve: {
@@ -44,6 +46,10 @@ export default defineConfig({
   test: {
     environment: "node",
     fileParallelism: false,
+    // A check at the start that the test Redis answers, when a selected file needs it (#1466).
+    globalSetup: [
+      path.resolve(__dirname, "../../scripts/lib/test-redis-global-setup.ts"),
+    ],
     // Provide all required @platform/config env vars so tests don't need to
     // vi.mock the config module. CI job env vars take precedence over these
     // defaults when set (e.g. the real DATABASE_URL in integration jobs).
@@ -55,10 +61,11 @@ export default defineConfig({
         "postgresql://platform:platform_test_password@localhost:5432/platform_test",
       DATABASE_POOL_MIN: "1",
       DATABASE_POOL_MAX: "3",
-      // An already set REDIS_URL wins, so the suite can use a disposable Redis (#1426).
-      REDIS_URL: process.env["REDIS_URL"] ?? "redis://localhost:6379",
+      // An already set REDIS_URL wins, so the suite can use a disposable Redis (#1426); one on
+      // another machine needs ALLOW_REMOTE_TEST_REDIS=1, because some tests run FLUSHDB (#1466).
+      REDIS_URL: redisUrl,
       // The same one, so a REDIS_CACHE_URL in .env.local cannot send cache keys elsewhere.
-      REDIS_CACHE_URL: process.env["REDIS_URL"] ?? "redis://localhost:6379",
+      REDIS_CACHE_URL: redisUrl,
       NODE_ENV: "test",
       ZITADEL_ISSUER: "http://localhost:8080",
       ZITADEL_AUDIENCE: "platform-api",
