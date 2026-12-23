@@ -15,37 +15,54 @@ type Template = {
   button?: string;
 };
 
-const { env, org, nms, lists, strings, flushQueue, state } = vi.hoisted(() => ({
-  state: {
-    available: true,
-    // The platform-wide outbound kill switch (platform_settings);
-    // "unreadable" = the lookup fails.
-    outbound: true as boolean | "unreadable",
-    credentials: true,
-    orgEnabled: true,
-    active: true,
-    // The user's consent at send time: their number, or null once they
-    // withdrew, declined a new policy version or were erased.
-    phone: "+918744810119" as string | null,
-    ticketName: false,
-    // Users still in the organisation; null = Zitadel could not be read.
-    members: new Set(["u-bob"]) as Set<string> | null,
-  },
-  // The organisation's template mapping (tenant_messaging_credentials.templates).
-  org: { templates: {} as Record<string, Template> },
-  env: {
-    NOTIFY_WHATSAPP_BUNDLE_WINDOW_SECONDS: 120,
-    NOTIFY_WHATSAPP_BUNDLE_THRESHOLD: 3,
-    NOTIFY_WHATSAPP_SEND_GAP_SECONDS: 6,
-  },
-  nms: { send: vi.fn() },
-  lists: new Map<string, string[]>(),
-  strings: new Map<string, string>(),
-  flushQueue: { add: vi.fn() },
-}));
+const { env, org, nms, lists, strings, flushQueue, state, workers } =
+  vi.hoisted(() => ({
+    // The options each worker is built with, by queue name.
+    workers: new Map<
+      string,
+      {
+        settings?: {
+          backoffStrategy?: (
+            attemptsMade: number,
+            type?: string,
+            err?: Error,
+          ) => number;
+        };
+      }
+    >(),
+    state: {
+      available: true,
+      // The platform-wide outbound kill switch (platform_settings);
+      // "unreadable" = the lookup fails.
+      outbound: true as boolean | "unreadable",
+      credentials: true,
+      orgEnabled: true,
+      active: true,
+      // The user's consent at send time: their number, or null once they
+      // withdrew, declined a new policy version or were erased.
+      phone: "+918744810119" as string | null,
+      ticketName: false,
+      // Users still in the organisation; null = Zitadel could not be read.
+      members: new Set(["u-bob"]) as Set<string> | null,
+    },
+    // The organisation's template mapping (tenant_messaging_credentials.templates).
+    org: { templates: {} as Record<string, Template> },
+    env: {
+      NOTIFY_WHATSAPP_BUNDLE_WINDOW_SECONDS: 120,
+      NOTIFY_WHATSAPP_BUNDLE_THRESHOLD: 3,
+      NOTIFY_WHATSAPP_SEND_GAP_SECONDS: 6,
+    },
+    nms: { send: vi.fn() },
+    lists: new Map<string, string[]>(),
+    strings: new Map<string, string>(),
+    flushQueue: { add: vi.fn() },
+  }));
 
 vi.mock("@platform/telemetry", () => ({
   Worker: class {
+    constructor(name: string, _processor: unknown, opts: object) {
+      workers.set(name, opts);
+    }
     on = vi.fn();
     close = vi.fn().mockResolvedValue(undefined);
   },
@@ -169,6 +186,8 @@ const { NmsError, buildNmsIdempotencyKey } =
   await import("@platform/notifications");
 const { queueWhatsAppAlert, flushWhatsAppAlerts, bundleTicketIds } =
   await import("./whatsapp-alert-flush.js");
+const { WHATSAPP_FLUSH_JOB_OPTIONS } =
+  await import("./whatsapp-flush-options.js");
 
 const TENANT = "11111111-1111-4111-8111-111111111111";
 const BOB = "+918744810119";
@@ -432,6 +451,58 @@ describe("flushWhatsAppAlerts", () => {
     // Done: the taken list is gone, a third run sends nothing.
     await flushWhatsAppAlerts({ tenantId: TENANT, userId: "u-bob" }, JOB, wait);
     expect(nms.send).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe("flush retries (#1409)", () => {
+  const flush = (): Promise<void> =>
+    flushWhatsAppAlerts({ tenantId: TENANT, userId: "u-bob" }, JOB, wait);
+  const waitAfter = (attemptsMade: number, err: Error): number | undefined =>
+    workers
+      .get("notify-whatsapp-flush")
+      ?.settings?.backoffStrategy?.(attemptsMade, "custom", err);
+
+  it("waits as long as NMS asked before the next attempt", () => {
+    expect(
+      waitAfter(1, new NmsError("RATE_LIMIT_EXCEEDED", 429, 300_000)),
+    ).toBe(300_000);
+  });
+
+  it("uses the usual wait when the error names none", () => {
+    expect(waitAfter(1, new NmsError("NETWORK_ERROR", undefined))).toBe(5_000);
+    expect(waitAfter(2, new Error("Zitadel unreachable"))).toBe(10_000);
+  });
+
+  it.each([
+    ["first", [300_000, undefined]],
+    ["last", [undefined, 300_000]],
+  ])(
+    "keeps the longest wait NMS asked for when it came with the %s alert",
+    async (_which, retryAfter) => {
+      for (const ms of retryAfter) {
+        nms.send.mockRejectedValueOnce(
+          new NmsError("RATE_LIMIT_EXCEEDED", 429, ms),
+        );
+      }
+      await queue(alert(1), alert(2));
+      await expect(flush()).rejects.toMatchObject({ retryAfterMs: 300_000 });
+    },
+  );
+
+  it("sends what was collected after an outage that lasted until the last attempt", async () => {
+    await queue(alert(1));
+    nms.send.mockRejectedValue(new NmsError("NETWORK_ERROR", undefined));
+    for (let i = 1; i < WHATSAPP_FLUSH_JOB_OPTIONS.attempts; i++) {
+      await expect(flush()).rejects.toBeInstanceOf(NmsError);
+    }
+    nms.send.mockReset().mockResolvedValue({
+      taskId: "task-1",
+      requestId: "r",
+      duplicate: false,
+    });
+    await flush();
+    expect(nms.send).toHaveBeenCalledTimes(1);
+    expect(lists.size).toBe(0);
   });
 });
 

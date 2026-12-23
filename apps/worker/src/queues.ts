@@ -1,5 +1,6 @@
 import { Queue } from "@platform/telemetry";
 import { SUPERSET_ERASURE_JOB_OPTIONS } from "./superset-erasure-options.js";
+import { WHATSAPP_FLUSH_JOB_OPTIONS } from "./whatsapp-flush-options.js";
 import Redis from "ioredis";
 import { env } from "@platform/config";
 
@@ -157,16 +158,12 @@ export const notifyWhatsAppQueue = new Queue("notify-whatsapp", {
 });
 
 // WhatsApp alerts collected per person (whatsapp-alert-flush.ts): one delayed
-// job per collect window. Same retry policy as notify-whatsapp; the
-// idempotency keys make every retry safe.
+// job per collect window. Retries for longer than notify-whatsapp, because
+// this job is the one that needs NMS and Zitadel (whatsapp-flush-options.ts);
+// the idempotency keys make every retry safe.
 export const notifyWhatsAppFlushQueue = new Queue("notify-whatsapp-flush", {
   connection,
-  defaultJobOptions: {
-    attempts: 5,
-    backoff: { type: "exponential", delay: 5_000 },
-    removeOnComplete: { age: 3_600 }, // 1h
-    removeOnFail: { age: 604_800 }, // 7d
-  },
+  defaultJobOptions: { ...WHATSAPP_FLUSH_JOB_OPTIONS },
 });
 
 // WhatsApp ticket summary (whatsapp-summary.ts): one repeating job on

@@ -22,6 +22,10 @@ import {
 import { connection, notifyWhatsAppFlushQueue } from "./queues.js";
 import { validateActiveTenant } from "./tenant-guard.js";
 import {
+  WHATSAPP_ALERTS_TTL_SECONDS,
+  whatsAppFlushBackoff,
+} from "./whatsapp-flush-options.js";
+import {
   WhatsAppMembershipUnknownError,
   getWhatsAppMemberIds,
 } from "./whatsapp-membership.js";
@@ -39,7 +43,8 @@ import {
  *
  * Alerts after the window open a new one, so alerts spread over the day go
  * out one by one, as they happen. With a window of 0 each alert is sent right
- * away and the gap is not guaranteed between separate alerts.
+ * away and the gap is not guaranteed between separate alerts; nor is it between
+ * windows that were retried after an outage.
  *
  * Queued alerts and pending lists hold only the user id, never the phone
  * number (ADR-025 Decisions 4 and 5). The flush reads the user's consent and
@@ -70,9 +75,6 @@ export function bundleTicketIds(instanceIds: readonly string[]): string {
   const more = ids.length - BUNDLE_MAX_TICKET_IDS;
   return more > 0 ? `${shown} and ${more} more` : shown;
 }
-
-// Orphan guard: a pending list nobody flushes is dropped after a day.
-const ORPHAN_TTL_SECONDS = 86_400;
 
 // Template value that carries the ticket name (free text; ADR-025 OQ-5).
 const TICKET_NAME_VALUE = "ticket.name";
@@ -114,7 +116,7 @@ export async function queueWhatsAppAlert(
 ): Promise<void> {
   const redis = getRedis();
   const windowSeconds = env.NOTIFY_WHATSAPP_BUNDLE_WINDOW_SECONDS;
-  const ttl = windowSeconds + ORPHAN_TTL_SECONDS;
+  const ttl = windowSeconds + WHATSAPP_ALERTS_TTL_SECONDS;
   const pending = pendingKey(tenantId, item.userId);
 
   await redis.rpush(pending, JSON.stringify(item));
@@ -160,7 +162,7 @@ async function takePending(
     const renameError = results?.[1]?.[0];
     // No pending list: an earlier flush already took these alerts.
     if (renameError) return [];
-    await redis.expire(taken, ORPHAN_TTL_SECONDS);
+    await redis.expire(taken, WHATSAPP_ALERTS_TTL_SECONDS);
   }
 
   const raw = await redis.lrange(taken, 0, -1);
@@ -256,6 +258,11 @@ function withoutTicketName(
   return copy;
 }
 
+/** How long NMS asked to wait, 0 when the error does not say. */
+function retryAfterOf(err: unknown): number {
+  return err instanceof NmsError ? (err.retryAfterMs ?? 0) : 0;
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -308,7 +315,8 @@ export async function flushWhatsAppAlerts(
   }
   // Someone removed from the organisation gets nothing until added back
   // (owner decision 2026-12-10). Unknown (Zitadel unreachable) = retry: the
-  // job keeps its taken list, so nothing is lost or sent unchecked.
+  // job keeps its taken list, so nothing is sent unchecked, and nothing is
+  // lost unless the outage outlasts every retry (whatsapp-flush-options.ts).
   const members = await getWhatsAppMemberIds(tenantId);
   if (members === null) throw new WhatsAppMembershipUnknownError();
   if (!members.has(userId)) {
@@ -383,8 +391,11 @@ export async function flushWhatsAppAlerts(
       if (sent) sentAny = true;
     } catch (err) {
       // Keep going for the others; rethrow after so BullMQ retries. The
-      // idempotency key stops anything already sent from going twice.
-      retryable = err;
+      // idempotency key stops anything already sent from going twice. Of
+      // several errors, keep the one that asks for the longest wait.
+      if (retryable === null || retryAfterOf(err) > retryAfterOf(retryable)) {
+        retryable = err;
+      }
       sentAny = true;
     }
   }
@@ -399,7 +410,14 @@ const FLUSH_CONCURRENCY = 10;
 export const whatsAppFlushWorker = new Worker<WhatsAppFlushJobData>(
   "notify-whatsapp-flush",
   async (job) => flushWhatsAppAlerts(job.data, job.id ?? job.name),
-  { connection, concurrency: FLUSH_CONCURRENCY },
+  {
+    connection,
+    concurrency: FLUSH_CONCURRENCY,
+    settings: {
+      backoffStrategy: (attemptsMade, _type, err) =>
+        whatsAppFlushBackoff(attemptsMade, retryAfterOf(err)),
+    },
+  },
 );
 
 whatsAppFlushWorker.on("failed", (job, err) => {

@@ -449,7 +449,8 @@ const EnvSchema = z
       .max(100)
       .default(5),
     // Seconds between two messages to the same phone, so WhatsApp doesn't
-    // drop a burst. Guaranteed only while the bundle window is above 0.
+    // drop a burst. Guaranteed only while the bundle window is above 0, and not
+    // between windows retried after an outage.
     NOTIFY_WHATSAPP_SEND_GAP_SECONDS: z.coerce
       .number()
       .int()
