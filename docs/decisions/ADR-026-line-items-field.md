@@ -11,7 +11,7 @@ item lines), `docs/specs/line-items-field.md` and
 `docs/specs/demo-packs.md` (N21–N23; both land with the demo-packs pull request and are not yet on `main`), `docs/specs/module-upgrade-workflow.md`
 **Supersedes:** —
 **Superseded by:** —
-**Amended by:** Amendment 1 (2026-12-13, accepted 2026-12-14) and Amendment 2 (2026-12-23, accepted 2026-12-23), at the end of this document
+**Amended by:** Amendment 1 (2026-12-13, accepted 2026-12-14) and Amendment 2 (2026-12-23, Proposed), at the end of this document
 
 > **Note (2026-12-23).** `docs/specs/line-items-field.md` and `docs/specs/demo-packs.md` are now on `main`. Implementation is tracked in #1259, still open.
 
@@ -345,7 +345,7 @@ Search (Decision 10) still indexes cell text, and a `pii` or `financial` column 
 
 ## Amendment 2 (2026-12-23): a locked column, and conditions over every row
 
-**Status:** Accepted (owner, 2026-12-23: approval is acceptance; [decision comment](https://github.com/TinyPhi/OpenWind/pull/1459#issuecomment-7999687776)), with [owner's answers](https://github.com/TinyPhi/OpenWind/pull/1459#issuecomment-7998062281). Drafted at the owner's instruction from decision D6 of the inspection module spec (PR #1442). Nothing here is built yet.
+**Status:** Proposed. Drafted at the owner's instruction on 2026-12-23 from decision D6 of the inspection module spec (PR #1442). Acceptance is the owner's. Until then nothing here is built.
 
 **Amends:** Decision 2 (column definition), Decision 9 (column changes after data exists) and the transition condition contract of ADR-002.
 
@@ -360,7 +360,7 @@ Both were accepted for the first phase of the inspection module, with an amendme
 
 ### Decision B1 — a column may be locked
 
-Decision 2's column definition gains an optional `locked: true`. Once a row exists, a locked cell can be changed only by a user with the `admin` role, and not by the admin of the workflow (owner decision, Q-A4). A locked cell may be set when its row is created, by a template or by the system. A write that changes a locked cell without that right is refused with a typed error that names the row and the column, and never repeats the cell's value: for a column at `pii` or `financial` sensitivity (Amendment 1) the message carries the column key only. Absent means the column is not locked, as today. Removing a row that holds a locked cell counts as changing it and is refused the same way for a non-admin; a new row may set its locked cells when it is created (owner decision, Q-A2).
+Decision 2's column definition gains an optional `locked: true`. Once a row exists, a locked cell can be changed only by a user with the `admin` role. A locked cell may be set when its row is created, by a template or by the system. A write that changes a locked cell without that right is refused with a typed error that names the row and the column. Absent means the column is not locked, as today.
 
 Because the check needs the previous rows and the actor's roles, it is a separate step from row validation, run in the entity-engine write path where the previous value and revision are already read. That path does not receive the actor's roles today; passing them in is part of the work.
 
@@ -374,7 +374,7 @@ The transition condition language gains two operators, `every_row` and `some_row
 
 `{ op, field, column, test: { op, value } }`, where `test.op` is one of `eq`, `neq`, `in` and `not_empty`.
 
-- `every_row` is true when the test holds for every row. It is **false for an empty table**: there is no vacuous pass. An optional `minRows` raises the number of rows required: with `minRows: 3`, at least three rows must exist and every one must pass the test, so a table of two passing rows is still false.
+- `every_row` is true when the test holds for every row. It is **false for an empty table**: there is no vacuous pass. An optional `minRows` raises the number of rows required.
 - `some_row` is true when the test holds for at least one row, so it is false for an empty table too.
 - The test reads the stored cell. A computed column is not stored (Decision 9: it recomputes on read), so a condition that names a computed or an unknown column is refused when the workflow is saved.
 
@@ -391,14 +391,12 @@ Decision 7's per-table revision guard, the audit redaction of Decision 8 and Ame
 - No migration: the lock lives in the field's config JSON and the conditions live in the workflow config. The type is not yet enabled in production (the build is #1259), so no stored data needs checking.
 - Both changes are additive, but they reopen two accepted contracts: the column property set of Decision 2 and the transition condition operator list. The new operators carry a compile-time drift guard in the transition schema, like the existing ones.
 - The lock is advisory against an admin by design. An admin can change a locked cell, and the audit diff records who did.
-- Work and tests: the column property set in `packages/line-items`; a locked-change check called from the entity-engine write path, with the actor's roles passed in; the two operators in `packages/workflow-engine` and in the transition condition schema; the transition editor's labels in every locale. Tests: a locked cell change is refused for an agent and allowed for an admin; removing a locked row, or removing it and adding one with the same text, is refused for an agent; template-created rows may set locked cells; `every_row` with all, some and no rows answered and with an empty table; a condition on a computed column is refused at save; an automation rule that uses the operators is refused at save; the schema drift guard.
+- Work and tests: the column property set in `packages/line-items`; a locked-change check called from the entity-engine write path, with the actor's roles passed in; the two operators in `packages/workflow-engine` and in the transition condition schema; the transition editor's labels in every locale. Tests: a locked cell change is refused for an agent and allowed for an admin; template-created rows may set locked cells; `every_row` with all, some and no rows answered and with an empty table; a condition on a computed column is refused at save; an automation rule that uses the operators is refused at save; the schema drift guard.
 
 ### Open questions
 
-**Q-A1: should "locked" be a column property, or a field-level role rule?** Status: answered (owner, 2026-12-23). A column property, as B1 says, so the lock travels with the table definition.
+**Q-A1: should "locked" be a column property, or a field-level role rule?** Status: open. Owner: the project owner. Trigger: before the engine work for the inspection module's mobile client starts. Recommendation: a column property, because the lock then travels with the table definition into every pack and module that uses it, and a role rule would have to be repeated per field.
 
-**Q-A2: does removing or adding a row count as changing a locked cell?** Status: answered (owner, 2026-12-23). Removing a row that holds a locked cell is refused for a non-admin, and a new row may set its locked cells at creation. B1 says so.
+**Q-A2: does removing or adding a row count as changing a locked cell?** Status: open. Owner: the project owner. Trigger: before the engine work starts. As drafted, B1 only says a locked cell cannot be changed. A worker who may write the table could still delete a row whose cells are locked, which defeats the lock. Recommendation: removing a row that holds a locked cell is refused for a non-admin, and a new row may set its locked cells at creation. Whether a worker may add rows at all stays a question of who may write the field.
 
-**Q-A3: should automation rules get `every_row` and `some_row` too?** Status: answered (owner, 2026-12-23). No, only transitions for now, as B4 says. Revisit when an automation rule needs to read the rows of a table.
-
-**Q-A4: may a workflow admin change a locked cell?** Status: answered (owner, 2026-12-23). No, `admin` only for the first phase, as B1 says. Revisit when the first pack author needs the workflow admin to correct a locked item.
+**Q-A3: should automation rules get `every_row` and `some_row` too?** Status: open. Owner: the project owner. Trigger: the first automation rule that needs to read the rows of a table. Recommendation: no, as B4 says, until one does.

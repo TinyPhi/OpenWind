@@ -7,7 +7,7 @@
 ADR-014 (notification SLA/retry), ADR-016 (on-call routing — teams/services/severity).  
 **Supersedes:** —  
 **Superseded by:** —
-**Amended by:** Addendum 2026-11-30 (Decisions A1 and A2) and Addendum 2026-12-23 (Decisions B1 to B3, accepted 2026-12-23), at the end of this document
+**Amended by:** Addendum 2026-11-30 (Decisions A1 and A2) and Addendum 2026-12-23 (Decisions B1 to B3, Proposed), at the end of this document
 
 ---
 
@@ -344,8 +344,8 @@ the floor removes).
 
 ## Addendum 2026-12-23 — Subject-group schedule rules, a per-cycle guard, and catch-up for them
 
-**Status:** Accepted (owner, 2026-12-23: approval is acceptance; [decision comment](https://github.com/TinyPhi/OpenWind/pull/1457#issuecomment-7999685706)), with [owner's answers](https://github.com/TinyPhi/OpenWind/pull/1457#issuecomment-7998060507). Drafted at the owner's instruction from decisions D2, D13 and D18 of the
-inspection module spec (PR #1442). Nothing here is built yet.
+**Status:** Proposed. Drafted at the owner's instruction on 2026-12-23 from decisions D2, D13 and D18 of the
+inspection module spec (PR #1442). Acceptance is the owner's. Until then nothing here is built.
 
 ### Context
 
@@ -364,23 +364,11 @@ for many subjects and at most one record per subject and cycle.
   `schedule_executions` row, so one bad member does not roll back the others.
 - Title and description templates may use `{{target.<field>}}` for scalar text fields of the member. The
   variables stay a closed whitelist rendered by regex replacement, so Decision 3 is unchanged: no template
-  engine. Only fields at `public` or `internal` sensitivity may be named, because a title is shown in lists,
-  notifications and WhatsApp ticket alerts far more widely than the subject record; a rule that names a `pii` or
-  `financial` field is refused at save.
+  engine.
 - The checklist is authored once in the rule's template and copied into each record. All members of one rule
   share the rule's assignee or team; per-site teams mean one rule per site group.
 - Zero members writes one `skipped` execution (`NO_TARGETS`). A member deleted or moved since the target was
   evaluated is skipped.
-- The target is evaluated at fire time, so it can have grown past `max` since the rule was saved. If it has more
-  than `max` members the fire creates no record: it writes one `skipped` execution (`OVER_MAX`, with the member
-  count) and raises the same alert as `MISSED`, so inspections are never missed silently.
-- The target filter is evaluated tenant-wide, not limited to what the rule creator's role can list, so the
-  membership does not change when the creator's role changes.
-- A fire that stalls part-way is safe to run again: B2's index returns the members already created and the retry
-  creates the rest.
-- A fire stops when it has run for the time budget, 5 minutes to start (owner decision, B-4). It writes one `skipped`
-  execution (`OVER_BUDGET`, with how many members were done) and alerts like `MISSED`, and the remainder is picked up
-  by a later run of the same fire. How that run is scheduled is for the build plan; B2 makes any re-run safe.
 - The target entity type must belong to the tenant, checked with the existing cross-tenant reference check
   (`packages/scheduler/src/cross-tenant-refs.ts`). Records are still created as the rule's creator (Decision 5),
   and the 60-minute minimum interval (A2) applies unchanged.
@@ -414,17 +402,20 @@ for many subjects and at most one record per subject and cycle.
 
 For a rule with a `target`, `catch_up: true` (Decision 4) runs only the latest missed fire, not up to 24:
 24 missed fires of 500 members would create 12,000 records in one tick. Each older missed fire is written as
-one `skipped` execution with `error_code` `MISSED` and no member, and raises an alert. For a rule with a `target` and
-`catch_up: false`, every missed fire is written the same way, as `skipped` with `MISSED`, and raises the same
-alert. A rule without a `target` keeps Decision 4 exactly and gets no new alert. Decision 4's
-rationale stands: a late record for a past cycle is worse than none unless the rule asks for it. The alert goes to the rule's owner and to the organisation's tenant admins, through the existing alert-rule notification path (owner decision, B-1).
+one `skipped` execution with `error_code` `MISSED` and no member, and raises an alert. With `catch_up: false`
+every missed fire is written the same way, as `skipped` with `MISSED`, and raises the same alert. Decision 4's
+rationale stands: a late record for a past cycle is worse than none unless the rule asks for it.
 
-The missed fires are enumerated and written in the same transaction that claims the rule and advances `next_fire_at` (owner decision, B-2), so a worker that dies cannot lose them: the claim and its `MISSED` rows are written together or not at all, and the alert is certain. A retry cannot write them twice. The cost is a longer claim for a rule with many missed fires. At most 100 `MISSED` rows are written per claim, the most recent first, and one more row (`MISSED_TRUNCATED`) records how many older fires were not written individually; the alert says so (owner decision, B-3). The number is a start and is raised on evidence.
+The missed fires are enumerated and written after `claimRule` has advanced `next_fire_at` in an earlier
+transaction, as the `skipped` rows are today. A retry therefore cannot write them twice. A worker that dies
+between the two steps writes none of them and raises no alert. B3 keeps today's guarantee and does not
+strengthen it; whether to write the `MISSED` rows inside the claim transaction is Open question B-2.
 
 ### Consequences
 
 - One rule covers a site group and its checklist is authored once. A retry, a catch-up or a schedule edit
-  cannot create a second record for the same subject and period. An outage is recorded and alerted.
+  cannot create a second record for the same subject and period. An outage is recorded and alerted, except
+  where the worker dies between the claim and the writes (B-2).
 - `schedule_executions` grows by one row per member per fire: a daily rule over 500 members writes about
   182,000 rows a year. A1's bound (50 million rows or 10 GB, measured by #1205) is the figure to watch. A1's
   append-only rule holds because every new write is an insert.
@@ -439,18 +430,18 @@ The missed fires are enumerated and written in the same transaction that claims 
   `apps/api/src/routes/admin/schedule-rules.ts`. Tests: an empty key, an unknown token and a direct insert
   without a key are refused; a retry returns the existing record; a `failed` row does not block a later
   attempt; a schedule edit in mid-cycle makes no second record; catch-up runs the latest only and writes
-  `MISSED` for the rest; a target set above `max` writes `OVER_MAX` and no record; a fire over its time budget writes `OVER_BUDGET` and a later run completes the rest; more missed fires than the cap writes the cap plus one `MISSED_TRUNCATED` row; a template that names a `pii`
-  or `financial` field is refused at save; the isolation tests for the new columns.
+  `MISSED` for the rest; the isolation tests for the new columns.
 
 ### Open questions
 
-**B-1: who receives the `MISSED` alert, and through which channel?** Status: answered (owner, 2026-12-23). The rule's owner and the organisation's tenant admins, through the existing alert-rule notification path. B3 says so.
+**B-1: who receives the `MISSED` alert, and through which channel?** Status: open. Owner: the project owner.
+Trigger: before B3 is built. The spec says "alert" without naming a recipient or the existing notification
+path that would carry it.
 
-**B-2: should the `MISSED` rows be written inside the claim transaction?** Status: answered (owner, 2026-12-23). Yes, inside the claim transaction. B3 says so. The row count that follows from it is B-3.
-
-**B-3: how many `MISSED` rows may one claim write?** Status: answered (owner, 2026-12-23). A cap per claim, as B3 says: the most recent 100, then one row for the rest. The number is a start and is raised on evidence.
-
-**B-4: how long may one fire run?** Status: answered (owner, 2026-12-23). A time budget, 5 minutes to start, as B1 says. The number is a start and is raised on evidence.
+**B-2: should the `MISSED` rows be written inside the claim transaction?** Status: open. Owner: the project
+owner. Trigger: before B3 is built. Today the skipped rows are written after the claim, so a worker that dies in
+between loses them. Writing them in the claim transaction would close that gap and make the alert certain, at
+the cost of a longer claim for a rule with many missed fires.
 
 ### Revisit triggers
 
