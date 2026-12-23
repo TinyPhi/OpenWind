@@ -400,7 +400,7 @@ today changes. One loader, one validator and one lint serve both modes.
 
 A new tenant-scoped table, `tenant_pack_versions`, records which pack and version were last fully applied to a
 tenant, by analogy with `tenant_module_versions` (migration 0182). Applying the same version again does
-nothing. An upgrade is additive only: a content fix ships as a new version, not as an edit in place. The table
+nothing. An upgrade adds rows. A later version may also update a row it created, found by its stable key, but only if the row is unchanged since apply; a row the tenant has edited is refused and reported, never overwritten. A bad pack is backed out by a new version that switches its rules off (owner decision, Q-3). The table
 carries a row-level security policy, an explicit `tenant_id` filter in every query, and an analytics exclusion
 annotation.
 
@@ -429,13 +429,13 @@ The lint refuses an outbound action (a webhook or a connector call) in a solutio
 
 - This widens the trust model from sandboxes to real tenants. The platform-admin boundary and the lint are the
   controls, so Decisions 4 and 5 need the owner's explicit acceptance before anything is built.
-- A content fix needs a new version. A wrong pack is corrected forward, not edited.
+- A content fix needs a new version. A wrong pack is corrected forward, by a new version, not edited in place.
 - Because automations are live, a pack's automation or schedule rule starts working on the first matching event
   or fire. A pack that should not act yet has to ship its rules switched off.
 - Work and tests: a migration for `tenant_pack_versions` and its isolation test; `apps/worker/src/demo-pack/`
   (`apply.ts`, `apply-config.ts`, the validator, the loader) and `apps/api/src/routes/platform-admin/demo-packs.ts`
   or a new route or CLI. Tests: a solution pack refuses a sandbox; a demo pack still refuses a real tenant;
-  re-apply is a no-op; no records are written; the lint rejects a dangerous file and an undeclared outbound action; the audit entry exists in both logs.
+  re-apply is a no-op; an upgrade updates an unchanged row and refuses an edited one; no records are written; the lint rejects a dangerous file and an undeclared outbound action; the audit entry exists in both logs.
 
 ### Open questions
 
@@ -443,4 +443,4 @@ The lint refuses an outbound action (a webhook or a connector call) in a solutio
 
 **Q-2: is the lint, together with code review in a private repository, enough for a production tenant?** Status: answered (owner, 2026-12-23). No. Add a dry run and a second reviewer before the first production apply, as Decision 5 now says.
 
-**Q-3: what may a later version of a pack do to rows an earlier version created, and how is a bad pack backed out?** Status: open. Owner: the project owner. Trigger: before a second version of a pack is applied to a real tenant. Decision 3 allows additive upgrades only, so a wrong rule or a mistyped role that is already applied cannot be corrected by adding rows, and the tenant's admin may have edited those rows since. Recommendation: a later version may update a row by its stable key when the row is unchanged since apply and refuses otherwise; a bad pack is backed out by a new version that switches its rules off.
+**Q-3: what may a later version of a pack do to rows an earlier version created, and how is a bad pack backed out?** Status: answered (owner, 2026-12-23). A later version may update a row by its stable key when the row is unchanged since apply and refuses otherwise; a bad pack is backed out by a new version that switches its rules off, as Decision 3 says.

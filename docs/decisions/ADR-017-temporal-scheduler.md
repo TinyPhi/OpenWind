@@ -377,7 +377,10 @@ for many subjects and at most one record per subject and cycle.
 - The target filter is evaluated tenant-wide, not limited to what the rule creator's role can list, so the
   membership does not change when the creator's role changes.
 - A fire that stalls part-way is safe to run again: B2's index returns the members already created and the retry
-  creates the rest. How long one fire may run is not set here (B-4).
+  creates the rest.
+- A fire stops when it has run for the time budget, 5 minutes to start (owner decision, B-4). It writes one `skipped`
+  execution (`OVER_BUDGET`, with how many members were done) and alerts like `MISSED`, and the remainder is picked up
+  by a later run of the same fire. How that run is scheduled is for the build plan; B2 makes any re-run safe.
 - The target entity type must belong to the tenant, checked with the existing cross-tenant reference check
   (`packages/scheduler/src/cross-tenant-refs.ts`). Records are still created as the rule's creator (Decision 5),
   and the 60-minute minimum interval (A2) applies unchanged.
@@ -416,7 +419,7 @@ one `skipped` execution with `error_code` `MISSED` and no member, and raises an 
 alert. A rule without a `target` keeps Decision 4 exactly and gets no new alert. Decision 4's
 rationale stands: a late record for a past cycle is worse than none unless the rule asks for it. The alert goes to the rule's owner and to the organisation's tenant admins, through the existing alert-rule notification path (owner decision, B-1).
 
-The missed fires are enumerated and written in the same transaction that claims the rule and advances `next_fire_at` (owner decision, B-2), so a worker that dies cannot lose them: the claim and its `MISSED` rows are written together or not at all, and the alert is certain. A retry cannot write them twice. The cost is a longer claim for a rule with many missed fires. One row is written per missed fire, so how many one claim may write is not bounded by this addendum (B-3).
+The missed fires are enumerated and written in the same transaction that claims the rule and advances `next_fire_at` (owner decision, B-2), so a worker that dies cannot lose them: the claim and its `MISSED` rows are written together or not at all, and the alert is certain. A retry cannot write them twice. The cost is a longer claim for a rule with many missed fires. At most 100 `MISSED` rows are written per claim, the most recent first, and one more row (`MISSED_TRUNCATED`) records how many older fires were not written individually; the alert says so (owner decision, B-3). The number is a start and is raised on evidence.
 
 ### Consequences
 
@@ -436,7 +439,7 @@ The missed fires are enumerated and written in the same transaction that claims 
   `apps/api/src/routes/admin/schedule-rules.ts`. Tests: an empty key, an unknown token and a direct insert
   without a key are refused; a retry returns the existing record; a `failed` row does not block a later
   attempt; a schedule edit in mid-cycle makes no second record; catch-up runs the latest only and writes
-  `MISSED` for the rest; a target set above `max` writes `OVER_MAX` and no record; a template that names a `pii`
+  `MISSED` for the rest; a target set above `max` writes `OVER_MAX` and no record; a fire over its time budget writes `OVER_BUDGET` and a later run completes the rest; more missed fires than the cap writes the cap plus one `MISSED_TRUNCATED` row; a template that names a `pii`
   or `financial` field is refused at save; the isolation tests for the new columns.
 
 ### Open questions
@@ -445,9 +448,9 @@ The missed fires are enumerated and written in the same transaction that claims 
 
 **B-2: should the `MISSED` rows be written inside the claim transaction?** Status: answered (owner, 2026-12-23). Yes, inside the claim transaction. B3 says so. The row count that follows from it is B-3.
 
-**B-3: how many `MISSED` rows may one claim write?** Status: open. Owner: the project owner. Trigger: before B3 is built. One row is written per missed fire, so a frequent rule after a long outage would write many rows in one transaction. Recommendation: a per-claim limit, with the remainder recorded as one count and the alert saying so. The limit's number is not measured.
+**B-3: how many `MISSED` rows may one claim write?** Status: answered (owner, 2026-12-23). A cap per claim, as B3 says: the most recent 100, then one row for the rest. The number is a start and is raised on evidence.
 
-**B-4: how long may one fire run?** Status: open. Owner: the project owner. Trigger: before B1 is built. B1 creates up to 500 records, one transaction each, in one job, and no decision sets a time budget or a job lock setting for it; the revisit table below already refers to a per-fire time budget. A re-run of a stalled fire is safe (B1, B2); the open part is the limit and who is told when it is reached. The number is not measured.
+**B-4: how long may one fire run?** Status: answered (owner, 2026-12-23). A time budget, 5 minutes to start, as B1 says. The number is a start and is raised on evidence.
 
 ### Revisit triggers
 

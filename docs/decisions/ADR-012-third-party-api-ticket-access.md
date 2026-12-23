@@ -313,6 +313,7 @@ A service key is minted by a human, has its own expiry, rotates with the 24-hour
 - **Its lifetime is its own**: 12 months, not the fixed three months that today applies to every action-scoped key (owner decision, Q-A2).
 - **The expiry notice must reach more than one person.** Today the notice (in-app and e-mail at 14 and 3 days, ADR-012 OQ-1) goes to the person who created the key. A service outlives that person's role, so the notice also goes to the registered service's contact address. The contact should be a role or group mailbox, not a person's address, because a person's address is personal data that erasure and the data export would otherwise miss; if one is entered anyway, the build adds it to both.
 - **Rotating or revoking a key never changes the service id**, so the service's tickets stay readable by its next key.
+- **The key is held in the product's secret manager**, never in a config file or a repository (owner decision, Q-A4). This is a rule in the service-key runbook entry, written with the build.
 
 ### Decision S8 — rate limits and idempotency
 
@@ -342,4 +343,4 @@ User erasure pseudonymises a row only when its acting person or actor equals the
 
 **Q-A3: should a mention in a service's comment do anything?** Status: answered (owner, 2026-12-23). Nothing; it is stored as text, as S6 says. If a product needs to notify a person, that is a notification, not an access grant.
 
-**Q-A4: what hardening should a service key carry beyond S1 to S10?** Status: open. Owner: the project owner. Trigger: before the first service key is minted outside a test tenant. A 12-month secret with no person behind it is the riskiest credential in the system. Candidates: an optional source-IP allow-list per service key; a rule that the key is held in the product's secret manager and never in a config file; a notice to the other tenant admins when a service key is minted. Recommendation: the secret-manager rule goes into the runbook now; the allow-list and the mint notice wait for the first product that can name its addresses.
+**Q-A4: what hardening should a service key carry beyond S1 to S10?** Status: answered (owner, 2026-12-23). The key is held in the product's secret manager and never in a config file or a repository; this is a rule in the service-key runbook entry written with the build. An optional source-IP allow-list and a notice to the other tenant admins when a key is minted are not part of this amendment.

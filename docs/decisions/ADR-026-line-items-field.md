@@ -360,7 +360,7 @@ Both were accepted for the first phase of the inspection module, with an amendme
 
 ### Decision B1 — a column may be locked
 
-Decision 2's column definition gains an optional `locked: true`. Once a row exists, a locked cell can be changed only by a user with the `admin` role. A locked cell may be set when its row is created, by a template or by the system. A write that changes a locked cell without that right is refused with a typed error that names the row and the column, and never repeats the cell's value: for a column at `pii` or `financial` sensitivity (Amendment 1) the message carries the column key only. Absent means the column is not locked, as today. Removing a row that holds a locked cell counts as changing it and is refused the same way for a non-admin; a new row may set its locked cells when it is created (owner decision, Q-A2).
+Decision 2's column definition gains an optional `locked: true`. Once a row exists, a locked cell can be changed only by a user with the `admin` role, and not by the admin of the workflow (owner decision, Q-A4). A locked cell may be set when its row is created, by a template or by the system. A write that changes a locked cell without that right is refused with a typed error that names the row and the column, and never repeats the cell's value: for a column at `pii` or `financial` sensitivity (Amendment 1) the message carries the column key only. Absent means the column is not locked, as today. Removing a row that holds a locked cell counts as changing it and is refused the same way for a non-admin; a new row may set its locked cells when it is created (owner decision, Q-A2).
 
 Because the check needs the previous rows and the actor's roles, it is a separate step from row validation, run in the entity-engine write path where the previous value and revision are already read. That path does not receive the actor's roles today; passing them in is part of the work.
 
@@ -401,4 +401,4 @@ Decision 7's per-table revision guard, the audit redaction of Decision 8 and Ame
 
 **Q-A3: should automation rules get `every_row` and `some_row` too?** Status: answered (owner, 2026-12-23). No, only transitions for now, as B4 says. Revisit when an automation rule needs to read the rows of a table.
 
-**Q-A4: may a workflow admin change a locked cell?** Status: open. Owner: the project owner. Trigger: before B1 is built, or when the first pack author needs to correct a locked item. B1 lets only the `admin` role change one, so the admin of an inspection workflow (ADR-006) cannot fix a typo in a checklist item. Recommendation: keep `admin` only for the first phase, because it is the narrower rule; the write path already knows the workflow admin role, so widening it later is small.
+**Q-A4: may a workflow admin change a locked cell?** Status: answered (owner, 2026-12-23). No, `admin` only for the first phase, as B1 says. Revisit when the first pack author needs the workflow admin to correct a locked item.

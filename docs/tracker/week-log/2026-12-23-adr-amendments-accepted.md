@@ -28,19 +28,21 @@ the decision log requires, and the owner's answers to their open questions are f
     the delete-and-re-add case is a test.
   - ADR-012: the audit actor id is `service:<id>` with the key id in the details; a service cannot be an assignee; the
     service contact should be a role mailbox; the code that reads `created_by` as a person is listed.
-- Four new open questions, each with an owner and a trigger: ADR-017 B-4 (fire time budget), ADR-022 Q-3 (what a
-  later pack version may change), ADR-026 Q-A4 (may a workflow admin unlock), ADR-012 Q-A4 (service key hardening).
+- Five questions raised in review (ADR-017 B-3 and B-4, ADR-022 Q-3, ADR-026 Q-A4, ADR-012 Q-A4) were answered by
+  the owner the same day ([comment](https://github.com/TinyPhi/OpenWind/pull/1465#issuecomment-8005679087)) and are
+  folded into the texts: a cap on `MISSED` rows per claim and a fire time budget, upgrade of unchanged pack rows by
+  stable key, `admin` only for locked cells, and the secret-manager rule for service keys.
 
 ### Good to know
 
-- One new open question: ADR-017 B-3, how many `MISSED` rows one claim may write. B-2 was answered on the
-  understanding that the rows are bounded. They are not: one row is written per missed fire.
+- B-2 was answered on the understanding that the `MISSED` rows are bounded. They are not: one row is written per
+  missed fire. B-3 settles it with a cap per claim.
 - Nothing is built for any of the four. Each build still needs its own plan, and the ADR-012 build needs
   `/security-review`.
 - ADR-020 Amendment 1, ADR-025 Amendment 1 and ADR-030 are in a separate PR, with the reviewer's suggestions on
   #1460, #1462 and #1464 folded in the same way.
 - Not folded in, by choice: the merge-order note on #1454 (moot once merged); an optional source-IP allow-list and a
-  mint notice for service keys (kept as ADR-012 Q-A4 for later).
+  mint notice for service keys (left out of the amendment by the owner's answer to ADR-012 Q-A4).
 
 ### Verification
 
