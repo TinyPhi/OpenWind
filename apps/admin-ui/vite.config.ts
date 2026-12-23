@@ -35,6 +35,11 @@ export default defineConfig(({ mode }) => {
       target: "es2022",
       // Warning only (raw kB); the gate is the gzip budget in scripts/check-entry-size.mjs, run by `build`.
       chunkSizeWarningLimit: 680,
+      // @platform/line-items is CommonJS (the API and the engine require() it) and reaches here through
+      // the workspace link, outside node_modules, so Rollup would otherwise read its dist as an ES module with no exports.
+      commonjsOptions: {
+        include: [/node_modules/, /packages\/line-items\/dist\//],
+      },
       rollupOptions: {
         output: {
           manualChunks(id) {
