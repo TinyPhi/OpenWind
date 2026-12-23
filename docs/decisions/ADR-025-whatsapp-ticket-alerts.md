@@ -13,6 +13,8 @@ ADR-014 (notification retry and escalation), ADR-016 (on-call routing — SMS/Wh
 **Supersedes:** —
 **Superseded by:** —
 
+> **Update (2026-12-23).** #1220 is merged (`fa1688fc`), so the table "Gaps verified in #1220" and the "Implementation plan" were a to-do list that is now history. The plan is removed; the gap table stays as the record of what the review found. Worker fixes since: #1443 and #1444.
+
 ---
 
 ## Context
@@ -249,6 +251,8 @@ NMS holds the sender and the Meta account either way; OpenWind only sends the re
 organisation's key. Both options are supported; the organisation decides. Message cost is billed
 to the organisation's NMS project.
 
+> **Owner decision (2026-12-23, in conversation; linked from the index):** SMS is added to this channel, using the same NMS project and `tenant_messaging_credentials`, instead of the Novu path in ADR-016 Decision 6. The amendment is not yet written. Voice is not covered by anything in this ADR and stays open.
+
 ---
 
 ## Security
@@ -266,6 +270,8 @@ to the organisation's NMS project.
 | Elevation of privilege | Cross-tenant read of consent, schedule or credentials                                     | `withTenantContext` (RLS) on every route and table; isolation tests                                                                                              | —                                                           |
 
 ### Gaps verified in #1220 (fixed in #1220 before it leaves draft)
+
+> Historical (2026-12-23): #1220 is merged. The rows are not re-verified here.
 
 | Gap                                                                                                         | Where                                                                               | Fixed by                       |
 | ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------ |
@@ -343,27 +349,4 @@ The owner decided these on 2026-12-07 (pull request #1230). The decisions above 
 
 ## Implementation plan
 
-Now that this ADR is accepted, #1220 is brought in line with it once it merges, then
-leaves draft:
-
-1. Consent withdrawal per OQ-1 (a), with "No thanks" on the pop-up; masked numbers in audit entries.
-2. `tenant_messaging_credentials` migration with forced RLS and isolation test; admin routes and UI
-   to save, replace and remove the key, sender number and template mapping (Transit-encrypted,
-   audited, never returned); the worker reads the organisation's row to send.
-3. Remove `NOTIFY_WABA_ACCESS_TOKEN`, `NOTIFY_WHATSAPP_SENDER_NUMBER`, `NOTIFY_WHATSAPP_TEMPLATES`;
-   summary time zone default `UTC`.
-4. Erasure step and tests (user erasure and tenant purge).
-5. Short cache for the profile number read.
-6. Ticket name per OQ-5.
-7. Docs: `docs/client-onboarding.md` processor row (OQ-4); `docs/notification-outbound-contract.md`
-   note that WhatsApp does not go through it; `.env.example`, `docs/local-setup.md`; the routing
-   table in `docs/decisions/README.md`; roadmap tracker.
-8. Local test output attached to the PR, or a maintainer re-run.
-9. Tests for each personal-data path: tenant purge leaves no consent keys on the tombstone,
-   withdrawal and erasure reach queued items, audit snapshots hold masked numbers only.
-10. The summary sweep reads tenants through `listSweepTenants()` / `forEachTenant()`.
-11. A production guard in `env.ts`: `NOTIFY_WHATSAPP_ENABLED=true` is refused in production unless
-    the secrets provider is `openbao`. The persistent OpenBao of ADR-023 (#911) is a gate for
-    enabling it.
-12. Add a line to ADR-016 that its deferred SMS/WhatsApp delivery is answered for WhatsApp here,
-    and link this ADR from its row in `docs/decisions/README.md` once that index is on `main`.
+Removed 2026-12-23. This plan was written when the ADR was accepted and was never re-verified. Delivery state is in [roadmap-tracker.md](../tracker/roadmap-tracker.md) and `docs/tracker/week-log/`. The removed text is in the git history of this file.

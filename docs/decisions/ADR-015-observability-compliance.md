@@ -39,6 +39,9 @@ below:
   `{}`) on `tenants` (`packages/db/src/schema/platform.ts`). New per-tenant settings this ADR
   needs (`retention_days`, `ip_allowlist`) have an existing home to extend, not a new table to
   invent.
+
+  > **Note (2026-12-23).** `tenant_settings` (migration 0166, #1158) now exists as a typed per-tenant row; it holds only `default_timezone`. This ADR's choice of `tenants.config` for these two settings stands.
+
 - **Tenant-level GDPR deletion already ships**: `apps/worker/src/tenant-purge.ts` — a BullMQ job,
   default 30-day delay from `tenants.deletionScheduledAt`, FK-safe cascade delete, idempotent,
   audit log deliberately retained for compliance. A foundation to extend for per-user erasure, not

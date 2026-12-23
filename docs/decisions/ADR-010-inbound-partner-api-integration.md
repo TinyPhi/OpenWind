@@ -12,6 +12,8 @@ delivery infrastructure rather than building a third pipeline).
 **Supersedes:** —  
 **Superseded by:** —
 
+> **Naming note (2026-12-23).** "Tier 2" means two different things in the accepted ADRs. In ADR-010 it is trusted in-house sibling products with cross-tenant or platform-level access (deferred). In ADR-012 Decision 2 it was a dropped fallback list of approved identities for applications without Zitadel login. Neither is the other.
+
 ---
 
 ## Context
@@ -138,6 +140,8 @@ under-privilege sibling products:
    extend cleanly to Tier 2 callers once Tier 2 itself is built — this table's shape doesn't need
    to change for that, only who's allowed to register a subscription.
 
+   > **Status (2026-12-23):** not built. There is no `event_subscriptions` table in `packages/db/src/schema`, and `apps/worker/src/connector-outbound-worker.ts` calls it future work. Until it exists, a partner cannot subscribe to platform events; the automation engine's single-URL `webhook` action and the connector runtime (ADR-009) are the only outbound paths.
+
 4. **Public API versioning is decided now, before Tier 1 has a live external consumer.**
    URL-path versioning (`/v1/...`) for any endpoint intended for Tier 1 consumption — the same
    "decide while it's free" principle ADR-009 applied to `connector-sdk`'s types. Internal-only
@@ -216,6 +220,8 @@ under-privilege sibling products:
 | Tier 1 subscribing to events outside their own tenant (cross-tenant event visibility for partners) | A concrete partner use case requiring it                                                             | No current requirement; default should stay tenant-scoped-only for Tier 1 unless a real case demands otherwise.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | Aggregate cap on connectors + subscriptions per tenant (Decision #6)                               | Observed write-path latency impact, or a tenant approaching an unreasonable count of either          | No live traffic on any of the three outbound mechanisms yet to size a limit against — same reasoning ADR-009 applied to deferring its fail-closed rate-limit tier.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 
+> **Update (2026-12-23).** In-house sibling products now exist (AssetFlow, FieldFlow). What they need is single-tenant, non-interactive calls (for example a maintenance plan coming due and creating a task), not cross-tenant or platform-level operations, so the Tier 2 trigger above has not fired. The owner chose to meet the single-tenant need with an in-tenant service key under ADR-012's deferred "headless accounts" item; that amendment is not yet written. Anything cross-tenant, such as creating a tenant when a customer signs up, would still be Tier 2.
+
 ---
 
 ## Open Questions
@@ -224,25 +230,28 @@ _(OQ-1/OQ-2 from rev.1 — the day-one Tier 2 operations list and consumer ident
 not renumbered: they were blocking questions for a Decision that's now deferred. They'll need
 re-asking whenever Tier 2's trigger fires, not answering now.)_
 
-| ID   | Question                                                                                        | Status     | Evidence / answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| ---- | ----------------------------------------------------------------------------------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| OQ-3 | Type-level filtering only for v1.                                                               | Resolved   | **Resolved (2026-08-05):** Type-level filtering only for v1. Confirmed with the product decider — simpler schema, revisit if the known Tier 1 partner (or a future one) actually needs entity-type/field-level filtering once building against real usage.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| OQ-4 | Filed as issue #344, linked to #16, scoped to Tier 1 (inbound) specifically.                    | Resolved   | **Resolved (2026-08-05):** filed as issue #344, linked to #16, scoped to Tier 1 (inbound) specifically. #16 is scoped outbound-only per its own body (ADR-009's territory) — keeping this as its own linked issue avoids conflating two ADRs' scope under one tracker item.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| OQ-5 | Monitoring-and-react vs. proactive cap on connector/subscription aggregate count (Decision #6). | Still open | **Proposed default, not yet confirmed:** monitoring-and-react, no proactive cap for v1. Consistent with ADR-009's own precedent for deferring its fail-closed rate-limit tier — no live traffic on any of the three outbound mechanisms yet to size a limit against. Revisit if real usage approaches a level worth capping. As of 2026-08-24: the concrete near-term gate is ADR-012/Phase C (issues #467–#470) — still pre-launch, no real partner traffic exists yet, so the original "no live traffic to size against" premise still holds unchanged. 2026-09-28 review: proposed default still unconfirmed; still no live traffic on any outbound mechanism to size a cap against. **Recommended (2026-09-28), pending acceptance:** keep as monitoring-and-react for v1; revisit only once ADR-013's tier-assignment work (Decision #4) is wired up and real per-tenant traffic is observable. |
+### OQ-3: Type-level filtering only for v1.
+
+**Status:** Resolved
+
+**Resolved (2026-08-05):** Type-level filtering only for v1. Confirmed with the product decider — simpler schema, revisit if the known Tier 1 partner (or a future one) actually needs entity-type/field-level filtering once building against real usage.
+
+### OQ-4: Filed as issue #344, linked to #16, scoped to Tier 1 (inbound) specifically.
+
+**Status:** Resolved
+
+**Resolved (2026-08-05):** filed as issue #344, linked to #16, scoped to Tier 1 (inbound) specifically. #16 is scoped outbound-only per its own body (ADR-009's territory) — keeping this as its own linked issue avoids conflating two ADRs' scope under one tracker item.
+
+### OQ-5: Monitoring-and-react vs. proactive cap on connector/subscription aggregate count (Decision #6).
+
+**Status:** Open (accepted default). Trigger: ADR-013 tier assignment is wired and real per-tenant traffic is observable
+
+**Proposed default, not yet confirmed:** monitoring-and-react, no proactive cap for v1. Consistent with ADR-009's own precedent for deferring its fail-closed rate-limit tier — no live traffic on any of the three outbound mechanisms yet to size a limit against. Revisit if real usage approaches a level worth capping. As of 2026-08-24: the concrete near-term gate is ADR-012/Phase C (issues #467–#470) — still pre-launch, no real partner traffic exists yet, so the original "no live traffic to size against" premise still holds unchanged. 2026-09-28 review: proposed default still unconfirmed; still no live traffic on any outbound mechanism to size a cap against. **Recommended (2026-09-28), pending acceptance:** keep as monitoring-and-react for v1; revisit only once ADR-013's tier-assignment work (Decision #4) is wired up and real per-tenant traffic is observable.
+
+**Owner decision (2026-12-23, in conversation; linked from the index):** the recommendation is accepted: monitoring-and-react, no proactive cap for v1.
 
 ---
 
 ## Implementation status
 
-_Historical (noted 2026-12-08): this list was written when the ADR was accepted. Items are not re-verified here. Current delivery state is in `docs/tracker/roadmap-tracker.md` and `docs/tracker/week-log/`._
-
-1. Tracked as issue #344 (OQ-4, resolved) — linked to #16, same tracked status as ADR-009's
-   outbound work.
-2. Implement ADR-008's Decision #6 (`api_keys.scopes` re-shape) _before_ or _alongside_ Tier 1's
-   first partner key — it's a stated prerequisite now, not independent follow-up work. Coordinate
-   directly with whoever picks up ADR-008's implementation.
-3. Sequence `event_subscriptions` after ADR-009's outbound delivery infrastructure exists (queue,
-   signing, versioning, delivery-attempt record) — this ADR generalizes that work, it doesn't
-   duplicate it, so it should land after, not in parallel with, ADR-009's implementation.
-4. Add an isolation-test pass for `event_subscriptions` (new tenant-scoped table) per this repo's
-   own `testing-conventions.md` mandate.
+Removed 2026-12-23. This list was written when the ADR was accepted and was never re-verified; it has carried a "Historical" banner since 2026-12-08 and some of it was out of date. Delivery state is in [roadmap-tracker.md](../tracker/roadmap-tracker.md) and `docs/tracker/week-log/`. The removed list is in the git history of this file.

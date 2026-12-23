@@ -7,6 +7,7 @@
 ADR-014 (notification SLA/retry), ADR-016 (on-call routing — teams/services/severity).  
 **Supersedes:** —  
 **Superseded by:** —
+**Amended by:** Addendum 2026-11-30 (Decisions A1 and A2), at the end of this document
 
 ---
 
@@ -192,26 +193,41 @@ to pause manually if the failure is persistent.
 | Multi-ticket templates (one rule creates N tickets per fire) | Admin request for "create one ticket per team"                 | Single-ticket-per-fire keeps execution semantics simple; extend later    |
 | Scheduler for non-ticket entity types                        | Request to auto-create meetings, tasks, reviews as other types | Ticket is the highest-value case; generalise once pattern is proven      |
 
+> **Note (2026-12-23).** The rows "Multi-ticket templates" and "Scheduler for non-ticket entity types" are the triggers a group schedule for another entity type would fire (one fire creating a record per member of a set; proposed for inspections in PR #1442). Such an amendment must also reconsider Addendum A1: its second fact, "nothing depends on old rows", stops holding if a one-record-per-period guard reads the execution log.
+
 ---
 
 ## Open Questions
 
-| ID   | Question                                                                                                                      | Status           | Evidence / answer                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| ---- | ----------------------------------------------------------------------------------------------------------------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| OQ-1 | Should admins be able to configure a `system_user_id` on a rule to decouple rule execution from the creator's account status? | Accepted default | v1: no — ticket attributed to creator; revisit if deactivated-user failures become common in pilot data. Review 2026-09-28: no code change found; v1 still attributes tickets to the rule creator (Decision 5). **Recommended (2026-09-28), pending acceptance:** no action; revisit only on real incident data.                                                                                                                                                      |
-| OQ-2 | Should a persistent failure (e.g. 3 consecutive failed executions) auto-pause the rule and notify the admin?                  | Accepted default | v1: no auto-pause; admin monitors via execution history; revisit once execution history UI is live. Review 2026-09-28: not built. Related open work is #580 (3F Phase 3 worker, still open), whose scope includes Prometheus alert rules in `prometheus/alerts/schedule.yml` but not auto-pause. **Recommended (2026-09-28), pending acceptance:** decide auto-pause alongside #580's alerting scope rather than as a separate effort; owner = whoever picks up #580. |
-| OQ-3 | Should `GET /admin/schedule-rules` surface the next-fires preview inline (rather than requiring a separate request per rule)? | Accepted default | v1: separate `/next-fires` endpoint; inline preview would increase list endpoint cost. Review 2026-09-28: the schedule-rules admin UI (PR #624, `0bee194`) appears to use the separate `/next-fires` endpoint as designed. **Recommended (2026-09-28), pending acceptance:** leave as-is unless the separate-request pattern proves to be a UX problem in practice.                                                                                                   |
+### OQ-1: Should admins be able to configure a `system_user_id` on a rule to decouple rule execution from the creator's account status?
+
+**Status:** Accepted default. Trigger: deactivated-creator failures become common
+
+v1: no — ticket attributed to creator; revisit if deactivated-user failures become common in pilot data. Review 2026-09-28: no code change found; v1 still attributes tickets to the rule creator (Decision 5). **Recommended (2026-09-28), pending acceptance:** no action; revisit only on real incident data.
+
+**Owner decision (2026-12-23, in conversation; linked from the index):** the recommendation is accepted.
+
+### OQ-2: Should a persistent failure (e.g. 3 consecutive failed executions) auto-pause the rule and notify the admin?
+
+**Status:** Open. Trigger: a rule fails repeatedly and nobody notices
+
+v1: no auto-pause; admin monitors via execution history; revisit once execution history UI is live. Review 2026-09-28: not built. Related open work is #580 (3F Phase 3 worker, still open), whose scope includes Prometheus alert rules in `prometheus/alerts/schedule.yml` but not auto-pause. **Recommended (2026-09-28), pending acceptance:** decide auto-pause alongside #580's alerting scope rather than as a separate effort; owner = whoever picks up #580.
+
+**Owner decision (2026-12-23, in conversation; linked from the index):** #580 is closed and auto-pause was not built (no such code in `apps/worker/src/schedule-tick-worker.ts`, `packages/scheduler/src` or `packages/db/src/schema/schedules.ts`, checked 2026-12-23), so the 2026-09-28 note no longer applies. The question stays open with the trigger above.
+
+### OQ-3: Should `GET /admin/schedule-rules` surface the next-fires preview inline (rather than requiring a separate request per rule)?
+
+**Status:** Accepted default. Trigger: the separate-request pattern proves a UX problem
+
+v1: separate `/next-fires` endpoint; inline preview would increase list endpoint cost. Review 2026-09-28: the schedule-rules admin UI (PR #624, `0bee194`) appears to use the separate `/next-fires` endpoint as designed. **Recommended (2026-09-28), pending acceptance:** leave as-is unless the separate-request pattern proves to be a UX problem in practice.
+
+**Owner decision (2026-12-23, in conversation; linked from the index):** the recommendation is accepted.
 
 ---
 
 ## Implementation status
 
-_Historical (noted 2026-12-08): this list was written when the ADR was accepted. Items are not re-verified here. Current delivery state is in `docs/tracker/roadmap-tracker.md` and `docs/tracker/week-log/`._
-
-1. Create GitHub issues for the 4-phase task breakdown in `docs/specs/temporal-scheduler.md`.
-2. Begin Phase 1 (DB migrations 0100–0102) once the ADR is accepted. **Done: Phases 1–4 are merged (CLAUDE.md, track 3F).** The scheduler tables landed as 0101 and 0102.
-   (Migrations 0090–0091 are already occupied; 3E on-call routing takes 0092–0099;
-   3F therefore starts at 0100 — see `docs/temporal-scheduler-design.md` §7.)
+Removed 2026-12-23. This list was written when the ADR was accepted and was never re-verified; it carried a "Historical" banner since 2026-12-08. Delivery state is in [roadmap-tracker.md](../tracker/roadmap-tracker.md) and `docs/tracker/week-log/`. The removed text is in the git history of this file.
 
 ---
 

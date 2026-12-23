@@ -9,6 +9,8 @@ isolation, Decisions 5 and 6), ADR-026 (line-items field), `docs/specs/gdpr-eras
 **Supersedes:** —
 **Superseded by:** —
 
+> **Owner decision (2026-12-23, in conversation; linked from the index):** Superset is out of scope for current deployments and prospects (see ADR-019). Decision 7's first consumer, embedded Superset dashboards, therefore does not apply to them. In-app reports over the projection are the open alternative; Decision 7 already says they need their own decision.
+
 ---
 
 ## Context
@@ -190,11 +192,38 @@ retrofitting existing modules.
 
 ## Open questions for the human reviewer
 
-| #   | Question                                                                           | Recommendation                                                                                           |
-| --- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| 1   | May `financial` fields opt into the projection?                                    | Yes: reporting on money is the point, and analytics access is role-gated. `pii` stays excluded.          |
-| 2   | Synchronous (same transaction) or asynchronous projection?                         | Synchronous at the 200-row cap; keep A4 as the documented escape.                                        |
-| 3   | `measures` / `dimensions` as jsonb, or typed slot columns?                         | jsonb for v1 (flexible, allow-listed by construction); typed slots only if query performance demands it. |
-| 4   | Who may change a field's `reporting` setting?                                      | Admin only, audited.                                                                                     |
-| 5   | Build now with ADR-026, or wait for the first report?                              | Wait. Decision 8 keeps ADR-026 unchanged either way.                                                     |
-| 6   | Does the nightly reconciliation belong in the existing retention/telemetry worker? | Yes; a metric and an alert rule, per ADR-015.                                                            |
+### Question 1: May `financial` fields opt into the projection?
+
+**Status:** Recommendation only (this ADR is Proposed)
+
+Yes: reporting on money is the point, and analytics access is role-gated. `pii` stays excluded.
+
+### Question 2: Synchronous (same transaction) or asynchronous projection?
+
+**Status:** Recommendation only (this ADR is Proposed)
+
+Synchronous at the 200-row cap; keep A4 as the documented escape.
+
+### Question 3: `measures` / `dimensions` as jsonb, or typed slot columns?
+
+**Status:** Recommendation only (this ADR is Proposed)
+
+jsonb for v1 (flexible, allow-listed by construction); typed slots only if query performance demands it.
+
+### Question 4: Who may change a field's `reporting` setting?
+
+**Status:** Recommendation only (this ADR is Proposed)
+
+Admin only, audited.
+
+### Question 5: Build now with ADR-026, or wait for the first report?
+
+**Status:** Recommendation only (this ADR is Proposed)
+
+Wait. Decision 8 keeps ADR-026 unchanged either way.
+
+### Question 6: Does the nightly reconciliation belong in the existing retention/telemetry worker?
+
+**Status:** Recommendation only (this ADR is Proposed)
+
+Yes; a metric and an alert rule, per ADR-015.

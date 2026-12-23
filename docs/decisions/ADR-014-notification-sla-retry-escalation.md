@@ -73,6 +73,9 @@ code rather than assuming:
    need to be built," it's "reuse the one that's already there." **Do not build a
    notification-about-a-failed-notification channel that bypasses this existing pipeline** — same
    reasoning ADR-012 already gave: a second channel would be disproportionate and duplicative.
+
+   > **Built as (2026-12-23).** The failure type shipped as `notification.channel_failed` (named in ADR-016's Context). `notification.delivery_failed` is not used anywhere in `apps` or `packages` (checked by grep).
+
 4. **SLA-tied notifications (e.g., a ticket-breach warning) get one addition beyond (3):** the
    system note explicitly names the SLA/workflow-transition context it was warning about, so a
    silently-failed breach warning doesn't read as "nothing happened" to whoever later investigates
@@ -125,24 +128,16 @@ code rather than assuming:
 
 ## Open Questions
 
-| ID   | Question                                                                   | Status     | Evidence / answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| ---- | -------------------------------------------------------------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| OQ-1 | Is 5s p95 the right in-app latency target, or should it be tighter/looser? | Still open | No load-test data yet — proposed as a starting point, not derived from measurement. The only genuinely open item; resolving it needs real poller-latency data, not a design decision. Review 2026-09-28: no load-test/production latency data found; no in-app poller latency instrumentation located in `apps/worker`. **Recommended (2026-09-28), pending acceptance:** instrument poller latency (Implementation status step 4) before touching the target number — this is a measurement gap, not a design disagreement. Owner: whoever next works in `apps/worker/src/notification-*.ts`. |
+### OQ-1: Is 5s p95 the right in-app latency target, or should it be tighter/looser?
+
+**Status:** Open. Trigger: in-app poller latency is instrumented and real data exists
+
+No load-test data yet — proposed as a starting point, not derived from measurement. The only genuinely open item; resolving it needs real poller-latency data, not a design decision. Review 2026-09-28: no load-test/production latency data found; no in-app poller latency instrumentation located in `apps/worker`. **Recommended (2026-09-28), pending acceptance:** instrument poller latency (Implementation status step 4) before touching the target number — this is a measurement gap, not a design disagreement. Owner: whoever next works in `apps/worker/src/notification-*.ts`.
+
+**Owner decision (2026-12-23, in conversation; linked from the index):** the recommendation is accepted: instrument first, then revisit the 5s figure.
 
 ---
 
 ## Implementation status
 
-_Historical (noted 2026-12-08): this list was written when the ADR was accepted. Items are not re-verified here. Current delivery state is in `docs/tracker/roadmap-tracker.md` and `docs/tracker/week-log/`._
-
-1. This draft should be reviewed and formally accepted (moved into
-   `docs/decisions/ADR-014-notification-sla-retry-escalation.md` with `Status: Accepted`) by a
-   human, per this repo's own rule that ADR files are human-authored/committed. **Done: Status is Accepted.**
-2. Add the `"notification.delivery_failed"` type to `notification-templates.ts`'s template
-   registry and wire `notification-outbound-worker.ts`'s existing exhaustion path (the
-   `job.attemptsMade >= (job.opts.attempts ?? 1)` check) to insert it via the existing
-   `notification-recipients.ts` admin-resolution path, per Decision #3.
-3. Add the SLA-context-naming addition (Decision #4) specifically to the SLA-timer notification
-   path, not the general notification-worker path.
-4. Instrument in-app poller latency (Decision #2's 5s p95 target) so OQ-1 can be answered with
-   real data rather than left as a permanent assumption.
+Removed 2026-12-23. This list was written when the ADR was accepted and was never re-verified; it carried a "Historical" banner since 2026-12-08. Delivery state is in [roadmap-tracker.md](../tracker/roadmap-tracker.md) and `docs/tracker/week-log/`. The removed text is in the git history of this file.

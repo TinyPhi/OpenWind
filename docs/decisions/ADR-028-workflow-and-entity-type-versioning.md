@@ -29,6 +29,8 @@ Three accepted ADRs ask the same question under different names and leave it ope
 | Module upgrades are additive and insert-only; the tenant's row wins (ADR-004 CF-04). ADR-004 CF-03 decided a per-tenant record of the applied module version; as of 2026-12-08 no such table exists in `packages/db/migrations` and only a locked-transaction primitive (#858) has merged. | ADR-004, migrations                                             |
 | Field type changes are not possible today (no code path writes `fieldType`); deleting a field has no reference check.                                                                                                                                                                      | ADR-003 EV-01, EV-02                                            |
 
+> **Update (2026-12-23).** Two rows above are out of date. The issues that fix the missing reference check and the missing audit actions (#1247, #1248) are closed. The per-tenant module-version table now exists (migration 0182, #1386, merged 2026-12-21); the upgrade runner is not built.
+
 ### Constraints
 
 - Config-first (ADR-004): customers change processes by changing data, so definitions change often.
@@ -46,6 +48,7 @@ Entity types, fields, workflows, states and transitions stay single-row, edited 
 ### Decision 2 — The guard rails that make in-place edits safe are required, not optional
 
 1. A state or transition that is in use cannot be removed (exists for states; extended to the reference checks below). Tracked by #1247 (field deletion) and #1248 (audit entries).
+   > **Update (2026-12-23).** Both issues are closed.
 2. A rename cascades to everything that stores the name, except append-only events, which keep the name they were written with. The History view shows the recorded name.
 3. **Deleting an entity field is refused while an automation rule, a formula or a transition condition references it** (ADR-003 EV-02), with the references listed in the error.
 4. A field's type does not change after creation. A different type means a new field and a data move (ADR-003 EV-01).
@@ -109,8 +112,20 @@ Pinning instances to a definition; side-by-side workflows; rollback of a definit
 
 Accepted as written on 2026-12-08: the recommendations below stand as decided. The guard rails are tracked in #1247 (refuse deleting a referenced field) and #1248 (audit definition edits); the module-version table in #1253, which stays deferred until a seed change must reach installed tenants.
 
-| #   | Question                                                                                                                                                      | Recommendation                                          |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| 1   | Accept "no versioning in v1" with the guard rails and audit above?                                                                                            | Yes.                                                    |
-| 2   | Is CF-03's per-tenant module-version table still wanted? It decides module upgrades, not definition versions, and has not been built although #673 is closed. | Keep it, track it in #1253, and confirm #673's closure. |
-| 3   | Retention class for the new audit actions.                                                                                                                    | The same as other admin audit entries (ADR-015).        |
+### Question 1: Accept "no versioning in v1" with the guard rails and audit above?
+
+**Status:** Accepted as written (owner, 2026-12-08)
+
+Yes.
+
+### Question 2: Is CF-03's per-tenant module-version table still wanted? It decides module upgrades, not definition versions, and has not been built although #673 is closed.
+
+**Status:** Accepted as written (owner, 2026-12-08)
+
+Keep it, track it in #1253, and confirm #673's closure.
+
+### Question 3: Retention class for the new audit actions.
+
+**Status:** Accepted as written (owner, 2026-12-08)
+
+The same as other admin audit entries (ADR-015).
