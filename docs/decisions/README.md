@@ -58,6 +58,7 @@ status and what amends it. Update it, including the routing table below, in the 
 | [027](ADR-027-line-items-reporting-projection.md)                | Reporting over line items                  | Proposed                              | —                               | 3G            |
 | [028](ADR-028-workflow-and-entity-type-versioning.md)            | Workflow and entity-type versioning        | Accepted (2026-12-08)                 | —                               | Core          |
 | [029](ADR-029-org-directory.md)                                  | Org directory                              | Accepted (2026-12-21)                 | —                               | Platform      |
+| [030](ADR-030-department-roles-and-module-manifest.md)           | Department roles and module manifest       | Proposed                              | —                               | Platform      |
 
 ## Read when touching
 
@@ -97,6 +98,7 @@ The routing table `CLAUDE.md` points at. Find the area you are about to change, 
 | `packages/secrets`, OpenBao (startup loader, Transit, AppRole), production secrets delivery          | ADR-023, ADR-009, `docs/deployment-hardening.md`                                     |
 | Admin-ui languages, `apps/admin-ui/src/locales`                                                      | ADR-024                                                                              |
 | Org directory (`packages/org-directory`, org chart, sync)                                            | ADR-029, `docs/specs/org-directory.md`                                               |
+| Department roles, transition role names, module requirements, tenant capability settings             | ADR-030, ADR-006, ADR-020                                                            |
 | Parallel approval                                                                                    | Off-limits — `.claude/context/parallel-approval-pattern.md`, #65                     |
 
 ## Owner decisions recorded
@@ -133,8 +135,8 @@ Decisions taken by the owner outside the ADR text are recorded here, with where 
 | ADR-020 PR-template block (OQ-4)                   | A small follow-up PR adds the "seed change" block to `.github/pull_request_template.md`. Accepted, not yet built.                                                                                                              |
 | ADR-020 catalogue row for `inspection`             | Proposed as ADR-020 Amendment 1 (inspection spec D9, D12). Accept, change or reject; Q-A1, Q-A2.                                                                                                                               |
 | ADR-026 Amendment 2                                | Proposed (inspection spec D6): locked column, every-row condition. Accept, change or reject; Q-A1 to Q-A3.                                                                                                                     |
-| Department roles: provisioning and validation      | The owner decides whether an ADR-006 amendment or a new ADR records how department roles are created and granted, and whether a transition's role names are checked against the roles a tenant has (today they are free text). |
-| Module manifest and per-tenant capability settings | The owner decides what a module declares (required roles, settings, dependencies), whether it is readable by the platform, and whether settings stay one column per decision. Not chosen yet.                                  |
+| ADR-030 department roles and checks                | Proposed as ADR-030 (#1463): roles are created in the identity provider, a transition may name only project roles, the module page lists the roles in use, and there is no manifest yet. Accept, change or reject; Q-1 to Q-3. |
+| Module manifest and per-tenant capability settings | ADR-030 Decision 6 (Proposed): no manifest yet; revisit on its trigger (Q-3).                                                                                                                                                  |
 | ADR-021 OQ-9                                       | Open. Owner: the project owner. Trigger: the private review's findings are closed; record the outcome in the ADR.                                                                                                              |
 | ADR-005 issuing-side tender                        | A `/spec` for the issuing side before anything is built. Working default accepted.                                                                                                                                             |
 | ADR-004 module upgrades                            | Not an ADR item: the upgrade runner, upgrade files and CI guard are not built (#1253 open). The version table exists (#1386).                                                                                                  |
