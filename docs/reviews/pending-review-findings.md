@@ -93,7 +93,7 @@ requirements more likely to surface, not less. Row updated below, not removed.
   writes a fixed value, and no engine code stamps either field. A tender record's two fields stay
   empty unless a client sets them through the update route. Fix options: read the times from
   `GET /entities/:id/transitions/history` (as the inspection spec does), or stamp them at transition
-  (an engine change). Needs an issue before anyone picks it up.
+  (an engine change). Tracked in #1455.
 
 ### ADR backlog (all from the 2026-06-29 consulting review, still open)
 

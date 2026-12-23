@@ -27,3 +27,10 @@ PrabhuVijit approved with no must-fix items. His two good-to-fix points and thre
 - **S-1.** List views and reports cannot read the times from the list response. T5 and D14 say so.
 - **S-2.** Tender's never-written `submitted_at` and `submitted_by` are now in `docs/reviews/pending-review-findings.md`.
 - **S-3.** D16 says every worker holding `agent` can download every evidence file with its GPS position, which follows from D10.
+
+## Round 3: D13 to D19 decided (owner, 2026-12-23)
+
+- **D13:** the period-key condition is confirmed (refuse an empty key or an unknown token at save, a check constraint, tests).
+- **D14:** (c): the times come from the transition history; the loss after the evidence window is stated for phase 1 (R4, §V).
+- **D15:** (a) now, (b) with worker scoping before the mobile client. **D16:** (b), downloads restricted to `detailsVisibleTo`. **D17:** (a), a per-field `maxBytes`. **D18:** (a), catch up the latest missed fire and record and alert the older ones.
+- **D19:** (b), a forensic class that overrides erasure, conditional on counsel confirming a legal basis before the first customer (new T21). The earlier recommendation, (a) with location optional by default, stays the fallback. This also needs an ADR-015 amendment, which is the owner's.
