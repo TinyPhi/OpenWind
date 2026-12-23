@@ -11,7 +11,7 @@ item lines), `docs/specs/line-items-field.md` and
 `docs/specs/demo-packs.md` (N21–N23; both land with the demo-packs pull request and are not yet on `main`), `docs/specs/module-upgrade-workflow.md`
 **Supersedes:** —
 **Superseded by:** —
-**Amended by:** Amendment 1 (2026-12-13, accepted 2026-12-14) and Amendment 2 (2026-12-23, Proposed), at the end of this document
+**Amended by:** Amendment 1 (2026-12-13, accepted 2026-12-14) and Amendment 2 (2026-12-23, accepted 2026-12-23), at the end of this document
 
 > **Note (2026-12-23).** `docs/specs/line-items-field.md` and `docs/specs/demo-packs.md` are now on `main`. Implementation is tracked in #1259, still open.
 
@@ -345,7 +345,7 @@ Search (Decision 10) still indexes cell text, and a `pii` or `financial` column 
 
 ## Amendment 2 (2026-12-23): a locked column, and conditions over every row
 
-**Status:** Proposed. Drafted at the owner's instruction on 2026-12-23 from decision D6 of the inspection module spec (PR #1442). Acceptance is the owner's. Until then nothing here is built.
+**Status:** Accepted (owner, 2026-12-23: approval is acceptance; [decision comment](https://github.com/TinyPhi/OpenWind/pull/1459#issuecomment-7999687776)), with [owner's answers](https://github.com/TinyPhi/OpenWind/pull/1459#issuecomment-7998062281). Drafted at the owner's instruction from decision D6 of the inspection module spec (PR #1442). Nothing here is built yet.
 
 **Amends:** Decision 2 (column definition), Decision 9 (column changes after data exists) and the transition condition contract of ADR-002.
 
@@ -360,7 +360,7 @@ Both were accepted for the first phase of the inspection module, with an amendme
 
 ### Decision B1 — a column may be locked
 
-Decision 2's column definition gains an optional `locked: true`. Once a row exists, a locked cell can be changed only by a user with the `admin` role. A locked cell may be set when its row is created, by a template or by the system. A write that changes a locked cell without that right is refused with a typed error that names the row and the column. Absent means the column is not locked, as today.
+Decision 2's column definition gains an optional `locked: true`. Once a row exists, a locked cell can be changed only by a user with the `admin` role. A locked cell may be set when its row is created, by a template or by the system. A write that changes a locked cell without that right is refused with a typed error that names the row and the column. Absent means the column is not locked, as today. Removing a row that holds a locked cell counts as changing it and is refused the same way for a non-admin; a new row may set its locked cells when it is created (owner decision, Q-A2).
 
 Because the check needs the previous rows and the actor's roles, it is a separate step from row validation, run in the entity-engine write path where the previous value and revision are already read. That path does not receive the actor's roles today; passing them in is part of the work.
 
@@ -395,8 +395,8 @@ Decision 7's per-table revision guard, the audit redaction of Decision 8 and Ame
 
 ### Open questions
 
-**Q-A1: should "locked" be a column property, or a field-level role rule?** Status: open. Owner: the project owner. Trigger: before the engine work for the inspection module's mobile client starts. Recommendation: a column property, because the lock then travels with the table definition into every pack and module that uses it, and a role rule would have to be repeated per field.
+**Q-A1: should "locked" be a column property, or a field-level role rule?** Status: answered (owner, 2026-12-23). A column property, as B1 says, so the lock travels with the table definition.
 
-**Q-A2: does removing or adding a row count as changing a locked cell?** Status: open. Owner: the project owner. Trigger: before the engine work starts. As drafted, B1 only says a locked cell cannot be changed. A worker who may write the table could still delete a row whose cells are locked, which defeats the lock. Recommendation: removing a row that holds a locked cell is refused for a non-admin, and a new row may set its locked cells at creation. Whether a worker may add rows at all stays a question of who may write the field.
+**Q-A2: does removing or adding a row count as changing a locked cell?** Status: answered (owner, 2026-12-23). Removing a row that holds a locked cell is refused for a non-admin, and a new row may set its locked cells at creation. B1 says so.
 
-**Q-A3: should automation rules get `every_row` and `some_row` too?** Status: open. Owner: the project owner. Trigger: the first automation rule that needs to read the rows of a table. Recommendation: no, as B4 says, until one does.
+**Q-A3: should automation rules get `every_row` and `some_row` too?** Status: answered (owner, 2026-12-23). No, only transitions for now, as B4 says. Revisit when an automation rule needs to read the rows of a table.

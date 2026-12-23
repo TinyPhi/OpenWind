@@ -9,7 +9,7 @@
 ADR-001 (Multitenancy/RLS — tenant-match enforcement here reuses that model).  
 **Supersedes:** —  
 **Superseded by:** —  
-**Amended by:** Amendment 1 (2026-12-23, Proposed), at the end of this document
+**Amended by:** Amendment 1 (2026-12-23, accepted 2026-12-23), at the end of this document
 
 > **Naming note (2026-12-23).** "Tier 2" means two different things in the accepted ADRs. In ADR-010 it is trusted in-house sibling products with cross-tenant or platform-level access (deferred). In ADR-012 Decision 2 it was a dropped fallback list of approved identities for applications without Zitadel login. Neither is the other.
 
@@ -267,7 +267,7 @@ Removed 2026-12-23. This list was written when the ADR was accepted and was neve
 
 ## Amendment 1 (2026-12-23): an in-tenant service key
 
-**Status:** Proposed. Drafted at the owner's instruction on 2026-12-23. The owner decided the direction the same day (an in-tenant service key, single-tenant, the audit log naming the service, its own credential lifecycle); everything below is the design that follows from it and is not accepted until the owner accepts it. Until then nothing here is built.
+**Status:** Accepted (owner, 2026-12-23: approval is acceptance; [decision comment](https://github.com/TinyPhi/OpenWind/pull/1461#issuecomment-7999688772)), with [owner's answers](https://github.com/TinyPhi/OpenWind/pull/1461#issuecomment-7998064213). Drafted at the owner's instruction on 2026-12-23. The owner decided the direction the same day (an in-tenant service key, single-tenant, the audit log naming the service, its own credential lifecycle); the design below follows from it. Nothing here is built yet. The build gets `/security-review`.
 
 **Amends:** Decision 1 (two identities), Decision 3 (scopes), Decision 7 (Access Logs), Decision 8 (rate limits), Decision 9 (idempotency) and Decision 10 (key lifecycle), for one new kind of caller. Resolves the first Deferred Decisions row for single-tenant use. ADR-010's Tier 2 (cross-tenant or platform-level callers) stays deferred.
 
@@ -288,7 +288,7 @@ A key is a service key only because a human administrator minted it as one. A mi
 
 ### Decision S2 — the service has one stable identity, which is the creator
 
-Each service key belongs to a registered service: a name (the product), the one tenant, and an administrator contact. The service has a stable id that survives rotation, written as `service:<id>`. That id, and not the key's id, is what the service's tickets, comments and idempotency records carry as their creator and actor, and what the Access Log resolves to the registered service name. A ticket the service creates shows as "created by" that name on its timeline. How the registered service is stored is Q-A1.
+Each service key belongs to a registered service: a name (the product), the one tenant, and an administrator contact. The service has a stable id that survives rotation, written as `service:<id>`. That id, and not the key's id, is what the service's tickets, comments and idempotency records carry as their creator and actor, and what the Access Log resolves to the registered service name. A ticket the service creates shows as "created by" that name on its timeline. The registered service is a small tenant-scoped table (id, name, contact, status) that key rows point at (owner decision, Q-A1).
 
 ### Decision S3 — verification is the key and the registered service, with no audience check
 
@@ -304,13 +304,13 @@ A service key may hold only the six ticket verbs of Decision 3 (create, read, co
 
 ### Decision S6 — a service cannot grant access
 
-Decision 5 says no API can grant elevated access. A comment written by a service has no human intent behind a tag, so a mention in it is stored as text and resolves to nothing: no auto-grant and no access request. This is open to the owner (Q-A3).
+Decision 5 says no API can grant elevated access. A comment written by a service has no human intent behind a tag, so a mention in it is stored as text and resolves to nothing: no auto-grant and no access request. (Owner decision, Q-A3.)
 
 ### Decision S7 — lifecycle
 
 A service key is minted by a human, has its own expiry, rotates with the 24-hour grace of Decision 10 (a service can switch keys without stopping), is revoked instantly, and has Emergency Rotate for a leaked key. Three differences from a partner key, because a service must not stop:
 
-- **Its lifetime is its own**, not the fixed three months that today applies to every action-scoped key (Q-A2).
+- **Its lifetime is its own**: 12 months, not the fixed three months that today applies to every action-scoped key (owner decision, Q-A2).
 - **The expiry notice must reach more than one person.** Today the notice (in-app and e-mail at 14 and 3 days, ADR-012 OQ-1) goes to the person who created the key. A service outlives that person's role, so the notice also goes to the registered service's contact address.
 - **Rotating or revoking a key never changes the service id**, so the service's tickets stay readable by its next key.
 
@@ -335,8 +335,8 @@ User erasure pseudonymises a row only when its acting person or actor equals the
 
 ### Open questions
 
-**Q-A1: how is the registered service stored?** Status: open. Owner: the project owner. Trigger: before the build starts. Recommendation: a small tenant-scoped table (id, name, contact, status), with the key row pointing at it. The alternative is to reuse the application name that already groups a key's rotations on the Key Management screen, which needs no table but ties the stable id to a name that an admin can rename.
+**Q-A1: how is the registered service stored?** Status: answered (owner, 2026-12-23). A small tenant-scoped table (id, name, contact, status) that key rows point at, as S2 says.
 
-**Q-A2: how long does a service key live?** Status: open. Owner: the project owner. Trigger: before the first service key is minted. Recommendation: 12 months, with the notice at 14 and 3 days to both addresses. Longer lifetimes reduce outage risk and lengthen the exposure of a leaked key; shorter ones need a rotation the product can do unattended, which this amendment does not provide.
+**Q-A2: how long does a service key live?** Status: answered (owner, 2026-12-23). 12 months, with the expiry notice at 14 and 3 days to both the person who created the key and the service's contact address, as S7 says.
 
-**Q-A3: should a mention in a service's comment do anything?** Status: open. Owner: the project owner. Trigger: the first service comment that tags someone. Recommendation: nothing, as S6 says. If a product needs to notify a person, that is a notification, not an access grant.
+**Q-A3: should a mention in a service's comment do anything?** Status: answered (owner, 2026-12-23). Nothing; it is stored as text, as S6 says. If a product needs to notify a person, that is a notification, not an access grant.

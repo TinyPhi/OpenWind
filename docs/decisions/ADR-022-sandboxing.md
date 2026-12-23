@@ -9,7 +9,7 @@ code involved), ADR-013 (unified rate-limiting strategy), `docs/specs/multi-org-
 spec this ADR unblocks).
 **Supersedes:** —
 **Superseded by:** —
-**Amended by:** Amendment 1 (2026-12-08) and Amendment 2 (2026-12-23, Proposed), at the end of this document
+**Amended by:** Amendment 1 (2026-12-08) and Amendment 2 (2026-12-23, accepted 2026-12-23), at the end of this document
 
 ---
 
@@ -365,8 +365,8 @@ Packs are local files, gitignored (`/demo-packs/`), until a pack is promoted int
 
 ## Amendment 2 (2026-12-23): solution packs — configuration for real tenants
 
-**Status:** Proposed. Drafted at the owner's instruction on 2026-12-23 from decision D11 of the inspection
-module spec (PR #1442). Acceptance is the owner's. Until then nothing here is built.
+**Status:** Accepted (owner, 2026-12-23: approval is acceptance; [decision comment](https://github.com/TinyPhi/OpenWind/pull/1458#issuecomment-7999686645)), with [owner's answers](https://github.com/TinyPhi/OpenWind/pull/1458#issuecomment-7998061449). Drafted at the owner's instruction from decision D11 of the inspection
+module spec (PR #1442). Nothing here is built yet.
 
 **Amends:** the trust model of Amendment 1. Amendment 1 lets a pack run only on sandbox tenants; this one lets a
 second kind of pack, which carries configuration only, run on a real tenant.
@@ -417,6 +417,8 @@ same guard prepended to every config file applies: `current_user = 'app_user'` a
 For `mode: solution` the sandbox requirement is replaced by its opposite. Content that is not customer-specific
 is still promoted into `modules/` under ADR-020 and ADR-005.
 
+Before the first production apply, a dry run prints the configuration the pack would add, and a second reviewer approves the pack (owner decision, Q-2). A pack that should not act yet ships its rules switched off.
+
 ### Consequences
 
 - This widens the trust model from sandboxes to real tenants. The platform-admin boundary and the lint are the
@@ -431,11 +433,6 @@ is still promoted into `modules/` under ADR-020 and ADR-005.
 
 ### Open questions
 
-**Q-1: is `mode` the right switch, or should solution packs be a separate loader?** Status: open. Owner: the
-project owner. Trigger: before the first solution pack is applied. Recommendation: one loader with a mode, so
-the lint and the guard cannot drift apart.
+**Q-1: is `mode` the right switch, or should solution packs be a separate loader?** Status: answered (owner, 2026-12-23). One loader with a mode, as Decision 1 says, so the lint and the guard cannot drift apart.
 
-**Q-2: is the lint, together with code review in a private repository, enough for a production tenant?**
-Status: open. Owner: the project owner. Trigger: before the first production apply. The lint stops a pack
-changing roles or sessions, but it cannot judge what an automation rule will do once live. A dry run that prints
-the configuration it would add, and a second reviewer, are options.
+**Q-2: is the lint, together with code review in a private repository, enough for a production tenant?** Status: answered (owner, 2026-12-23). No. Add a dry run and a second reviewer before the first production apply, as Decision 5 now says.
