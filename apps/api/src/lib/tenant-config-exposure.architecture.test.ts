@@ -32,8 +32,6 @@ const EXPOSES_CONFIG: RegExp[] = [
 const ALLOWED: Record<string, string> = {
   "apps/api/src/routes/admin/tenants.ts":
     "reads config under a row lock to merge the retention keys, and answers with the retention policy only",
-  "apps/api/src/services/module-service.ts":
-    "reads the whole row for `installed_modules` only; it returns the module list, never the config",
   "apps/api/src/lib/tenant-lifecycle.ts":
     "loadTenant reads the whole row for the status checks; the public functions return ids, slugs and dates",
 };

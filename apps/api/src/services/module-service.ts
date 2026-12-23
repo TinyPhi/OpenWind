@@ -17,21 +17,31 @@ import { logger } from "@platform/logger";
 import type { DbOrTx } from "@platform/db";
 
 /**
- * The tenant's installed module list, read under a row lock so two writers of
- * the list take turns.
+ * The tenant's installed module list, or null if there is no such tenant. Reads
+ * only that list: the config also holds every user's WhatsApp consent and number
+ * (ADR-025), which nothing here needs.
  */
-async function lockInstalledModules(
-  tx: DbOrTx,
+async function readInstalledModules(
+  conn: DbOrTx,
   tenantId: string,
+  forUpdate = false,
 ): Promise<string[] | null> {
-  const [row] = await tx
+  const query = conn
     .select({ list: sql<unknown>`config -> 'installed_modules'` })
     .from(tenants)
     .where(eq(tenants.id, tenantId))
-    .limit(1)
-    .for("update");
+    .limit(1);
+  const [row] = forUpdate ? await query.for("update") : await query;
   if (!row) return null;
   return Array.isArray(row.list) ? (row.list as string[]) : [];
+}
+
+/** The same list, read under a row lock so two writers of it take turns. */
+function lockInstalledModules(
+  tx: DbOrTx,
+  tenantId: string,
+): Promise<string[] | null> {
+  return readInstalledModules(tx, tenantId, true);
 }
 
 /**
@@ -85,19 +95,8 @@ export class ModuleService {
     tenantId: string,
     includeHidden: boolean,
   ): Promise<Record<string, unknown>[]> {
-    const [tenant] = await db
-      .select()
-      .from(tenants)
-      .where(eq(tenants.id, tenantId))
-      .limit(1);
-
+    const installed = (await readInstalledModules(db, tenantId)) ?? [];
     const allModules = await db.select().from(modules);
-    const installedList = (
-      tenant?.config as Record<string, unknown> | undefined
-    )?.installed_modules;
-    const installed = Array.isArray(installedList)
-      ? (installedList as string[])
-      : [];
 
     // Default view (Templates page, everyone including admin) only shows
     // globally-visible templates. `includeHidden` is only ever true when the
@@ -204,22 +203,12 @@ export class ModuleService {
       throw new Error(`Module not found: ${slug}`);
     }
 
-    // 1. Check if already installed (read tenant config)
-    const [tenantCheck] = await db
-      .select()
-      .from(tenants)
-      .where(eq(tenants.id, tenantId))
-      .limit(1);
+    // 1. Check if already installed
+    const installedList = await readInstalledModules(db, tenantId);
 
-    if (!tenantCheck) {
+    if (installedList === null) {
       throw new Error(`Tenant not found: ${tenantId}`);
     }
-
-    const config = (tenantCheck.config ?? {}) as Record<string, unknown>;
-    const rawList = config.installed_modules;
-    const installedList: string[] = Array.isArray(rawList)
-      ? (rawList as string[])
-      : [];
 
     if (installedList.includes(slug)) {
       return; // Already installed
