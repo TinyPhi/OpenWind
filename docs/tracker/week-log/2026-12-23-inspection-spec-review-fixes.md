@@ -34,3 +34,15 @@ PrabhuVijit approved with no must-fix items. His two good-to-fix points and thre
 - **D14:** (c): the times come from the transition history; the loss after the evidence window is stated for phase 1 (R4, §V).
 - **D15:** (a) now, (b) with worker scoping before the mobile client. **D16:** (b), downloads restricted to `detailsVisibleTo`. **D17:** (a), a per-field `maxBytes`. **D18:** (a), catch up the latest missed fire and record and alert the older ones.
 - **D19:** (b), a forensic class that overrides erasure, conditional on counsel confirming a legal basis before the first customer (new T21). The earlier recommendation, (a) with location optional by default, stays the fallback. This also needs an ADR-015 amendment, which is the owner's.
+
+## Round 4: the file-metadata note written into the spec
+
+At the owner's instruction, P1 of `docs/specs/inspection-module-engine-proposals.md` is now the decision
+note for file metadata (D1, D8, D16, D17, D19). It is part of the spec and takes no ADR number.
+
+- D16 and D19 are recorded as decided, not recommended. The erasure risk now states the owner's choice (a
+  forensic class that overrides erasure, conditional on counsel, T21) and the fallback.
+- A phase 1 limit is stated: workers hold `agent`, which is in the default `detailsVisibleTo`, so the
+  download rule does not hide a photo's position from other workers.
+- T19 no longer waits on T20, since its note is written; the engine work builds nothing that depends on how
+  T21 comes out.

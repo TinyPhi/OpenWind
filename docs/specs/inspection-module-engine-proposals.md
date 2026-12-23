@@ -15,34 +15,36 @@ updated: 2026-12-23
 - Every proposal ends with the questions the reviewer is asked. ADRs and amendments are written by the owner (task T20).
 - Not proposed because no engine change is needed in v1: G4/G5 (D3, re-pull and diff), G6 (D4, client checks first), G7 (D8, retry the whole file), G9 (range check stays with the client and supervisor), G14 (D14, the two times are read from `workflow_events`).
 
-| proposal                                            | closes      | decision | owner writes          | size |
-| --------------------------------------------------- | ----------- | -------- | --------------------- | ---- |
-| P1 file metadata and evidence policy                | G1          | D1, D8   | decision note         | M    |
-| P2 subject-group schedule rules and unique guard    | G2, G3, G11 | D2, D13  | ADR-017 amendment     | L    |
-| P3 locked column and every-row condition            | G8, G10     | D6       | ADR-026 amendment     | M    |
-| P4 solution packs for real tenants                  | G13         | D11      | ADR-022 amendment     | M    |
-| P5 worker scoping (later, before the mobile client) | G12, G15    | D10, D15 | ADR-006 amendment     | M    |
-| P6 module catalog entry and skeleton                | —           | D9, D12  | ADR-020 catalogue row | S    |
+| proposal                                            | closes      | decision              | owner writes                 | size |
+| --------------------------------------------------- | ----------- | --------------------- | ---------------------------- | ---- |
+| P1 file metadata and evidence policy                | G1          | D1, D8, D16, D17, D19 | decision note, written below | M    |
+| P2 subject-group schedule rules and unique guard    | G2, G3, G11 | D2, D13               | ADR-017 amendment            | L    |
+| P3 locked column and every-row condition            | G8, G10     | D6                    | ADR-026 amendment            | M    |
+| P4 solution packs for real tenants                  | G13         | D11                   | ADR-022 amendment            | M    |
+| P5 worker scoping (later, before the mobile client) | G12, G15    | D10, D15              | ADR-006 amendment            | M    |
+| P6 module catalog entry and skeleton                | —           | D9, D12               | ADR-020 catalogue row        | S    |
 
-## P1 File metadata and evidence policy (G1; D1, D8)
+## P1 File metadata and evidence policy (G1; D1, D8, D16, D17, D19)
+
+**Status: decision note.** The owner decided D1 and D8 on 2026-12-22 and D16, D17 and D19 on 2026-12-23. This section is the decision note that the files work (T19) follows. It is part of the spec and takes no ADR number, because it adds one column and one policy to the existing files module and changes no accepted decision. D19 is conditional: which erasure behaviour ships is decided by counsel's opinion (T21) before the first customer.
 
 **Problem.** The `files` table has no metadata column; an attachment link is `{ fileId }`. "Photo for row 7, taken at 10:42 at this place, unaltered since" has nowhere to live. Capture details must be kept for later forensic audit, and their handling must be configurable.
 
 **Proposal.**
 
-- Migration `0185_files_metadata.sql`: `files.metadata jsonb NULL` with a size check (at most 2 KB) and `files.sha256 text NULL`. `created_at` already records the receipt time. The migration carries its analytics annotation (excluded) and keeps the existing RLS.
+- Migration `0185_files_metadata.sql`: `files.metadata jsonb NULL` with a size check (at most 2 KB; about 1 KB in practice, D1) and `files.sha256 text NULL`. `created_at` already records the receipt time. The migration carries its analytics annotation (excluded) and keeps the existing RLS.
 - `metadata` is validated against a closed allow-list (unknown keys are refused): `rowId` (uuid), `capturedAt` (ISO time), `latitude`, `longitude`, `accuracyM`, `deviceModel`, `appVersion`, `captureSource` (`camera` or `gallery`), `clientSha256`.
 - `POST /files` accepts an optional `metadata` form field (a JSON string). `saveUpload` computes the SHA-256 from the bytes it already holds and stores it.
 - Evidence policy lives in the config of the files field (`entity_fields.config.evidencePolicy`): `location`, `capturedAt` (each `required`, `optional` or `off`), `device` (`optional` or `off`), `detailsVisibleTo` (roles; default `admin`, `agent`), and `maxBytes` (default 25 MB, at most 100 MB; it overrides the 10 MB image cap in `maxBytesForMime` for this field, D17). `source` and `quality` are instructions to the client and are not enforced by the server.
 - Enforcement is at link time: when a file is linked to an inspection through the attachments route (which gains an optional `field` name), the file's metadata is checked against the field's policy; a missing required detail is refused with a typed error naming it.
-- The attachment list returns `metadata`, `sha256`, the receipt time and `hashMatches` (client hash equals server hash). Roles outside `detailsVisibleTo` cannot download the original, because its embedded GPS position and device would defeat the setting (D16, recommended); they get `rowId` and `capturedAt` only. Serving them a stripped copy is the alternative and costs image processing and a second stored copy. The stored original is never altered, so embedded details stay for forensic audit.
+- The attachment list returns `metadata`, `sha256`, the receipt time and `hashMatches` (client hash equals server hash). Roles outside `detailsVisibleTo` cannot download the original, because its embedded GPS position and device would defeat the setting (D16, decided (b)); they get `rowId` and `capturedAt` only. Serving them a stripped copy was considered and not chosen: it costs image processing and a second stored copy. In phase 1 every field worker holds `agent`, which is in the default `detailsVisibleTo`, so this does not hide a photo's position from other workers; it limits it to the roles the pack names. The stored original is never altered, so embedded details stay for forensic audit.
 - Audit: linking writes an audit entry carrying the file id and `sha256`.
 
 **Touch points.** `packages/db/migrations` (next number 0185) and `schema/platform.ts`; `packages/files/src/index.ts` (`saveUpload`); `apps/api/src/routes/files/initiate.ts` (the single-shot `POST /files` upload); `apps/api/src/routes/entities/create-attachment.ts` and `list-attachments.ts`; `packages/entity-engine/src/validation/schema-builder.ts` (the `file` and `files` cases, for the policy config); admin-ui attachment display.
 
 **Tests.** metadata allow-list and size bound; required-detail refusal names the detail; role-based exposure; hash mismatch is reported; tenant isolation on `files` unchanged; a file without metadata still uploads for every other module.
 
-**Risks.** Client-reported time and place are claims; a modified client can forge them (the spec says so). Worker location is personal data: retention (ADR-015, `retention-classes.md`) must allow a long forensic class and still honour erasure; that tension needs an owner decision before the first customer (D19, recommended: clear the personal keys in `metadata` on erasure and keep the hash and receipt time). Embedded location in the original file is readable by anyone who may download it.
+**Risks.** Client-reported time and place are claims; a modified client can forge them (the spec says so). Worker location is personal data, and keeping it for forensic audit pulls against erasure. The owner chose a forensic class that overrides erasure (D19, (b)), on condition that counsel confirms a legal basis (T21) before the first customer; it also needs an ADR-015 amendment, which the owner writes. If counsel does not confirm, the fallback (a) applies: the file, its hash and its receipt time stay, and the personal keys in `metadata` (`latitude`, `longitude`, `accuracyM`, `deviceModel`) are cleared when the person is erased. Until T21 is answered, the engine work builds nothing that depends on which of the two applies. Embedded location in the original file is readable by anyone who may download it.
 
 **Questions for the reviewer.** Is a JSON column on `files` acceptable, or should metadata sit in a side table? Do the `file` and `files` field values link photos through the attachments route or through the field value (to confirm in T19)? Is the 2 KB bound right? Is a per-field `maxBytes` the right way past the 10 MB image cap?
 
