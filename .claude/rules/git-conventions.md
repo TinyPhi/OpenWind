@@ -27,6 +27,10 @@ docs(docs): record decision on field validation strategy
 
 Scope = the package or area changed. Message describes the effect, not the mechanism.
 
+Write the message with `-m "…"` (one `-m` per paragraph) or `-F <file>`, not `-m "$(cat <<EOF …)"`. The
+docs-only fast path (`.claude/README.md`) takes only a plain command, so a command substitution sends a
+docs commit through the full gate. Keep body lines under 150 characters.
+
 **commitlint enforces this on every commit in a PR** (`commitlint.config.ts`, the "Validate commit
 messages" check). A header that fails blocks `CI complete`:
 

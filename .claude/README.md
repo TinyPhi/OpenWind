@@ -48,19 +48,30 @@ confirms docs kept pace, the loop's commit procedure ships. No new skill to lear
 
 ### Docs-only fast path
 
-A commit whose whole diff is Markdown or PNG images under `docs/` or `changelog.d/` needs no plan-lock,
-review, docs marker or `approve-ship`: `commit-gate.sh` lets it through. CI and the PR review are the gate
-for prose, and prettier, `pnpm check-adr-references` and `pnpm pr:preflight` still apply. The fast path is
-refused unless the whole command is a bare `git commit` (optionally after `cd <dir> &&` or with `-C <dir>`) with
-plain or quoted words after it: a chained command, `sh -c`, `eval`, `-c alias.…`, a `$(…)` message or a redirect sends it
-to the full gate, because anything more could change what lands after the check runs. It is also refused when the
-commit amends, runs during a merge, adds a symlink or an executable, adds a `.png` over 512 KB, or when the index
-differs from the working tree (code staged earlier cannot ride along). So write a message with `-m "…"` or `-F file`,
-not a command substitution. It does not cover `.claude/`, `.github/`, `CLAUDE.md`, scripts, code or config. It is not
-a bypass and writes nothing to `bypass.log`.
+A commit whose whole diff is Markdown under `changelog.d/`, `docs/tracker/week-log/` or the general docs
+needs no plan-lock, review, docs marker or `approve-ship`: `commit-gate.sh` lets it through. Specs
+(`docs/specs/`), ADRs (`docs/decisions/`), the rest of `docs/tracker/` and `docs/reviews/` keep the full gate, and
+so do images. CI and the PR review are the gate for prose, and prettier, `pnpm check-adr-references` and
+`pnpm pr:preflight` still apply. The fast path is refused unless the whole command is a bare `git commit`
+(optionally after `cd <dir> &&` or with `-C <dir>`) with plain or quoted words after it: a chained command,
+`sh -c`, `eval`, `-c alias.…`, a `$(…)` message or a redirect sends it to the full gate, because anything more
+could change what lands after the check runs. It is also refused when the commit amends (any spelling of
+`--amend`, quoted or abbreviated), runs during a merge, adds a symlink or an executable, or when the index differs
+from the working tree (code staged earlier cannot ride along). So write a docs commit message with `-m "…"` or
+`-F file`, not a command substitution. It does not cover `.claude/`, `.github/`, `CLAUDE.md`, scripts, code or
+config. It is not a bypass and writes nothing to `bypass.log`.
+
+**What the hook is for.** It is a guardrail against an agent's accidents, not a security boundary. A command built
+to get around it is out of scope: CI, code-owner review and the PR review are the gate for that. A later change to
+a hook is judged against the same bar.
+
+**Trial.** The fast path is on trial. Review it on 2027-01-24: compare the commit-gate entries in
+`.claude/state/bypass.log` and the friction notes in the week-log with the month before, and keep the fast path only
+if the bypasses fell.
 
 The fast path trusts the path rule, not the content: a docs-only commit that edits an ADR is still stopped by
-`protected-paths` on the edit, and CODEOWNERS plus the PR review cover what the hook cannot see.
+`protected-paths` on the edit, and CODEOWNERS plus the PR review cover what the hook cannot see. A merge commit
+that only resolves a docs conflict still takes the full gate (#1488).
 
 ### Docs stay in sync, commit by commit
 

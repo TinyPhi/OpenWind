@@ -11,10 +11,10 @@ are the gate (`.claude/README.md`), so two parts were cut that added friction wi
 
 ### Done
 
-- **Docs-only fast path:** a commit whose whole diff is Markdown or PNG images under `docs/` or `changelog.d/` needs no
-  plan-lock, review, docs marker or `approve-ship`. It is refused when the command also changes the index, amends,
-  runs during a merge, or touches any other file, and it does not cover `.claude/`, `.github/`, `CLAUDE.md`, scripts,
-  code or config.
+- **Docs-only fast path:** a commit whose whole diff is Markdown under `changelog.d/`, `docs/tracker/week-log/` or the
+  general docs needs no plan-lock, review, docs marker or `approve-ship`. It is refused when the command also changes
+  the index, amends, runs during a merge, or touches any other file, and it does not cover specs, ADRs, the rest of
+  `docs/tracker/`, `docs/reviews/`, images, `.claude/`, `.github/`, `CLAUDE.md`, scripts, code or config.
 - **Ship marker removed:** the review is already bound to `git diff HEAD`, and the gate already requires everything
   staged, so the marker's staged-tree hash checked the same thing a second time. `approve-ship` now binds to the
   review of the current diff, `write-review.sh` records the HEAD it ran at, and `ship-cleanup` uses that to tell a
@@ -26,8 +26,8 @@ are the gate (`.claude/README.md`), so two parts were cut that added friction wi
 
 - Not changed: the plan-lock and review for code, `/security-review` on sensitive paths, `protected-paths`,
   `destructive-guard`, the push gate's commit-message check, and `OPENWIND_AUTOPASS` and `OPENWIND_PLAN_AUTOPASS`.
-- Not done, as possible follow-ups: a fast path for a merge commit that only resolves a docs conflict, and a single
-  `pnpm ship` wrapper that runs the checks and writes the remaining markers.
+- Not done, as possible follow-ups: a fast path for a merge commit that only resolves a docs conflict (#1488), and a
+  single `pnpm ship` wrapper that runs the checks and writes the remaining markers.
 - Any PR touching `.claude/` needs a code-owner approval from someone other than its author.
 
 ### Review round 1 (PrabhuVijit, changes requested)
@@ -43,9 +43,23 @@ are the gate (`.claude/README.md`), so two parts were cut that added friction wi
   over 512 KB is off the fast path.
 - Cost: a commit message written as `-m "$(cat <<EOF …)"` leaves the fast path; use `-m "…"` or `-F file`.
 
+### Review round 2 (owner decisions on PrabhuVijit's eight questions)
+
+- Owner answers: the hook guards against an agent's accidents, not a determined bypass (README says so); the fast path
+  is a trial, reviewed on 2027-01-24 against the commit-gate entries in `bypass.log`; scope is week-log,
+  `changelog.d/` and general docs only; images leave the fast path; docs commit messages use `-m "…"` or `-F file`
+  (now in `.claude/rules/git-conventions.md`); the ship marker stays dropped; docs-only merge commits are a
+  follow-up (#1488); Vijit is the approver, because the PR is under the owner's account.
+- M-3: heredoc handling is removed. A `<<X` inside a quoted string or after a `#` hid a real commit from the check,
+  and both now exit 2 again, as on `main`. A real heredoc message takes the full gate.
+- G-4: any spelling that starts `--am` leaves the fast path (`--amen`, a quoted `'--amend'`), tested on the raw command.
+- S-3: the test script's header notes that other worktrees holding pending plan-locks cause the three environmental
+  failures. S-4 needs no change: a relative `-C` already resolves against the last `cd`, as git does.
+
 ### Verification
 
-- `bash scripts/test-claude-hooks.sh`: 106 passed, 3 failed locally. The same 3 (`dod_met` default, the `approve-plan`
-  prompt stamp, `edit-gate` after approval) fail on the unmodified branch here, where two other worktrees hold pending
-  plan-locks; CI's clean checkout is the gate for them. All 14 fast-path assertions pass, and the allow-case now runs
-  in a throwaway worktree instead of being skipped on a dirty tree.
+- `bash scripts/test-claude-hooks.sh`: 118 passed, 3 failed locally. The same 3 (`dod_met` default, the `approve-plan`
+  prompt stamp, `edit-gate` after approval) fail on the unmodified branch here, where other worktrees hold pending
+  plan-locks; CI's clean checkout is the gate for them. The fast-path assertions all pass, including the per-path
+  list (week-log, `changelog.d/` and general docs allowed; specs, ADRs, the tracker and reviews refused), the two
+  hidden-heredoc commits and the three amend spellings.

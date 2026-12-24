@@ -7,11 +7,12 @@
 #   - the human's `approve-ship` for this diff, unless OPENWIND_AUTOPASS=1
 # Exit 2 = block.
 #
-# Docs-only fast path: a commit whose whole diff is Markdown or PNG images under docs/ or changelog.d/ needs
-# none of the above. CI and the PR review are the gate for prose. The command must be a bare `git commit` (see
-# BARE_COMMIT below), and the path is refused when the commit amends, adds a symlink, an executable or a large image,
-# when the index differs from the working tree, or when anything else is touched, so it cannot be used to carry code
-# through. It does not apply to .claude/, .github/, CLAUDE.md or any code or config.
+# Docs-only fast path: a commit whose whole diff is Markdown under changelog.d/, docs/tracker/week-log/ or the
+# general docs (not docs/specs/, docs/decisions/, docs/tracker/ or docs/reviews/) needs none of the above. CI and the
+# PR review are the gate for prose. The command must be a bare `git commit` (see BARE_COMMIT below), and the path is
+# refused when the commit amends, adds a symlink or an executable, when the index differs from the working tree, or
+# when anything else is touched, so it cannot be used to carry code through. It does not apply to .claude/, .github/,
+# CLAUDE.md or any code or config. This hook is a guardrail against an agent's accidents (see .claude/README.md).
 #
 # Worktree-aware: this hook is spawned with cwd == the main checkout regardless of what
 # the actual Bash command targets (the harness resets the session shell's cwd after every
@@ -38,10 +39,7 @@ function gitSub(c, s) {
 }
 // Strip QUOTED SPANS (their content is data: messages, grep patterns, echo text) before detecting a
 // real subcommand - so `grep "git commit"` / `echo "...git commit..."` are not treated as commits.
-// Heredoc bodies are data too: a file written with cat and a heredoc (a review, a PR body) may mention a commit.
-// Only the body is dropped, so a command on the same line as the marker (cat <<EOF | git commit -F -) still counts.
-const noDoc = cmd.replace(/(<<-?\s*(["\x27]?)(\w+)\2[^\n]*\n)[\s\S]*?\n[ \t]*\3[ \t]*(?=\n|$)/g, "$1");
-const noStr = noDoc.replace(/"[^"]*"/g, " ").replace(/\x27[^\x27]*\x27/g, " ");
+const noStr = cmd.replace(/"[^"]*"/g, " ").replace(/\x27[^\x27]*\x27/g, " ");
 if (!gitSub(noStr, "commit")) process.exit(0);
 if (/--help\b|\s-h\b|--version\b/.test(cmd)) process.exit(0);
 const targetDir = ctx.targetDirFromCommand(cmd, fallbackRepo);
@@ -65,10 +63,12 @@ function sha(gitArgs) {
 const ARG = /(?:"[^"$`\\]*"|\x27[^\x27]*\x27|[^\s;&|<>(){}`$\\"\x27]+)/.source;
 const SP = "[ \\t]+";
 const BARE_COMMIT = new RegExp("^(?:cd" + SP + ARG + SP + "&&" + SP + ")?git(?:" + SP + "-C" + SP + ARG + ")?" + SP + "commit(?:" + SP + ARG + ")*[ \\t]*$");
-const PNG_MAX_BYTES = 512 * 1024;
+// Prose the owner has put on the fast path. Specs, ADRs, the tracker and review findings keep the full gate.
+const FAST_PATH_DOC = /^(?:changelog\.d\/.+\.md|docs\/tracker\/week-log\/.+\.md|docs\/(?!specs\/|decisions\/|tracker\/|reviews\/).+\.md)$/i;
 function docsOnlyCommit() {
   if (!BARE_COMMIT.test(cmd.trim())) return false;
-  if (/--amend\b/.test(noStr)) return false;
+  // Git takes any unambiguous prefix of --amend, and a quoted spelling is not seen once quotes are stripped, so look at the raw text.
+  if (/--am/.test(cmd)) return false;
   const mergeHead = ctx.sh("git rev-parse --git-path MERGE_HEAD", repo);
   if (mergeHead && fs.existsSync(require("path").resolve(repo, mergeHead))) return false;
   // What lands is the index, what the checks below read is the working tree: they must be the same, so
@@ -77,12 +77,7 @@ function docsOnlyCommit() {
   // A symlink, a submodule or an executable named like a doc is not prose.
   if (ctx.sh("git diff HEAD --raw --no-renames", repo).split("\n").some((l) => /^:(?:120000|160000|100755) |^:\d{6} (?:120000|160000|100755) /.test(l))) return false;
   const files = ctx.sh("git diff HEAD --name-only --no-renames", repo).split("\n").filter(Boolean);
-  if (files.length === 0 || !files.every((f) => /^(docs|changelog\.d)\/.+\.(md|png)$/i.test(f))) return false;
-  // Nobody reviews a binary in a diff, so an image is allowed only while it is small.
-  for (const f of files) {
-    if (!/\.png$/i.test(f)) continue;
-    try { if (fs.statSync(require("path").join(repo, f)).size > PNG_MAX_BYTES) return false; } catch (e) { /* deleted: nothing to carry */ }
-  }
+  if (files.length === 0 || !files.every((f) => FAST_PATH_DOC.test(f))) return false;
   return true;
 }
 if (docsOnlyCommit()) process.exit(0);
@@ -115,7 +110,7 @@ if (fails.length === 0) process.exit(0);
 process.stderr.write(
   "COMMIT GATE - blocked git commit on " + branch + " (repo: " + repo + ")\n- " + fails.join("\n- ") + "\n" +
   "Complete the pipeline: finish all edits -> stage every change -> /review, then write-review.sh -> write-docs-marker.sh -> commit.\n" +
-  "A diff of only Markdown or PNG images under docs/ or changelog.d/ needs none of this.\n" +
+  "A diff of only Markdown under changelog.d/, the week-log or general docs needs none of this (see .claude/README.md).\n" +
   "Bootstrap/hotfix bypass (logged): SHIP_BYPASS=1 git commit ...\n"
 );
 process.exit(2);

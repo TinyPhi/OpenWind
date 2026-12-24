@@ -6,6 +6,10 @@
 # assertions are skipped locally when the working tree has uncommitted changes — they
 # always run in CI's clean checkout. No network. Side effects (a temp file + .claude/state)
 # are cleaned up on exit (existing .claude/state is saved and restored).
+# Running it on a machine with other worktrees: a plan-lock or review pending in another worktree makes
+# the bare "approve-plan" and "approve-ship" prompts ambiguous. On one such machine three tests (the dod_met
+# default, the approve-plan stamp and edit-gate after approval) failed on the unmodified branch too, most
+# likely for that reason. If they fail locally, rerun in a clean clone; CI's clean checkout is the reference run.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)" || exit 1
 # Hermetic: an owner's graduated-trust and bypass switches (in the shell or in settings.local.json), and a
@@ -379,7 +383,7 @@ ck 0 "colocated route unit test is not treated as a new route" "$(guardrails app
 # Paired with its unit test so only the isolation check can fail here.
 ck 1 "new route file without an isolation test still fails" "$(guardrails apps/api/src/routes/foo/bar.ts apps/api/src/routes/foo/bar.test.ts)"
 
-echo "docs-only fast path (a diff of only docs/ or changelog.d/ Markdown or images):"
+echo "docs-only fast path (a diff of only week-log, changelog.d/ or general docs Markdown):"
 rm -rf .claude/state
 git reset -q -- "$TMP" 2>/dev/null || true
 rm -f "$TMP"
@@ -417,14 +421,16 @@ git add "$TMP"
 rm -f "$TMP"
 ck 2 "docs-only is blocked when staged code is absent from the working tree" "$(gc 'git commit -m x')"
 git reset -q -- "$TMP"
-head -c 600000 /dev/zero >docs/_hooktest_big.png
-git add docs/_hooktest_big.png
-ck 2 "an image over the size cap is not on the fast path" "$(gc 'git commit -m x')"
-git reset -q -- docs/_hooktest_big.png
-rm -f docs/_hooktest_big.png
-# A heredoc body is data: writing a file that mentions a commit is not a commit.
-HD=$(printf '{"tool_name":"Bash","tool_input":{"command":"cat > /dev/null <<EOF\\ngit commit -m x\\nEOF"}}' | "$H/commit-gate.sh" >/dev/null 2>&1; echo $?)
-ck 0 "a heredoc body that mentions git commit is not a commit" "$HD"
+printf 'x' >docs/_hooktest_img.png
+git add docs/_hooktest_img.png
+ck 2 "an image is not on the fast path" "$(gc 'git commit -m x')"
+git reset -q -- docs/_hooktest_img.png
+rm -f docs/_hooktest_img.png
+# A quoted or commented heredoc marker must not hide a real commit: both stay blocked, as on main.
+M3A=$(printf '{"tool_name":"Bash","tool_input":{"command":"echo \\"<<X\\"\\ngit commit -m y\\nX"}}' | "$H/commit-gate.sh" >/dev/null 2>&1; echo $?)
+ck 2 "a quoted heredoc marker does not hide a commit" "$M3A"
+M3B=$(printf '{"tool_name":"Bash","tool_input":{"command":"true # <<X\\ngit commit -m y\\nX"}}' | "$H/commit-gate.sh" >/dev/null 2>&1; echo $?)
+ck 2 "a commented heredoc marker does not hide a commit" "$M3B"
 # The allow-case runs in a clean throwaway worktree with this checkout's hooks, so a dirty working tree
 # here cannot skip it.
 FP_WT="$(mktemp -d)/ow-hooktest-fastpath"
@@ -437,6 +443,27 @@ if git worktree add -q --detach "$FP_WT" HEAD >/dev/null 2>&1; then
   ck 0 "docs-only diff commits through a leading cd" "$(fp '{"tool_name":"Bash","tool_input":{"command":"cd . && git commit -m x"}}')"
   ck 2 "a second command on the next line leaves the fast path" "$(fp '{"tool_name":"Bash","tool_input":{"command":"git commit -m x\ngit push"}}')"
   ck 2 "a message with a command substitution leaves the fast path" "$(fp '{"tool_name":"Bash","tool_input":{"command":"git commit -m \"$(cat f)\""}}')"
+  ck 2 "an abbreviated --amend leaves the fast path" "$(fp '{"tool_name":"Bash","tool_input":{"command":"git commit --amen -m x"}}')"
+  ck 2 "a quoted --amend leaves the fast path" "$(fp '{"tool_name":"Bash","tool_input":{"command":"git commit \u0027--amend\u0027 -m x"}}')"
+  ck 2 "a plain --amend leaves the fast path" "$(fp '{"tool_name":"Bash","tool_input":{"command":"git commit --amend -m x"}}')"
+  git -C "$FP_WT" reset -q -- docs/_hooktest_tmp.md
+  rm -f "$FP_WT/docs/_hooktest_tmp.md"
+  # Which docs are on the fast path: the week-log, changelog fragments and general docs. Specs, ADRs, the
+  # tracker and review findings keep the full gate. One staged file per case.
+  mkdir -p "$FP_WT/changelog.d" "$FP_WT/docs/tracker/week-log" "$FP_WT/docs/specs" "$FP_WT/docs/decisions" "$FP_WT/docs/reviews"
+  for p in changelog.d/_hooktest_tmp.md docs/tracker/week-log/_hooktest_tmp.md docs/runbooks/_hooktest_tmp.md \
+    docs/specs/_hooktest_tmp.md docs/decisions/_hooktest_tmp.md docs/tracker/_hooktest_tmp.md docs/reviews/_hooktest_tmp.md; do
+    mkdir -p "$FP_WT/$(dirname "$p")"
+    printf '# t\n' >"$FP_WT/$p"
+    git -C "$FP_WT" add "$p"
+    case "$p" in
+      changelog.d/* | docs/tracker/week-log/* | docs/runbooks/*) want=0 ;;
+      *) want=2 ;;
+    esac
+    ck "$want" "path rule: $p ($([ "$want" = 0 ] && echo fast path || echo full gate))" "$(fp '{"tool_name":"Bash","tool_input":{"command":"git commit -m x"}}')"
+    git -C "$FP_WT" reset -q -- "$p"
+    rm -f "$FP_WT/$p"
+  done
   git worktree remove --force "$FP_WT" >/dev/null 2>&1
 else
   echo "  skip  fast-path ALLOW assertions (could not create a test worktree in this environment)"
