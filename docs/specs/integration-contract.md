@@ -111,7 +111,8 @@ decided by one **precedence rule**:
 2. **If it has none, `created_by` decides, as today.** This covers work items a service created
    through the existing third-party ticket API, with no source block, after #1473 enables minting and
    before T3 lands. Such an item is never moved by a slug transfer: it stays with the service that
-   created it, and an admin handles it by hand (#1505).
+   created it. When that service is replaced, a tenant admin reassigns or closes its open pre-T3 items
+   by hand; the successor never reaches them through the slug (#1505).
 
 Every work item carries the column (C1), so the check reads two values on the row and needs no join.
 For an item with a `source_system`, it gives the same answer as the creator test until a transfer,
