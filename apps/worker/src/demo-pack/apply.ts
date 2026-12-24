@@ -106,7 +106,31 @@ export interface ApplyResult {
   plannedChanges?: PlannedChange[];
   refusedEdits?: RefusedEdit[];
   outboundActions?: string[];
+  /** Dry-run only: the rows each config/*.sql file changed before the transaction was rolled back. */
+  configPreview?: ConfigSqlPreview[];
   notes?: string[];
+}
+
+export interface TableChange {
+  /** schema-qualified table name, e.g. public.entity_types */
+  table: string;
+  inserted: number;
+  updated: number;
+  deleted: number;
+}
+
+export interface ConfigSqlPreview {
+  file: string;
+  /** Only tables the file changed, sorted by name. */
+  tables: TableChange[];
+}
+
+export interface TableStatRow {
+  schemaname: string;
+  relname: string;
+  n_tup_ins: unknown;
+  n_tup_upd: unknown;
+  n_tup_del: unknown;
 }
 
 export async function assertApplicableTenant(
@@ -202,6 +226,112 @@ async function runConfigSqlInTx(
         sql.raw(modeGuard + processed + tenantGuardSql(safeTenantId)),
       );
     }
+  }
+}
+
+// The current transaction's own row counts per table. postgres-js reports only the last statement
+// of a multi-statement query, so the preview reads what the server counted instead.
+const XACT_TABLE_STATS = sql`SELECT schemaname, relname, n_tup_ins, n_tup_upd, n_tup_del FROM pg_stat_xact_user_tables`;
+
+function statKey(row: TableStatRow): string {
+  return `${row.schemaname}.${row.relname}`;
+}
+
+/** The rows each table gained, changed and lost between two pg_stat_xact_user_tables reads. */
+export function diffTableStats(
+  before: readonly TableStatRow[],
+  after: readonly TableStatRow[],
+): TableChange[] {
+  const prior = new Map(before.map((r) => [statKey(r), r]));
+  const changes: TableChange[] = [];
+  for (const row of after) {
+    const was = prior.get(statKey(row));
+    const change: TableChange = {
+      table: statKey(row),
+      inserted: Number(row.n_tup_ins) - Number(was?.n_tup_ins ?? 0),
+      updated: Number(row.n_tup_upd) - Number(was?.n_tup_upd ?? 0),
+      deleted: Number(row.n_tup_del) - Number(was?.n_tup_del ?? 0),
+    };
+    if (change.inserted || change.updated || change.deleted) {
+      changes.push(change);
+    }
+  }
+  return changes.sort((a, b) => a.table.localeCompare(b.table));
+}
+
+async function readTableStats(tx: DbOrTx): Promise<TableStatRow[]> {
+  const rows: unknown = await tx.execute(XACT_TABLE_STATS);
+  // postgres-js returns the rows of a single SELECT as an array of plain objects.
+  return Array.isArray(rows) ? (rows as TableStatRow[]) : [];
+}
+
+/**
+ * Dry-run counterpart of runConfigSqlInTx: each file runs exactly as an apply runs it, guards
+ * included, in the caller's transaction, which the caller then rolls back. The preview is the row
+ * counts the server recorded for that file.
+ */
+async function previewConfigSqlInTx(
+  tx: DbOrTx,
+  pack: LoadedPack,
+  tenantId: string,
+): Promise<ConfigSqlPreview[]> {
+  const safeTenantId = z
+    .string()
+    .regex(UUID_RE, "Invalid UUID")
+    .parse(tenantId);
+  const modeGuard =
+    pack.manifest.mode === "solution"
+      ? realTenantGuardSql(safeTenantId)
+      : sandboxGuardSql(safeTenantId);
+  const preview: ConfigSqlPreview[] = [];
+  for (const file of pack.configSql) {
+    // safeTenantId is validated against UUID_RE directly above, so the substitution cannot inject SQL.
+    const processed = file.sql.replaceAll(
+      "'{TENANT_ID}'",
+      `'${safeTenantId}'::uuid`,
+    );
+    if (processed.trim().length === 0) {
+      preview.push({ file: file.path, tables: [] });
+      continue;
+    }
+    try {
+      const before = await readTableStats(tx);
+      await tx.execute(
+        sql.raw(modeGuard + processed + tenantGuardSql(safeTenantId)),
+      );
+      const after = await readTableStats(tx);
+      preview.push({ file: file.path, tables: diffTableStats(before, after) });
+    } catch (err) {
+      // The guards report through the database error's message, so keep it. Drizzle wraps that
+      // error as `cause` under a "Failed query: <sql>" message, which is not worth repeating.
+      const dbError =
+        err instanceof Error && err.cause instanceof Error ? err.cause : err;
+      const message =
+        dbError instanceof Error && dbError.message
+          ? `: ${dbError.message.slice(0, 300)}`
+          : "";
+      throw new PackApplyError([
+        `dry-run: ${file.path} failed: ${formatLastError(err)}${message} — nothing was written`,
+      ]);
+    }
+  }
+  return preview;
+}
+
+interface SolutionTxResult {
+  skipped: boolean;
+  scheduleRules: number;
+  automationRules: number;
+  configPreview?: ConfigSqlPreview[];
+}
+
+/** Thrown inside a dry-run transaction so it rolls back; carries the result out. */
+class DryRunRollback extends Error {
+  readonly result: SolutionTxResult;
+  constructor(result: SolutionTxResult) {
+    super("dry-run rollback");
+    this.name = "DryRunRollback";
+    this.result = result;
   }
 }
 
@@ -610,11 +740,7 @@ async function applySolutionPack(
   };
   const typeNames = [...new Set(pack.plan.scheduleRules.map((r) => r.type))];
 
-  let txResult: {
-    skipped: boolean;
-    scheduleRules: number;
-    automationRules: number;
-  };
+  let txResult: SolutionTxResult;
   try {
     txResult = await withTenantContext(tenantId, async (tx) => {
       // Serialize concurrent applies per (tenant_id, pack_id) for the duration of this transaction.
@@ -753,6 +879,16 @@ async function applySolutionPack(
         });
       }
 
+      if (dryRun) {
+        // Run the config SQL for its preview, then throw so the transaction rolls back.
+        throw new DryRunRollback({
+          skipped: false,
+          scheduleRules: scheduleRulesCount,
+          automationRules: automationRulesCount,
+          configPreview: await previewConfigSqlInTx(tx, pack, tenantId),
+        });
+      }
+
       return {
         skipped: false,
         scheduleRules: scheduleRulesCount,
@@ -760,6 +896,14 @@ async function applySolutionPack(
       };
     });
   } catch (err) {
+    if (!(err instanceof DryRunRollback)) {
+      await recordSolutionApplyFailure(err);
+      throw err;
+    }
+    txResult = err.result;
+  }
+
+  async function recordSolutionApplyFailure(err: unknown): Promise<void> {
     if (!dryRun) {
       const lastError = formatLastError(err);
       logger.error(
@@ -801,7 +945,6 @@ async function applySolutionPack(
         );
       }
     }
-    throw err;
   }
 
   if (txResult.skipped) {
@@ -891,10 +1034,8 @@ async function applySolutionPack(
     plannedChanges: tracking.plannedChanges,
     refusedEdits: tracking.refusedEdits,
     outboundActions,
-    ...(dryRun
-      ? {
-          notes: ["config/*.sql changes are not previewed in dry-run mode."],
-        }
+    ...(txResult.configPreview !== undefined
+      ? { configPreview: txResult.configPreview }
       : {}),
   };
 }

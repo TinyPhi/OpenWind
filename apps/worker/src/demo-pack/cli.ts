@@ -165,8 +165,16 @@ function printResult(result: ApplyResult): void {
       out("Declared outbound actions:");
       for (const a of result.outboundActions) out(`  ${a}`);
     }
-    if (result.dryRun) {
-      out("Note: config/*.sql changes are not previewed in dry-run mode.");
+    if (result.configPreview && result.configPreview.length > 0) {
+      out("Config SQL (run, then rolled back):");
+      for (const f of result.configPreview) {
+        out(`  ${f.file}${f.tables.length === 0 ? ": no rows changed" : ""}`);
+        for (const t of f.tables) {
+          out(
+            `    ${t.table}: +${t.inserted} inserted, ~${t.updated} updated, -${t.deleted} deleted`,
+          );
+        }
+      }
     }
     return;
   }

@@ -1,0 +1,33 @@
+## 2026-12-24 — Solution packs: the dry run previews config SQL
+
+**Session type:** Code
+**PR:** the one that carries this file
+**Branch:** `fix/PLAT-1497-dry-run-preview`
+
+Closes #1497, a follow-up from the approval review of #1490 (ADR-022 Amendment 2, Decision 5: no production
+solution pack is applied until a dry run previews its configuration).
+
+### Done
+
+- **`apps/worker/src/demo-pack/apply.ts`:** in a solution-mode dry run, after the schedule and automation rules
+  are planned, each `config/*.sql` file runs inside the apply transaction exactly as an apply runs it (mode guard,
+  file, tenant guard). The transaction is then rolled back by a private `DryRunRollback` error that carries the
+  result out. `ApplyResult.configPreview` lists, per file, each table it changed with rows inserted, updated and
+  deleted. A failing file is reported as `dry-run: <file> failed: <error> — nothing was written`, and no
+  `last_error` is recorded. The error keeps the database's own message (taken from Drizzle's `cause`), so a guard
+  that fires says why, for example "pack config SQL changed the tenant setting or the role".
+- **`cli.ts`:** prints the preview in place of the old "not previewed" note.
+- **Tests:** unit tests in `solution-apply.test.ts`, and `tests/isolation/solution-pack-dry-run.isolation.test.ts`
+  against real Postgres: the preview's per-table counts, no row left behind in any config, version or audit table,
+  a failing second file rolling back the first, the tenant guard's message reaching the operator, and a sandbox tenant
+  refused.
+
+### Good to know
+
+- **The counts come from `pg_stat_xact_user_tables`, not the driver.** postgres-js returns only the last statement's
+  result for a multi-statement query, and its count was wrong too, so command tags could not be the preview. The
+  server's own per-transaction counters are exact, cover every table (trigger writes included), and `app_user` can
+  read them. An `UPDATE` counts each row version, so two updates of one row show as 2.
+- **The preview runs after the rules are planned**, the same order as a real apply, so on a first apply a schedule
+  rule for a type the config SQL creates is still reported missing. That predates this change.
+- `loader.test.ts` has three tests that fail on Windows (symlink permission, path separator) and pass on Linux CI.
