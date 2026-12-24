@@ -3,7 +3,7 @@
 > One small, fixed, versioned contract that every product (ours or a customer's) uses to hand a work
 > item to OpenWind and learn its outcome. OpenWind runs the process; the product keeps the thing.
 
-status: draft
+status: review
 created: 2026-12-24
 updated: 2026-12-24
 issue: #1472 (owner of the spec: PrabhuVijit; reviewer: abmish)
@@ -49,7 +49,7 @@ ADR-020 test: this is the one contract every product uses. It replaces a bespoke
 | existing ticket API | `POST /api/v1/tickets` requires `title`, `assignedTo`, `dueDate` and `remark` (`apps/api/src/routes/third-party/tickets.ts`, `docs/specs/mandatory-ticket-fields.md`). The contract adds to that call and does not loosen it, except as Q-3 decides                                                                                                                                                                                                                                                  |
 | out of scope        | inbound email (it needs `/security-review` before it is specified; see Phase 5); sheet or CSV import (after that); any domain field, calculation or capture channel in OpenWind; anything only one product needs; cross-tenant or platform-level callers (ADR-010 Tier 2 stays deferred); parallel approval (#65)                                                                                                                                                                                    |
 
-## §D Decisions in this spec (proposed; the owner confirms in review)
+## §D Decisions in this spec (agreed 2026-12-24; the ADR-level ones are drafted as ADR-012 Amendment 2)
 
 **D1. One fact, one owner.** The product owns the thing's state and fields. OpenWind owns the work
 item's state, assignee, due date, evidence and decision. Neither side writes the other's facts. OpenWind
@@ -400,13 +400,15 @@ level.
 | elevation of privilege | a service uses a mention or assignment to reach other tickets                 | ADR-012 S5 and S6 unchanged (V9)                                                                 |
 | elevation of privilege | an evidence link is used to make OpenWind call an internal host               | OpenWind never fetches a link (R8)                                                               |
 
-## Open questions for the owner
+## Questions (answered 2026-12-24)
 
-Each needs an answer before its phase starts. Where an answer changes the schema or API contract of
-an existing package, it may also need an ADR amendment (humans write it); the spec does not decide
-that.
+PrabhuVijit agreed every proposed answer below on 2026-12-24 (PR #1484). The answers that change the
+schema or API contract of an existing package are drafted as **ADR-012 Amendment 2**, decisions C1
+to C10, in [adr-012-amendment-2-draft.md](adr-012-amendment-2-draft.md): Q-1, Q-2, Q-3, Q-4, Q-6,
+Q-7, Q-8, Q-9, Q-10 and Q-11. A human places that text in ADR-012 as Proposed and accepts it; until
+then they are not settled. Q-5 and Q-12 are this spec's own defaults.
 
-| id   | question                                                                                                                                                                                                                                                                             | proposed answer                                                                                                                                                                                                                                                                      |
+| id   | question                                                                                                                                                                                                                                                                             | answer (agreed)                                                                                                                                                                                                                                                                      |
 | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Q-1  | Where does the source block live: platform columns on every work item, or entity fields each workflow declares (the vendor-approval pattern)?                                                                                                                                        | Platform columns. V3 needs a unique constraint, and per-workflow fields cannot carry one. This changes the entity-engine contract, so it likely needs an ADR amendment                                                                                                               |
 | Q-2  | If the source changes while an approver is looking, refuse the decision (R6 as written) or record it with a flag?                                                                                                                                                                    | Refuse, so a decision is always on the version shown. The approver reloads and decides again                                                                                                                                                                                         |
@@ -425,9 +427,9 @@ that.
 
 | id  | task                                                                                                                                                             | phase | status | depends    |
 | --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ------ | ---------- |
-| T1  | Owner answers Q-1 to Q-12; any ADR amendment those answers need is written by a human                                                                            | 0     | todo   | —          |
-| T2  | `/spec-review` on this spec; fix blockers; status → review                                                                                                       | 0     | todo   | —          |
-| T3  | Source block on create and read, contract version check, duplicate open ref 409 (R1, R2, R11, V3)                                                                | 1     | todo   | T1, #1473  |
+| T1  | Owner answers Q-1 to Q-12; any ADR amendment those answers need is written by a human                                                                            | 0     | done   | —          |
+| T2  | `/spec-review` on this spec; fix blockers; status → review                                                                                                       | 0     | done   | —          |
+| T3  | Source block on create and read, contract version check, duplicate open ref 409 (R1, R2, R11, V3); starts once ADR-012 Amendment 2 is accepted                   | 1     | todo   | T1, #1473  |
 | T4  | Copied-field list on the workflow, read-only in OpenWind, redaction (R3, V2)                                                                                     | 1     | todo   | T3         |
 | T5  | Source update with ordering, timeline entry (R5)                                                                                                                 | 1     | todo   | T3         |
 | T6  | Isolation tests for every new row and route (R15)                                                                                                                | 1     | todo   | T3–T5      |

@@ -38,3 +38,11 @@ the thing. This spec is the one contract both sides meet at.
 ### Verification
 
 - Docs only: `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm test:isolation` N/A. Prettier run on the changed files.
+
+### Later the same day: the questions answered
+
+- PrabhuVijit agreed all twelve proposed answers. The spec moves to `review`, with T1 and T2 done.
+- The ten answers that change an existing contract (Q-1 to Q-4 and Q-6 to Q-11) are drafted as ADR-012 Amendment 2,
+  decisions C1 to C10, in `docs/specs/adr-012-amendment-2-draft.md`. ADR files are protected from agent edits, so the
+  draft says how to place it: append it to ADR-012, update its header and the ADR index, and add pointer notes under
+  ADR-010 Decision 3 and ADR-002 Amendment 1. A human places and accepts it; T3 starts after that.
