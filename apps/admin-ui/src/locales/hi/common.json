@@ -2276,5 +2276,27 @@
       "tableSensitivity": "Sensitivity of the table",
       "tableSensitivityHint": "Personal or financial redacts every column in the audit trail and in partner reads, whatever the column says. Public and internal leave each column to its own setting."
     }
+  },
+  "workflowRoles": {
+    "title": "Roles in use",
+    "description": "The roles each workflow's transitions name, and how many people in your organisation hold each.",
+    "workflow": "Workflow",
+    "role": "Role",
+    "holders": "People",
+    "status": "Status",
+    "statuses": {
+      "held": "Held",
+      "held_by_nobody": "Nobody holds it yet",
+      "not_defined": "Not defined in the project",
+      "unverified": "Could not be checked"
+    },
+    "unverified": "The identity provider could not be read, so these roles are not checked.",
+    "empty": "No workflow uses a role yet.",
+    "loadFailed": "Roles in use could not be loaded.",
+    "installNotDefined": "Installed. These roles are not defined in the project, so no one can hold them: {{roles}}.",
+    "installHeldByNobody": "Installed. No one holds these roles yet: {{roles}}.",
+    "installUnverified": "Installed. The roles could not be checked against the identity provider.",
+    "saveHeldByNobody": "Saved. No one holds these roles yet: {{roles}}.",
+    "saveUnverified": "Saved. The roles could not be checked against the identity provider."
   }
 }
