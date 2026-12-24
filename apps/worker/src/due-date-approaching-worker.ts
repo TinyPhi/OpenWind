@@ -16,7 +16,7 @@
  */
 
 import { Worker } from "@platform/telemetry";
-import { eq, and } from "drizzle-orm";
+import { eq, and, sql } from "drizzle-orm";
 import { withTenantContext, outboxEvents, entityInstances } from "@platform/db";
 import { logger } from "@platform/logger";
 import { connection } from "./queues.js";
@@ -73,6 +73,32 @@ export const dueDateApproachingWorker = new Worker<DueDateJobData>(
         logger.info(
           { tenantId, instanceId, outboxEventId },
           "Due date approaching: due date already passed — skipping (overdue path covers this)",
+        );
+        return;
+      }
+
+      // One approaching event per ticket and due date, for the same reasons as the overdue job: a
+      // retry, a re-add after a Redis flush, or a second job for the same date (a restore re-arms
+      // one while the first is still queued) would send the people on the ticket two warnings.
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtextextended(${`due-date-approaching:${tenantId}:${instanceId}`}, 0))`,
+      );
+      const [alreadyFired] = await tx
+        .select({ id: outboxEvents.id })
+        .from(outboxEvents)
+        .where(
+          and(
+            eq(outboxEvents.tenantId, tenantId),
+            eq(outboxEvents.eventType, "entity.due_date_approaching"),
+            sql`${outboxEvents.payload} ->> 'instanceId' = ${instanceId}`,
+            sql`${outboxEvents.payload} ->> 'dueDate' = ${dueDate}`,
+          ),
+        )
+        .limit(1);
+      if (alreadyFired) {
+        logger.info(
+          { tenantId, instanceId, dueDate, outboxEventId },
+          "Due date approaching: already fired for this due date — skipping",
         );
         return;
       }

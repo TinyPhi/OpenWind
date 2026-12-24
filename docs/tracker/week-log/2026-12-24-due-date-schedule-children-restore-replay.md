@@ -14,9 +14,10 @@ a path that writes or restores a due date without going through the one place th
 - **#1502:** `restoreEntity` reads the due dates of the batch before clearing `deleted_at`, then writes a fresh
   scheduled row for each restored ticket whose date is ahead. Archive marks the old row delivered, and
   `rescheduleDueDate` marks any pending row delivered first, so an archive and restore twice leaves one.
-- **#1503:** the overdue worker takes a per-ticket advisory lock and skips when an `entity.due_date_overdue`
-  already exists for the same ticket and due date. This also closes the case the issue did not name: a restore
-  re-arms a second job for the same date while the first is still queued.
+- **#1503:** the overdue and approaching workers each take a per-ticket advisory lock and skip when their event
+  (`entity.due_date_overdue`, `entity.due_date_approaching`) already exists for the same ticket and due date.
+  This also closes the case the issue did not name: a restore re-arms a second job for the same date while the
+  first is still queued, which would have sent a second approaching warning.
 - The four comments that cited the missing `ui-feature-checklist-and-rules.md §2.8` now cite R7 of the spec
   (#1507, first part). The `§2.4` and `§2.5` citations in `notification-recipients.ts` are notification rules
   and stay for the rest of #1507.
@@ -33,15 +34,14 @@ a path that writes or restores a due date without going through the one place th
 
 ### Verification
 
-- Prove-It: the API test failed on the old code (0 rows for the sub-ticket; the driver error on restore), and the
-  worker replay test wrote 2 events for a replay and for two concurrent jobs. All pass with the fix.
+- Prove-It: the API test failed on the old code (0 rows for the sub-ticket; the driver error on restore), and both
+  worker replay tests wrote 2 events for a replay and for two concurrent jobs. All pass with the fix.
 - New: `apps/api/tests/isolation/due-date-scheduling.isolation.test.ts` (4) and
-  `apps/worker/tests/isolation/due-date-overdue-replay.isolation.test.ts` (5), both against a real Postgres.
-  The worker's unit test gained one case.
+  `apps/worker/tests/isolation/due-date-overdue-replay.isolation.test.ts` (5) and
+  `due-date-approaching-replay.isolation.test.ts` (5), all against a real Postgres.
+  Each worker's unit test gained one case.
 
 ### Good to know
 
-- The overdue guard compares the due date as the job carries it with the one stored on the earlier event, both
+- The overdue and approaching guards compare the due date as the job carries it with the one stored on the earlier event, both
   from `toISOString()`. A row written by an older build has the same format.
-- Nothing here changes the approaching job. A second approaching signal for the same date is possible after a
-  restore and is not covered; it is a notification, not an automation trigger.
