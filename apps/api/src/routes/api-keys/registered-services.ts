@@ -31,7 +31,8 @@ const UpdateRegisteredServiceSchema = z
 const ServiceIdParamSchema = z.object({ id: z.guid() });
 
 const TransferSlugSchema = z.object({
-  targetServiceId: z.string().uuid(),
+  // The same check as the :id param, so a service id is accepted or refused alike in both places.
+  targetServiceId: z.guid(),
 });
 
 function refuseApiKeyCaller(userId: string): boolean {

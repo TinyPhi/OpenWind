@@ -440,6 +440,46 @@ describe("registered-services routes (#1473 PR 2 / #1508)", () => {
     expect(mockWriteAuditEntry).not.toHaveBeenCalled();
   });
 
+  // #1536 review S-1: targetServiceId uses the same check as :id. This id is well-formed but its
+  // variant digit is not RFC 4122, which z.string().uuid() refused and Postgres accepts.
+  it("accepts a well-formed non-RFC targetServiceId and looks it up", async () => {
+    mockSelectQueue.push(
+      [
+        {
+          id: SVC_A,
+          name: "Old",
+          sourceSlug: "assetflow",
+          status: "active",
+        },
+      ],
+      [],
+    );
+    const res = await makeApp().request(`/services/${SVC_A}/transfer-slug`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        targetServiceId: "33333333-3333-3333-3333-333333333333",
+      }),
+    });
+    expect(res.status).toBe(404);
+    expect(mockSelectQueue).toHaveLength(0);
+  });
+
+  it("refuses a malformed targetServiceId with 400 before any database query", async () => {
+    mockSelectQueue.push([{ id: SVC_A, status: "active" }]);
+    const res = await makeApp().request(`/services/${SVC_A}/transfer-slug`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetServiceId: "not-a-uuid" }),
+    });
+    expect(res.status).toBe(400);
+    const json = await res.json();
+    expect(json.error).toBe("VALIDATION_ERROR");
+    expect(json.fields[0].field).toBe("targetServiceId");
+    expect(mockSelectQueue).toHaveLength(1);
+    expect(mockWriteAuditEntry).not.toHaveBeenCalled();
+  });
+
   it("maps concurrent unique violation on transfer-slug to 409 SOURCE_SLUG_IN_USE", async () => {
     mockSelectQueue.push(
       [
