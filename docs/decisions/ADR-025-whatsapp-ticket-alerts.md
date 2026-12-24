@@ -12,7 +12,7 @@ ADR-014 (notification retry and escalation), ADR-016 (on-call routing — SMS/Wh
 #368, #570, #6, #639, #641, #1229. Implementation PR: #1220 (draft until this ADR is accepted).
 **Supersedes:** —
 **Superseded by:** —
-**Amended by:** Amendment 1 (2026-12-23, Proposed), at the end of this document
+**Amended by:** Amendment 1 (2026-12-23, Accepted), at the end of this document
 
 > **Update (2026-12-23).** #1220 is merged (`fa1688fc`), so the table "Gaps verified in #1220" and the "Implementation plan" were a to-do list that is now history. The plan is removed; the gap table stays as the record of what the review found. Worker fixes since: #1443 and #1444.
 
@@ -252,7 +252,7 @@ NMS holds the sender and the Meta account either way; OpenWind only sends the re
 organisation's key. Both options are supported; the organisation decides. Message cost is billed
 to the organisation's NMS project.
 
-> **Owner decision (2026-12-23, in conversation; linked from the index):** SMS is added to this channel, using the same NMS project and `tenant_messaging_credentials`, instead of the Novu path in ADR-016 Decision 6. The amendment is drafted as Amendment 1 (Proposed, at the end of this document). Voice is not covered by anything in this ADR and stays open.
+> **Owner decision (2026-12-23, in conversation; linked from the index):** SMS is added to this channel, using the same NMS project and `tenant_messaging_credentials`, instead of the Novu path in ADR-016 Decision 6. The amendment is drafted as Amendment 1 (Accepted, at the end of this document). Voice is not covered by anything in this ADR and stays open.
 
 ---
 
@@ -356,7 +356,7 @@ Removed 2026-12-23. This plan was written when the ADR was accepted and was neve
 
 ## Amendment 1 (2026-12-23): SMS through the same NMS project
 
-**Status:** Proposed. Drafted at the owner's instruction on 2026-12-23. The owner decided the direction the same day: SMS goes through NMS, as an extension of this channel and of `tenant_messaging_credentials`, instead of through Novu with Twilio (ADR-016 Decision 6, #570 T29). Everything below is the design that follows from it and is not accepted until the owner accepts it. Until then nothing here is built.
+**Status:** Accepted (owner, 2026-12-23: approval is acceptance; [decision comment](https://github.com/TinyPhi/OpenWind/pull/1462#issuecomment-8003440556)), with [owner's answers](https://github.com/TinyPhi/OpenWind/pull/1462#issuecomment-7998065159). Drafted at the owner's instruction on 2026-12-23. The owner decided the direction the same day: SMS goes through NMS, as an extension of this channel and of `tenant_messaging_credentials`, instead of through Novu with Twilio (ADR-016 Decision 6, #570 T29). Everything below is the design that follows from it. It rests on one fact about the provider that is still open (Q-A1), so nothing is built until that is answered.
 
 **Amends:** Decision 2 (the provider client), Decision 3 (the three levels), Decision 4 (consent), Decision 5 (erasure), Decision 6 (the credentials row), Decision 7 (templates) and Decision 8 (what leaves OpenWind), for a second channel. Decision 1 (a channel for OpenWind's own users, not a connector) and Decision 9 (the organisation chooses its sender and bears the cost) apply unchanged.
 
@@ -371,7 +371,7 @@ This amendment assumes NMS sends SMS on the same project key. That is a fact abo
 The three levels of Decision 3 repeat for SMS, independently of WhatsApp:
 
 1. **Server:** `NOTIFY_SMS_ENABLED`, default `false`. Off: no queue, no UI, no calls.
-2. **Organisation:** available only once the organisation's credentials include an SMS sender (A2), then an admin switch, audited. Off: nothing is sent for that organisation and nothing queued is sent later.
+2. **Organisation:** available only once the organisation's credentials include an SMS sender (A2), then an admin switch, audited. The switch is a typed column on `tenant_settings`, as ADR-030 Decision 7 sets for a new capability setting, not a key in `tenants.config` where `whatsapp_enabled` lives today. Off: nothing is sent for that organisation and nothing queued is sent later.
 3. **User:** the user's own consent for SMS (A4). No consent: nothing is sent to them.
 
 SMS is extra, never a replacement, as WhatsApp is: in-app and email delivery never depend on it. It is **not** an automatic fallback when WhatsApp cannot reach a person. Each channel is chosen by the user's own consent, and ADR-014 deferred cross-channel failover, which this amendment does not revisit. As for WhatsApp, in production the channel stays off until the persistent OpenBao of ADR-023 is in place, because the same Transit-encrypted key is used.
@@ -399,7 +399,7 @@ Whether a recipient of urgent on-call paging by SMS needs this per-user consent,
 
 ### Decision A5 — templates, and what leaves OpenWind
 
-SMS templates use the shape of Decision 7 (alert key, template id, language, ordered variables), validated on save: known alert keys only, at most 10 variables, names from an allowed list. The allowed list for SMS is shorter than for WhatsApp, because SMS crosses the carrier network in the clear and carries no rich content. **An SMS carries the alert type, the ticket's short id, the severity and the link; it never carries the ticket name or the SLA text, and there is no SMS summary.** Logs carry masked numbers only. Where a destination country requires a registered sender or registered templates, the organisation completes that registration through NMS and enters the resulting ids; OpenWind stores what it is given and does not check the registration (Q-A1).
+SMS templates use the shape of Decision 7 (alert key, template id, language, ordered variables), validated on save: known alert keys only, at most 10 variables, names from an allowed list. The allowed list for SMS is shorter than for WhatsApp, because SMS crosses the carrier network in the clear and carries no rich content. **An SMS carries the alert type, the ticket's short id, the severity and the link; it never carries the ticket name or the SLA text, and there is no SMS summary.** The link is the ticket path only, with no token and no query string, because the message can be read along the carrier path. Logs carry masked numbers only. Where a destination country requires a registered sender or registered templates, the organisation completes that registration through NMS and enters the resulting ids; OpenWind stores what it is given and does not check the registration (Q-A1).
 
 ### Decision A6 — which alerts go by SMS
 
@@ -407,11 +407,11 @@ SMS is for urgent alerts only: the severity-routed alerts of ADR-016, so that "p
 
 ### Decision A7 — cost and caps
 
-The cost of a message is billed to the organisation's own NMS project, as Decision 9 says. OpenWind adds two caps through the ADR-013 limiter so that a loop cannot run up an organisation's bill: a per-user cap per hour and a per-organisation cap per day. A message refused by a cap is skipped and logged, and the alert is still in the inbox. The numbers are Q-A3.
+The cost of a message is billed to the organisation's own NMS project, as Decision 9 says. OpenWind adds two caps through the ADR-013 limiter so that a loop cannot run up an organisation's bill: a per-user cap per hour and a per-organisation cap per day. The numbers start at 5 messages per user per hour and 200 per organisation per day (owner, Q-A3); they are guesses and are raised on evidence. The highest severity of ADR-016's routing is exempt from the per-user cap, so that cap can never drop the page an on-call person is waiting for during an incident; the per-organisation cap still applies to it. Any other message refused by a cap is skipped and logged with the tenant and the user, and the alert is still in the inbox.
 
 ### Decision A8 — erasure, number change and the number
 
-A number change opts the old number out of SMS at the organisation's NMS project, as withdrawal does. The opt-out helper in `apps/api/src/lib/whatsapp-opt-out.ts` is WhatsApp-only today, so SMS gets its own opt-out call and the helper is not assumed to cover it. User erasure removes the user's `sms_consent` entry and opts the number out of SMS at the organisation's NMS project (best effort, logged by masked number). Tenant purge deletes the credentials row as it already does, and also strips the `sms_consent` key from the tombstone's `tenants.config` together with the WhatsApp keys. The audit entries hold only masked numbers. Each path gets a test: user erasure, tenant purge, a number change, and withdrawal reaching the queue.
+A number change opts the old number out of SMS at the organisation's NMS project, as withdrawal does. The opt-out helper in `apps/api/src/lib/whatsapp-opt-out.ts` is WhatsApp-only today, so SMS gets its own opt-out call and the helper is not assumed to cover it. User erasure removes the user's `sms_consent` entry and opts the number out of SMS at the organisation's NMS project (best effort, logged by masked number). Tenant purge deletes the credentials row as it already does, and also strips the `sms_consent` key from the tombstone's `tenants.config` together with the WhatsApp keys. The audit entries hold only masked numbers. The user data export includes the subject's `sms_consent` entry. It sits inside `tenants.config`, where the export's column-coverage guard cannot see it, so the entry is named explicitly, as #1449 did for `whatsapp_consent`. Each path gets a test: user erasure, tenant purge, a number change, withdrawal reaching the queue, and the export.
 
 ### Decision A9 — voice stays open
 
@@ -419,17 +419,17 @@ Nothing in this amendment or in what this ADR says about NMS covers voice. Voice
 
 ### Consequences
 
-- **Build work, none of it started:** a migration for the two columns; the shared transport helper and the SMS client; the SMS alert worker and queue, copied in shape from the WhatsApp ones; the admin settings route and screen; the user's consent route and Settings control; the erasure and purge entries; the caps. The code WhatsApp uses and SMS would share or copy is `apps/worker/src/whatsapp-alert-worker.ts`, `apps/api/src/routes/admin/whatsapp-settings.ts`, `apps/api/src/routes/preferences/whatsapp.ts` and `apps/api/src/lib/whatsapp-opt-out.ts`.
+- **Build work, none of it started:** a migration for the two columns and the organisation's switch column on `tenant_settings`; the shared transport helper and the SMS client; the SMS alert worker and queue, copied in shape from the WhatsApp ones; the admin settings route and screen; the user's consent route and Settings control; the erasure and purge entries; the caps. The code WhatsApp uses and SMS would share or copy is `apps/worker/src/whatsapp-alert-worker.ts`, `apps/api/src/routes/admin/whatsapp-settings.ts`, `apps/api/src/routes/preferences/whatsapp.ts` and `apps/api/src/lib/whatsapp-opt-out.ts`.
 - **Related edits once this is accepted:** ADR-016 Decision 6 gets a banner that SMS now goes through NMS; the row for email, SMS, WhatsApp and voice delivery in `docs/client-onboarding.md` is corrected; #570 T29 is updated.
-- **Tests:** SMS off at each of the three levels sends nothing; consent withdrawal reaches a queued message; a cap refuses a message and the alert still reaches the inbox; the credentials isolation test covers the new columns; erasure and purge remove the SMS consent.
+- **Tests:** SMS off at each of the three levels sends nothing; consent withdrawal reaches a queued message; a cap refuses a message and the alert still reaches the inbox; the highest severity passes the per-user cap and not the per-organisation one; the credentials isolation test covers the new columns; erasure and purge remove the SMS consent.
 - **Risks:** SMS has no delivery guarantee OpenWind can see, as for WhatsApp (OpenWind records that NMS accepted the message). A message in the clear can be read on the carrier path, which is why A5 limits its content. An organisation can be billed for messages it did not intend if a rule loops, which is what A7's caps are for.
 
 ### Open questions
 
 **Q-A1: does NMS send SMS on the same project key, and on what terms?** Status: open. Owner: the project owner, with the provider. Trigger: before the build starts. To confirm: that the same project key sends SMS; the endpoints and whether there is an opt-in call; the price; whether there are delivery reports; how a recipient's STOP reply reaches OpenWind, so that its consent record does not drift from the carrier's; and, for each destination country the first organisations serve, the sender and template registration rules (India has a registry regime). Everything above assumes the answer is yes.
 
-**Q-A2: should an organisation be able to use SMS without a WhatsApp sender?** Status: open. Owner: the project owner. Trigger: the first organisation that wants SMS only. Recommendation: not in this amendment. Allowing it means making `sender_number` nullable, which changes the contract of an accepted decision, so it waits for a real request.
+**Q-A2: should an organisation be able to use SMS without a WhatsApp sender?** Status: answered (owner, 2026-12-23). Not in this amendment, as A2 says. Allowing it means making `sender_number` nullable, which changes the contract of an accepted decision, so it waits for the first organisation that wants SMS only.
 
-**Q-A3: what are the caps?** Status: open. Owner: the project owner. Trigger: before SMS is enabled for any organisation. Recommendation: start low and raise on evidence, for example 5 messages per user per hour and 200 per organisation per day. These are guesses with no measurement behind them.
+**Q-A3: what are the caps?** Status: answered (owner, 2026-12-23). 5 messages per user per hour and 200 per organisation per day to start, as A7 says. These are guesses with no measurement behind them, so they are raised on evidence.
 
-**Q-A4: does on-call paging by SMS need per-user consent?** Status: open. Owner: the project owner, with counsel. Trigger: before SMS is enabled for on-call paging. Recommendation: keep one consent for everyone until counsel says a duty-based basis is enough.
+**Q-A4: does on-call paging by SMS need per-user consent?** Status: answered for now (owner, 2026-12-23). One consent for everyone, as A4 says. Whether a duty to be on call is a sufficient legal basis stays with counsel and is asked before SMS is enabled for on-call paging.
