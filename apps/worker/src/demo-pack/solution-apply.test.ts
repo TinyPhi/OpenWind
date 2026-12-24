@@ -49,6 +49,8 @@ const mockState = {
   entityTypesRows: [] as Array<{ id: string; name: string }>,
   workflowRow: null as { id: string; initialState: string | null } | null,
   executeCalls: [] as unknown[],
+  executeImpl: null as ((query: unknown) => unknown) | null,
+  trackCounts: "on",
   insertedTables: [] as string[],
   updatedTables: [] as string[],
   upsertedPackVersion: null as Record<string, unknown> | null,
@@ -59,6 +61,7 @@ const mockRecordPlatformAdminAction = vi.fn().mockResolvedValue(undefined);
 const mockWriteAuditEntry = vi.fn().mockResolvedValue(undefined);
 const mockExecuteRawInTenantContext = vi.fn().mockResolvedValue(undefined);
 const mockLoggerError = vi.fn();
+const mockLoggerInfo = vi.fn();
 const mockReadUserRoles = vi.fn();
 
 const TABLE_NAMES = {
@@ -75,7 +78,10 @@ function makeTx() {
   return {
     execute: async (query: unknown) => {
       mockState.executeCalls.push(query);
-      return [];
+      if (JSON.stringify(query).includes("SHOW track_counts")) {
+        return [{ track_counts: mockState.trackCounts }];
+      }
+      return mockState.executeImpl ? mockState.executeImpl(query) : [];
     },
     select: () => ({
       from: (table: string) => ({
@@ -179,7 +185,7 @@ vi.mock("@platform/audit", () => ({
 
 vi.mock("@platform/logger", () => ({
   logger: {
-    info: vi.fn(),
+    info: (...args: unknown[]) => mockLoggerInfo(...args),
     warn: vi.fn(),
     error: (...args: unknown[]) => mockLoggerError(...args),
   },
@@ -210,6 +216,8 @@ import {
   applyPack,
   assertApplicableTenant,
   realTenantGuardSql,
+  diffTableStats,
+  TRACK_COUNTS_OFF_MESSAGE,
 } from "./apply.js";
 import type { LoadedPack } from "./loader.js";
 
@@ -274,6 +282,8 @@ describe("solution pack apply", () => {
     mockState.entityTypesRows = [];
     mockState.workflowRow = null;
     mockState.executeCalls = [];
+    mockState.executeImpl = null;
+    mockState.trackCounts = "on";
     mockState.insertedTables = [];
     mockState.updatedTables = [];
     mockState.upsertedPackVersion = null;
@@ -362,9 +372,8 @@ describe("solution pack apply", () => {
       dryRun: true,
     });
     expect(result.dryRun).toBe(true);
-    expect(result.notes).toEqual([
-      "config/*.sql changes are not previewed in dry-run mode.",
-    ]);
+    expect(result.notes).toBeUndefined();
+    expect(result.configPreview).toEqual([]);
     expect(result.plannedChanges).toEqual([
       { kind: "automation_rule", name: "Auto Hook", action: "add" },
     ]);
@@ -603,6 +612,171 @@ describe("solution pack apply", () => {
     expect(mockState.executeCalls).toHaveLength(2);
   });
 
+  it("dry-run runs each config file with its guards in the apply tx, previews row changes, then rolls back", async () => {
+    const pack = solutionPack(1);
+    pack.configSql = [
+      {
+        path: "config/001_types.sql",
+        sql: "INSERT INTO some_config (tenant_id) VALUES ('{TENANT_ID}'); UPDATE other_config SET x = 1;",
+      },
+      { path: "config/002_empty.sql", sql: "  \n" },
+    ];
+    // pg_stat_xact_user_tables before and after the file.
+    const stats = [
+      [
+        {
+          schemaname: "public",
+          relname: "some_config",
+          n_tup_ins: "0",
+          n_tup_upd: "0",
+          n_tup_del: "0",
+        },
+      ],
+      [
+        {
+          schemaname: "public",
+          relname: "some_config",
+          n_tup_ins: "3",
+          n_tup_upd: "0",
+          n_tup_del: "0",
+        },
+        {
+          schemaname: "public",
+          relname: "other_config",
+          n_tup_ins: "0",
+          n_tup_upd: "2",
+          n_tup_del: "0",
+        },
+      ],
+    ];
+    mockState.executeImpl = (query) =>
+      JSON.stringify(query).includes("pg_stat_xact_user_tables")
+        ? (stats.shift() ?? [])
+        : [];
+
+    const result = await applyPack(pack, {
+      tenantId: TENANT_ID,
+      ownerUserId: OWNER_ID,
+      actorSub: ACTOR_SUB,
+      dryRun: true,
+    });
+    expect(result.configPreview).toEqual([
+      {
+        file: "config/001_types.sql",
+        tables: [
+          { table: "public.other_config", inserted: 0, updated: 2, deleted: 0 },
+          { table: "public.some_config", inserted: 3, updated: 0, deleted: 0 },
+        ],
+      },
+      { file: "config/002_empty.sql", tables: [] },
+    ]);
+    // Advisory lock, track_counts, timeouts, stats, the file wrapped in both guards, stats: all in the apply tx.
+    const executed = mockState.executeCalls.map((q) => JSON.stringify(q));
+    expect(executed).toHaveLength(6);
+    expect(executed[1]).toContain("SHOW track_counts");
+    expect(executed[2]).toContain("statement_timeout");
+    expect(executed[2]).toContain("lock_timeout");
+    expect(executed[4]).toContain("NOT is_sandbox");
+    expect(executed[4]).toContain(`'${TENANT_ID}'::uuid`);
+    expect(executed[4]).toContain("current_setting('app.tenant_id', true)");
+    expect(mockLoggerInfo).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tenantId: TENANT_ID,
+        actorSub: ACTOR_SUB,
+        ownerUserId: OWNER_ID,
+        dryRun: true,
+      }),
+      "solution pack dry run",
+    );
+    expect(mockExecuteRawInTenantContext).not.toHaveBeenCalled();
+    expect(mockState.insertedTables).toEqual([]);
+    expect(mockState.upsertedPackVersion).toBeNull();
+    expect(mockWriteAuditEntry).not.toHaveBeenCalled();
+    expect(mockRecordPlatformAdminAction).not.toHaveBeenCalled();
+  });
+
+  it("reports a config SQL failure during dry-run and writes nothing, not even last_error", async () => {
+    const pack = solutionPack(1);
+    pack.configSql = [
+      {
+        path: "config/001_bad.sql",
+        sql: "INSERT INTO missing_table VALUES (1);",
+      },
+    ];
+    mockState.executeImpl = (query) => {
+      if (JSON.stringify(query).includes("missing_table")) {
+        throw Object.assign(new Error("relation does not exist"), {
+          code: "42P01",
+        });
+      }
+      return [];
+    };
+
+    await expect(
+      applyPack(pack, {
+        tenantId: TENANT_ID,
+        ownerUserId: OWNER_ID,
+        actorSub: ACTOR_SUB,
+        dryRun: true,
+      }),
+    ).rejects.toThrow(
+      "dry-run: config/001_bad.sql failed: Error (SQLSTATE 42P01): relation does not exist — nothing was written",
+    );
+    expect(mockState.insertedTables).toEqual([]);
+    expect(mockState.upsertedPackVersion).toBeNull();
+    expect(mockLoggerError).not.toHaveBeenCalled();
+    expect(mockWriteAuditEntry).not.toHaveBeenCalled();
+    expect(mockRecordPlatformAdminAction).not.toHaveBeenCalled();
+  });
+
+  it.each(["off", undefined])(
+    "refuses the config SQL preview when track_counts is %s, and writes nothing",
+    async (setting) => {
+      const pack = solutionPack(1);
+      pack.configSql = [
+        { path: "config/001_types.sql", sql: "UPDATE some_config SET x = 1;" },
+      ];
+      mockState.trackCounts = setting as string;
+
+      await expect(
+        applyPack(pack, {
+          tenantId: TENANT_ID,
+          ownerUserId: OWNER_ID,
+          actorSub: ACTOR_SUB,
+          dryRun: true,
+        }),
+      ).rejects.toThrow(TRACK_COUNTS_OFF_MESSAGE);
+      const executed = mockState.executeCalls.map((q) => JSON.stringify(q));
+      expect(executed.some((q) => q.includes("some_config"))).toBe(false);
+      expect(mockState.upsertedPackVersion).toBeNull();
+      expect(mockWriteAuditEntry).not.toHaveBeenCalled();
+    },
+  );
+
+  it("diffs pg_stat_xact_user_tables reads into per-table row changes", () => {
+    const row = (relname: string, ins: string, upd: string, del: string) => ({
+      schemaname: "public",
+      relname,
+      n_tup_ins: ins,
+      n_tup_upd: upd,
+      n_tup_del: del,
+    });
+    expect(
+      diffTableStats(
+        [row("a", "1", "0", "0"), row("b", "0", "0", "0")],
+        [
+          row("a", "1", "0", "0"),
+          row("b", "0", "1", "4"),
+          row("c", "2", "0", "0"),
+        ],
+      ),
+    ).toEqual([
+      { table: "public.b", inserted: 0, updated: 1, deleted: 4 },
+      { table: "public.c", inserted: 2, updated: 0, deleted: 0 },
+    ]);
+    expect(diffTableStats([], [])).toEqual([]);
+  });
+
   it("refuses an --owner who is a member but not a tenant admin, and fails closed", async () => {
     const opts = {
       tenantId: TENANT_ID,
@@ -724,7 +898,6 @@ describe("solution pack apply", () => {
       actorSub: ACTOR_SUB,
       dryRun: true,
     });
-
     expect(result.skippedRows).toEqual([
       {
         kind: "schedule_rule",
