@@ -33,7 +33,19 @@ async function readInstalledModules(
     .limit(1);
   const [row] = forUpdate ? await query.for("update") : await query;
   if (!row) return null;
-  return Array.isArray(row.list) ? (row.list as string[]) : [];
+  if (!Array.isArray(row.list)) return [];
+  // Only module slugs count. A hand-edited config can hold other values in the
+  // list; they are dropped here, and so from the list when it is next written.
+  const slugs = row.list.filter(
+    (entry): entry is string => typeof entry === "string",
+  );
+  if (slugs.length < row.list.length) {
+    logger.warn(
+      { tenantId, dropped: row.list.length - slugs.length },
+      "installed_modules holds entries that are not text; ignoring them",
+    );
+  }
+  return slugs;
 }
 
 /** The same list, read under a row lock so two writers of it take turns. */

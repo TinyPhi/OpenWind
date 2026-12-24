@@ -163,6 +163,45 @@ describe("module install and uninstall change only installed_modules (#1220 B-1)
   });
 });
 
+describe("entries in installed_modules that are not text (#1468)", () => {
+  // A hand-edited config can hold anything in the list. Only the module slugs
+  // (strings) count; the rest is dropped when the list is next written.
+  const MIXED = ["crm", 5, null, { slug: "x" }, ["y"], true];
+
+  async function setInstalled(list: unknown[]): Promise<void> {
+    await db
+      .update(tenants)
+      .set({
+        config: sql`jsonb_set(config, '{installed_modules}', ${JSON.stringify(list)}::jsonb)`,
+      })
+      .where(eq(tenants.id, TENANT));
+  }
+
+  it("the module list still marks the text entries as installed", async () => {
+    await setInstalled([5, null, SLUG]);
+
+    const listed = await ModuleService.listModules(TENANT, true);
+
+    expect(listed.find((m) => m["slug"] === SLUG)?.["installed"]).toBe(true);
+  });
+
+  it("install writes back only the text entries", async () => {
+    await setInstalled(MIXED);
+
+    await ModuleService.installModule(TENANT, SLUG);
+
+    expect((await config())["installed_modules"]).toEqual(["crm", SLUG]);
+  });
+
+  it("uninstall writes back only the text entries", async () => {
+    await setInstalled([...MIXED, SLUG]);
+
+    await ModuleService.uninstallModule(TENANT, SLUG);
+
+    expect((await config())["installed_modules"]).toEqual(["crm"]);
+  });
+});
+
 describe("a tenant that no longer exists (#1438)", () => {
   it("install fails when the tenant is deleted while the seed runs", async () => {
     hooks.duringSeed = cleanUp;
