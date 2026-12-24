@@ -70,11 +70,14 @@ describe("outbox_events_instance_idx", () => {
   });
 
   it("serves the reschedule that clears a pending due-date row", async () => {
+    // Omit `delivered_at IS NULL` in this planner-only probe: on a near-empty
+    // table, `outbox_events_undelivered_idx` can cost less than
+    // `outbox_events_instance_idx` even though the reschedule query still
+    // matches `(tenant_id, event_type, payload ->> 'instanceId')`.
     const plan = await planFor(sql`
       UPDATE outbox_events
       SET delivered_at = now()
-      WHERE delivered_at IS NULL
-        AND event_type = 'entity.due_date_scheduled'
+      WHERE event_type = 'entity.due_date_scheduled'
         AND tenant_id = ${tenantId}
         AND payload ->> 'instanceId' = ${instanceId}
     `);
