@@ -891,6 +891,7 @@ describe("POST /api-keys — service keys (#1473 PR 1)", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mockAuth.userId = "u-bbb";
     mockAuth.roles = ["admin"];
     mockSelectResult.rows = [];
     mockInsertError.error = null;
@@ -899,8 +900,47 @@ describe("POST /api-keys — service keys (#1473 PR 1)", () => {
     mockRegisteredServiceInsertError.error = null;
   });
 
-  it("mints a service key against an existing active serviceId with a 12-month expiry", async () => {
-    const before = Date.now();
+  it("refuses API key callers (apikey:*) from minting partner keys with 403 and inserts nothing (M-2)", async () => {
+    mockAuth.userId = "apikey:key-admin-1";
+    const res = await makeApp().request("/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: thirdPartyBody(),
+    });
+    expect(res.status).toBe(403);
+    const json = await res.json();
+    expect(json).toEqual({
+      error: "FORBIDDEN",
+      message:
+        "API keys cannot mint or rotate API keys; a signed-in person is required.",
+    });
+    expect(mockInsertValues).not.toHaveBeenCalled();
+    expect(mockWriteAuditEntry).not.toHaveBeenCalled();
+  });
+
+  it("refuses API key callers (apikey:*) from minting service keys with 403 and inserts nothing (M-2)", async () => {
+    mockAuth.userId = "apikey:key-admin-1";
+    const res = await makeApp().request("/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: body({
+        keyKind: "service",
+        serviceId: SERVICE_ID,
+        scopes: ["entity:ticket:read"],
+      }),
+    });
+    expect(res.status).toBe(403);
+    const json = await res.json();
+    expect(json).toEqual({
+      error: "FORBIDDEN",
+      message:
+        "API keys cannot mint or rotate API keys; a signed-in person is required.",
+    });
+    expect(mockInsertValues).not.toHaveBeenCalled();
+    expect(mockWriteAuditEntry).not.toHaveBeenCalled();
+  });
+
+  it("returns 501 SERVICE_KEYS_NOT_YET_AVAILABLE for valid serviceId requests without inserting any row (M-3)", async () => {
     const res = await makeApp().request("/", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -917,18 +957,14 @@ describe("POST /api-keys — service keys (#1473 PR 1)", () => {
         ],
       }),
     });
-    expect(res.status).toBe(201);
-    const insertArg = mockInsertValues.mock.calls[0][0];
-    expect(insertArg.keyKind).toBe("service");
-    expect(insertArg.serviceId).toBe(SERVICE_ID);
-    expect(insertArg.oidcClientId).toBeUndefined();
-    const twelveMonthsMs = 365 * 24 * 60 * 60 * 1000;
-    const expiresAt = (insertArg.expiresAt as Date).getTime();
-    expect(expiresAt).toBeGreaterThan(before + twelveMonthsMs - 5000);
-    expect(expiresAt).toBeLessThan(before + twelveMonthsMs + 5000);
+    expect(res.status).toBe(501);
+    const json = await res.json();
+    expect(json.error).toBe("SERVICE_KEYS_NOT_YET_AVAILABLE");
+    expect(mockInsertValues).not.toHaveBeenCalled();
+    expect(mockWriteAuditEntry).not.toHaveBeenCalled();
   });
 
-  it("registers an inline service row inside withTenantContext when serviceName + serviceContactEmail are supplied", async () => {
+  it("returns 501 SERVICE_KEYS_NOT_YET_AVAILABLE for valid inline serviceName + serviceContactEmail requests without inserting any row (M-3)", async () => {
     const res = await makeApp().request("/", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -939,19 +975,11 @@ describe("POST /api-keys — service keys (#1473 PR 1)", () => {
         scopes: ["entity:ticket:read"],
       }),
     });
-    expect(res.status).toBe(201);
-    expect(mockInsertValues).toHaveBeenCalledTimes(2);
-    const serviceInsert = mockInsertValues.mock.calls[0][0];
-    expect(serviceInsert).toMatchObject({
-      tenantId: "t-aaa",
-      name: "Billing Sync Bot",
-      contactEmail: "ops@example.com",
-      status: "active",
-      createdBy: "u-bbb",
-    });
-    const keyInsert = mockInsertValues.mock.calls[1][0];
-    expect(keyInsert.keyKind).toBe("service");
-    expect(keyInsert.serviceId).toBe("svc-created-1");
+    expect(res.status).toBe(501);
+    const json = await res.json();
+    expect(json.error).toBe("SERVICE_KEYS_NOT_YET_AVAILABLE");
+    expect(mockInsertValues).not.toHaveBeenCalled();
+    expect(mockWriteAuditEntry).not.toHaveBeenCalled();
   });
 
   it("returns 422 when a service key requests a delete scope", async () => {
@@ -1025,25 +1053,6 @@ describe("POST /api-keys — service keys (#1473 PR 1)", () => {
     expect((await withExternalOrgId.json()).error).toBe("VALIDATION_ERROR");
   });
 
-  it("includes keyKind and serviceId in the audit entry afterSnapshot for service keys", async () => {
-    const res = await makeApp().request("/", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: body({
-        keyKind: "service",
-        serviceId: SERVICE_ID,
-        scopes: ["entity:ticket:read"],
-      }),
-    });
-    expect(res.status).toBe(201);
-    expect(mockWriteAuditEntry).toHaveBeenCalledOnce();
-    const entry = mockWriteAuditEntry.mock.calls[0][1];
-    expect(entry.afterSnapshot).toMatchObject({
-      keyKind: "service",
-      serviceId: SERVICE_ID,
-    });
-  });
-
   it("returns 422 when a partner key supplies serviceId/serviceName/serviceContactEmail", async () => {
     const res = await makeApp().request("/", {
       method: "POST",
@@ -1080,57 +1089,5 @@ describe("POST /api-keys — service keys (#1473 PR 1)", () => {
       }),
     });
     expect(res.status).toBe(422);
-  });
-
-  it("returns 404 when serviceId does not exist in this tenant (cross-tenant filter)", async () => {
-    mockServiceLookupRows.rows = [];
-    const res = await makeApp().request("/", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: body({
-        keyKind: "service",
-        serviceId: SERVICE_ID,
-        scopes: ["entity:ticket:read"],
-      }),
-    });
-    expect(res.status).toBe(404);
-    const json = await res.json();
-    expect(json.error).toBe("SERVICE_NOT_FOUND");
-  });
-
-  it("returns 422 when serviceId points to a disabled service", async () => {
-    mockServiceLookupRows.rows = [{ id: SERVICE_ID, status: "disabled" }];
-    const res = await makeApp().request("/", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: body({
-        keyKind: "service",
-        serviceId: SERVICE_ID,
-        scopes: ["entity:ticket:read"],
-      }),
-    });
-    expect(res.status).toBe(422);
-    const json = await res.json();
-    expect(json.error).toBe("SERVICE_DISABLED");
-  });
-
-  it("returns 409 when inline serviceName collides with an active service in the tenant", async () => {
-    mockRegisteredServiceInsertError.error = {
-      code: "23505",
-      constraint_name: "registered_services_tenant_name_active_unique",
-    };
-    const res = await makeApp().request("/", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: body({
-        keyKind: "service",
-        serviceName: "Billing Sync Bot",
-        serviceContactEmail: "ops@example.com",
-        scopes: ["entity:ticket:read"],
-      }),
-    });
-    expect(res.status).toBe(409);
-    const json = await res.json();
-    expect(json.error).toBe("SERVICE_NAME_IN_USE");
   });
 });

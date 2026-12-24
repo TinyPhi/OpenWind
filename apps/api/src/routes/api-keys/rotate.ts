@@ -22,6 +22,20 @@ export const rotateApiKeyHandler = factory.createHandlers(
     const id = c.req.param("id") ?? "";
     const { tenantId, roles, userId } = c.get("auth");
 
+    // M-2 (#1473): API keys must never rotate API keys — a role-format admin
+    // key would otherwise be able to persist/reissue partner or service keys
+    // without a signed-in human.
+    if (userId.startsWith("apikey:")) {
+      return c.json(
+        {
+          error: "FORBIDDEN",
+          message:
+            "API keys cannot mint or rotate API keys; a signed-in person is required.",
+        },
+        403,
+      );
+    }
+
     const result = await withTenantContext(tenantId, async (tx) => {
       // Eligibility mirrors resolve_api_key_by_hash exactly (migration 0053):
       // an already-expired-but-not-revoked key must not be rotatable — that
@@ -105,10 +119,15 @@ export const rotateApiKeyHandler = factory.createHandlers(
       const rawKey = `sk_live_${randomBytes(32).toString("base64url")}`;
       const keyHash = hashApiKey(rawKey);
       const keyHashArgon2 = await hashApiKeyArgon2(rawKey);
-      // ADR-012 Phase A spec R6 / #1473: service keys get a 12-month expiry
-      // on rotation (matching mint), third-party partner (action-format) keys
-      // keep their fixed 3-month expiry, and internal role-format keys keep
+      // ADR-012 Phase A spec R6 / #1473: service keys get a 365-day year in ms
+      // (TWELVE_MONTHS_MS, not calendar 12 months) on rotation (matching mint
+      // when enabled), third-party partner (action-format) keys keep their
+      // fixed 3-month (90-day) expiry, and internal role-format keys keep
       // API_KEY_DEFAULT_TTL_DAYS.
+      // Note (PR 2/3): disable-service route (kill switch), inline
+      // registered_services audit entry, contactEmail personal-data handling
+      // (erasure / processing record if not a role mailbox), and per-service
+      // rate limiting are planned for PR 2/3.
       const isServiceKey = original.keyKind === "service";
       const THREE_MONTHS_MS = 90 * 24 * 60 * 60 * 1000;
       const TWELVE_MONTHS_MS = 365 * 24 * 60 * 60 * 1000;

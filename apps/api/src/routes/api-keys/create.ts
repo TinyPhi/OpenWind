@@ -17,7 +17,6 @@ import {
   db,
   withTenantContext,
   apiKeys,
-  registeredServices,
   isUniqueViolation,
   isCheckViolation,
 } from "@platform/db";
@@ -60,6 +59,8 @@ const CreateApiKeySchema = z.object({
   externalOrgId: z.string().trim().min(1).max(200).optional(),
   // #1473: discriminates dual-identity 'partner' keys (default) from machine
   // 'service' keys linked to a registered_services row.
+  // NOTE (PR 3): serviceContactEmail is personal data if not a role mailbox
+  // and must be covered in user erasure / processing records when PR 3 lands.
   keyKind: z.enum(["partner", "service"]).default("partner"),
   serviceId: z.string().uuid().optional(),
   serviceName: z.string().trim().min(1).max(200).optional(),
@@ -67,7 +68,9 @@ const CreateApiKeySchema = z.object({
 });
 
 const THREE_MONTHS_MS = 90 * 24 * 60 * 60 * 1000;
-const TWELVE_MONTHS_MS = 365 * 24 * 60 * 60 * 1000;
+// Note: service keys use a 365-day year in milliseconds (not calendar 12
+// months) when minting is enabled in PR 2/3 (see rotate.ts for the active
+// TWELVE_MONTHS_MS = 365 * 24 * 60 * 60 * 1000 constant).
 
 export const createApiKeyHandler = factory.createHandlers(
   requireAuth(),
@@ -90,6 +93,19 @@ export const createApiKeyHandler = factory.createHandlers(
       serviceContactEmail,
     } = c.req.valid("json");
     const { tenantId, roles, userId } = c.get("auth");
+    // M-2 (#1473): API keys must never mint other API keys — a role-format
+    // admin key would otherwise be able to persist/escalate into partner or
+    // service keys without a signed-in human.
+    if (userId.startsWith("apikey:")) {
+      return c.json(
+        {
+          error: "FORBIDDEN",
+          message:
+            "API keys cannot mint or rotate API keys; a signed-in person is required.",
+        },
+        403,
+      );
+    }
     const isServiceKey = keyKind === "service";
 
     // PR #545 review (PrabhuVijit, MUST FIX) -- stored separately from the
@@ -186,6 +202,23 @@ export const createApiKeyHandler = factory.createHandlers(
           422,
         );
       }
+      // M-3 (#1473): refuse service key minting until caller identity (PR 2)
+      // and audit actor_type='service' (PR 3) land. Also planned for PR 2/3:
+      // - disable-service route (kill switch)
+      // - inline registered_services audit entry
+      // - contactEmail personal-data handling (erasure / processing record)
+      //   if not a role mailbox
+      // - per-service rate limit consideration (PR 2)
+      // Runs BEFORE any raw key generation, argon2id hashing, or
+      // registered_services / api_keys insert.
+      return c.json(
+        {
+          error: "SERVICE_KEYS_NOT_YET_AVAILABLE",
+          message:
+            "Service key minting is not yet available until caller identity (PR 2) and audit actor_type='service' (PR 3) land.",
+        },
+        501,
+      );
     } else {
       if (serviceId || serviceName || serviceContactEmail) {
         return c.json(
@@ -315,10 +348,7 @@ export const createApiKeyHandler = factory.createHandlers(
       // Spec R7: a formal application record is mandatory for a third-party
       // partner key — these fields are optional at the schema level only so
       // the role-format and service-key paths don't need dummy values.
-      if (
-        !isServiceKey &&
-        (!applicationName || !applicationContactEmail || !oidcClientId)
-      ) {
+      if (!applicationName || !applicationContactEmail || !oidcClientId) {
         return c.json(
           {
             error: "VALIDATION_ERROR",
@@ -336,12 +366,13 @@ export const createApiKeyHandler = factory.createHandlers(
     const rawKey = `sk_live_${randomBytes(32).toString("base64url")}`;
     const keyHash = hashApiKey(rawKey);
     const keyHashArgon2 = await hashApiKeyArgon2(rawKey);
-    // Spec R6 / #1473: service keys get a 12-month expiry, third-party
-    // partner keys keep their fixed 3-month expiry, and internal role-format
-    // keys keep API_KEY_DEFAULT_TTL_DAYS.
-    const expiresAt = isServiceKey
-      ? new Date(Date.now() + TWELVE_MONTHS_MS)
-      : scopesFormat === "action"
+    // Spec R6 / #1473: third-party partner keys keep their fixed 3-month
+    // (90-day) expiry, and internal role-format keys keep
+    // API_KEY_DEFAULT_TTL_DAYS. Once service key minting is enabled (PR 2/3),
+    // service keys will use a 365-day year in ms (TWELVE_MONTHS_MS, not
+    // calendar 12 months), matching rotate.ts.
+    const expiresAt =
+      scopesFormat === "action"
         ? new Date(Date.now() + THREE_MONTHS_MS)
         : new Date(Date.now() + API_KEY_DEFAULT_TTL_DAYS * 24 * 60 * 60 * 1000);
 
@@ -371,7 +402,7 @@ export const createApiKeyHandler = factory.createHandlers(
     // design (see client.ts's own comment on this), same precedent already
     // relied on by isTenantActive() for the same "this must see across
     // tenants" reason.
-    if (!isServiceKey && scopesFormat === "action" && oidcClientId) {
+    if (scopesFormat === "action" && oidcClientId) {
       const [conflict] = await db
         .select({
           id: apiKeys.id,
@@ -420,7 +451,7 @@ export const createApiKeyHandler = factory.createHandlers(
     // non-revoked through its grace window, but rotate.ts already flipped
     // its applicationNameActive to false, so it correctly never counts as
     // a conflict against its own successor or anything else.
-    if (!isServiceKey && scopesFormat === "action" && applicationName) {
+    if (scopesFormat === "action" && applicationName) {
       // PR #546 review (PrabhuVijit) -- was an unbounded fetch-all-then-
       // filter-in-JS scan; pushed the comparison into the same
       // lower(btrim(...)) form migration 0088's own unique index uses, plus
@@ -490,65 +521,6 @@ export const createApiKeyHandler = factory.createHandlers(
 
     try {
       const created = await withTenantContext(tenantId, async (tx) => {
-        let resolvedServiceId: string | undefined;
-        if (isServiceKey) {
-          if (serviceId) {
-            const [svc] = await tx
-              .select({
-                id: registeredServices.id,
-                status: registeredServices.status,
-              })
-              .from(registeredServices)
-              .where(
-                and(
-                  eq(registeredServices.id, serviceId),
-                  eq(registeredServices.tenantId, tenantId),
-                ),
-              )
-              .limit(1);
-            if (!svc) {
-              throw new ServiceNotFoundError();
-            }
-            if (svc.status !== "active") {
-              throw new ServiceDisabledError();
-            }
-            resolvedServiceId = svc.id;
-          } else {
-            if (!serviceName || !serviceContactEmail) {
-              throw new Error(
-                "serviceName and serviceContactEmail are required for inline service registration",
-              );
-            }
-            let svc;
-            try {
-              [svc] = await tx
-                .insert(registeredServices)
-                .values({
-                  tenantId,
-                  name: serviceName,
-                  contactEmail: serviceContactEmail,
-                  status: "active",
-                  createdBy: userId,
-                })
-                .returning({ id: registeredServices.id });
-            } catch (err) {
-              if (
-                isUniqueViolation(
-                  err,
-                  "registered_services_tenant_name_active_unique",
-                )
-              ) {
-                throw new ServiceNameInUseError();
-              }
-              throw err;
-            }
-            if (!svc) {
-              throw new Error("registered_services insert returned no row");
-            }
-            resolvedServiceId = svc.id;
-          }
-        }
-
         let row;
         try {
           [row] = await tx
@@ -562,21 +534,16 @@ export const createApiKeyHandler = factory.createHandlers(
               scopesFormat,
               createdBy: userId,
               expiresAt,
-              ...(isServiceKey
+              ...(scopesFormat === "action"
                 ? {
-                    keyKind: "service" as const,
-                    serviceId: resolvedServiceId,
+                    applicationName,
+                    applicationDescription,
+                    applicationContactEmail,
+                    oidcClientId,
+                    externalIssuer: normalizedExternalIssuer,
+                    externalOrgId,
                   }
-                : scopesFormat === "action"
-                  ? {
-                      applicationName,
-                      applicationDescription,
-                      applicationContactEmail,
-                      oidcClientId,
-                      externalIssuer: normalizedExternalIssuer,
-                      externalOrgId,
-                    }
-                  : {}),
+                : {}),
             })
             .returning({
               id: apiKeys.id,
@@ -647,7 +614,6 @@ export const createApiKeyHandler = factory.createHandlers(
             scopesFormat,
             expiresAt,
             keyKind,
-            ...(resolvedServiceId ? { serviceId: resolvedServiceId } : {}),
           },
         });
 
@@ -693,33 +659,6 @@ export const createApiKeyHandler = factory.createHandlers(
           409,
         );
       }
-      if (err instanceof ServiceNotFoundError) {
-        return c.json(
-          {
-            error: "SERVICE_NOT_FOUND",
-            message: "Registered service not found for this tenant",
-          },
-          404,
-        );
-      }
-      if (err instanceof ServiceDisabledError) {
-        return c.json(
-          {
-            error: "SERVICE_DISABLED",
-            message: "Cannot mint a key for a disabled service",
-          },
-          422,
-        );
-      }
-      if (err instanceof ServiceNameInUseError) {
-        return c.json(
-          {
-            error: "SERVICE_NAME_IN_USE",
-            message: `An active service named "${serviceName ?? ""}" is already registered for this tenant`,
-          },
-          409,
-        );
-      }
       throw err;
     }
   },
@@ -728,6 +667,3 @@ export const createApiKeyHandler = factory.createHandlers(
 class ClientIdInUseError extends Error {}
 class FieldTooLongError extends Error {}
 class ApplicationNameInUseError extends Error {}
-class ServiceNotFoundError extends Error {}
-class ServiceDisabledError extends Error {}
-class ServiceNameInUseError extends Error {}

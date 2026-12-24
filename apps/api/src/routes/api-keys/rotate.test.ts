@@ -140,6 +140,7 @@ function makeApp() {
 describe("POST /api-keys/:id/rotate (ADR-008 Decision #3)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockAuth.userId = "u-bbb";
     mockAuth.roles = ["admin"];
     mockOriginalRows = [
       {
@@ -343,6 +344,7 @@ describe("POST /api-keys/:id/rotate (ADR-008 Decision #3)", () => {
 describe("POST /api-keys/:id/rotate — third-party (action-scoped) keys (ADR-012 Phase A, PR A3)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockAuth.userId = "u-bbb";
     mockAuth.roles = ["agent"]; // deliberately NOT admin — must not matter for action-format
     mockOriginalRows = [
       {
@@ -483,6 +485,7 @@ describe("POST /api-keys/:id/rotate — service keys (#1473 PR 1)", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mockAuth.userId = "u-bbb";
     mockAuth.roles = ["admin"];
     mockOriginalRows = [
       {
@@ -558,5 +561,55 @@ describe("POST /api-keys/:id/rotate — service keys (#1473 PR 1)", () => {
     expect(res.status).toBe(404);
     expect(mockHashApiKeyArgon2).not.toHaveBeenCalled();
     expect(mockInsertValues).not.toHaveBeenCalled();
+  });
+
+  it("refuses API key callers (apikey:*) from rotating a partner key with 403 and hashes/inserts nothing (M-2)", async () => {
+    mockAuth.userId = "apikey:key-admin-1";
+    mockOriginalRows = [
+      {
+        id: "partner-key-1",
+        name: "partner-key",
+        scopes: ["entity:ticket:read"],
+        scopesFormat: "action",
+        expiresAt: null,
+        rotatedFrom: null,
+        applicationName: "Acme Helpdesk Sync",
+        applicationDescription: null,
+        applicationContactEmail: "ops@acme.example",
+        oidcClientId: "acme-helpdesk-sync-client",
+        keyKind: "partner",
+        serviceId: null,
+      },
+    ];
+    const res = await makeApp().request("/partner-key-1/rotate", {
+      method: "POST",
+    });
+    expect(res.status).toBe(403);
+    const json = await res.json();
+    expect(json).toEqual({
+      error: "FORBIDDEN",
+      message:
+        "API keys cannot mint or rotate API keys; a signed-in person is required.",
+    });
+    expect(mockHashApiKeyArgon2).not.toHaveBeenCalled();
+    expect(mockInsertValues).not.toHaveBeenCalled();
+    expect(mockWriteAuditEntry).not.toHaveBeenCalled();
+  });
+
+  it("refuses API key callers (apikey:*) from rotating a service key with 403 and hashes/inserts nothing (M-2)", async () => {
+    mockAuth.userId = "apikey:key-admin-1";
+    const res = await makeApp().request("/svc-key-1/rotate", {
+      method: "POST",
+    });
+    expect(res.status).toBe(403);
+    const json = await res.json();
+    expect(json).toEqual({
+      error: "FORBIDDEN",
+      message:
+        "API keys cannot mint or rotate API keys; a signed-in person is required.",
+    });
+    expect(mockHashApiKeyArgon2).not.toHaveBeenCalled();
+    expect(mockInsertValues).not.toHaveBeenCalled();
+    expect(mockWriteAuditEntry).not.toHaveBeenCalled();
   });
 });
