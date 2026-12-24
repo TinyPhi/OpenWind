@@ -1,6 +1,6 @@
 /**
  * Vitest globalSetup for apps/api and apps/worker (#1466): a check at the start of the run that the
- * test Redis accepts a connection, so a wrong port or a stopped Redis gives one message instead of an
+ * test Redis answers PING, so a wrong port or a stopped Redis gives one message instead of an
  * ioredis error in every test. Skipped when the run's file filters select no file under tests/, so a
  * run filtered to unit tests (CI's architecture guards) needs no Redis.
  */

@@ -8,10 +8,10 @@
   `superset-cache-flush.isolation.test.ts` runs `FLUSHDB` on DBs 13 and 14 of it. The `apps/api` and
   `apps/worker` vitest configs now refuse a host other than `localhost`, `127.0.0.1` or `[::1]` unless
   `ALLOW_REMOTE_TEST_REDIS=1` is set. Turbo passes that variable to `test`, `test:isolation` and `test:e2e`.
-- A globalSetup checks that the Redis accepts a connection, so a wrong port gives one message instead
+- A globalSetup checks that Redis answers `PING`, so a wrong port gives one message instead
   of an ioredis error per test. It is skipped when vitest's file filters select no file under `tests/`,
-  so filtered unit-only runs such as CI's architecture guards still need no Redis. It
-  checks a TCP connection, not a Redis reply.
+  so filtered unit-only runs such as CI's architecture guards still need no Redis. Another server on that port fails
+  the check; over `rediss://` it only connects.
 - Error messages show only scheme, host, port and db: no user name, password or query (ioredis also
   reads `?password=`). A backslash in
   `REDIS_URL` is refused, because `URL` and ioredis read the host differently around it.

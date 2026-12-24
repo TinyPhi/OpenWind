@@ -84,30 +84,51 @@ export function needsTestRedis(root: string, files: string[]): boolean {
   );
 }
 
-/** Resolves if something accepts a connection at the Redis host and port, else one clear error. */
+/**
+ * Resolves if Redis answers at the URL's host and port, else one clear error. It sends PING and
+ * accepts +PONG, or -NOAUTH (Redis that wants the password first, which the tests then send). Over
+ * rediss:// it only connects: PING would need a TLS handshake first.
+ */
 export function checkTestRedisReachable(url: string): Promise<void> {
-  const { hostname, port } = parseRedisUrl(url);
+  const { hostname, port, protocol } = parseRedisUrl(url);
   const host = hostname.replace(/^\[(.*)\]$/, "$1");
+  const tls = protocol === "rediss:";
   return new Promise((resolve, reject) => {
     const socket = connect({ host, port: Number(port || 6379) });
-    const fail = (reason: string): void => {
+    let settled = false;
+    const done = (reason?: string): void => {
+      if (settled) return;
+      settled = true;
       socket.destroy();
-      reject(
-        new Error(
-          `no Redis at ${redactRedisUrl(url)}; start one or unset REDIS_URL (${reason})`,
-        ),
-      );
+      if (reason === undefined) resolve();
+      else
+        reject(
+          new Error(
+            `no Redis at ${redactRedisUrl(url)}; start one or unset REDIS_URL (${reason})`,
+          ),
+        );
     };
     socket.setTimeout(CONNECT_TIMEOUT_MS, () =>
-      fail(`no answer in ${CONNECT_TIMEOUT_MS} ms`),
+      done(`no answer in ${CONNECT_TIMEOUT_MS} ms`),
     );
     // With localhost on both IPv4 and IPv6, Node reports an AggregateError with an empty message.
     socket.once("error", (err: NodeJS.ErrnoException) =>
-      fail(err.message || err.code || "connection failed"),
+      done(err.message || err.code || "connection failed"),
     );
     socket.once("connect", () => {
-      socket.end();
-      resolve();
+      if (tls) done();
+      else socket.write("PING\r\n");
     });
+    let reply = "";
+    socket.on("data", (chunk: Buffer) => {
+      reply += chunk.toString("latin1");
+      if (!reply.includes("\r\n")) return;
+      done(
+        /^(\+PONG|-NOAUTH)\b/.test(reply)
+          ? undefined
+          : "something else answers on that port",
+      );
+    });
+    socket.once("close", () => done("something else answers on that port"));
   });
 }

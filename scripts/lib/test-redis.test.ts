@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createServer, type Server } from "node:net";
+import { readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { after, before, describe, it } from "node:test";
+import { after, describe, it } from "node:test";
 import {
   checkTestRedisReachable,
   fileFilters,
@@ -176,19 +177,53 @@ describe("needsTestRedis", () => {
 });
 
 describe("checkTestRedisReachable", () => {
-  let server: Server;
-  let port: number;
+  const servers: Server[] = [];
 
-  before(async () => {
-    server = createServer((socket) => socket.end());
+  /** A local server that answers the first bytes it gets with `reply`, or closes when it is null. */
+  async function fakeServer(reply: string | null): Promise<number> {
+    const server = createServer((socket) => {
+      socket.once("data", () => {
+        if (reply === null) socket.destroy();
+        else socket.end(reply);
+      });
+    });
+    servers.push(server);
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-    port = (server.address() as { port: number }).port;
+    return (server.address() as { port: number }).port;
+  }
+
+  after(() =>
+    Promise.all(
+      servers.map(
+        (server) => new Promise<void>((done) => server.close(() => done())),
+      ),
+    ),
+  );
+
+  it("resolves when Redis answers PING", async () => {
+    const port = await fakeServer("+PONG\r\n");
+    await checkTestRedisReachable(`redis://127.0.0.1:${port}`);
   });
 
-  after(() => new Promise<void>((done) => server.close(() => done())));
-
-  it("resolves when something listens on the port", async () => {
+  it("resolves when Redis wants a password first", async () => {
+    const port = await fakeServer("-NOAUTH Authentication required.\r\n");
     await checkTestRedisReachable(`redis://127.0.0.1:${port}`);
+  });
+
+  it("fails when another kind of server answers", async () => {
+    const port = await fakeServer("HTTP/1.1 400 Bad Request\r\n\r\n");
+    await assert.rejects(
+      checkTestRedisReachable(`redis://127.0.0.1:${port}`),
+      /^Error: no Redis at redis:\/\/127\.0\.0\.1:\d+; .*\(something else answers on that port\)$/,
+    );
+  });
+
+  it("fails when the server closes without answering", async () => {
+    const port = await fakeServer(null);
+    await assert.rejects(
+      checkTestRedisReachable(`redis://127.0.0.1:${port}`),
+      /no Redis at .*\(something else answers on that port\)$/,
+    );
   });
 
   it("names the reason when localhost has nothing listening", async () => {
@@ -243,8 +278,13 @@ describe("the api and worker vitest runs (#1466)", () => {
   });
 
   it("an isolation test stops with the one message", async () => {
+    // Any one isolation file: the check runs before any test file is loaded.
+    const file = readdirSync(join(apps, "worker", "tests", "isolation")).find(
+      (name) => name.endsWith(".isolation.test.ts"),
+    );
+    assert.ok(file, "no worker isolation test file found");
     const { status, output } = await vitest("worker", [
-      "tests/isolation/access-log-retention.isolation.test.ts",
+      `tests/isolation/${file}`,
     ]);
     assert.notEqual(status, 0);
     assert.match(output, /no Redis at redis:\/\/127\.0\.0\.1:\d+; start one/);
