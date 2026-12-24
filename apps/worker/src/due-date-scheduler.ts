@@ -44,7 +44,7 @@ const DEFAULT_POLL_INTERVAL_MS = 10_000;
 
 export const STALE_DUE_DATE_THRESHOLD_MS = 48 * 60 * 60 * 1000;
 
-// ui-feature-checklist-and-rules.md §2.8 — how far ahead of the due date the
+// docs/specs/due-date.md R7 — how far ahead of the due date the
 // "approaching" warning fires.
 export const DUE_DATE_APPROACHING_LEAD_MS = 2 * 24 * 60 * 60 * 1000;
 

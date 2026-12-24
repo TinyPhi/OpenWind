@@ -16,7 +16,7 @@
  */
 
 import { Worker } from "@platform/telemetry";
-import { eq, and } from "drizzle-orm";
+import { eq, and, sql } from "drizzle-orm";
 import { withTenantContext, outboxEvents, entityInstances } from "@platform/db";
 import { logger } from "@platform/logger";
 import { connection } from "./queues.js";
@@ -65,6 +65,33 @@ export const dueDateWorker = new Worker<DueDateJobData>(
         logger.info(
           { tenantId, instanceId, outboxEventId, scheduledTime, currentTime },
           "Due date overdue: due_date changed since scheduling — skipping",
+        );
+        return;
+      }
+
+      // One overdue event per ticket and due date (docs/specs/due-date.md R6). A stalled-job retry,
+      // a re-add after a Redis flush, or a second scheduled row for the same date (a restore re-arms
+      // one) would otherwise write it twice. The lock makes two concurrent jobs take turns, so the
+      // second one sees the first one's row.
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtextextended(${`due-date-overdue:${tenantId}:${instanceId}`}, 0))`,
+      );
+      const [alreadyFired] = await tx
+        .select({ id: outboxEvents.id })
+        .from(outboxEvents)
+        .where(
+          and(
+            eq(outboxEvents.tenantId, tenantId),
+            eq(outboxEvents.eventType, "entity.due_date_overdue"),
+            sql`${outboxEvents.payload} ->> 'instanceId' = ${instanceId}`,
+            sql`${outboxEvents.payload} ->> 'dueDate' = ${dueDate}`,
+          ),
+        )
+        .limit(1);
+      if (alreadyFired) {
+        logger.info(
+          { tenantId, instanceId, dueDate, outboxEventId },
+          "Due date overdue: already fired for this due date — skipping",
         );
         return;
       }

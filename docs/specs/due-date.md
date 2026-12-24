@@ -3,7 +3,7 @@
 > Every ticket carries a `due_date`, independent of workflow state and SLA, with its own
 > "approaching" and "overdue" signals — separate from SLA breach notifications.
 
-status: implemented (#347), with the gaps listed in §B
+status: implemented (#347); the gaps in §B1 to §B3 are fixed (#1501, #1502, #1503)
 created: 2026-08-06
 updated: 2026-12-24
 
@@ -11,7 +11,7 @@ Restored 2026-12-24. The original spec (added in #347, deleted in the #619 docs 
 recovered from git and brought up to date with the code as of `main` on that day. What changed since August: the
 "approaching" signal (the original left it out of scope), the validation and mandatory rules from
 [mandatory-ticket-fields](mandatory-ticket-fields.md), and the dashboards. Gaps found while checking the code against
-the original are in §B and marked `✗` in §R.
+the original are in §B; the three in code are fixed, and a `✗` in §R would mark any that is open.
 
 ---
 
@@ -109,7 +109,8 @@ R4: Passing the due date fires an overdue event, separate from SLA.
 ✓ at the due time the worker writes `entity.due_date_overdue` only if the ticket still exists, is not archived, and its `due_date` still equals the scheduled value
 ✓ rules configured on that trigger run through the outbox poller; with no rule, nothing visible happens
 ✓ a scheduled event already more than 48 h past due when the scheduler first sees it is marked delivered and never fires; one less than 48 h past due fires at once (no dead-letter row, unlike SLA)
-✗ gap: sub-tickets created through the child ticket path (UI, API, automation `create_child`, third-party children) store a due date but write no `entity.due_date_scheduled` row, so they never fire overdue or approaching until their due date is next edited (§B1)
+✓ a sub-ticket created through the child ticket path (UI, API, automation `create_child`, third-party children) writes its `entity.due_date_scheduled` row in the same transaction, like any ticket (§B1, #1501)
+✓ the worker writes one `entity.due_date_overdue` event per ticket and due date; a replayed or duplicate job writes no second one (§B3, #1503)
 
 R5: Editing a due date replaces the pending events; none is stale or doubled.
 ✓ changing `due_date` supersedes the pending scheduled row and writes a new one, so the overdue event fires at the new time only
@@ -119,13 +120,14 @@ R5: Editing a due date replaces the pending events; none is stale or doubled.
 R6: Archiving cancels the pending events.
 ✓ archiving a ticket marks the pending `entity.due_date_scheduled` row of the ticket and each archived descendant delivered, so nothing is scheduled afterwards
 ✓ a job already queued is not removed from Redis; the fire-time check finds the ticket archived and does nothing
-✗ gap: restoring an archived ticket does not schedule again, so a restored ticket with a future due date fires nothing until its due date is edited (§B2)
+✓ restoring an archived ticket writes a fresh `entity.due_date_scheduled` row for it and for each restored descendant whose due date is still ahead; one already past is not re-armed (§B2, #1502)
 
 R7: An approaching warning goes out two days before the due date.
 ✓ when the scheduler queues the overdue job for a future due date it also queues an approaching job for due date minus 2 days; if the ticket is already less than 2 days from due, it goes out at once
 ✓ at fire time the worker skips if the ticket is gone or archived, the value changed, or the due date has already passed
 ✓ the notification reaches the creator, the assignee and everyone with access to the ticket, in app and, where the tenant has it, as a WhatsApp `ticket.sla` alert
 ✓ no approaching warning is queued for a due date already in the past
+✓ the worker writes one `entity.due_date_approaching` event per ticket and due date; a replayed or duplicate job, such as the one a restore re-arms while the first is still queued, writes no second one (§B3, #1503)
 
 R8: The due date is visible where people work.
 ✓ the ticket page shows an editable due date to the people who may edit it, and does not offer an empty value
@@ -137,14 +139,14 @@ R8: The due date is visible where people work.
 - (2026-08-06) The single PATCH gate in `update.ts` governs `assignedTo`, `dueDate`, `fields` and `currentState` (child tickets) the same way: admin or agent, the creator, or a workflow admin. The plain assignee is excluded from all four. Workflow transitions are not affected; each transition's `allowedRoles` still decides those.
 - `due_date` is a system column, never an `entity_fields` or module-seeded field.
 - `due_date` changes never touch `workflow_states.sla_hours` or SLA outbox rows, and SLA transitions never touch `due_date`.
-- Every write that sets a non-null `due_date` through the entity engine writes its `entity.due_date_scheduled` row in the same transaction, and every change or clear marks the old one delivered in that transaction (the #126 bug class). Writes that bypass the engine (§B1) break this.
+- Every write that sets a non-null `due_date` through the entity engine writes its `entity.due_date_scheduled` row in the same transaction, and every change or clear marks the old one delivered in that transaction (the #126 bug class). That holds for the child ticket path and for restore too (§B1, §B2).
 - `due-date-scheduler.ts`, `due-date-worker.ts` and `due-date-approaching-worker.ts` stay separate from the SLA and ticket-alert files, queues and code.
 - A job id never contains a colon.
 - The fire-time re-check (ticket exists, not archived, value unchanged) is the only guard against a stale job. The worker does not record that an overdue event was written; see §B3.
 
 ## §T Tasks
 
-Phases 1 to 3 below shipped with #347. T14 to T16 are gaps found on 2026-12-24 and are not scheduled.
+Phases 1 to 3 below shipped with #347. T14 to T16 were gaps found on 2026-12-24 and are closed by the fixes for #1501 to #1503.
 
 | id  | task                                                                                     | phase | status | depends |
 | --- | ---------------------------------------------------------------------------------------- | ----- | ------ | ------- |
@@ -161,23 +163,23 @@ Phases 1 to 3 below shipped with #347. T14 to T16 are gaps found on 2026-12-24 a
 | T11 | Archive cancels the pending scheduled row                                                | 2     | done   | T4, T9  |
 | T12 | Admin UI: the due date control on the ticket page                                        | 3     | done   | T6      |
 | T13 | Tests for R1 to R6                                                                       | 1-3   | done   | T1-T12  |
-| T14 | Child ticket path writes `entity.due_date_scheduled` on create (R4, #1501)               | —     | gap    | T4      |
-| T15 | `restoreEntity` schedules again for restored tickets with a future due date (R6, #1502)  | —     | gap    | T4      |
-| T16 | Record that an overdue event was written, so a replayed job writes no second one (#1503) | —     | gap    | T10     |
+| T14 | Child ticket path writes `entity.due_date_scheduled` on create (R4, #1501)               | —     | done   | T4      |
+| T15 | `restoreEntity` schedules again for restored tickets with a future due date (R6, #1502)  | —     | done   | T4      |
+| T16 | Record that an overdue event was written, so a replayed job writes no second one (#1503) | —     | done   | T10     |
 
 phase gate: unit and integration tests pass before advancing a phase.
 
 ## §B Bugs / Backprop Log
 
-Found 2026-12-24 by reading the code against the original spec. None is reported by a user. B1, B2 and B3 are filed as #1501, #1502 and #1503; B4 and B5 have no issue.
+Found 2026-12-24 by reading the code against the original spec. None is reported by a user. B1, B2 and B3 were filed as #1501, #1502 and #1503 and are fixed; B4 and B5 have no issue (#1507 tracks B5).
 
-| id  | what is wrong                                                                                                                                                                                                                                                                                                                               | root cause                                                                                                                                                                                                                | promoted to §V?        |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
-| B1  | Sub-tickets never fire overdue or approaching events (#1501). Every ticket must have a due date, including sub-tickets, but only the entity engine writes the scheduled row.                                                                                                                                                                | `createChildRelation` in `child-relations.ts` inserts `dueDate` directly and does not call `rescheduleDueDate` (private to `engine.ts`). No test covers it. Changing the date later through `updateEntity` does schedule. | yes (§V, third bullet) |
-| B2  | A restored ticket with a future due date fires nothing until its due date is edited (#1502). This was a known v1 limit in the original spec and is still true.                                                                                                                                                                              | `restoreEntity` in `archive.ts` does not touch outbox rows.                                                                                                                                                               | no                     |
-| B3  | The original spec said replaying an already-fired job is a no-op (#1503). It is not: the worker writes `entity.due_date_overdue` whenever its checks pass, and records nothing. A job is run once in normal operation (the job id is unique and the write is in one transaction), so this shows only on a manual replay or a Redis restore. | no per-ticket record of "overdue already fired"                                                                                                                                                                           | no                     |
-| B4  | The overdue trigger has no entry in the admin UI's automation wizard (no reference to it under `apps/admin-ui`), and no seeded module uses it. It can be used only through the API.                                                                                                                                                         | the trigger was added in the API and engine only                                                                                                                                                                          | no                     |
-| B5  | Code comments cite `ui-feature-checklist-and-rules.md §2.8` for the approaching rule; that file is not in the repository. The rule is now written down in R7 above.                                                                                                                                                                         | the file was removed or never committed                                                                                                                                                                                   | no                     |
+| id  | what is wrong                                                                                                                                                                                                                                                                                                                                                  | root cause                                                                                                                                                                                                                | promoted to §V?        |
+| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| B1  | Fixed. Sub-tickets never fired overdue or approaching events (#1501). Every ticket must have a due date, including sub-tickets, but only the entity engine writes the scheduled row.                                                                                                                                                                           | `createChildRelation` in `child-relations.ts` inserts `dueDate` directly and does not call `rescheduleDueDate` (private to `engine.ts`). No test covers it. Changing the date later through `updateEntity` does schedule. | yes (§V, third bullet) |
+| B2  | Fixed. A restored ticket with a future due date fires nothing until its due date is edited (#1502). This was a known v1 limit in the original spec and is still true.                                                                                                                                                                                          | `restoreEntity` in `archive.ts` does not touch outbox rows.                                                                                                                                                               | no                     |
+| B3  | Fixed. The original spec said replaying an already-fired job is a no-op (#1503). It is not: the overdue and approaching workers write their event whenever their checks pass, and records nothing. A job is run once in normal operation (the job id is unique and the write is in one transaction), so this shows only on a manual replay or a Redis restore. | no per-ticket record of "overdue already fired"                                                                                                                                                                           | no                     |
+| B4  | The overdue trigger has no entry in the admin UI's automation wizard (no reference to it under `apps/admin-ui`), and no seeded module uses it. It can be used only through the API.                                                                                                                                                                            | the trigger was added in the API and engine only                                                                                                                                                                          | no                     |
+| B5  | Code comments cite `ui-feature-checklist-and-rules.md §2.8` for the approaching rule; that file is not in the repository. The rule is now written down in R7 above, and the four comments on the approaching rule cite it.                                                                                                                                     | the file was removed or never committed                                                                                                                                                                                   | no                     |
 
 ---
 

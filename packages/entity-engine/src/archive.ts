@@ -1,10 +1,11 @@
-import { eq, and, isNull, inArray, sql } from "drizzle-orm";
+import { eq, and, isNull, isNotNull, inArray, sql } from "drizzle-orm";
 import type { DbOrTx } from "@platform/db";
 import { entityInstances, entityRelations } from "@platform/db";
 import { logger } from "@platform/logger";
 import { EntityError } from "./errors.js";
 import type { ArchiveResult } from "./types.js";
 import { RELATION_PARENT_OF } from "./child-relations.js";
+import { rescheduleDueDate } from "./engine.js";
 
 /**
  * Archive a ticket (and optionally all its descendants).
@@ -155,6 +156,23 @@ export async function restoreEntity(
 
   const allIds = [instanceId, ...batchDescendants];
 
+  // Read the due dates before the update clears deleted_at, since the batch is found by it.
+  const withDueDate = await db
+    .select({
+      id: entityInstances.id,
+      entityTypeId: entityInstances.entityTypeId,
+      dueDate: entityInstances.dueDate,
+    })
+    .from(entityInstances)
+    .where(
+      and(
+        eq(entityInstances.tenantId, tenantId),
+        inArray(entityInstances.id, allIds),
+        eq(entityInstances.deletedAt, archiveTs),
+        isNotNull(entityInstances.dueDate),
+      ),
+    );
+
   // Restore instances
   await db
     .update(entityInstances)
@@ -163,10 +181,27 @@ export async function restoreEntity(
       and(
         eq(entityInstances.tenantId, tenantId),
         inArray(entityInstances.id, allIds),
-        // Only restore those from the same archive batch
-        sql`${entityInstances.deletedAt} = ${archiveTs}`,
+        // Only restore those from the same archive batch. Drizzle's eq maps the Date through the
+        // column; a raw Date in a sql template is not bindable on the postgres.js driver.
+        eq(entityInstances.deletedAt, archiveTs),
       ),
     );
+
+  // archiveEntity marked each pending scheduled row delivered; arm a fresh one for every restored
+  // ticket whose due date is still ahead (docs/specs/due-date.md R6). A passed date is not re-armed.
+  const now = Date.now();
+  for (const row of withDueDate) {
+    if (row.dueDate && row.dueDate.getTime() > now) {
+      await rescheduleDueDate(
+        db,
+        tenantId,
+        row.id,
+        row.entityTypeId,
+        null,
+        row.dueDate,
+      );
+    }
+  }
 
   // Restore the linking relations
   await db
@@ -176,7 +211,7 @@ export async function restoreEntity(
       and(
         eq(entityRelations.tenantId, tenantId),
         inArray(entityRelations.fromInstanceId, allIds),
-        sql`${entityRelations.deletedAt} = ${archiveTs}`,
+        eq(entityRelations.deletedAt, archiveTs),
       ),
     );
 
@@ -193,7 +228,7 @@ export async function restoreEntity(
         eq(entityRelations.tenantId, tenantId),
         eq(entityRelations.toInstanceId, instanceId),
         eq(entityRelations.relationType, RELATION_PARENT_OF),
-        sql`${entityRelations.deletedAt} = ${archiveTs}`,
+        eq(entityRelations.deletedAt, archiveTs),
       ),
     );
 
@@ -260,7 +295,7 @@ async function collectBatchDescendants(
           eq(entityRelations.tenantId, tenantId),
           eq(entityRelations.fromInstanceId, current),
           eq(entityRelations.relationType, RELATION_PARENT_OF),
-          sql`${entityRelations.deletedAt} = ${archiveTs}`,
+          eq(entityRelations.deletedAt, archiveTs),
         ),
       );
     for (const c of children) {

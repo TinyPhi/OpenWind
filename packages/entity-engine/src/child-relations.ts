@@ -24,6 +24,7 @@ import {
   buildEntityAssignedPayload,
   buildEntityCreatedPayload,
   loadEntityFields,
+  rescheduleDueDate,
   resolveAssignedBy,
   shapeFieldsForList,
 } from "./engine.js";
@@ -459,6 +460,17 @@ export async function createChildRelation(
       version: 1,
       payload,
     })),
+  );
+
+  // A sub-ticket's due date is scheduled like a top-level ticket's, in this same transaction
+  // (docs/specs/due-date.md R4); without it no overdue or approaching signal ever fires for it.
+  await rescheduleDueDate(
+    db,
+    tenantId,
+    childInstance.id,
+    entityTypeId,
+    null,
+    childInstance.dueDate,
   );
 
   // Insert both relation rows atomically
