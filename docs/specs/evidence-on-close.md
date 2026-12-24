@@ -6,7 +6,7 @@
 status: draft
 created: 2026-12-24
 updated: 2026-12-24
-issue: split out of #1472 in review (PR #1484)
+issue: split out of #1472 in review (PR #1484) (owner of the spec: PrabhuVijit; reviewer: abmish)
 
 ---
 
@@ -32,8 +32,8 @@ decision. Any workflow can use it, whether or not the work item came from a sour
 | `link`      | an https URL, and optionally a file copy  | the URL as given (immutable once accepted); any attached copy as a `file` |
 | `reference` | a string ≤ 256 (such as a receipt number) | the string                                                                |
 
-Every accepted item records who accepted it (the person or service that made the transition), when,
-and on which transition. A link is a pointer that can break or change; only an attached copy captures
+Every accepted item records who uploaded or gave it, who accepted it (the person or service that made
+the transition), when, and on which transition. A link is a pointer that can break or change; only an attached copy captures
 the page, and a transition's rule can require one.
 
 Declared on the workflow: per closing transition, which evidence kinds are required (none, any, or a named
@@ -51,13 +51,29 @@ R2: OpenWind keeps what it accepted.
 malware scan is not accepted.
 ✓ With a link, the stored URL is returned on read and in `work_item.transitioned`; OpenWind makes no
 request to it.
-✓ Each accepted item returns who accepted it, when, and the transition, and the same appears in the
-transition's audit entry.
+✓ Each accepted item returns who uploaded or gave it, who accepted it, when, and the transition, and
+the same appears in the transition's audit entry.
 
 R3: Evidence is immutable to users and services, and erasure still works.
 ✓ Accepted evidence cannot be edited or removed by a user or a service through any API.
-✓ A user erasure or tenant purge removes evidence content that holds the erased person's data and
-keeps a tombstone: the file's hash, when it was accepted, the transition, and "erased on <date>".
+✓ OpenWind cannot read a file or a screenshot to tell whether it holds a person's data, so a user
+erasure applies one narrow rule. It removes the content of an evidence item only where the erased
+person uploaded or gave that item, or accepted it, plus any item an admin has flagged as holding that
+person's data. Evidence is otherwise the tenant's business record, often under a retention duty, so
+being the work item's assignee or the transition's `performedBy` (integration contract D7) does not
+remove it: those roles stay as names in the audit trail, which erasure already pseudonymises. Each
+removed item keeps a tombstone: the file's hash, when it was accepted, the transition, and "erased on
+<date>".
+✓ Erasing the person who uploaded or gave an evidence item removes its content and keeps a tombstone.
+✓ Erasing the person who accepted an evidence item removes its content and keeps a tombstone.
+✓ Erasing a person an admin flagged on an evidence item removes that item's content, even on a work
+item where the person has no other role, and keeps a tombstone.
+✓ The flag links the person to the item, so it is their data too: erasing the flagged person removes the
+flag with the content, and the tombstone does not name who was flagged.
+✓ Erasing the assignee of a work item, or the `performedBy` of its closing transition, leaves evidence
+they neither uploaded nor accepted unchanged; their references in the audit trail are pseudonymised.
+✓ Erasing a person with none of these roles on a work item leaves its evidence unchanged.
+✓ A tenant purge removes all evidence content in the tenant.
 ✓ If the erased person is the one who accepted the evidence, the tombstone's "accepted by" is
 pseudonymised as ADR-015 pseudonymises every other actor reference, not kept as their id.
 ✓ A link that is erased is removed outright; nothing of it is kept, since its URL is the content.
@@ -70,19 +86,19 @@ pseudonymised as ADR-015 pseudonymises every other actor reference, not kept as 
 
 ## Questions
 
-| id  | question                                                    | proposed answer                                                                                         |
-| --- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| Q-1 | Should OpenWind fetch a snapshot of a page given as a link? | No. The rule can require the person to attach a copy. Deliberately narrower than a snapshot by OpenWind |
-| Q-2 | Is this ADR-level?                                          | Likely an amendment to ADR-002 (what a transition can require); a human decides and writes it           |
+| id  | question                                                    | proposed answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| --- | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Q-1 | Should OpenWind fetch a snapshot of a page given as a link? | No. The rule can require the person to attach a copy. Deliberately narrower than a snapshot by OpenWind                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Q-2 | Is this ADR-level?                                          | Likely an amendment to ADR-002 (what a transition can require); a human decides and writes it. It must record the retention trade-off in R3: erasure removes only evidence the person uploaded, gave or accepted, plus admin-flagged items, so evidence on work they were merely assigned to or performed is kept as the tenant's record. The cost is that such evidence can still show the person (a photo, a signature) until an admin flags it; the gain is that one erasure request cannot wipe the records of every job the person held, other people's data and dispute evidence included |
 
 ## §T Tasks
 
-| id  | task                                                                  | phase | status | depends            |
-| --- | --------------------------------------------------------------------- | ----- | ------ | ------------------ |
-| T1  | Owner sign-off; `/spec-review`; any ADR text written by a human       | 0     | todo   | —                  |
-| T2  | Evidence rule on transitions; kinds; refusal without evidence (R1)    | 1     | todo   | T1, C1 `closed_at` |
-| T3  | Storage, hashes, who and when, audit entry (R2)                       | 1     | todo   | T2                 |
-| T4  | Immutability; erasure and purge with tombstones; isolation tests (R3) | 1     | todo   | T3                 |
+| id  | task                                                                                                                                                                                | phase | status | depends            |
+| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ------ | ------------------ |
+| T1  | Owner sign-off; `/spec-review`; any ADR text written by a human                                                                                                                     | 0     | todo   | —                  |
+| T2  | Evidence rule on transitions; kinds; refusal without evidence (R1)                                                                                                                  | 1     | todo   | T1, C1 `closed_at` |
+| T3  | Storage, hashes, who and when, audit entry (R2)                                                                                                                                     | 1     | todo   | T2                 |
+| T4  | Immutability; erasure by the R3 rule (uploader, acceptor, admin flag; not assignee or `performedBy`) and purge, with tombstones; the admin flag; isolation tests for each case (R3) | 1     | todo   | T3                 |
 
 ## §B Bugs / Backprop Log
 
