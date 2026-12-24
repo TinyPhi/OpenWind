@@ -108,6 +108,10 @@ function useHistoryBlocker(when: boolean): {
   };
 }
 import { fetchWithAuth, API_URL } from "../../lib/api.js";
+import {
+  roleNoticeFromSave,
+  type RoleNotice,
+} from "../../lib/workflow-roles-client.js";
 import { reorderFields } from "../../lib/field-order.js";
 import { useEntityTypes } from "../../entity-type-context.js";
 import { userManager } from "../../authProvider.js";
@@ -1475,12 +1479,15 @@ export function WorkflowDetail(): React.ReactElement {
     };
   }, [canvasDirty, workflowName]);
 
+  const [roleNotice, setRoleNotice] = useState<RoleNotice | null>(null);
+
   async function handleCanvasSave(draft: CanvasDraft): Promise<void> {
     if (!id) throw new Error(t("workflowDetail.workflowIdMissing"));
-    await fetchWithAuth(`${API_URL}/workflows/${id}/canvas`, {
+    const saved = await fetchWithAuth(`${API_URL}/workflows/${id}/canvas`, {
       method: "PUT",
       body: JSON.stringify(draft),
     });
+    setRoleNotice(roleNoticeFromSave(saved));
     void refetch();
   }
 
@@ -2594,6 +2601,19 @@ export function WorkflowDetail(): React.ReactElement {
                   ))}
                 </div>
               </div>
+              {roleNotice && (
+                <div
+                  className="alert alert-warning"
+                  role="status"
+                  style={{ marginBottom: "12px" }}
+                >
+                  {roleNotice.verified
+                    ? t("workflowRoles.saveHeldByNobody", {
+                        roles: roleNotice.heldByNobody.join(", "),
+                      })
+                    : t("workflowRoles.saveUnverified")}
+                </div>
+              )}
               {canvasView === "canvas" ? (
                 <WorkflowCanvas
                   states={workflow.states}

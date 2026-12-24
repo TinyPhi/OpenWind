@@ -17,6 +17,13 @@ import {
   SodRuleForbiddenError,
 } from "../../lib/sod-rule-gate.js";
 import { handleWorkflowError } from "../../lib/handle-workflow-error.js";
+import {
+  checkAddedRoles,
+  loadRoleDirectory,
+  rolesAddedBySave,
+  UnknownProjectRoleError,
+  type RoleCheckOutcome,
+} from "../../lib/project-role-check.js";
 import { toWorkflowCaller } from "../../lib/workflow-caller.js";
 import {
   auditTransitionRoleChanges,
@@ -104,6 +111,14 @@ export const canvasSaveHandler = factory.createHandlers(
           );
         }
       }
+
+      // The identity provider is read before the transaction opens, so no network call holds a DB lock.
+      const roleDirectory = input.transitions.some(
+        (t) => t.allowedRoles.length > 0,
+      )
+        ? await loadRoleDirectory(auth.orgId)
+        : null;
+      let roleCheck: RoleCheckOutcome = { verified: true, warnings: [] };
 
       const updated = await withTenantContext(tenantId, async (tx) => {
         const current = await getWorkflow(tx, tenantId, workflowId, caller);
@@ -224,6 +239,19 @@ export const canvasSaveHandler = factory.createHandlers(
             auth,
             survivingTransitions,
             "change allowed roles",
+          );
+        }
+
+        // ADR-030 Decision 3: a role the project does not define can never be held, so the transition
+        // would be unreachable. Only names on the transitions this save writes, and only the ones it adds, are checked, so a workflow that already
+        // carries one can still be saved for an unrelated edit. Nothing is written before this throws.
+        if (roleDirectory !== null) {
+          roleCheck = checkAddedRoles(
+            rolesAddedBySave(
+              [...newTransitions, ...existingTransitions],
+              priorById,
+            ),
+            roleDirectory,
           );
         }
 
@@ -486,10 +514,20 @@ export const canvasSaveHandler = factory.createHandlers(
         return getWorkflow(tx, tenantId, workflowId, caller);
       });
 
-      return c.json({ data: updated });
+      return c.json({ data: updated, meta: { roleCheck } });
     } catch (err) {
       if (err instanceof SodRuleForbiddenError) {
         return c.json({ error: "FORBIDDEN", message: err.message }, 403);
+      }
+      if (err instanceof UnknownProjectRoleError) {
+        return c.json(
+          {
+            error: "UNKNOWN_PROJECT_ROLE",
+            message: `The project does not define: ${err.roles.join(", ")}. A role created in the last 5 minutes may not show yet. A role names a function (for example "legal"), never a customer.`,
+            meta: { roles: err.roles },
+          },
+          422,
+        );
       }
       if (
         err instanceof Error &&
