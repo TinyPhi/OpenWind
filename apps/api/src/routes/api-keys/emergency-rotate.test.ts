@@ -34,6 +34,8 @@ vi.mock("@platform/auth", () => ({
   hashApiKey: (key: string) => `sha256:${key}`,
   hashApiKeyArgon2: (key: string) => mockHashApiKeyArgon2(key),
   API_KEY_DEFAULT_TTL_DAYS: 365,
+  API_KEY_SERVICE_TTL_DAYS: 365,
+  API_KEY_PARTNER_TTL_DAYS: 90,
 }));
 
 let mockTargetRows: unknown[] = [
@@ -397,6 +399,32 @@ describe("POST /api-keys/:id/emergency-rotate — #1473 service keys & apikey: r
     expect(res.status).toBe(404);
     const json = await res.json();
     expect(json.error).toBe("NOT_FOUND");
+    expect(mockHashApiKeyArgon2).not.toHaveBeenCalled();
+    expect(mockInsertValues).not.toHaveBeenCalled();
+  });
+
+  it("refuses emergency rotating a service key with entity:ticket:transition (422 SERVICE_VERB_NOT_YET_AVAILABLE, #1508)", async () => {
+    mockTargetRows = [
+      {
+        id: "target-svc-transition",
+        name: "svc-key",
+        scopes: ["entity:ticket:read", "entity:ticket:transition"],
+        scopesFormat: "action",
+        applicationName: null,
+        applicationDescription: null,
+        applicationContactEmail: null,
+        oidcClientId: null,
+        keyKind: "service",
+        serviceId: "svc-1",
+      },
+    ];
+    const res = await makeApp().request(
+      "/target-svc-transition/emergency-rotate",
+      { method: "POST" },
+    );
+    expect(res.status).toBe(422);
+    const json = await res.json();
+    expect(json.error).toBe("SERVICE_VERB_NOT_YET_AVAILABLE");
     expect(mockHashApiKeyArgon2).not.toHaveBeenCalled();
     expect(mockInsertValues).not.toHaveBeenCalled();
   });

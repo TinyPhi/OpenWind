@@ -96,7 +96,13 @@ export interface ResolvedTrigger {
 // notified about their own action. Applied uniformly here rather than per
 // branch so no trigger type can accidentally skip it.
 function finalize(recipients: string[], actorId: string | null): string[] {
-  const unique = Array.from(new Set(recipients.filter((r) => r.length > 0)));
+  // #1473 / D3: notifications go to people only; a service actor never
+  // receives notifications, before or after a slug transfer.
+  const unique = Array.from(
+    new Set(
+      recipients.filter((r) => r.length > 0 && !r.startsWith("service:")),
+    ),
+  );
   return actorId ? unique.filter((r) => r !== actorId) : unique;
 }
 

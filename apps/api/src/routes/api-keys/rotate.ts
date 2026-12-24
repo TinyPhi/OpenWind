@@ -6,6 +6,8 @@ import {
   hashApiKey,
   hashApiKeyArgon2,
   API_KEY_DEFAULT_TTL_DAYS,
+  API_KEY_SERVICE_TTL_DAYS,
+  API_KEY_PARTNER_TTL_DAYS,
   API_KEY_ROTATION_OVERLAP_HOURS,
 } from "@platform/auth";
 import { withTenantContext, apiKeys, registeredServices } from "@platform/db";
@@ -70,6 +72,11 @@ export const rotateApiKeyHandler = factory.createHandlers(
       if (!original) return { error: "not_found" as const };
 
       if (original.keyKind === "service") {
+        // #1508 / #1484 D9: refuse rotating a service key with transition
+        // scope until contract T20 adds servicePermitted on transitions.
+        if (original.scopes.includes("entity:ticket:transition")) {
+          return { error: "transition_verb_unavailable" as const };
+        }
         if (!original.serviceId) {
           return { error: "service_not_found" as const };
         }
@@ -129,8 +136,9 @@ export const rotateApiKeyHandler = factory.createHandlers(
       // (erasure / processing record if not a role mailbox), and per-service
       // rate limiting are planned for PR 2/3.
       const isServiceKey = original.keyKind === "service";
-      const THREE_MONTHS_MS = 90 * 24 * 60 * 60 * 1000;
-      const TWELVE_MONTHS_MS = 365 * 24 * 60 * 60 * 1000;
+      const MS_PER_DAY = 24 * 60 * 60 * 1000;
+      const THREE_MONTHS_MS = API_KEY_PARTNER_TTL_DAYS * MS_PER_DAY;
+      const TWELVE_MONTHS_MS = API_KEY_SERVICE_TTL_DAYS * MS_PER_DAY;
       const expiresAt = isServiceKey
         ? new Date(Date.now() + TWELVE_MONTHS_MS)
         : original.scopesFormat === "action"
@@ -316,6 +324,16 @@ export const rotateApiKeyHandler = factory.createHandlers(
           {
             error: "SERVICE_DISABLED",
             message: "Cannot rotate a key for a disabled service",
+          },
+          422,
+        );
+      }
+      if (result.error === "transition_verb_unavailable") {
+        return c.json(
+          {
+            error: "SERVICE_VERB_NOT_YET_AVAILABLE",
+            message:
+              "entity:ticket:transition is not yet available on service keys until workflow transitions support servicePermitted.",
           },
           422,
         );

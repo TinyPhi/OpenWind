@@ -111,7 +111,19 @@ export const executeThirdPartyTransitionHandler = factory.createHandlers(
   async (c) => {
     const instanceId = c.req.param("id") ?? "";
     const { tenantId, userId: authUserId } = c.get("auth");
-    const { userId: actingPersonId } = c.get("actingPerson");
+    const { userId: actingPersonId, isService } = c.get("actingPerson");
+    // #1508 / #1484 D9: refuse service callers on transitions until contract
+    // T20 adds servicePermitted on workflow transitions.
+    if (isService === true) {
+      return c.json(
+        {
+          error: "TRANSITION_FORBIDDEN",
+          message:
+            "Service keys cannot execute transitions until workflow transitions support servicePermitted.",
+        },
+        403,
+      );
+    }
     // `idempotencyKey` here is the pre-existing, narrower body field that
     // feeds workflow-engine's own event-dedup column
     // (workflow_events.idempotency_key) -- distinct from ADR-012 Phase G's
