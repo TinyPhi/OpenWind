@@ -57,9 +57,20 @@ const CreateApiKeySchema = z.object({
   // whitespace-only externalOrgId now correctly fails .min(1) up front.
   externalIssuer: z.string().trim().url().max(500).optional(),
   externalOrgId: z.string().trim().min(1).max(200).optional(),
+  // #1473: discriminates dual-identity 'partner' keys (default) from machine
+  // 'service' keys linked to a registered_services row.
+  // NOTE (PR 3): serviceContactEmail is personal data if not a role mailbox
+  // and must be covered in user erasure / processing records when PR 3 lands.
+  keyKind: z.enum(["partner", "service"]).default("partner"),
+  serviceId: z.string().uuid().optional(),
+  serviceName: z.string().trim().min(1).max(200).optional(),
+  serviceContactEmail: z.string().trim().email().max(320).optional(),
 });
 
 const THREE_MONTHS_MS = 90 * 24 * 60 * 60 * 1000;
+// Note: service keys use a 365-day year in milliseconds (not calendar 12
+// months) when minting is enabled in PR 2/3 (see rotate.ts for the active
+// TWELVE_MONTHS_MS = 365 * 24 * 60 * 60 * 1000 constant).
 
 export const createApiKeyHandler = factory.createHandlers(
   requireAuth(),
@@ -76,8 +87,26 @@ export const createApiKeyHandler = factory.createHandlers(
       oidcClientId,
       externalIssuer,
       externalOrgId,
+      keyKind,
+      serviceId,
+      serviceName,
+      serviceContactEmail,
     } = c.req.valid("json");
     const { tenantId, roles, userId } = c.get("auth");
+    // M-2 (#1473): API keys must never mint other API keys — a role-format
+    // admin key would otherwise be able to persist/escalate into partner or
+    // service keys without a signed-in human.
+    if (userId.startsWith("apikey:")) {
+      return c.json(
+        {
+          error: "FORBIDDEN",
+          message:
+            "API keys cannot mint or rotate API keys; a signed-in person is required.",
+        },
+        403,
+      );
+    }
+    const isServiceKey = keyKind === "service";
 
     // PR #545 review (PrabhuVijit, MUST FIX) -- stored separately from the
     // raw `externalIssuer` input. A trailing-slash variant
@@ -118,6 +147,89 @@ export const createApiKeyHandler = factory.createHandlers(
         },
         422,
       );
+    }
+
+    if (isServiceKey) {
+      if (oidcClientId || externalIssuer || externalOrgId) {
+        return c.json(
+          {
+            error: "VALIDATION_ERROR",
+            message:
+              "oidcClientId, externalIssuer, and externalOrgId are not allowed for service keys",
+          },
+          422,
+        );
+      }
+      if (scopesFormat !== "action") {
+        return c.json(
+          {
+            error: "INVALID_SCOPES",
+            message:
+              "Service keys require one or more entity:ticket:<verb> action scopes",
+          },
+          422,
+        );
+      }
+      const unknown = unknownTicketActionScopes(scopes);
+      if (unknown.length > 0) {
+        return c.json(
+          {
+            error: "INVALID_SCOPES",
+            message: `Unknown scope(s): ${unknown.join(", ")}`,
+          },
+          422,
+        );
+      }
+      const hasInlineService =
+        serviceName !== undefined || serviceContactEmail !== undefined;
+      if (serviceId && hasInlineService) {
+        return c.json(
+          {
+            error: "VALIDATION_ERROR",
+            message:
+              "Provide either serviceId or inline serviceName/serviceContactEmail, not both",
+          },
+          422,
+        );
+      }
+      if (!serviceId && (!serviceName || !serviceContactEmail)) {
+        return c.json(
+          {
+            error: "VALIDATION_ERROR",
+            message:
+              "Service keys require either serviceId or both serviceName and serviceContactEmail",
+          },
+          422,
+        );
+      }
+      // M-3 (#1473): refuse service key minting until caller identity (PR 2)
+      // and audit actor_type='service' (PR 3) land. Also planned for PR 2/3:
+      // - disable-service route (kill switch)
+      // - inline registered_services audit entry
+      // - contactEmail personal-data handling (erasure / processing record)
+      //   if not a role mailbox
+      // - per-service rate limit consideration (PR 2)
+      // Runs BEFORE any raw key generation, argon2id hashing, or
+      // registered_services / api_keys insert.
+      return c.json(
+        {
+          error: "SERVICE_KEYS_NOT_YET_AVAILABLE",
+          message:
+            "Service key minting is not yet available until caller identity (PR 2) and audit actor_type='service' (PR 3) land.",
+        },
+        501,
+      );
+    } else {
+      if (serviceId || serviceName || serviceContactEmail) {
+        return c.json(
+          {
+            error: "VALIDATION_ERROR",
+            message:
+              "serviceId, serviceName, and serviceContactEmail only apply to service keys",
+          },
+          422,
+        );
+      }
     }
 
     if (scopesFormat === "role") {
@@ -234,8 +346,8 @@ export const createApiKeyHandler = factory.createHandlers(
       }
 
       // Spec R7: a formal application record is mandatory for a third-party
-      // key — these fields are optional at the schema level only so the
-      // role-format path above doesn't need to supply dummy values.
+      // partner key — these fields are optional at the schema level only so
+      // the role-format and service-key paths don't need dummy values.
       if (!applicationName || !applicationContactEmail || !oidcClientId) {
         return c.json(
           {
@@ -254,8 +366,11 @@ export const createApiKeyHandler = factory.createHandlers(
     const rawKey = `sk_live_${randomBytes(32).toString("base64url")}`;
     const keyHash = hashApiKey(rawKey);
     const keyHashArgon2 = await hashApiKeyArgon2(rawKey);
-    // Spec R6: third-party keys get a fixed 3-month expiry, distinct from
-    // the internal-key default TTL (which stays whatever it already was).
+    // Spec R6 / #1473: third-party partner keys keep their fixed 3-month
+    // (90-day) expiry, and internal role-format keys keep
+    // API_KEY_DEFAULT_TTL_DAYS. Once service key minting is enabled (PR 2/3),
+    // service keys will use a 365-day year in ms (TWELVE_MONTHS_MS, not
+    // calendar 12 months), matching rotate.ts.
     const expiresAt =
       scopesFormat === "action"
         ? new Date(Date.now() + THREE_MONTHS_MS)
@@ -441,6 +556,8 @@ export const createApiKeyHandler = factory.createHandlers(
               oidcClientId: apiKeys.oidcClientId,
               externalIssuer: apiKeys.externalIssuer,
               externalOrgId: apiKeys.externalOrgId,
+              keyKind: apiKeys.keyKind,
+              serviceId: apiKeys.serviceId,
             });
         } catch (err) {
           // Defense-in-depth for the race the pre-insert conflict check above
@@ -491,7 +608,13 @@ export const createApiKeyHandler = factory.createHandlers(
           resourceType: "api_key",
           resourceId: row.id,
           action: "created",
-          afterSnapshot: { name, scopes, scopesFormat, expiresAt },
+          afterSnapshot: {
+            name,
+            scopes,
+            scopesFormat,
+            expiresAt,
+            keyKind,
+          },
         });
 
         return row;

@@ -7,13 +7,14 @@ import {
   hashApiKeyArgon2,
   API_KEY_DEFAULT_TTL_DAYS,
 } from "@platform/auth";
-import { withTenantContext, apiKeys } from "@platform/db";
+import { withTenantContext, apiKeys, registeredServices } from "@platform/db";
 import { writeAuditEntry } from "@platform/audit";
 import { and, eq, gt, isNull, or } from "drizzle-orm";
 import { factory } from "./factory.js";
 import { scopeCeilingError } from "./scope-ceiling.js";
 
 const THREE_MONTHS_MS = 90 * 24 * 60 * 60 * 1000;
+const TWELVE_MONTHS_MS = 365 * 24 * 60 * 60 * 1000;
 
 // ADR-012 Phase A spec R5: a distinct action from Rotate, not a variant of
 // it — Rotate's whole point is a 24h dual-valid grace window (rotate.ts);
@@ -28,6 +29,20 @@ export const emergencyRotateApiKeyHandler = factory.createHandlers(
   async (c) => {
     const id = c.req.param("id") ?? "";
     const { tenantId, roles, userId } = c.get("auth");
+
+    // M-2 (#1473): API keys must never rotate API keys — a role-format admin
+    // key would otherwise be able to persist/reissue partner or service keys
+    // without a signed-in human.
+    if (userId.startsWith("apikey:")) {
+      return c.json(
+        {
+          error: "FORBIDDEN",
+          message:
+            "API keys cannot mint or rotate API keys; a signed-in person is required.",
+        },
+        403,
+      );
+    }
 
     const result = await withTenantContext(tenantId, async (tx) => {
       // Same eligibility shape as Rotate — a dying (mid-grace, not yet
@@ -45,6 +60,8 @@ export const emergencyRotateApiKeyHandler = factory.createHandlers(
           applicationDescription: apiKeys.applicationDescription,
           applicationContactEmail: apiKeys.applicationContactEmail,
           oidcClientId: apiKeys.oidcClientId,
+          keyKind: apiKeys.keyKind,
+          serviceId: apiKeys.serviceId,
         })
         .from(apiKeys)
         .where(
@@ -58,6 +75,31 @@ export const emergencyRotateApiKeyHandler = factory.createHandlers(
         .limit(1);
 
       if (!target) return { error: "not_found" as const };
+
+      if (target.keyKind === "service") {
+        if (!target.serviceId) {
+          return { error: "service_not_found" as const };
+        }
+        const [svc] = await tx
+          .select({
+            id: registeredServices.id,
+            status: registeredServices.status,
+          })
+          .from(registeredServices)
+          .where(
+            and(
+              eq(registeredServices.id, target.serviceId),
+              eq(registeredServices.tenantId, tenantId),
+            ),
+          )
+          .limit(1);
+        if (!svc) {
+          return { error: "service_not_found" as const };
+        }
+        if (svc.status !== "active") {
+          return { error: "service_disabled" as const };
+        }
+      }
 
       // Same re-check as Rotate, same reasoning (#223) — only meaningful for
       // role-format keys; action-format keys are never gated by the
@@ -90,8 +132,10 @@ export const emergencyRotateApiKeyHandler = factory.createHandlers(
       const rawKey = `sk_live_${randomBytes(32).toString("base64url")}`;
       const keyHash = hashApiKey(rawKey);
       const keyHashArgon2 = await hashApiKeyArgon2(rawKey);
-      const expiresAt =
-        target.scopesFormat === "action"
+      const isServiceKey = target.keyKind === "service";
+      const expiresAt = isServiceKey
+        ? new Date(Date.now() + TWELVE_MONTHS_MS)
+        : target.scopesFormat === "action"
           ? new Date(Date.now() + THREE_MONTHS_MS)
           : new Date(
               Date.now() + API_KEY_DEFAULT_TTL_DAYS * 24 * 60 * 60 * 1000,
@@ -135,14 +179,19 @@ export const emergencyRotateApiKeyHandler = factory.createHandlers(
           createdBy: userId,
           expiresAt,
           rotatedFrom: target.id,
-          ...(target.scopesFormat === "action"
+          ...(isServiceKey
             ? {
-                applicationName: target.applicationName,
-                applicationDescription: target.applicationDescription,
-                applicationContactEmail: target.applicationContactEmail,
-                oidcClientId: target.oidcClientId,
+                keyKind: "service" as const,
+                serviceId: target.serviceId,
               }
-            : {}),
+            : target.scopesFormat === "action"
+              ? {
+                  applicationName: target.applicationName,
+                  applicationDescription: target.applicationDescription,
+                  applicationContactEmail: target.applicationContactEmail,
+                  oidcClientId: target.oidcClientId,
+                }
+              : {}),
         })
         .returning({
           id: apiKeys.id,
@@ -153,6 +202,8 @@ export const emergencyRotateApiKeyHandler = factory.createHandlers(
           expiresAt: apiKeys.expiresAt,
           applicationName: apiKeys.applicationName,
           oidcClientId: apiKeys.oidcClientId,
+          keyKind: apiKeys.keyKind,
+          serviceId: apiKeys.serviceId,
         });
       if (!created) {
         throw new Error("api_keys insert returned no row");
@@ -194,6 +245,24 @@ export const emergencyRotateApiKeyHandler = factory.createHandlers(
     if ("error" in result) {
       if (result.error === "forbidden") {
         return c.json({ error: "FORBIDDEN", message: result.scopeError }, 403);
+      }
+      if (result.error === "service_disabled") {
+        return c.json(
+          {
+            error: "SERVICE_DISABLED",
+            message: "Cannot rotate a key for a disabled service",
+          },
+          422,
+        );
+      }
+      if (result.error === "service_not_found") {
+        return c.json(
+          {
+            error: "NOT_FOUND",
+            message: "Registered service not found for this tenant",
+          },
+          404,
+        );
       }
       return c.json({ error: "NOT_FOUND", message: "API key not found" }, 404);
     }

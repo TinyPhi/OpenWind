@@ -83,6 +83,7 @@ import {
   files,
   viewConfigs,
   apiKeys,
+  registeredServices,
   tenantUsers,
   connectorCredentials,
   installedPlugins,
@@ -180,6 +181,7 @@ export const PURGED_TENANT_TABLES: readonly string[] = [
   "connector_delivery_attempts",
   "connector_credentials",
   "api_keys",
+  "registered_services",
   "tenant_users",
   "view_configs",
   "plugin_errors",
@@ -554,6 +556,9 @@ export const tenantPurgeWorker = new Worker<PurgeJobData>(
         .delete(connectorCredentials)
         .where(eq(connectorCredentials.tenantId, tenantId));
       await tx.delete(apiKeys).where(eq(apiKeys.tenantId, tenantId));
+      await tx
+        .delete(registeredServices)
+        .where(eq(registeredServices.tenantId, tenantId));
 
       // Users + view config
       await tx.delete(tenantUsers).where(eq(tenantUsers.tenantId, tenantId));

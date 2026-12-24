@@ -44,27 +44,37 @@ export const requireTicketScope = (verb: TicketActionVerb): MiddlewareHandler =>
       if (!userId.startsWith("apikey:")) {
         return c.json({ error: "UNAUTHORIZED", message: "Invalid token" }, 401);
       }
-      const { userId: actingPersonId } = c.get("actingPerson");
+      const actingPerson = c.get("actingPerson");
+      const actingPersonId = actingPerson.userId;
+      const isServiceKey = actingPerson.isService === true;
       const applicationActorId = applicationActorIdFromUserId(userId);
 
-      const rateLimit = await enforceKeyPersonRateLimit(
-        tenantId,
-        applicationActorId,
-        actingPersonId,
-      );
-
-      c.header(
-        "x-ratelimit-key-person-limit",
-        String(env.RATE_LIMIT_API_KEY_PERSON_PER_MIN),
-      );
-      c.header("x-ratelimit-key-person-remaining", String(rateLimit.remaining));
-      c.header("x-ratelimit-key-person-reset", String(rateLimit.resetAt));
-
-      if (!rateLimit.allowed) {
-        return c.json(
-          { error: "RATE_LIMITED", message: "Too many requests" },
-          429,
+      // Service keys (#1473) skip the per-(key, person) tier because there is
+      // no acting person — the per-tenant and per-key aggregate tiers in
+      // requireAuth still apply.
+      if (!isServiceKey) {
+        const rateLimit = await enforceKeyPersonRateLimit(
+          tenantId,
+          applicationActorId,
+          actingPersonId,
         );
+
+        c.header(
+          "x-ratelimit-key-person-limit",
+          String(env.RATE_LIMIT_API_KEY_PERSON_PER_MIN),
+        );
+        c.header(
+          "x-ratelimit-key-person-remaining",
+          String(rateLimit.remaining),
+        );
+        c.header("x-ratelimit-key-person-reset", String(rateLimit.resetAt));
+
+        if (!rateLimit.allowed) {
+          return c.json(
+            { error: "RATE_LIMITED", message: "Too many requests" },
+            429,
+          );
+        }
       }
 
       if (!scopes.includes(`entity:ticket:${verb}`)) {

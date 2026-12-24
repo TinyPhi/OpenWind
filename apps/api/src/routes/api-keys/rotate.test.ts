@@ -46,6 +46,7 @@ let mockOriginalRows: unknown[] = [
     expiresAt: null,
   },
 ];
+let mockServiceRows: unknown[] = [];
 let mockInsertReturns: unknown[] = [
   {
     id: "key-2",
@@ -61,18 +62,30 @@ const mockUpdateSet = vi.fn();
 const mockUpdateWhere = vi.fn();
 const mockWriteAuditEntry = vi.fn();
 
+const mockApiKeysTable = { __table: "api_keys" };
+const mockRegisteredServicesTable = { __table: "registered_services" };
+
 vi.mock("@platform/db", () => ({
   withTenantContext: (
     _tenantId: unknown,
     fn: (tx: unknown) => unknown,
   ): unknown => {
+    let currentTable: unknown = null;
     const tx = {
       select: () => ({
-        from: () => ({
-          where: () => ({
-            limit: () => Promise.resolve(mockOriginalRows),
-          }),
-        }),
+        from: (table?: unknown) => {
+          currentTable = table;
+          return {
+            where: () => ({
+              limit: () =>
+                Promise.resolve(
+                  currentTable === mockRegisteredServicesTable
+                    ? mockServiceRows
+                    : mockOriginalRows,
+                ),
+            }),
+          };
+        },
       }),
       insert: () => ({
         values: (...args: unknown[]) => {
@@ -94,7 +107,8 @@ vi.mock("@platform/db", () => ({
     };
     return fn(tx);
   },
-  apiKeys: {},
+  apiKeys: mockApiKeysTable,
+  registeredServices: mockRegisteredServicesTable,
 }));
 
 vi.mock("@platform/audit", () => ({
@@ -126,6 +140,7 @@ function makeApp() {
 describe("POST /api-keys/:id/rotate (ADR-008 Decision #3)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockAuth.userId = "u-bbb";
     mockAuth.roles = ["admin"];
     mockOriginalRows = [
       {
@@ -329,6 +344,7 @@ describe("POST /api-keys/:id/rotate (ADR-008 Decision #3)", () => {
 describe("POST /api-keys/:id/rotate — third-party (action-scoped) keys (ADR-012 Phase A, PR A3)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockAuth.userId = "u-bbb";
     mockAuth.roles = ["agent"]; // deliberately NOT admin — must not matter for action-format
     mockOriginalRows = [
       {
@@ -461,5 +477,139 @@ describe("POST /api-keys/:id/rotate — lineage cap (ADR-012 Phase A spec R4, PR
     const excludedIds = neCalls.map((c) => c.args[1]);
     expect(excludedIds).toContain("orig-1");
     expect(excludedIds).toContain(createdId);
+  });
+});
+
+describe("POST /api-keys/:id/rotate — service keys (#1473 PR 1)", () => {
+  const SERVICE_ID = "22222222-2222-4222-8222-222222222222";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockAuth.userId = "u-bbb";
+    mockAuth.roles = ["admin"];
+    mockOriginalRows = [
+      {
+        id: "svc-key-1",
+        name: "billing-sync-key",
+        scopes: ["entity:ticket:create", "entity:ticket:read"],
+        scopesFormat: "action",
+        expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+        rotatedFrom: null,
+        applicationName: null,
+        applicationDescription: null,
+        applicationContactEmail: null,
+        oidcClientId: null,
+        keyKind: "service",
+        serviceId: SERVICE_ID,
+      },
+    ];
+    mockServiceRows = [{ id: SERVICE_ID, status: "active" }];
+    mockInsertReturns = [
+      {
+        id: "svc-key-2",
+        name: "billing-sync-key",
+        scopes: ["entity:ticket:create", "entity:ticket:read"],
+        scopesFormat: "action",
+        createdAt: new Date(),
+        expiresAt: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000),
+        applicationName: null,
+        oidcClientId: null,
+        keyKind: "service",
+        serviceId: SERVICE_ID,
+      },
+    ];
+  });
+
+  it("preserves keyKind = 'service' and serviceId on rotation", async () => {
+    const res = await makeApp().request("/svc-key-1/rotate", {
+      method: "POST",
+    });
+    expect(res.status).toBe(201);
+    const insertArg = mockInsertValues.mock.calls[0][0];
+    expect(insertArg.keyKind).toBe("service");
+    expect(insertArg.serviceId).toBe(SERVICE_ID);
+    expect(insertArg.oidcClientId).toBeUndefined();
+  });
+
+  it("stamps a 12-month expiry on rotated service keys, not 3 months", async () => {
+    const before = Date.now();
+    await makeApp().request("/svc-key-1/rotate", { method: "POST" });
+    const insertArg = mockInsertValues.mock.calls[0][0];
+    const twelveMonthsMs = 365 * 24 * 60 * 60 * 1000;
+    const expiresAt = (insertArg.expiresAt as Date).getTime();
+    expect(expiresAt).toBeGreaterThan(before + twelveMonthsMs - 5000);
+    expect(expiresAt).toBeLessThan(before + twelveMonthsMs + 5000);
+  });
+
+  it("returns 422 SERVICE_DISABLED when rotating a key whose registered service is disabled", async () => {
+    mockServiceRows = [{ id: SERVICE_ID, status: "disabled" }];
+    const res = await makeApp().request("/svc-key-1/rotate", {
+      method: "POST",
+    });
+    expect(res.status).toBe(422);
+    const json = (await res.json()) as { error: string };
+    expect(json.error).toBe("SERVICE_DISABLED");
+    expect(mockHashApiKeyArgon2).not.toHaveBeenCalled();
+    expect(mockInsertValues).not.toHaveBeenCalled();
+  });
+
+  it("returns 404 when rotating a key whose registered service is missing", async () => {
+    mockServiceRows = [];
+    const res = await makeApp().request("/svc-key-1/rotate", {
+      method: "POST",
+    });
+    expect(res.status).toBe(404);
+    expect(mockHashApiKeyArgon2).not.toHaveBeenCalled();
+    expect(mockInsertValues).not.toHaveBeenCalled();
+  });
+
+  it("refuses API key callers (apikey:*) from rotating a partner key with 403 and hashes/inserts nothing (M-2)", async () => {
+    mockAuth.userId = "apikey:key-admin-1";
+    mockOriginalRows = [
+      {
+        id: "partner-key-1",
+        name: "partner-key",
+        scopes: ["entity:ticket:read"],
+        scopesFormat: "action",
+        expiresAt: null,
+        rotatedFrom: null,
+        applicationName: "Acme Helpdesk Sync",
+        applicationDescription: null,
+        applicationContactEmail: "ops@acme.example",
+        oidcClientId: "acme-helpdesk-sync-client",
+        keyKind: "partner",
+        serviceId: null,
+      },
+    ];
+    const res = await makeApp().request("/partner-key-1/rotate", {
+      method: "POST",
+    });
+    expect(res.status).toBe(403);
+    const json = await res.json();
+    expect(json).toEqual({
+      error: "FORBIDDEN",
+      message:
+        "API keys cannot mint or rotate API keys; a signed-in person is required.",
+    });
+    expect(mockHashApiKeyArgon2).not.toHaveBeenCalled();
+    expect(mockInsertValues).not.toHaveBeenCalled();
+    expect(mockWriteAuditEntry).not.toHaveBeenCalled();
+  });
+
+  it("refuses API key callers (apikey:*) from rotating a service key with 403 and hashes/inserts nothing (M-2)", async () => {
+    mockAuth.userId = "apikey:key-admin-1";
+    const res = await makeApp().request("/svc-key-1/rotate", {
+      method: "POST",
+    });
+    expect(res.status).toBe(403);
+    const json = await res.json();
+    expect(json).toEqual({
+      error: "FORBIDDEN",
+      message:
+        "API keys cannot mint or rotate API keys; a signed-in person is required.",
+    });
+    expect(mockHashApiKeyArgon2).not.toHaveBeenCalled();
+    expect(mockInsertValues).not.toHaveBeenCalled();
+    expect(mockWriteAuditEntry).not.toHaveBeenCalled();
   });
 });

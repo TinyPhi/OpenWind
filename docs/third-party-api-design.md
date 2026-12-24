@@ -18,6 +18,19 @@ updated: 2026-08-31
   tenant + grants scopes; `X-Acting-Person-Token` (a short-lived Zitadel/OIDC token) identifies
   the human the key is acting on behalf of. Both are required on every route unless noted.
   See ADR-012 and `packages/auth`.
+- **Service keys (`key_kind = 'service'`, #1473)**: machine/service callers linked to a
+  tenant-scoped `registered_services` row authenticate with their API key _without_
+  `X-Acting-Person-Token` (sending one is rejected with `401`). Service keys allow only the
+  six ticket verbs (no delete), carry no `oidcClientId` / `externalIssuer` / `externalOrgId`,
+  use a 365-day year in milliseconds (`TWELVE_MONTHS_MS = 365 * 24 * 60 * 60 * 1000`, not
+  calendar 12 months; partner keys stay 90 days), resolve caller identity `service:<id>`,
+  and skip the per-`(key, person)` rate-limit tier while keeping per-tenant and per-key limits
+  (a per-service rate limit should be considered in PR 2). Minting is currently gated with
+  `501 SERVICE_KEYS_NOT_YET_AVAILABLE` until caller identity (PR 2) and audit
+  `actor_type='service'` (PR 3) land; API keys (`apikey:` callers) are refused from minting or
+  rotating API keys (`403 FORBIDDEN`). `contactEmail` is personal data if not a role mailbox
+  and will be covered in user erasure / processing records in PR 3. A disable-service route
+  (kill switch) and inline `registered_services` audit entry are planned for PR 2/3.
 - **Scopes**: each route requires one `entity:ticket:<verb>` scope, enforced by
   `requireTicketScope(verb)` (`apps/api/src/routes/third-party/require-ticket-scope.ts`), which
   also does rate-limit checks and misuse-alert recording (ADR-013).

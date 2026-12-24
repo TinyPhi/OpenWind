@@ -1310,6 +1310,13 @@
       "when": 1795564800000,
       "tag": "0186_tenant_pack_versions",
       "breakpoints": false
+    },
+    {
+      "idx": 187,
+      "version": "7",
+      "when": 1795651200000,
+      "tag": "0187_registered_services",
+      "breakpoints": false
     }
   ]
 }

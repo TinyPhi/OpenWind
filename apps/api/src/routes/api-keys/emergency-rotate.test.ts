@@ -45,6 +45,7 @@ let mockTargetRows: unknown[] = [
   },
 ];
 let mockLiveSuccessorRows: unknown[] = [];
+let mockServiceRows: unknown[] = [{ id: "svc-1", status: "active" }];
 let mockInsertReturns: unknown[] = [
   {
     id: "key-2",
@@ -60,25 +61,32 @@ const mockUpdateSet = vi.fn();
 const mockUpdateWhere = vi.fn();
 const mockWriteAuditEntry = vi.fn();
 
-// The handler issues two selects in sequence (target, then live successor) —
-// a call counter picks which canned rows to return for which one, since both
-// go through the same select()/from()/where()/limit() chain shape.
-let selectCallCount = 0;
+// The handler selects from apiKeys (target, then live successor) and
+// optionally registeredServices (for service keys).
+let apiKeysSelectCount = 0;
+
+const mockApiKeysTable = { __table: "api_keys" };
+const mockRegisteredServicesTable = { __table: "registered_services" };
 
 vi.mock("@platform/db", () => ({
   withTenantContext: (
     _tenantId: unknown,
     fn: (tx: unknown) => unknown,
   ): unknown => {
-    selectCallCount = 0;
+    apiKeysSelectCount = 0;
     const tx = {
       select: () => ({
-        from: () => ({
+        from: (table: unknown) => ({
           where: () => ({
             limit: () => {
-              selectCallCount += 1;
+              if (table === mockRegisteredServicesTable) {
+                return Promise.resolve(mockServiceRows);
+              }
+              apiKeysSelectCount += 1;
               return Promise.resolve(
-                selectCallCount === 1 ? mockTargetRows : mockLiveSuccessorRows,
+                apiKeysSelectCount === 1
+                  ? mockTargetRows
+                  : mockLiveSuccessorRows,
               );
             },
           }),
@@ -104,7 +112,8 @@ vi.mock("@platform/db", () => ({
     };
     return fn(tx);
   },
-  apiKeys: {},
+  apiKeys: mockApiKeysTable,
+  registeredServices: mockRegisteredServicesTable,
 }));
 
 vi.mock("@platform/audit", () => ({
@@ -135,6 +144,7 @@ function makeApp() {
 describe("POST /api-keys/:id/emergency-rotate (ADR-012 Phase A spec R5, PR A3)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockAuth.userId = "u-bbb";
     mockAuth.roles = ["admin"];
     mockTargetRows = [
       {
@@ -245,6 +255,7 @@ describe("POST /api-keys/:id/emergency-rotate (ADR-012 Phase A spec R5, PR A3)",
 describe("POST /api-keys/:id/emergency-rotate — third-party (action-scoped) keys", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockAuth.userId = "u-bbb";
     mockAuth.roles = ["agent"]; // must not matter for action-format
     mockTargetRows = [
       {
@@ -295,5 +306,98 @@ describe("POST /api-keys/:id/emergency-rotate — third-party (action-scoped) ke
     const expiresAt = (insertArg.expiresAt as Date).getTime();
     expect(expiresAt).toBeGreaterThan(before + ninetyDaysMs - 5000);
     expect(expiresAt).toBeLessThan(before + ninetyDaysMs + 5000);
+  });
+});
+
+describe("POST /api-keys/:id/emergency-rotate — #1473 service keys & apikey: refusal", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockAuth.userId = "u-bbb";
+    mockAuth.roles = ["admin"];
+    mockServiceRows = [{ id: "svc-1", status: "active" }];
+    mockTargetRows = [
+      {
+        id: "target-svc-1",
+        name: "billing-svc-key",
+        scopes: ["entity:ticket:read"],
+        scopesFormat: "action",
+        keyKind: "service",
+        serviceId: "svc-1",
+        applicationName: null,
+        applicationDescription: null,
+        applicationContactEmail: null,
+        oidcClientId: null,
+      },
+    ];
+    mockLiveSuccessorRows = [];
+    mockInsertReturns = [
+      {
+        id: "key-svc-2",
+        name: "billing-svc-key",
+        scopes: ["entity:ticket:read"],
+        scopesFormat: "action",
+        createdAt: new Date(),
+        expiresAt: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000),
+        applicationName: null,
+        oidcClientId: null,
+        keyKind: "service",
+        serviceId: "svc-1",
+      },
+    ];
+  });
+
+  it("refuses apikey: callers with 403 before hashing or inserting", async () => {
+    mockAuth.userId = "apikey:key-admin-1";
+    const res = await makeApp().request("/target-svc-1/emergency-rotate", {
+      method: "POST",
+    });
+    expect(res.status).toBe(403);
+    const json = await res.json();
+    expect(json.error).toBe("FORBIDDEN");
+    expect(json.message).toBe(
+      "API keys cannot mint or rotate API keys; a signed-in person is required.",
+    );
+    expect(mockHashApiKeyArgon2).not.toHaveBeenCalled();
+    expect(mockInsertValues).not.toHaveBeenCalled();
+  });
+
+  it("preserves keyKind='service' and serviceId, omits oidcClientId, and stamps a 365-day expiry", async () => {
+    const before = Date.now();
+    const res = await makeApp().request("/target-svc-1/emergency-rotate", {
+      method: "POST",
+    });
+    expect(res.status).toBe(201);
+    const insertArg = mockInsertValues.mock.calls[0][0];
+    expect(insertArg.keyKind).toBe("service");
+    expect(insertArg.serviceId).toBe("svc-1");
+    expect("oidcClientId" in insertArg).toBe(false);
+    const twelveMonthsMs = 365 * 24 * 60 * 60 * 1000;
+    const expiresAt = (insertArg.expiresAt as Date).getTime();
+    expect(expiresAt).toBeGreaterThan(before + twelveMonthsMs - 5000);
+    expect(expiresAt).toBeLessThan(before + twelveMonthsMs + 5000);
+  });
+
+  it("refuses emergency rotation with 422 SERVICE_DISABLED when registered_services is disabled", async () => {
+    mockServiceRows = [{ id: "svc-1", status: "disabled" }];
+    const res = await makeApp().request("/target-svc-1/emergency-rotate", {
+      method: "POST",
+    });
+    expect(res.status).toBe(422);
+    const json = await res.json();
+    expect(json.error).toBe("SERVICE_DISABLED");
+    expect(mockHashApiKeyArgon2).not.toHaveBeenCalled();
+    expect(mockInsertValues).not.toHaveBeenCalled();
+  });
+
+  it("refuses emergency rotation with 404 when registered_services row is missing", async () => {
+    mockServiceRows = [];
+    const res = await makeApp().request("/target-svc-1/emergency-rotate", {
+      method: "POST",
+    });
+    expect(res.status).toBe(404);
+    const json = await res.json();
+    expect(json.error).toBe("NOT_FOUND");
+    expect(mockHashApiKeyArgon2).not.toHaveBeenCalled();
+    expect(mockInsertValues).not.toHaveBeenCalled();
   });
 });

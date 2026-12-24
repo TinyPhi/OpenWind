@@ -8,7 +8,7 @@ import {
   API_KEY_DEFAULT_TTL_DAYS,
   API_KEY_ROTATION_OVERLAP_HOURS,
 } from "@platform/auth";
-import { withTenantContext, apiKeys } from "@platform/db";
+import { withTenantContext, apiKeys, registeredServices } from "@platform/db";
 import { writeAuditEntry } from "@platform/audit";
 import { and, eq, gt, isNull, ne, or } from "drizzle-orm";
 import { factory } from "./factory.js";
@@ -21,6 +21,20 @@ export const rotateApiKeyHandler = factory.createHandlers(
   async (c) => {
     const id = c.req.param("id") ?? "";
     const { tenantId, roles, userId } = c.get("auth");
+
+    // M-2 (#1473): API keys must never rotate API keys — a role-format admin
+    // key would otherwise be able to persist/reissue partner or service keys
+    // without a signed-in human.
+    if (userId.startsWith("apikey:")) {
+      return c.json(
+        {
+          error: "FORBIDDEN",
+          message:
+            "API keys cannot mint or rotate API keys; a signed-in person is required.",
+        },
+        403,
+      );
+    }
 
     const result = await withTenantContext(tenantId, async (tx) => {
       // Eligibility mirrors resolve_api_key_by_hash exactly (migration 0053):
@@ -39,6 +53,8 @@ export const rotateApiKeyHandler = factory.createHandlers(
           applicationDescription: apiKeys.applicationDescription,
           applicationContactEmail: apiKeys.applicationContactEmail,
           oidcClientId: apiKeys.oidcClientId,
+          keyKind: apiKeys.keyKind,
+          serviceId: apiKeys.serviceId,
         })
         .from(apiKeys)
         .where(
@@ -52,6 +68,31 @@ export const rotateApiKeyHandler = factory.createHandlers(
         .limit(1);
 
       if (!original) return { error: "not_found" as const };
+
+      if (original.keyKind === "service") {
+        if (!original.serviceId) {
+          return { error: "service_not_found" as const };
+        }
+        const [svc] = await tx
+          .select({
+            id: registeredServices.id,
+            status: registeredServices.status,
+          })
+          .from(registeredServices)
+          .where(
+            and(
+              eq(registeredServices.id, original.serviceId),
+              eq(registeredServices.tenantId, tenantId),
+            ),
+          )
+          .limit(1);
+        if (!svc) {
+          return { error: "service_not_found" as const };
+        }
+        if (svc.status !== "active") {
+          return { error: "service_disabled" as const };
+        }
+      }
 
       // Re-checked here, not just at original creation time (#223) — a caller
       // whose roles have since been downgraded should not be able to use
@@ -78,13 +119,21 @@ export const rotateApiKeyHandler = factory.createHandlers(
       const rawKey = `sk_live_${randomBytes(32).toString("base64url")}`;
       const keyHash = hashApiKey(rawKey);
       const keyHashArgon2 = await hashApiKeyArgon2(rawKey);
-      // ADR-012 Phase A spec R6: third-party (action-format) keys get the
-      // same fixed 3-month expiry on rotation as at mint time — not the
-      // internal-key default TTL, which previously applied unconditionally
-      // here regardless of format.
+      // ADR-012 Phase A spec R6 / #1473: service keys get a 365-day year in ms
+      // (TWELVE_MONTHS_MS, not calendar 12 months) on rotation (matching mint
+      // when enabled), third-party partner (action-format) keys keep their
+      // fixed 3-month (90-day) expiry, and internal role-format keys keep
+      // API_KEY_DEFAULT_TTL_DAYS.
+      // Note (PR 2/3): disable-service route (kill switch), inline
+      // registered_services audit entry, contactEmail personal-data handling
+      // (erasure / processing record if not a role mailbox), and per-service
+      // rate limiting are planned for PR 2/3.
+      const isServiceKey = original.keyKind === "service";
       const THREE_MONTHS_MS = 90 * 24 * 60 * 60 * 1000;
-      const expiresAt =
-        original.scopesFormat === "action"
+      const TWELVE_MONTHS_MS = 365 * 24 * 60 * 60 * 1000;
+      const expiresAt = isServiceKey
+        ? new Date(Date.now() + TWELVE_MONTHS_MS)
+        : original.scopesFormat === "action"
           ? new Date(Date.now() + THREE_MONTHS_MS)
           : new Date(
               Date.now() + API_KEY_DEFAULT_TTL_DAYS * 24 * 60 * 60 * 1000,
@@ -152,18 +201,23 @@ export const rotateApiKeyHandler = factory.createHandlers(
           createdBy: userId,
           expiresAt,
           rotatedFrom: original.id,
-          // The application record identifies WHICH external application
-          // this key belongs to — that identity doesn't change on rotation,
-          // only the credential itself does. Undefined (not carried) for
-          // role-format keys, same as at mint time.
-          ...(original.scopesFormat === "action"
+          // The application or registered-service record identifies WHICH
+          // caller this key belongs to — that identity doesn't change on
+          // rotation, only the credential itself does. Undefined (not
+          // carried) for role-format keys, same as at mint time.
+          ...(isServiceKey
             ? {
-                applicationName: original.applicationName,
-                applicationDescription: original.applicationDescription,
-                applicationContactEmail: original.applicationContactEmail,
-                oidcClientId: original.oidcClientId,
+                keyKind: "service" as const,
+                serviceId: original.serviceId,
               }
-            : {}),
+            : original.scopesFormat === "action"
+              ? {
+                  applicationName: original.applicationName,
+                  applicationDescription: original.applicationDescription,
+                  applicationContactEmail: original.applicationContactEmail,
+                  oidcClientId: original.oidcClientId,
+                }
+              : {}),
         })
         .returning({
           id: apiKeys.id,
@@ -174,6 +228,8 @@ export const rotateApiKeyHandler = factory.createHandlers(
           expiresAt: apiKeys.expiresAt,
           applicationName: apiKeys.applicationName,
           oidcClientId: apiKeys.oidcClientId,
+          keyKind: apiKeys.keyKind,
+          serviceId: apiKeys.serviceId,
         });
       if (!created) {
         throw new Error("api_keys insert returned no row");
@@ -254,6 +310,24 @@ export const rotateApiKeyHandler = factory.createHandlers(
     if ("error" in result) {
       if (result.error === "forbidden") {
         return c.json({ error: "FORBIDDEN", message: result.scopeError }, 403);
+      }
+      if (result.error === "service_disabled") {
+        return c.json(
+          {
+            error: "SERVICE_DISABLED",
+            message: "Cannot rotate a key for a disabled service",
+          },
+          422,
+        );
+      }
+      if (result.error === "service_not_found") {
+        return c.json(
+          {
+            error: "NOT_FOUND",
+            message: "Registered service not found for this tenant",
+          },
+          404,
+        );
       }
       return c.json({ error: "NOT_FOUND", message: "API key not found" }, 404);
     }
