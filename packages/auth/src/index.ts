@@ -68,6 +68,7 @@ export {
   listUserRolesByUserId,
   readUserRoles,
   getUserById,
+  readUserState,
   getOrgMetadataForUser,
   invalidateUserCache,
   deleteUser,
@@ -90,6 +91,7 @@ export {
 export type { MachineKeyExpiry, MachineKeyName } from "./zitadel-key-expiry.js";
 export type {
   OrgUser,
+  UserStateRead,
   OrgMetadata,
   ServiceAccountKey,
   CreateOrgResult,

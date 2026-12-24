@@ -1483,6 +1483,49 @@ export async function getUserById(
   }
 }
 
+export type UserStateRead =
+  /** `state` is Zitadel's user state, e.g. "USER_STATE_ACTIVE"; null when the user does not exist. */
+  | { complete: true; state: string | null }
+  /** Zitadel could not be read, so the state is unknown. */
+  | { complete: false };
+
+/**
+ * A user's current Zitadel state, read live (never cached). Unlike getUserById, it tells "the
+ * user does not exist" apart from "Zitadel could not answer", so a caller can fail closed on
+ * the second.
+ */
+export async function readUserState(userId: string): Promise<UserStateRead> {
+  if (!userId) return { complete: false };
+  const token = await getAccessToken();
+  if (!token) return { complete: false };
+  try {
+    const result = await httpPost(
+      `${internalBase()}/zitadel.user.v2.UserService/GetUserByID`,
+      issuerHost(),
+      { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      JSON.stringify({ userId }),
+    );
+    if (result.status === 404) return { complete: true, state: null };
+    if (result.status < 200 || result.status >= 300) {
+      logger.warn({ status: result.status }, "Zitadel get user state failed");
+      return { complete: false };
+    }
+    // JSON.parse returns any; the one field read is checked for its type below.
+    const data = JSON.parse(result.text) as {
+      user?: { state?: unknown };
+    };
+    if (!data.user) return { complete: true, state: null };
+    if (typeof data.user.state !== "string") return { complete: false };
+    return { complete: true, state: data.user.state };
+  } catch (err) {
+    logger.warn(
+      { error: err instanceof Error ? err.message : String(err) },
+      "Zitadel get user state failed",
+    );
+    return { complete: false };
+  }
+}
+
 // ── Get org-directory metadata (manager_id / department) for a user ────────────
 //
 // docs/specs/org-directory.md T2 -- read-only primitive the org-directory importer
