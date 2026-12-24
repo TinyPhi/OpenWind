@@ -101,6 +101,23 @@ function relPath(repo, fp) {
   return path.relative(root, target);
 }
 
+// Git Bash spells a Windows drive path as `/d/rest`; Node on win32 reads that as rooted on the
+// CURRENT drive (`D:\d\rest`), which does not exist, so the hook fell back to the main checkout.
+// Translate `/<letter>` and `/<letter>/rest` to `<LETTER>:/rest` on win32 only: on POSIX a
+// one-letter top-level directory is just a directory.
+function toNativePath(p, platform = process.platform) {
+  if (platform !== "win32" || !p) return p;
+  const m = /^\/([A-Za-z])(\/.*)?$/.exec(p);
+  return m ? m[1].toUpperCase() + ":" + (m[2] || "/") : p;
+}
+
+// One path argument: a double- or single-quoted span (may hold spaces), else an unquoted run up
+// to whitespace or a shell separator. Never lazy: `D:/x` must not stop at the `:` boundary.
+const PATH_ARG = String.raw`(?:"([^"]+)"|'([^']+)'|([^\s;&|'"]+))`;
+function pathArg(m, i) {
+  return toNativePath(m[i] || m[i + 1] || m[i + 2]);
+}
+
 // Detect an explicit target directory in a shell command string: a leading
 // `cd <dir> &&`/`cd <dir>;` before the git invocation, or a `git -C <dir>` flag.
 // Returns an absolute, existing directory, or null if the command carries no
@@ -113,16 +130,20 @@ function targetDirFromCommand(cmd, baseDir) {
   // Trailing terminator is a lookahead (not consumed): a consuming match would eat the
   // "&&"/";" a SUBSEQUENT `cd` needs as ITS leading anchor, breaking detection of the
   // second hop in a chain like `cd /a && cd /b && ...`.
-  const cdRe = /(?:^|[;&\n])\s*cd\s+(?:--\s+)?(['"]?)(\S+?)\1(?=\s*(?:&&|;|\n|$))/g;
+  const cdRe = new RegExp(String.raw`(?:^|[;&\n])\s*cd\s+(?:--\s+)?` + PATH_ARG + String.raw`(?=\s*(?:&&|;|\n|$))`, "g");
   let m, last = null, cursor = baseDir;
   while ((m = cdRe.exec(cmd)) !== null) {
-    const resolved = path.isAbsolute(m[2]) ? m[2] : path.resolve(cursor, m[2]);
+    const p = pathArg(m, 1);
+    const resolved = path.isAbsolute(p) ? p : path.resolve(cursor, p);
     last = resolved;
     cursor = resolved;
   }
   if (last) dir = last;
-  const cFlagMatch = cmd.match(/\bgit\b(?:\s+-c\s+\S+)*\s+-C\s+(['"]?)(\S+?)\1\b/);
-  if (cFlagMatch) dir = path.isAbsolute(cFlagMatch[2]) ? cFlagMatch[2] : path.resolve(dir || baseDir, cFlagMatch[2]);
+  const cFlagMatch = cmd.match(new RegExp(String.raw`\bgit\b(?:\s+-c\s+\S+)*\s+-C\s+` + PATH_ARG));
+  if (cFlagMatch) {
+    const p = pathArg(cFlagMatch, 1);
+    dir = path.isAbsolute(p) ? p : path.resolve(dir || baseDir, p);
+  }
   if (!dir) return null;
   const resolved = path.isAbsolute(dir) ? dir : path.resolve(baseDir, dir);
   return fs.existsSync(resolved) ? resolved : null;
@@ -178,6 +199,7 @@ module.exports = {
   slug,
   repoRootFromAnchor,
   relPath,
+  toNativePath,
   targetDirFromCommand,
   branchOf,
   stateDir,

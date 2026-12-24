@@ -161,7 +161,8 @@ subshell's git process), and the SHIP_BYPASS audit log, but worth knowing.
 **Worktrees are supported, not just tolerated.** State is keyed by branch, and `edit-gate`,
 `protected-paths`, `commit-gate`, `ship-cleanup`, `approval-gate`, and `verify-stop` all resolve the repo/worktree a
 given tool call actually targets — from the file path for `Write`/`Edit`, from an explicit
-`cd <dir> &&` / `git -C <dir>` in a `Bash` command, or (for the two hooks with no such anchor,
+`cd <dir> &&` / `git -C <dir>` in a `Bash` command (quoted or not; on Windows `D:/dir`, `D:\dir`
+and the Git Bash form `/d/dir` all work), or (for the two hooks with no such anchor,
 `approval-gate` and `verify-stop`) by scanning the main checkout plus every `git worktree` for the
 one location with a matching pending item. This means running parallel branches across separate
 worktrees from the same Claude Code session works correctly. If a scan finds **more than one**
