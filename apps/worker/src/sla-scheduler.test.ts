@@ -71,8 +71,13 @@ function makeRow(
 
 // ── Import after mocks ────────────────────────────────────────────────────────
 
-const { tick, startSlaScheduler, stopSlaScheduler, STALE_SLA_THRESHOLD_MS } =
-  await import("./sla-scheduler.js");
+const {
+  tick,
+  startSlaScheduler,
+  stopSlaScheduler,
+  slaJobId,
+  STALE_SLA_THRESHOLD_MS,
+} = await import("./sla-scheduler.js");
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
@@ -81,7 +86,7 @@ describe("SLA scheduler tick", () => {
     vi.clearAllMocks();
   });
 
-  it("enqueues a delayed BullMQ job with jobId=sla:{outboxEventId}", async () => {
+  it("enqueues a delayed BullMQ job with jobId=sla-{outboxEventId}", async () => {
     const row = makeRow({ id: "outbox-abc" });
     mockTxExecute.mockResolvedValueOnce([row]);
 
@@ -94,8 +99,15 @@ describe("SLA scheduler tick", () => {
         instanceId: "instance-222",
         stateName: "in_review",
       }),
-      expect.objectContaining({ jobId: "sla:outbox-abc" }),
+      expect.objectContaining({ jobId: "sla-outbox-abc" }),
     );
+  });
+
+  it("builds a job id BullMQ accepts: no colon, whatever the outbox id", () => {
+    for (const id of ["outbox-abc", "67137015-2085-41ff-abee-bc4eddc236bc"]) {
+      expect(slaJobId(id)).not.toContain(":");
+      expect(slaJobId(id)).toBe(`sla-${id}`);
+    }
   });
 
   it("computes delay from fireAt — future fireAt results in positive delay", async () => {
