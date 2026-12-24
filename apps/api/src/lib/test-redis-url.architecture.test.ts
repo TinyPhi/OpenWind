@@ -6,9 +6,11 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+const CONFIG = "../../vitest.config.js";
+
 async function testEnv(): Promise<Record<string, string>> {
   vi.resetModules();
-  const config = (await import("../../vitest.config.js")) as {
+  const config = (await import(CONFIG)) as {
     default: { test: { env: Record<string, string> } };
   };
   return config.default.test.env;
@@ -34,11 +36,41 @@ describe("the Redis the api tests use (#1426)", () => {
     });
   });
 
-  // Turbo hides a variable from a task that does not list it.
-  it.each(["test", "test:isolation"])("turbo passes it to %s", (task) => {
-    const turbo = JSON.parse(
-      readFileSync(join(__dirname, "../../../../turbo.json"), "utf8"),
-    ) as { tasks: Record<string, { env: string[] }> };
-    expect(turbo.tasks[task]?.env).toContain("REDIS_URL");
+  // #1466: some isolation tests run FLUSHDB, so a Redis on another machine needs a deliberate opt-in.
+  it("refuses a REDIS_URL on another machine", async () => {
+    vi.stubEnv("REDIS_URL", "redis://staging.example.com:6379");
+    vi.stubEnv("ALLOW_REMOTE_TEST_REDIS", undefined);
+    await expect(testEnv()).rejects.toThrow(/ALLOW_REMOTE_TEST_REDIS=1/);
   });
+
+  it("allows it with ALLOW_REMOTE_TEST_REDIS=1", async () => {
+    vi.stubEnv("REDIS_URL", "redis://staging.example.com:6379");
+    vi.stubEnv("ALLOW_REMOTE_TEST_REDIS", "1");
+    expect(await testEnv()).toMatchObject({
+      REDIS_URL: "redis://staging.example.com:6379",
+    });
+  });
+
+  it("registers the Redis reachability global setup", async () => {
+    vi.stubEnv("REDIS_URL", undefined);
+    vi.resetModules();
+    const config = (await import(CONFIG)) as {
+      default: { test: { globalSetup?: string | string[] } };
+    };
+    expect([config.default.test.globalSetup].flat().join()).toMatch(
+      /scripts[\\/]lib[\\/]test-redis-global-setup\.ts$/,
+    );
+  });
+
+  // Turbo hides a variable from a task that does not list it.
+  it.each(["test", "test:isolation", "test:e2e"])(
+    "turbo passes it to %s",
+    (task) => {
+      const turbo = JSON.parse(
+        readFileSync(join(__dirname, "../../../../turbo.json"), "utf8"),
+      ) as { tasks: Record<string, { env: string[] }> };
+      expect(turbo.tasks[task]?.env).toContain("REDIS_URL");
+      expect(turbo.tasks[task]?.env).toContain("ALLOW_REMOTE_TEST_REDIS");
+    },
+  );
 });

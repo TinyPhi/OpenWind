@@ -1,4 +1,8 @@
+import path from "path";
 import { defineConfig } from "vitest/config";
+import { testRedisUrl } from "../../scripts/lib/test-redis";
+
+const redisUrl = testRedisUrl();
 
 // The real outbox poller is deliberately cross-tenant: it claims any tenant's undelivered rows.
 // Two test files that each start one would race for each other's rows when vitest runs files in
@@ -8,6 +12,10 @@ const POLLER_TESTS = ["tests/isolation/outbox-poller-*.isolation.test.ts"];
 export default defineConfig({
   test: {
     environment: "node",
+    // A check at the start that the test Redis answers, when a selected file needs it (#1466).
+    globalSetup: [
+      path.resolve(__dirname, "../../scripts/lib/test-redis-global-setup.ts"),
+    ],
     projects: [
       {
         extends: true,
@@ -38,10 +46,11 @@ export default defineConfig({
       SCHEDULE_MIN_INTERVAL_MINUTES: "1",
       DATABASE_POOL_MIN: "1",
       DATABASE_POOL_MAX: "3",
-      // An already set REDIS_URL wins, so the suite can use a disposable Redis (#1426).
-      REDIS_URL: process.env["REDIS_URL"] ?? "redis://localhost:6379",
+      // An already set REDIS_URL wins, so the suite can use a disposable Redis (#1426); one on
+      // another machine needs ALLOW_REMOTE_TEST_REDIS=1, because some tests run FLUSHDB (#1466).
+      REDIS_URL: redisUrl,
       // The same one, so a REDIS_CACHE_URL in .env.local cannot send cache keys elsewhere.
-      REDIS_CACHE_URL: process.env["REDIS_URL"] ?? "redis://localhost:6379",
+      REDIS_CACHE_URL: redisUrl,
       NODE_ENV: "test",
       ZITADEL_ISSUER: "http://localhost:8080",
       ZITADEL_AUDIENCE: "platform-api",
