@@ -54,6 +54,7 @@ let activeTick: Promise<void> | null = null;
 type DueDateOutboxRow = {
   id: string;
   tenant_id: string;
+  created_at?: Date | string;
   payload: {
     instanceId: string;
     entityTypeId: string;
@@ -69,7 +70,7 @@ export async function tick(): Promise<void> {
       await setOutboxSweeperRole(tx);
 
       const rows = await tx.execute<DueDateOutboxRow>(sql`
-        SELECT id, tenant_id, payload
+        SELECT id, tenant_id, payload, created_at
         FROM outbox_events
         WHERE delivered_at IS NULL
           AND event_type = 'entity.due_date_scheduled'
@@ -90,7 +91,15 @@ export async function tick(): Promise<void> {
           stale.push(row);
           continue;
         }
-        const overdueMs = now - dueDate;
+        // Late means late since the scheduler could first have seen the row. A row written after its
+        // due date (a restore of a ticket already past due) was not missed by the scheduler, so it
+        // fires at once however long ago the date was; one the scheduler left unseen for more than
+        // 48 hours is still dropped.
+        const writtenAt = row.created_at
+          ? new Date(row.created_at).getTime()
+          : 0;
+        const overdueMs =
+          now - Math.max(dueDate, Number.isNaN(writtenAt) ? 0 : writtenAt);
         if (overdueMs > STALE_DUE_DATE_THRESHOLD_MS) {
           stale.push(row);
         } else {

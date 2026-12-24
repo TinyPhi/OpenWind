@@ -188,10 +188,11 @@ export async function restoreEntity(
     );
 
   // archiveEntity marked each pending scheduled row delivered; arm a fresh one for every restored
-  // ticket whose due date is still ahead (docs/specs/due-date.md R6). A passed date is not re-armed.
-  const now = Date.now();
+  // ticket that has a due date (docs/specs/due-date.md R6). A date that has already passed is armed
+  // too: the scheduler fires its overdue event at once, and the overdue worker's own check skips it if
+  // that due date's event was written before the archive.
   for (const row of withDueDate) {
-    if (row.dueDate && row.dueDate.getTime() > now) {
+    if (row.dueDate) {
       await rescheduleDueDate(
         db,
         tenantId,

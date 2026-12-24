@@ -217,7 +217,7 @@ describe("restoreEntity", () => {
     expect(flatArgs).toContain("relation_type");
   });
 
-  it("writes a fresh schedule for each restored ticket whose due date is ahead, and not for a passed one", async () => {
+  it("writes a fresh schedule for each restored ticket that has a due date, a passed one included", async () => {
     const ahead = new Date(Date.now() + 3 * 86_400_000);
     const passed = new Date(Date.now() - 86_400_000);
     mockSelectSeq.push(() => [{ id: PARENT_ID, deletedAt: ARCHIVE_TS }]);
@@ -231,7 +231,7 @@ describe("restoreEntity", () => {
 
     await restoreEntity(dbMock as never, TENANT, PARENT_ID);
 
-    expect(mockReschedule).toHaveBeenCalledTimes(1);
+    expect(mockReschedule).toHaveBeenCalledTimes(2);
     expect(mockReschedule).toHaveBeenCalledWith(
       dbMock,
       TENANT,
@@ -239,6 +239,14 @@ describe("restoreEntity", () => {
       "etype-1",
       null,
       ahead,
+    );
+    expect(mockReschedule).toHaveBeenCalledWith(
+      dbMock,
+      TENANT,
+      CHILD_A,
+      "etype-1",
+      null,
+      passed,
     );
   });
 
