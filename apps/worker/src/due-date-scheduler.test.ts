@@ -44,13 +44,21 @@ vi.mock("drizzle-orm", () => ({
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 function makeRow(
-  overrides: Partial<{ id: string; tenant_id: string; dueDate: string }> = {},
+  overrides: Partial<{
+    id: string;
+    tenant_id: string;
+    dueDate: string;
+    created_at: string;
+  }> = {},
 ) {
   const dueDate =
     overrides.dueDate ?? new Date(Date.now() + 3_600_000).toISOString();
   return {
     id: overrides.id ?? "outbox-aaa",
     tenant_id: overrides.tenant_id ?? "tenant-111",
+    ...(overrides.created_at !== undefined && {
+      created_at: overrides.created_at,
+    }),
     payload: {
       instanceId: "instance-222",
       entityTypeId: "type-333",
@@ -198,6 +206,43 @@ describe("Due date scheduler tick", () => {
     expect(mockDueDateQueueAdd).not.toHaveBeenCalled();
     // The scheduling *marker* is still consumed so it isn't re-polled forever
     // — unlike SLA, there is no dead_letter_events write for it.
+    expect(mockTxUpdate).toHaveBeenCalledOnce();
+  });
+
+  it("fires at once a row written after its due date, however long past that date is (a restore)", async () => {
+    const dueDate = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000);
+    mockTxExecute.mockResolvedValueOnce([
+      makeRow({
+        id: "outbox-restored",
+        dueDate: dueDate.toISOString(),
+        created_at: new Date(Date.now() - 5_000).toISOString(),
+      }),
+    ]);
+
+    await tick();
+
+    expect(mockDueDateQueueAdd).toHaveBeenCalledWith(
+      "duedate.overdue",
+      expect.objectContaining({ outboxEventId: "outbox-restored" }),
+      expect.objectContaining({ delay: 0 }),
+    );
+  });
+
+  it("still drops a row the scheduler left unseen for more than the stale threshold", async () => {
+    const dueDate = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000);
+    mockTxExecute.mockResolvedValueOnce([
+      makeRow({
+        id: "outbox-missed",
+        dueDate: dueDate.toISOString(),
+        created_at: new Date(
+          dueDate.getTime() - 24 * 60 * 60 * 1000,
+        ).toISOString(),
+      }),
+    ]);
+
+    await tick();
+
+    expect(mockDueDateQueueAdd).not.toHaveBeenCalled();
     expect(mockTxUpdate).toHaveBeenCalledOnce();
   });
 
