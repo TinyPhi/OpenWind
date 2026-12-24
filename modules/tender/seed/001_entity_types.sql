@@ -14,8 +14,9 @@ WHERE NOT EXISTS (
 --
 -- is_system=true means protected: it can't be renamed, made optional or deleted
 -- (ADR-004 CF-01). It does not hide a field. title is protected on every workflow
--- (docs/specs/mandatory-ticket-fields.md R1). submitted_at/submitted_by are engine-written,
--- so they are also `"readOnly": true`: the record view shows them as text, never as inputs.
+-- (docs/specs/mandatory-ticket-fields.md R1). There is no submitted_at or submitted_by field: when a
+-- tender was submitted, and by whom, is read from its transition history (workflow_events), which a
+-- client cannot write (#1455, #1515).
 -- Every other field is business data the admin may change, so is_system=false.
 INSERT INTO entity_fields (entity_type_id, tenant_id, name, label, field_type, config, is_required, is_indexed, is_system, sort_order, sensitivity)
 VALUES
@@ -27,7 +28,5 @@ VALUES
   ((SELECT id FROM entity_types WHERE name = 'tender' AND tenant_id = '{TENANT_ID}'), '{TENANT_ID}', 'certifications', 'Certifications', 'longtext', '{}'::jsonb, false, false, false, 6, 'internal'),
   ((SELECT id FROM entity_types WHERE name = 'tender' AND tenant_id = '{TENANT_ID}'), '{TENANT_ID}', 'boq_file', 'BOQ File', 'file', '{}'::jsonb, false, false, false, 7, 'internal'),
   ((SELECT id FROM entity_types WHERE name = 'tender' AND tenant_id = '{TENANT_ID}'), '{TENANT_ID}', 'costing_child_id', 'Costing Child Ticket', 'entity_ref', '{"target_entity_type": "tender"}'::jsonb, false, true, false, 8, 'internal'),
-  ((SELECT id FROM entity_types WHERE name = 'tender' AND tenant_id = '{TENANT_ID}'), '{TENANT_ID}', 'tender_documents', 'Tender Documents', 'file', '{}'::jsonb, false, false, false, 9, 'internal'),
-  ((SELECT id FROM entity_types WHERE name = 'tender' AND tenant_id = '{TENANT_ID}'), '{TENANT_ID}', 'submitted_at', 'Submitted At', 'datetime', '{"readOnly": true}'::jsonb, false, false, true, 10, 'internal'),
-  ((SELECT id FROM entity_types WHERE name = 'tender' AND tenant_id = '{TENANT_ID}'), '{TENANT_ID}', 'submitted_by', 'Submitted By', 'user_ref', '{"readOnly": true}'::jsonb, false, false, true, 11, 'internal')
+  ((SELECT id FROM entity_types WHERE name = 'tender' AND tenant_id = '{TENANT_ID}'), '{TENANT_ID}', 'tender_documents', 'Tender Documents', 'file', '{}'::jsonb, false, false, false, 9, 'internal')
 ON CONFLICT (entity_type_id, name) DO NOTHING;

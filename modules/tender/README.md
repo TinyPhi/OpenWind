@@ -42,15 +42,19 @@ Source spec: `docs/specs/tender-management.md`.
 | `boq_file`             | file       | internal    | required by boq_preparation → pending_costing_review                                       |
 | `costing_child_id`     | entity_ref | internal    | self-referencing; written by automation on first entry to pending_costing_review (see gap) |
 | `tender_documents`     | file       | internal    | required by document_preparation → pending_submission_review                               |
-| `submitted_at`         | datetime   | internal    | written by workflow engine on transition to `submitted`                                    |
-| `submitted_by`         | user_ref   | internal    | written by workflow engine on transition to `submitted`                                    |
 
-`field_type` values used (`text`, `longtext`, `file`, `entity_ref`, `datetime`, `user_ref`)
-follow the naming convention already used elsewhere in the codebase (`entity_ref`/`user_ref`
-appear in `modules/helpdesk` and `.claude/context/parallel-approval-pattern.md`; `date` is
-used by several modules for date-only fields). There is no DB-enforced enum on `field_type`
-(it's a plain `text` column — see `packages/db/src/schema/entity-engine.ts`), so `file` and
-`datetime` are new-but-consistent names, not values pulled from an existing constraint.
+**When a tender was submitted, and by whom, is not a field.** Read it from the record's transition
+history (`GET /entities/:id/transitions/history`): the event into `submitted` carries the time and the
+user, written by the server, and a client cannot set either. Earlier versions of this seed listed
+`submitted_at` and `submitted_by` as "written by workflow engine"; nothing wrote them, so they were
+removed (#1455, #1515). The history is swept after the tenant's evidence window (default 2555 days).
+Tenants that installed the module earlier keep the two empty fields.
+
+`field_type` values used (`text`, `longtext`, `file`, `entity_ref`) follow the naming convention
+already used elsewhere in the codebase (`entity_ref` appears in `modules/helpdesk`). There is no
+DB-enforced enum on `field_type` (it's a plain `text` column — see
+`packages/db/src/schema/entity-engine.ts`), so `file` is a new-but-consistent name, not a value
+pulled from an existing constraint.
 
 ## Workflow — `tender_workflow`
 
@@ -108,7 +112,7 @@ assigned.
 
 ## View config
 
-`004_view_configs.sql` sets list columns (title, client, status, submitted_at,
+`004_view_configs.sql` sets list columns (title, client, status,
 created_at), a grouped detail layout (Overview / Financial & Eligibility / BOQ &
 Costing / Documents & Submission), and the create-form field order.
 
