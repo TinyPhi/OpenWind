@@ -95,6 +95,49 @@ describe("testRedisUrl (#1466)", () => {
     });
   }
 
+  // Without the //, URL reads everything after the scheme as the path, password included.
+  for (const url of [
+    "redis:hunter2-pw@redis.example:6379",
+    "default:hunter2-pw@redis.example:6379",
+    "hunter2-pw@redis.example:6379",
+    "redis:///hunter2-pw",
+    // A /, ? or # that is not encoded ends the host early, so the password's start reads as the host.
+    "redis://hunter2-pw#x@redis.example:6379",
+    "redis://hunter2-pw/x@redis.example:6379",
+    "redis://hunter2-pw?x@redis.example:6379",
+  ]) {
+    for (const optIn of [undefined, "1"]) {
+      it(`refuses ${url.replace("hunter2-pw", "…")} without showing it (opt-in ${optIn ?? "unset"})`, () => {
+        assert.throws(
+          () =>
+            testRedisUrl({ REDIS_URL: url, ALLOW_REMOTE_TEST_REDIS: optIn }),
+          (err: Error) => !err.message.includes("hunter2-pw"),
+        );
+      });
+    }
+  }
+
+  it("does not show a password that reads as the port", () => {
+    assert.throws(
+      () => testRedisUrl({ REDIS_URL: "redis://user:12345/x@redis.example" }),
+      (err: Error) =>
+        !err.message.includes("12345") && /%2F, %3F and %23/.test(err.message),
+    );
+  });
+
+  it("allows a local URL whose password has those characters encoded", () => {
+    const url = "redis://:a%2Fb%3Fc%23d%40e@localhost:6379/2";
+    assert.equal(testRedisUrl({ REDIS_URL: url }), url);
+    assert.equal(redactRedisUrl(url), "redis://localhost:6379/2");
+  });
+
+  it("says how to write a URL that has no host", () => {
+    assert.throws(
+      () => testRedisUrl({ REDIS_URL: "redis:localhost:6379" }),
+      /has no host\. Write it as redis:\/\/host:port/,
+    );
+  });
+
   for (const url of ["not a url", "http://localhost:6379"]) {
     it(`refuses ${JSON.stringify(url)}, which is not a redis URL`, () => {
       assert.throws(
@@ -124,6 +167,19 @@ describe("redactRedisUrl", () => {
     assert.equal(
       redactRedisUrl("redis://localhost:6379/2?password=pw&db=3"),
       "redis://localhost:6379/2",
+    );
+  });
+
+  it("shows nothing of a URL without a host", () => {
+    assert.equal(redactRedisUrl("redis:pw@localhost:6379"), "(URL not shown)");
+    assert.equal(redactRedisUrl("not a url"), "(URL not shown)");
+    assert.equal(redactRedisUrl("redis://pw#x@localhost"), "(URL not shown)");
+  });
+
+  it("drops a path that is not a db number", () => {
+    assert.equal(
+      redactRedisUrl("redis://localhost:6379/secret-pw"),
+      "redis://localhost:6379",
     );
   });
 
@@ -179,12 +235,12 @@ describe("needsTestRedis", () => {
 describe("checkTestRedisReachable", () => {
   const servers: Server[] = [];
 
-  /** A local server that answers the first bytes it gets with `reply`, or closes when it is null. */
+  /** Answers the first bytes it gets with `reply`; closes when it is null, stays silent when "". */
   async function fakeServer(reply: string | null): Promise<number> {
     const server = createServer((socket) => {
       socket.once("data", () => {
         if (reply === null) socket.destroy();
-        else socket.end(reply);
+        else if (reply !== "") socket.end(reply);
       });
     });
     servers.push(server);
@@ -210,11 +266,40 @@ describe("checkTestRedisReachable", () => {
     await checkTestRedisReachable(`redis://127.0.0.1:${port}`);
   });
 
+  it("only connects over rediss://", async () => {
+    const port = await fakeServer(null);
+    await checkTestRedisReachable(`rediss://127.0.0.1:${port}`);
+  });
+
+  it("quotes the reply of a Redis that refuses PING", async () => {
+    const port = await fakeServer("-DENIED Redis is in protected mode\r\n");
+    await assert.rejects(
+      checkTestRedisReachable(`redis://127.0.0.1:${port}`),
+      /\(it answered PING with "-DENIED Redis is in protected mode"\)$/,
+    );
+  });
+
+  it("cuts a long reply and drops control characters", async () => {
+    const port = await fakeServer(`\x1b[31m${"x".repeat(200)}\r\n`);
+    await assert.rejects(
+      checkTestRedisReachable(`redis://127.0.0.1:${port}`),
+      /with "\?\[31mx{55}\.\.\."\)$/,
+    );
+  });
+
+  it("fails when the server never answers", async () => {
+    const port = await fakeServer("");
+    await assert.rejects(
+      checkTestRedisReachable(`redis://127.0.0.1:${port}`, 100),
+      /\(no answer in 100 ms\)$/,
+    );
+  });
+
   it("fails when another kind of server answers", async () => {
     const port = await fakeServer("HTTP/1.1 400 Bad Request\r\n\r\n");
     await assert.rejects(
       checkTestRedisReachable(`redis://127.0.0.1:${port}`),
-      /^Error: no Redis at redis:\/\/127\.0\.0\.1:\d+; .*\(something else answers on that port\)$/,
+      /^Error: no Redis at redis:\/\/127\.0\.0\.1:\d+; .*\(it answered PING with "HTTP\/1\.1 400 Bad Request"\)$/,
     );
   });
 
