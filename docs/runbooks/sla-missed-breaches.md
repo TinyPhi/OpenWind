@@ -41,6 +41,11 @@ order by tenant_id, fire_at;
 Each row is one state an instance entered and stayed in past its SLA, with no breach raised. Check the instance in
 the admin UI before you report anything: it may have moved on, so the SLA no longer applies.
 
+The query lists **every** dead-lettered SLA event on the instance, not only the ones from the broken builds. Add
+`and created_at >= '<when the broken build was deployed>'` to leave out older rows, such as a worker outage of more than
+48 hours. A row whose `fire_at` is not a timestamp was dead-lettered for a malformed time, not for being late: read its
+outbox row (`original_event_id`) instead of counting it as a missed breach.
+
 ## What to do
 
 1. Run the query on each instance you upgrade, and keep the result with the upgrade notes.

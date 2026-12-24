@@ -23,3 +23,6 @@ PrabhuVijit approved #1486 (the SLA job id fix) and left four non-blocking items
   for the new stay) is a separate issue. S-4 (ADR-002 line 337 still shows the colon id) is a human edit.
 - Whether any deployed instance ran the broken builds is not known from the repository; the runbook is for the owner to
   run on each upgrade.
+- The runbook's query was run against a disposable database after the real `tick()` dead-lettered three seeded stale
+  rows (two late, one with a malformed `fireAt`). It returned all three with the expected columns, which showed that it
+  also lists older and malformed rows, so the runbook now says how to narrow it.
