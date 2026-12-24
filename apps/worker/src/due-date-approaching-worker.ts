@@ -79,7 +79,9 @@ export const dueDateApproachingWorker = new Worker<DueDateJobData>(
 
       // One approaching event per ticket and due date, for the same reasons as the overdue job: a
       // retry, a re-add after a Redis flush, or a second job for the same date (a restore re-arms
-      // one while the first is still queued) would send the people on the ticket two warnings.
+      // one while the first is still queued) would send the people on the ticket two warnings. The
+      // dueDate match is a string compare of two ISO strings (see due-date-worker.ts): changing how
+      // either side formats the date would stop the match without any error.
       await tx.execute(
         sql`SELECT pg_advisory_xact_lock(hashtextextended(${`due-date-approaching:${tenantId}:${instanceId}`}, 0))`,
       );

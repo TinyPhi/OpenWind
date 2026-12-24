@@ -72,7 +72,9 @@ export const dueDateWorker = new Worker<DueDateJobData>(
       // One overdue event per ticket and due date (docs/specs/due-date.md R6). A stalled-job retry,
       // a re-add after a Redis flush, or a second scheduled row for the same date (a restore re-arms
       // one) would otherwise write it twice. The lock makes two concurrent jobs take turns, so the
-      // second one sees the first one's row.
+      // second one sees the first one's row. The dueDate match is a string compare: the job and the
+      // event we write both carry the date as an ISO string from the same toISOString() call, so
+      // changing how either side formats it would stop the match without any error.
       await tx.execute(
         sql`SELECT pg_advisory_xact_lock(hashtextextended(${`due-date-overdue:${tenantId}:${instanceId}`}, 0))`,
       );
