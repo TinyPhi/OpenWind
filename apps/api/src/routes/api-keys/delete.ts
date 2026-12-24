@@ -2,14 +2,17 @@ import { requireAuth, requireRole, requireIntrospection } from "@platform/auth";
 import { withTenantContext, apiKeys } from "@platform/db";
 import { writeAuditEntry } from "@platform/audit";
 import { and, eq, isNull } from "drizzle-orm";
+import { zValidator } from "../../lib/validator.js";
 import { factory } from "./factory.js";
+import { ApiKeyIdParamSchema } from "./id-param.js";
 
 export const deleteApiKeyHandler = factory.createHandlers(
   requireAuth(),
   requireRole("admin"),
   requireIntrospection(),
+  zValidator("param", ApiKeyIdParamSchema),
   async (c) => {
-    const id = c.req.param("id") ?? "";
+    const { id } = c.req.valid("param");
     const { tenantId, userId } = c.get("auth");
 
     // ADR-008 Decision #4: soft-revoke instead of a hard delete, preserving

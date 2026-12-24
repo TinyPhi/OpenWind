@@ -41,7 +41,7 @@ vi.mock("@platform/auth", () => ({
 
 let mockOriginalRows: unknown[] = [
   {
-    id: "orig-1",
+    id: "10000000-0000-4000-8000-000000000002",
     name: "ci-key",
     scopes: ["agent"],
     scopesFormat: "role",
@@ -63,6 +63,7 @@ const mockInsertValues = vi.fn();
 const mockUpdateSet = vi.fn();
 const mockUpdateWhere = vi.fn();
 const mockWriteAuditEntry = vi.fn();
+const mockWithTenantContext = vi.fn();
 
 const mockApiKeysTable = { __table: "api_keys" };
 const mockRegisteredServicesTable = { __table: "registered_services" };
@@ -72,6 +73,7 @@ vi.mock("@platform/db", () => ({
     _tenantId: unknown,
     fn: (tx: unknown) => unknown,
   ): unknown => {
+    mockWithTenantContext();
     let currentTable: unknown = null;
     const tx = {
       select: () => ({
@@ -146,7 +148,7 @@ describe("POST /api-keys/:id/rotate (ADR-008 Decision #3)", () => {
     mockAuth.roles = ["admin"];
     mockOriginalRows = [
       {
-        id: "orig-1",
+        id: "10000000-0000-4000-8000-000000000002",
         name: "ci-key",
         scopes: ["agent"],
         scopesFormat: "role",
@@ -167,7 +169,10 @@ describe("POST /api-keys/:id/rotate (ADR-008 Decision #3)", () => {
 
   it("returns 404 when the key doesn't exist or is already revoked", async () => {
     mockOriginalRows = [];
-    const res = await makeApp().request("/orig-1/rotate", { method: "POST" });
+    const res = await makeApp().request(
+      "/10000000-0000-4000-8000-000000000002/rotate",
+      { method: "POST" },
+    );
     expect(res.status).toBe(404);
   });
 
@@ -175,14 +180,17 @@ describe("POST /api-keys/:id/rotate (ADR-008 Decision #3)", () => {
     mockAuth.roles = ["user"];
     mockOriginalRows = [
       {
-        id: "orig-1",
+        id: "10000000-0000-4000-8000-000000000002",
         name: "ci-key",
         scopes: ["admin"],
         scopesFormat: "role",
         expiresAt: null,
       },
     ];
-    const res = await makeApp().request("/orig-1/rotate", { method: "POST" });
+    const res = await makeApp().request(
+      "/10000000-0000-4000-8000-000000000002/rotate",
+      { method: "POST" },
+    );
     expect(res.status).toBe(403);
   });
 
@@ -191,7 +199,9 @@ describe("POST /api-keys/:id/rotate (ADR-008 Decision #3)", () => {
   // anyway — moved to after the eligibility/scope checks.
   it("does not run argon2id hashing when the key is not found", async () => {
     mockOriginalRows = [];
-    await makeApp().request("/orig-1/rotate", { method: "POST" });
+    await makeApp().request("/10000000-0000-4000-8000-000000000002/rotate", {
+      method: "POST",
+    });
     expect(mockHashApiKeyArgon2).not.toHaveBeenCalled();
   });
 
@@ -199,30 +209,37 @@ describe("POST /api-keys/:id/rotate (ADR-008 Decision #3)", () => {
     mockAuth.roles = ["user"];
     mockOriginalRows = [
       {
-        id: "orig-1",
+        id: "10000000-0000-4000-8000-000000000002",
         name: "ci-key",
         scopes: ["admin"],
         scopesFormat: "role",
         expiresAt: null,
       },
     ];
-    await makeApp().request("/orig-1/rotate", { method: "POST" });
+    await makeApp().request("/10000000-0000-4000-8000-000000000002/rotate", {
+      method: "POST",
+    });
     expect(mockHashApiKeyArgon2).not.toHaveBeenCalled();
   });
 
   it("runs argon2id hashing exactly once for an eligible rotation", async () => {
-    await makeApp().request("/orig-1/rotate", { method: "POST" });
+    await makeApp().request("/10000000-0000-4000-8000-000000000002/rotate", {
+      method: "POST",
+    });
     expect(mockHashApiKeyArgon2).toHaveBeenCalledOnce();
   });
 
   it("mints a replacement inheriting the original's name/scopes, with rotatedFrom set", async () => {
-    const res = await makeApp().request("/orig-1/rotate", { method: "POST" });
+    const res = await makeApp().request(
+      "/10000000-0000-4000-8000-000000000002/rotate",
+      { method: "POST" },
+    );
     expect(res.status).toBe(201);
 
     const insertArg = mockInsertValues.mock.calls[0][0];
     expect(insertArg.name).toBe("ci-key");
     expect(insertArg.scopes).toEqual(["agent"]);
-    expect(insertArg.rotatedFrom).toBe("orig-1");
+    expect(insertArg.rotatedFrom).toBe("10000000-0000-4000-8000-000000000002");
     expect(insertArg.createdBy).toBe(mockAuth.userId);
     expect(insertArg.expiresAt).toBeInstanceOf(Date);
   });
@@ -233,14 +250,17 @@ describe("POST /api-keys/:id/rotate (ADR-008 Decision #3)", () => {
   it("carries the original key's scopesFormat forward unchanged, not recomputed", async () => {
     mockOriginalRows = [
       {
-        id: "orig-1",
+        id: "10000000-0000-4000-8000-000000000002",
         name: "ci-key",
         scopes: ["agent"],
         scopesFormat: "role",
         expiresAt: null,
       },
     ];
-    const res = await makeApp().request("/orig-1/rotate", { method: "POST" });
+    const res = await makeApp().request(
+      "/10000000-0000-4000-8000-000000000002/rotate",
+      { method: "POST" },
+    );
     expect(res.status).toBe(201);
 
     const insertArg = mockInsertValues.mock.calls[0][0];
@@ -254,7 +274,9 @@ describe("POST /api-keys/:id/rotate (ADR-008 Decision #3)", () => {
   // explicit tenantId filter (Security Rule #1 requires it alongside RLS,
   // even though original.id already came from a tenant-scoped SELECT).
   it("filters the overlap-window update on both id and tenantId", async () => {
-    await makeApp().request("/orig-1/rotate", { method: "POST" });
+    await makeApp().request("/10000000-0000-4000-8000-000000000002/rotate", {
+      method: "POST",
+    });
     const whereArg = mockUpdateWhere.mock.calls[0][0] as {
       op: string;
       args: { op: string; args: unknown[] }[];
@@ -262,12 +284,17 @@ describe("POST /api-keys/:id/rotate (ADR-008 Decision #3)", () => {
     expect(whereArg.op).toBe("and");
     expect(whereArg.args).toHaveLength(2);
     expect(whereArg.args.map((a) => a.args[1])).toEqual(
-      expect.arrayContaining(["orig-1", mockAuth.tenantId]),
+      expect.arrayContaining([
+        "10000000-0000-4000-8000-000000000002",
+        mockAuth.tenantId,
+      ]),
     );
   });
 
   it("pulls the original key's expiresAt forward to the overlap window instead of revoking it immediately", async () => {
-    await makeApp().request("/orig-1/rotate", { method: "POST" });
+    await makeApp().request("/10000000-0000-4000-8000-000000000002/rotate", {
+      method: "POST",
+    });
     const setArg = mockUpdateSet.mock.calls[0][0];
     expect(setArg.expiresAt).toBeInstanceOf(Date);
     // Overlap window (24h) must be far shorter than the new key's full TTL (365d)
@@ -284,7 +311,9 @@ describe("POST /api-keys/:id/rotate (ADR-008 Decision #3)", () => {
   // tolerance already used for the 3-month expiry stamp below) so a wrong
   // constant or unit-conversion error (minutes vs hours) fails this test.
   it("sets the overlap window to exactly 24h from now, not merely 'less than 25h'", async () => {
-    await makeApp().request("/orig-1/rotate", { method: "POST" });
+    await makeApp().request("/10000000-0000-4000-8000-000000000002/rotate", {
+      method: "POST",
+    });
     const setArg = mockUpdateSet.mock.calls[0][0];
     const msFromNow = setArg.expiresAt.getTime() - Date.now();
     const twentyFourHoursMs = 24 * 60 * 60 * 1000;
@@ -299,13 +328,15 @@ describe("POST /api-keys/:id/rotate (ADR-008 Decision #3)", () => {
     const soonerExpiry = new Date(Date.now() + 2 * 60 * 60 * 1000);
     mockOriginalRows = [
       {
-        id: "orig-1",
+        id: "10000000-0000-4000-8000-000000000002",
         name: "ci-key",
         scopes: ["agent"],
         expiresAt: soonerExpiry,
       },
     ];
-    await makeApp().request("/orig-1/rotate", { method: "POST" });
+    await makeApp().request("/10000000-0000-4000-8000-000000000002/rotate", {
+      method: "POST",
+    });
     const setArg = mockUpdateSet.mock.calls[0][0];
     expect(setArg.expiresAt.getTime()).toBe(soonerExpiry.getTime());
   });
@@ -314,13 +345,15 @@ describe("POST /api-keys/:id/rotate (ADR-008 Decision #3)", () => {
     // Original expires in 10 days — later than the 24h overlap window.
     mockOriginalRows = [
       {
-        id: "orig-1",
+        id: "10000000-0000-4000-8000-000000000002",
         name: "ci-key",
         scopes: ["agent"],
         expiresAt: new Date(Date.now() + 10 * 24 * 60 * 60 * 1000),
       },
     ];
-    await makeApp().request("/orig-1/rotate", { method: "POST" });
+    await makeApp().request("/10000000-0000-4000-8000-000000000002/rotate", {
+      method: "POST",
+    });
     const setArg = mockUpdateSet.mock.calls[0][0];
     const hoursFromNow =
       (setArg.expiresAt.getTime() - Date.now()) / (60 * 60 * 1000);
@@ -328,16 +361,23 @@ describe("POST /api-keys/:id/rotate (ADR-008 Decision #3)", () => {
   });
 
   it("writes an audit entry recording the rotation lineage", async () => {
-    await makeApp().request("/orig-1/rotate", { method: "POST" });
+    await makeApp().request("/10000000-0000-4000-8000-000000000002/rotate", {
+      method: "POST",
+    });
     expect(mockWriteAuditEntry).toHaveBeenCalledOnce();
     const entry = mockWriteAuditEntry.mock.calls[0][1];
     expect(entry.action).toBe("created");
     expect(entry.resourceType).toBe("api_key");
-    expect(entry.metadata).toEqual({ rotatedFrom: "orig-1" });
+    expect(entry.metadata).toEqual({
+      rotatedFrom: "10000000-0000-4000-8000-000000000002",
+    });
   });
 
   it("returns the raw replacement key exactly once in the response", async () => {
-    const res = await makeApp().request("/orig-1/rotate", { method: "POST" });
+    const res = await makeApp().request(
+      "/10000000-0000-4000-8000-000000000002/rotate",
+      { method: "POST" },
+    );
     const json = await res.json();
     expect(json.data.key).toMatch(/^sk_live_/);
   });
@@ -350,7 +390,7 @@ describe("POST /api-keys/:id/rotate — third-party (action-scoped) keys (ADR-01
     mockAuth.roles = ["agent"]; // deliberately NOT admin — must not matter for action-format
     mockOriginalRows = [
       {
-        id: "orig-1",
+        id: "10000000-0000-4000-8000-000000000002",
         name: "third-party-key",
         scopes: ["entity:ticket:read"],
         scopesFormat: "action",
@@ -377,12 +417,17 @@ describe("POST /api-keys/:id/rotate — third-party (action-scoped) keys (ADR-01
   });
 
   it("rotates successfully regardless of the caller's roles — the ceiling check does not apply to action-format keys", async () => {
-    const res = await makeApp().request("/orig-1/rotate", { method: "POST" });
+    const res = await makeApp().request(
+      "/10000000-0000-4000-8000-000000000002/rotate",
+      { method: "POST" },
+    );
     expect(res.status).toBe(201);
   });
 
   it("carries the application record and Client ID forward onto the successor", async () => {
-    await makeApp().request("/orig-1/rotate", { method: "POST" });
+    await makeApp().request("/10000000-0000-4000-8000-000000000002/rotate", {
+      method: "POST",
+    });
     const insertArg = mockInsertValues.mock.calls[0][0];
     expect(insertArg.applicationName).toBe("Acme Helpdesk Sync");
     expect(insertArg.oidcClientId).toBe("acme-helpdesk-sync-client");
@@ -390,7 +435,9 @@ describe("POST /api-keys/:id/rotate — third-party (action-scoped) keys (ADR-01
 
   it("stamps a 3-month expiry on the successor, not the internal-key default TTL", async () => {
     const before = Date.now();
-    await makeApp().request("/orig-1/rotate", { method: "POST" });
+    await makeApp().request("/10000000-0000-4000-8000-000000000002/rotate", {
+      method: "POST",
+    });
     const insertArg = mockInsertValues.mock.calls[0][0];
     const ninetyDaysMs = 90 * 24 * 60 * 60 * 1000;
     const expiresAt = (insertArg.expiresAt as Date).getTime();
@@ -399,7 +446,9 @@ describe("POST /api-keys/:id/rotate — third-party (action-scoped) keys (ADR-01
   });
 
   it("hands off the Client ID's uniqueness claim by setting the predecessor's oidcClientIdActive to false", async () => {
-    await makeApp().request("/orig-1/rotate", { method: "POST" });
+    await makeApp().request("/10000000-0000-4000-8000-000000000002/rotate", {
+      method: "POST",
+    });
     // calls[0] is the pre-existing expiresAt-shortening update (position
     // preserved for the existing role-format test suite above).
     const setArg = mockUpdateSet.mock.calls[0][0];
@@ -416,7 +465,7 @@ describe("POST /api-keys/:id/rotate — lineage cap (ADR-012 Phase A spec R4, PR
   it("instantly kills a still-live predecessor when rotating a key that itself has one", async () => {
     mockOriginalRows = [
       {
-        id: "middle-key",
+        id: "10000000-0000-4000-8000-000000000004",
         name: "ci-key",
         scopes: ["agent"],
         scopesFormat: "role",
@@ -424,7 +473,9 @@ describe("POST /api-keys/:id/rotate — lineage cap (ADR-012 Phase A spec R4, PR
         rotatedFrom: "old-predecessor",
       },
     ];
-    await makeApp().request("/middle-key/rotate", { method: "POST" });
+    await makeApp().request("/10000000-0000-4000-8000-000000000004/rotate", {
+      method: "POST",
+    });
     // calls[1] is the new lineage-cleanup update (position 1, after the
     // pre-existing expiresAt-shortening update at position 0).
     const setArg = mockUpdateSet.mock.calls[1][0];
@@ -435,7 +486,7 @@ describe("POST /api-keys/:id/rotate — lineage cap (ADR-012 Phase A spec R4, PR
   it("still issues the lineage-cleanup update even when there is no stale predecessor/successor to clean up", async () => {
     mockOriginalRows = [
       {
-        id: "orig-1",
+        id: "10000000-0000-4000-8000-000000000002",
         name: "ci-key",
         scopes: ["agent"],
         scopesFormat: "role",
@@ -443,7 +494,9 @@ describe("POST /api-keys/:id/rotate — lineage cap (ADR-012 Phase A spec R4, PR
         rotatedFrom: null,
       },
     ];
-    await makeApp().request("/orig-1/rotate", { method: "POST" });
+    await makeApp().request("/10000000-0000-4000-8000-000000000002/rotate", {
+      method: "POST",
+    });
     expect(mockUpdateSet).toHaveBeenCalledTimes(2);
   });
 
@@ -459,7 +512,7 @@ describe("POST /api-keys/:id/rotate — lineage cap (ADR-012 Phase A spec R4, PR
   it("excludes both original.id AND the newly-created successor's own id from the lineage-cleanup query — a fresh rotate must never self-revoke its own result", async () => {
     mockOriginalRows = [
       {
-        id: "orig-1",
+        id: "10000000-0000-4000-8000-000000000002",
         name: "ci-key",
         scopes: ["agent"],
         scopesFormat: "role",
@@ -467,7 +520,10 @@ describe("POST /api-keys/:id/rotate — lineage cap (ADR-012 Phase A spec R4, PR
         rotatedFrom: null,
       },
     ];
-    const res = await makeApp().request("/orig-1/rotate", { method: "POST" });
+    const res = await makeApp().request(
+      "/10000000-0000-4000-8000-000000000002/rotate",
+      { method: "POST" },
+    );
     const json = (await res.json()) as { data: { id: string } };
     const createdId = json.data.id;
 
@@ -477,7 +533,7 @@ describe("POST /api-keys/:id/rotate — lineage cap (ADR-012 Phase A spec R4, PR
     expect(andCall.op).toBe("and");
     const neCalls = andCall.args.filter((a) => a.op === "ne");
     const excludedIds = neCalls.map((c) => c.args[1]);
-    expect(excludedIds).toContain("orig-1");
+    expect(excludedIds).toContain("10000000-0000-4000-8000-000000000002");
     expect(excludedIds).toContain(createdId);
   });
 });
@@ -491,7 +547,7 @@ describe("POST /api-keys/:id/rotate — service keys (#1473 PR 1)", () => {
     mockAuth.roles = ["admin"];
     mockOriginalRows = [
       {
-        id: "svc-key-1",
+        id: "10000000-0000-4000-8000-000000000005",
         name: "billing-sync-key",
         scopes: ["entity:ticket:create", "entity:ticket:read"],
         scopesFormat: "action",
@@ -523,9 +579,12 @@ describe("POST /api-keys/:id/rotate — service keys (#1473 PR 1)", () => {
   });
 
   it("preserves keyKind = 'service' and serviceId on rotation", async () => {
-    const res = await makeApp().request("/svc-key-1/rotate", {
-      method: "POST",
-    });
+    const res = await makeApp().request(
+      "/10000000-0000-4000-8000-000000000005/rotate",
+      {
+        method: "POST",
+      },
+    );
     expect(res.status).toBe(201);
     const insertArg = mockInsertValues.mock.calls[0][0];
     expect(insertArg.keyKind).toBe("service");
@@ -535,7 +594,9 @@ describe("POST /api-keys/:id/rotate — service keys (#1473 PR 1)", () => {
 
   it("stamps a 12-month expiry on rotated service keys, not 3 months", async () => {
     const before = Date.now();
-    await makeApp().request("/svc-key-1/rotate", { method: "POST" });
+    await makeApp().request("/10000000-0000-4000-8000-000000000005/rotate", {
+      method: "POST",
+    });
     const insertArg = mockInsertValues.mock.calls[0][0];
     const twelveMonthsMs = 365 * 24 * 60 * 60 * 1000;
     const expiresAt = (insertArg.expiresAt as Date).getTime();
@@ -545,9 +606,12 @@ describe("POST /api-keys/:id/rotate — service keys (#1473 PR 1)", () => {
 
   it("returns 422 SERVICE_DISABLED when rotating a key whose registered service is disabled", async () => {
     mockServiceRows = [{ id: SERVICE_ID, status: "disabled" }];
-    const res = await makeApp().request("/svc-key-1/rotate", {
-      method: "POST",
-    });
+    const res = await makeApp().request(
+      "/10000000-0000-4000-8000-000000000005/rotate",
+      {
+        method: "POST",
+      },
+    );
     expect(res.status).toBe(422);
     const json = (await res.json()) as { error: string };
     expect(json.error).toBe("SERVICE_DISABLED");
@@ -557,9 +621,12 @@ describe("POST /api-keys/:id/rotate — service keys (#1473 PR 1)", () => {
 
   it("returns 404 when rotating a key whose registered service is missing", async () => {
     mockServiceRows = [];
-    const res = await makeApp().request("/svc-key-1/rotate", {
-      method: "POST",
-    });
+    const res = await makeApp().request(
+      "/10000000-0000-4000-8000-000000000005/rotate",
+      {
+        method: "POST",
+      },
+    );
     expect(res.status).toBe(404);
     expect(mockHashApiKeyArgon2).not.toHaveBeenCalled();
     expect(mockInsertValues).not.toHaveBeenCalled();
@@ -569,7 +636,7 @@ describe("POST /api-keys/:id/rotate — service keys (#1473 PR 1)", () => {
     mockAuth.userId = "apikey:key-admin-1";
     mockOriginalRows = [
       {
-        id: "partner-key-1",
+        id: "10000000-0000-4000-8000-000000000006",
         name: "partner-key",
         scopes: ["entity:ticket:read"],
         scopesFormat: "action",
@@ -583,9 +650,12 @@ describe("POST /api-keys/:id/rotate — service keys (#1473 PR 1)", () => {
         serviceId: null,
       },
     ];
-    const res = await makeApp().request("/partner-key-1/rotate", {
-      method: "POST",
-    });
+    const res = await makeApp().request(
+      "/10000000-0000-4000-8000-000000000006/rotate",
+      {
+        method: "POST",
+      },
+    );
     expect(res.status).toBe(403);
     const json = await res.json();
     expect(json).toEqual({
@@ -600,9 +670,12 @@ describe("POST /api-keys/:id/rotate — service keys (#1473 PR 1)", () => {
 
   it("refuses API key callers (apikey:*) from rotating a service key with 403 and hashes/inserts nothing (M-2)", async () => {
     mockAuth.userId = "apikey:key-admin-1";
-    const res = await makeApp().request("/svc-key-1/rotate", {
-      method: "POST",
-    });
+    const res = await makeApp().request(
+      "/10000000-0000-4000-8000-000000000005/rotate",
+      {
+        method: "POST",
+      },
+    );
     expect(res.status).toBe(403);
     const json = await res.json();
     expect(json).toEqual({
@@ -641,4 +714,24 @@ describe("POST /api-keys/:id/rotate — service keys (#1473 PR 1)", () => {
     expect(mockHashApiKeyArgon2).not.toHaveBeenCalled();
     expect(mockInsertValues).not.toHaveBeenCalled();
   });
+});
+
+// #1538: a malformed :id used to reach Postgres as a uuid cast and fail with 22P02 (a 500).
+describe("POST /:id/rotate with a malformed id", () => {
+  it.each(["not-a-uuid", "1", "10000000-0000-4000-8000-00000000000z"])(
+    "refuses %s with 400 before any database query",
+    async (badId) => {
+      mockWithTenantContext.mockClear();
+      mockWriteAuditEntry.mockClear();
+      const res = await makeApp().request(`/${badId}/rotate`, {
+        method: "POST",
+      });
+      expect(res.status).toBe(400);
+      const json = await res.json();
+      expect(json.error).toBe("VALIDATION_ERROR");
+      expect(json.fields[0].field).toBe("id");
+      expect(mockWithTenantContext).not.toHaveBeenCalled();
+      expect(mockWriteAuditEntry).not.toHaveBeenCalled();
+    },
+  );
 });

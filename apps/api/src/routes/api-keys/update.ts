@@ -5,6 +5,7 @@ import { withTenantContext, apiKeys } from "@platform/db";
 import { writeAuditEntry } from "@platform/audit";
 import { and, eq, isNull } from "drizzle-orm";
 import { factory } from "./factory.js";
+import { ApiKeyIdParamSchema } from "./id-param.js";
 
 // ADR-012 Phase A (PR A5): only these two fields are ever editable after
 // creation. name, scopes, and oidcClientId are security/identity-defining
@@ -28,9 +29,10 @@ export const updateApiKeyHandler = factory.createHandlers(
   requireAuth(),
   requireRole("admin"),
   requireIntrospection(),
+  zValidator("param", ApiKeyIdParamSchema),
   zValidator("json", UpdateApiKeySchema),
   async (c) => {
-    const id = c.req.param("id") ?? "";
+    const { id } = c.req.valid("param");
     const { tenantId, userId } = c.get("auth");
     const patch = c.req.valid("json");
 
