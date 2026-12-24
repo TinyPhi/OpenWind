@@ -1,0 +1,111 @@
+{
+  "_comment": "Module names that appear in engine and app source today (comments and tests are not counted). Each key is <file>::<module slug>; max is how many hits are allowed. The file can only shrink: a new hit fails scripts/check-module-names.ts, and an entry whose hits went down or away fails until it is lowered or removed (pnpm check-module-names --shrink). Add an entry only for a legitimate use, with a reason, and say why in the PR.",
+  "apps/admin-ui/src/pages/modules.tsx::crm": {
+    "max": 7,
+    "reason": "Slug-keyed icon, label and preview maps on the module page. The module manifest replaces them (ADR-030 Decision 6, when its trigger is met); tender and vendor-approval have no entry today."
+  },
+  "apps/admin-ui/src/pages/modules.tsx::helpdesk": {
+    "max": 7,
+    "reason": "Slug-keyed icon, label and preview maps on the module page. The module manifest replaces them (ADR-030 Decision 6, when its trigger is met); tender and vendor-approval have no entry today."
+  },
+  "apps/admin-ui/src/pages/modules.tsx::hrms": {
+    "max": 7,
+    "reason": "Slug-keyed icon, label and preview maps on the module page. The module manifest replaces them (ADR-030 Decision 6, when its trigger is met); tender and vendor-approval have no entry today."
+  },
+  "apps/admin-ui/src/pages/modules.tsx::invoicing": {
+    "max": 7,
+    "reason": "Slug-keyed icon, label and preview maps on the module page. The module manifest replaces them (ADR-030 Decision 6, when its trigger is met); tender and vendor-approval have no entry today."
+  },
+  "apps/admin-ui/src/pages/modules.tsx::procurement": {
+    "max": 7,
+    "reason": "Slug-keyed icon, label and preview maps on the module page. The module manifest replaces them (ADR-030 Decision 6, when its trigger is met); tender and vendor-approval have no entry today."
+  },
+  "apps/admin-ui/src/pages/modules.tsx::projects": {
+    "max": 7,
+    "reason": "Slug-keyed icon, label and preview maps on the module page. The module manifest replaces them (ADR-030 Decision 6, when its trigger is met); tender and vendor-approval have no entry today."
+  },
+  "apps/admin-ui/src/pages/modules.tsx::reimbursements": {
+    "max": 7,
+    "reason": "Slug-keyed icon, label and preview maps on the module page. The module manifest replaces them (ADR-030 Decision 6, when its trigger is met); tender and vendor-approval have no entry today."
+  },
+  "apps/api/src/scripts/vendor-approval-demo.ts::vendor-approval": {
+    "max": 12,
+    "reason": "Operator script for the vendor-approval live walk-through (#691). A script that installs and drives one module, not engine or request-path code."
+  },
+  "apps/api/src/scripts/vendor-approval-payload.ts::vendor-approval": {
+    "max": 1,
+    "reason": "Operator script for the vendor-approval live walk-through (#691). A script that installs and drives one module, not engine or request-path code."
+  },
+  "apps/worker/src/sandbox-module-data-seed.ts::crm": {
+    "max": 2,
+    "reason": "Per-module sandbox sample data keyed by slug. Check whether demo packs make it unnecessary (follow-up in the module-boundary list)."
+  },
+  "apps/worker/src/sandbox-module-data-seed.ts::helpdesk": {
+    "max": 1,
+    "reason": "Per-module sandbox sample data keyed by slug. Check whether demo packs make it unnecessary (follow-up in the module-boundary list)."
+  },
+  "apps/worker/src/sandbox-module-data-seed.ts::hrms": {
+    "max": 1,
+    "reason": "Per-module sandbox sample data keyed by slug. Check whether demo packs make it unnecessary (follow-up in the module-boundary list)."
+  },
+  "apps/worker/src/sandbox-module-data-seed.ts::invoicing": {
+    "max": 1,
+    "reason": "Per-module sandbox sample data keyed by slug. Check whether demo packs make it unnecessary (follow-up in the module-boundary list)."
+  },
+  "apps/worker/src/sandbox-module-data-seed.ts::procurement": {
+    "max": 1,
+    "reason": "Per-module sandbox sample data keyed by slug. Check whether demo packs make it unnecessary (follow-up in the module-boundary list)."
+  },
+  "apps/worker/src/sandbox-module-data-seed.ts::projects": {
+    "max": 1,
+    "reason": "Per-module sandbox sample data keyed by slug. Check whether demo packs make it unnecessary (follow-up in the module-boundary list)."
+  },
+  "apps/worker/src/sandbox-module-data-seed.ts::reimbursements": {
+    "max": 1,
+    "reason": "Per-module sandbox sample data keyed by slug. Check whether demo packs make it unnecessary (follow-up in the module-boundary list)."
+  },
+  "packages/auth/src/zitadel-management.ts::projects": {
+    "max": 1,
+    "reason": "Zitadel's own API path (/management/v1/projects/...), not the projects module."
+  },
+  "packages/connector-sdk/src/types.ts::crm": {
+    "max": 1,
+    "reason": "A connector category in the SDK's public type (a word for the kind of system a connector talks to), not a reference to the crm module."
+  },
+  "packages/db/src/module-catalog.ts::crm": {
+    "max": 2,
+    "reason": "The module catalogue is the one place that lists every module by slug (catalogue rows, class and core flag)."
+  },
+  "packages/db/src/module-catalog.ts::helpdesk": {
+    "max": 2,
+    "reason": "The module catalogue is the one place that lists every module by slug (catalogue rows, class and core flag)."
+  },
+  "packages/db/src/module-catalog.ts::hrms": {
+    "max": 2,
+    "reason": "The module catalogue is the one place that lists every module by slug (catalogue rows, class and core flag)."
+  },
+  "packages/db/src/module-catalog.ts::invoicing": {
+    "max": 2,
+    "reason": "The module catalogue is the one place that lists every module by slug (catalogue rows, class and core flag)."
+  },
+  "packages/db/src/module-catalog.ts::procurement": {
+    "max": 2,
+    "reason": "The module catalogue is the one place that lists every module by slug (catalogue rows, class and core flag)."
+  },
+  "packages/db/src/module-catalog.ts::projects": {
+    "max": 2,
+    "reason": "The module catalogue is the one place that lists every module by slug (catalogue rows, class and core flag)."
+  },
+  "packages/db/src/module-catalog.ts::reimbursements": {
+    "max": 2,
+    "reason": "The module catalogue is the one place that lists every module by slug (catalogue rows, class and core flag)."
+  },
+  "packages/db/src/module-catalog.ts::tender": {
+    "max": 3,
+    "reason": "The module catalogue is the one place that lists every module by slug (catalogue rows, class and core flag)."
+  },
+  "packages/db/src/module-catalog.ts::vendor-approval": {
+    "max": 2,
+    "reason": "The module catalogue is the one place that lists every module by slug (catalogue rows, class and core flag)."
+  }
+}

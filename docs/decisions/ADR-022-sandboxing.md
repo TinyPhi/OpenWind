@@ -9,7 +9,7 @@ code involved), ADR-013 (unified rate-limiting strategy), `docs/specs/multi-org-
 spec this ADR unblocks).
 **Supersedes:** —
 **Superseded by:** —
-**Amended by:** Amendment 1 (2026-12-08) and Amendment 2 (2026-12-23, Proposed), at the end of this document
+**Amended by:** Amendment 1 (2026-12-08) and Amendment 2 (2026-12-23, accepted 2026-12-23), at the end of this document
 
 ---
 
@@ -365,8 +365,8 @@ Packs are local files, gitignored (`/demo-packs/`), until a pack is promoted int
 
 ## Amendment 2 (2026-12-23): solution packs — configuration for real tenants
 
-**Status:** Proposed. Drafted at the owner's instruction on 2026-12-23 from decision D11 of the inspection
-module spec (PR #1442). Acceptance is the owner's. Until then nothing here is built.
+**Status:** Accepted (owner, 2026-12-23: approval is acceptance; [decision comment](https://github.com/TinyPhi/OpenWind/pull/1458#issuecomment-7999686645)), with [owner's answers](https://github.com/TinyPhi/OpenWind/pull/1458#issuecomment-7998061449). Drafted at the owner's instruction from decision D11 of the inspection
+module spec (PR #1442). Nothing here is built yet.
 
 **Amends:** the trust model of Amendment 1. Amendment 1 lets a pack run only on sandbox tenants; this one lets a
 second kind of pack, which carries configuration only, run on a real tenant.
@@ -393,13 +393,14 @@ today changes. One loader, one validator and one lint serve both modes.
   It carries no demo records and no personas.
 - It never wipes or resets. Applying it is additive and idempotent.
 - Automations are live, because the point is a working tenant. Applying configuration writes no records, so no
-  event fires from the apply itself.
+  event fires from the apply itself. A pack's schedule rules count from the apply time: the apply sets each rule's
+  `next_fire_at` from then, so none fires on the next tick for a date already past.
 
 ### Decision 3 — A version row per tenant and pack makes re-apply a no-op
 
 A new tenant-scoped table, `tenant_pack_versions`, records which pack and version were last fully applied to a
 tenant, by analogy with `tenant_module_versions` (migration 0182). Applying the same version again does
-nothing. An upgrade is additive only: a content fix ships as a new version, not as an edit in place. The table
+nothing. An upgrade adds rows. A later version may also update a row it created, found by its stable key, but only if the row is unchanged since apply; a row the tenant has edited is refused and reported, never overwritten. A bad pack is backed out by a new version that switches its rules off (owner decision, Q-3). The table
 carries a row-level security policy, an explicit `tenant_id` filter in every query, and an analytics exclusion
 annotation.
 
@@ -407,7 +408,10 @@ annotation.
 
 Platform staff apply a solution pack, through the worker CLI or a platform-admin route. A tenant admin never
 does. Every apply writes an audit entry naming who applied it, the pack, the version and the tenant. The pack
-still runs as the tenant, never as `platform_admin_role` (Amendment 1, Decision 3).
+still runs as the tenant, never as `platform_admin_role` (Amendment 1, Decision 3). The apply command also names a
+tenant admin as the owner of the workflows and rules the pack creates, as a module install makes the installing
+admin the owner (ADR-006), so the tenant has a person who can administer them. The entry is also written to the
+tenant's own `admin_audit_log`, so the customer's admins see what platform staff changed.
 
 ### Decision 5 — The trust model is unchanged; only the sandbox check changes
 
@@ -417,25 +421,26 @@ same guard prepended to every config file applies: `current_user = 'app_user'` a
 For `mode: solution` the sandbox requirement is replaced by its opposite. Content that is not customer-specific
 is still promoted into `modules/` under ADR-020 and ADR-005.
 
+Before the first production apply, a dry run prints the configuration the pack would add, and a second reviewer approves the pack (owner decision, Q-2). A pack that should not act yet ships its rules switched off.
+
+The lint refuses an outbound action (a webhook or a connector call) in a solution pack unless `pack.json` declares it, and the dry run lists every declared one. The SSRF guard blocks internal addresses, not an endpoint written into the pack, so an undeclared outbound action could send a real tenant's records to a third party.
+
 ### Consequences
 
 - This widens the trust model from sandboxes to real tenants. The platform-admin boundary and the lint are the
   controls, so Decisions 4 and 5 need the owner's explicit acceptance before anything is built.
-- A content fix needs a new version. A wrong pack is corrected forward, not edited.
+- A content fix needs a new version. A wrong pack is corrected forward, by a new version, not edited in place.
 - Because automations are live, a pack's automation or schedule rule starts working on the first matching event
   or fire. A pack that should not act yet has to ship its rules switched off.
 - Work and tests: a migration for `tenant_pack_versions` and its isolation test; `apps/worker/src/demo-pack/`
   (`apply.ts`, `apply-config.ts`, the validator, the loader) and `apps/api/src/routes/platform-admin/demo-packs.ts`
   or a new route or CLI. Tests: a solution pack refuses a sandbox; a demo pack still refuses a real tenant;
-  re-apply is a no-op; no records are written; the lint rejects a dangerous file; the audit entry exists.
+  re-apply is a no-op; an upgrade updates an unchanged row and refuses an edited one; no records are written; the lint rejects a dangerous file and an undeclared outbound action; the audit entry exists in both logs.
 
 ### Open questions
 
-**Q-1: is `mode` the right switch, or should solution packs be a separate loader?** Status: open. Owner: the
-project owner. Trigger: before the first solution pack is applied. Recommendation: one loader with a mode, so
-the lint and the guard cannot drift apart.
+**Q-1: is `mode` the right switch, or should solution packs be a separate loader?** Status: answered (owner, 2026-12-23). One loader with a mode, as Decision 1 says, so the lint and the guard cannot drift apart.
 
-**Q-2: is the lint, together with code review in a private repository, enough for a production tenant?**
-Status: open. Owner: the project owner. Trigger: before the first production apply. The lint stops a pack
-changing roles or sessions, but it cannot judge what an automation rule will do once live. A dry run that prints
-the configuration it would add, and a second reviewer, are options.
+**Q-2: is the lint, together with code review in a private repository, enough for a production tenant?** Status: answered (owner, 2026-12-23). No. Add a dry run and a second reviewer before the first production apply, as Decision 5 now says.
+
+**Q-3: what may a later version of a pack do to rows an earlier version created, and how is a bad pack backed out?** Status: answered (owner, 2026-12-23). A later version may update a row by its stable key when the row is unchanged since apply and refuses otherwise; a bad pack is backed out by a new version that switches its rules off, as Decision 3 says.

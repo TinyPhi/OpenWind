@@ -160,6 +160,7 @@ pnpm pr:preflight     # before the first push: commit messages, prettier, guardr
 pnpm typecheck:scripts  # scripts/ typecheck (turbo does not cover it)
 pnpm changelog:check  # validate changelog.d/ fragments; a PR adds a fragment, never edits CHANGELOG.md
 pnpm changelog:build  # release time: put the fragments into CHANGELOG.md and delete them
+pnpm check-module-names  # engines and apps must not name a module; today's exceptions are in scripts/module-name-baseline.json
 ```
 
 A new git worktree has no commit hooks (`core.hooksPath` is the generated, gitignored `.husky/_`), so

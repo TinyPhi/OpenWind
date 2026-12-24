@@ -146,6 +146,18 @@ if [ "$QUICK" = "0" ]; then
   fi
   rm -f "$GR"
 
+  echo "== module names in engine and app code (CI: pnpm test:scripts) =="
+  if TX="$(tool tsx)"; then
+    if OUT="$("$TX" scripts/check-module-names.ts 2>&1)"; then
+      good "no new module name in engine or app code"
+    else
+      bad "a module name appears in engine or app code (scripts/module-name-baseline.json):"
+      printf '%s\n' "$OUT" | grep '^\[check-module-names\]' | sed 's/^/        /'
+    fi
+  else
+    skip "tsx is not installed (run pnpm install)"
+  fi
+
   echo "== scripts typecheck =="
   if printf '%s\n' "$CHANGED" | grep -qE '^scripts/.*\.ts$'; then
     if TSC="$(tool tsc)" && [ -d "$REPO/node_modules" ]; then

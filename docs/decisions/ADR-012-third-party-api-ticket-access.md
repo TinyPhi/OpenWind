@@ -9,7 +9,7 @@
 ADR-001 (Multitenancy/RLS — tenant-match enforcement here reuses that model).  
 **Supersedes:** —  
 **Superseded by:** —  
-**Amended by:** Amendment 1 (2026-12-23, Proposed), at the end of this document
+**Amended by:** Amendment 1 (2026-12-23, accepted 2026-12-23), at the end of this document
 
 > **Naming note (2026-12-23).** "Tier 2" means two different things in the accepted ADRs. In ADR-010 it is trusted in-house sibling products with cross-tenant or platform-level access (deferred). In ADR-012 Decision 2 it was a dropped fallback list of approved identities for applications without Zitadel login. Neither is the other.
 
@@ -267,7 +267,7 @@ Removed 2026-12-23. This list was written when the ADR was accepted and was neve
 
 ## Amendment 1 (2026-12-23): an in-tenant service key
 
-**Status:** Proposed. Drafted at the owner's instruction on 2026-12-23. The owner decided the direction the same day (an in-tenant service key, single-tenant, the audit log naming the service, its own credential lifecycle); everything below is the design that follows from it and is not accepted until the owner accepts it. Until then nothing here is built.
+**Status:** Accepted (owner, 2026-12-23: approval is acceptance; [decision comment](https://github.com/TinyPhi/OpenWind/pull/1461#issuecomment-7999688772)), with [owner's answers](https://github.com/TinyPhi/OpenWind/pull/1461#issuecomment-7998064213). Drafted at the owner's instruction on 2026-12-23. The owner decided the direction the same day (an in-tenant service key, single-tenant, the audit log naming the service, its own credential lifecycle); the design below follows from it. Nothing here is built yet. The build gets `/security-review`.
 
 **Amends:** Decision 1 (two identities), Decision 3 (scopes), Decision 7 (Access Logs), Decision 8 (rate limits), Decision 9 (idempotency) and Decision 10 (key lifecycle), for one new kind of caller. Resolves the first Deferred Decisions row for single-tenant use. ADR-010's Tier 2 (cross-tenant or platform-level callers) stays deferred.
 
@@ -288,7 +288,7 @@ A key is a service key only because a human administrator minted it as one. A mi
 
 ### Decision S2 — the service has one stable identity, which is the creator
 
-Each service key belongs to a registered service: a name (the product), the one tenant, and an administrator contact. The service has a stable id that survives rotation, written as `service:<id>`. That id, and not the key's id, is what the service's tickets, comments and idempotency records carry as their creator and actor, and what the Access Log resolves to the registered service name. A ticket the service creates shows as "created by" that name on its timeline. How the registered service is stored is Q-A1.
+Each service key belongs to a registered service: a name (the product), the one tenant, and an administrator contact. The service has a stable id that survives rotation, written as `service:<id>`. That id, and not the key's id, is what the service's tickets, comments and idempotency records carry as their creator and actor, and what the Access Log resolves to the registered service name. A ticket the service creates shows as "created by" that name on its timeline. The registered service is a small tenant-scoped table (id, name, contact, status) that key rows point at (owner decision, Q-A1).
 
 ### Decision S3 — verification is the key and the registered service, with no audience check
 
@@ -296,23 +296,24 @@ There is no person token, so there is no Client ID and no audience to check. The
 
 ### Decision S4 — the audit names the service
 
-A service call is written with a new actor type, `service`, beside `user`, `api_key` and `system`. The actor id is the key that authenticated, the acting-person column stays empty (it is already empty for every non-third-party actor), and the Access Log shows the registered service name. The Access Log's filter on `api_key` is widened so a service row is not silently hidden from the screen that exists to show it.
+A service call is written with a new actor type, `service`, beside `user`, `api_key` and `system`. The actor id is `service:<id>`, the same stable id the service's records carry (S2), so what one service did can be listed across rotations; the id of the key that authenticated is recorded in the entry's details. The acting-person column stays empty (it is already empty for every non-third-party actor), and the Access Log shows the registered service name. The Access Log's filter on `api_key` is widened so a service row is not silently hidden from the screen that exists to show it.
 
 ### Decision S5 — scopes are the existing six verbs, and access is what the service created
 
-A service key may hold only the six ticket verbs of Decision 3 (create, read, comment, transition, subticket, attach). There is no delete verb, so a service can never delete. The rule "scope intersected with the person's own rights" becomes "scope intersected with the service's own access", which under the access model above is the tickets it created and any it is assigned. It reads and acts on nothing else. It holds no roles, so there is no administrator bypass.
+A service key may hold only the six ticket verbs of Decision 3 (create, read, comment, transition, subticket, attach). There is no delete verb, so a service can never delete. The rule "scope intersected with the person's own rights" becomes "scope intersected with the service's own access", which under the access model above is the tickets it created. A service cannot be assigned a ticket (an assignee must be a tenant member), so assignment never widens its access. It reads and acts on nothing else. It holds no roles, so there is no administrator bypass.
 
 ### Decision S6 — a service cannot grant access
 
-Decision 5 says no API can grant elevated access. A comment written by a service has no human intent behind a tag, so a mention in it is stored as text and resolves to nothing: no auto-grant and no access request. This is open to the owner (Q-A3).
+Decision 5 says no API can grant elevated access. A comment written by a service has no human intent behind a tag, so a mention in it is stored as text and resolves to nothing: no auto-grant and no access request. (Owner decision, Q-A3.)
 
 ### Decision S7 — lifecycle
 
 A service key is minted by a human, has its own expiry, rotates with the 24-hour grace of Decision 10 (a service can switch keys without stopping), is revoked instantly, and has Emergency Rotate for a leaked key. Three differences from a partner key, because a service must not stop:
 
-- **Its lifetime is its own**, not the fixed three months that today applies to every action-scoped key (Q-A2).
-- **The expiry notice must reach more than one person.** Today the notice (in-app and e-mail at 14 and 3 days, ADR-012 OQ-1) goes to the person who created the key. A service outlives that person's role, so the notice also goes to the registered service's contact address.
+- **Its lifetime is its own**: 12 months, not the fixed three months that today applies to every action-scoped key (owner decision, Q-A2).
+- **The expiry notice must reach more than one person.** Today the notice (in-app and e-mail at 14 and 3 days, ADR-012 OQ-1) goes to the person who created the key. A service outlives that person's role, so the notice also goes to the registered service's contact address. The contact should be a role or group mailbox, not a person's address, because a person's address is personal data that erasure and the data export would otherwise miss; if one is entered anyway, the build adds it to both.
 - **Rotating or revoking a key never changes the service id**, so the service's tickets stay readable by its next key.
+- **The key is held in the product's secret manager**, never in a config file or a repository (owner decision, Q-A4). This is a rule in the service-key runbook entry, written with the build.
 
 ### Decision S8 — rate limits and idempotency
 
@@ -328,15 +329,18 @@ User erasure pseudonymises a row only when its acting person or actor equals the
 
 ### Consequences
 
-- **Build work, none of it started:** a way to mark a key as a service and to register the service (Q-A1); `requireActingPerson` becomes a choice between person and service, with the S1 refusals; the routes that read `actingPerson` (tickets, comments, transitions, attachments, children, workflow fields, idempotency) read a caller identity that is either a person or a service; the Access Log filter and display; the expiry notice to the service contact; and the mandatory idempotency header for service calls. The admin screen that mints keys gains a service option.
-- **Tests:** a service key creates and then reads its own ticket, before and after a rotation; it cannot read a ticket it did not create; tenant A's service key cannot reach tenant B; a third-party key without its person token is still refused; a service key that carries a person token is refused; a service's rows survive an erasure sweep untouched; a service row appears in the Access Log; a retried create with the same idempotency key does not duplicate; a service key's mention resolves to nothing. The usual tenant-isolation test for the new table or column.
+- **Build work, none of it started:** a way to mark a key as a service and to register the service (Q-A1); `requireActingPerson` becomes a choice between person and service, with the S1 refusals; the code that reads `created_by` as a user (below); the routes that read `actingPerson` (tickets, comments, transitions, attachments, children, workflow fields, idempotency) read a caller identity that is either a person or a service; the Access Log filter and display; the expiry notice to the service contact; and the mandatory idempotency header for service calls. The admin screen that mints keys gains a service option.
+- **Code that reads a creator as a person.** `created_by` is `text`, so `service:<id>` fits the column, but code that treats it as a user id must handle a service deliberately: the transition conditions `actor_is_creator` and `actor_not_creator` (`packages/workflow-engine/src/condition-evaluator.ts`), which carry segregation of duties; the recipient lists that add the creator as a notification recipient (`apps/worker/src/notification-recipients.ts`), which must skip a `service:` creator and not look it up as a user; and any display-name lookup through the identity provider. The build repeats a search for every reader of `created_by` and `createdBy`, including the user data export and mention resolution, and records the expected behaviour for each before merge.
+- **Tests:** a service key creates and then reads its own ticket, before and after a rotation; it cannot read a ticket it did not create; tenant A's service key cannot reach tenant B; a third-party key without its person token is still refused; a service key that carries a person token is refused; a service's rows survive an erasure sweep untouched; a service row appears in the Access Log; a retried create with the same idempotency key does not duplicate; a service key's mention resolves to nothing; a service-created ticket passes a transition guarded by a segregation-of-duties condition; a service's notification recipients skip its creator id without an error. The usual tenant-isolation test for the new table or column.
 - **Security review:** this touches auth, a key kind and the audit log, so `/security-review` is required on the build.
 - **Risks:** a service key is a long-lived secret with no person behind it. A leaked key can create tickets in its tenant until it is rotated, which is why the lifetime is bounded, the scopes are narrow, nothing can be deleted, and the alerts and Emergency Rotate apply.
 
 ### Open questions
 
-**Q-A1: how is the registered service stored?** Status: open. Owner: the project owner. Trigger: before the build starts. Recommendation: a small tenant-scoped table (id, name, contact, status), with the key row pointing at it. The alternative is to reuse the application name that already groups a key's rotations on the Key Management screen, which needs no table but ties the stable id to a name that an admin can rename.
+**Q-A1: how is the registered service stored?** Status: answered (owner, 2026-12-23). A small tenant-scoped table (id, name, contact, status) that key rows point at, as S2 says.
 
-**Q-A2: how long does a service key live?** Status: open. Owner: the project owner. Trigger: before the first service key is minted. Recommendation: 12 months, with the notice at 14 and 3 days to both addresses. Longer lifetimes reduce outage risk and lengthen the exposure of a leaked key; shorter ones need a rotation the product can do unattended, which this amendment does not provide.
+**Q-A2: how long does a service key live?** Status: answered (owner, 2026-12-23). 12 months, with the expiry notice at 14 and 3 days to both the person who created the key and the service's contact address, as S7 says.
 
-**Q-A3: should a mention in a service's comment do anything?** Status: open. Owner: the project owner. Trigger: the first service comment that tags someone. Recommendation: nothing, as S6 says. If a product needs to notify a person, that is a notification, not an access grant.
+**Q-A3: should a mention in a service's comment do anything?** Status: answered (owner, 2026-12-23). Nothing; it is stored as text, as S6 says. If a product needs to notify a person, that is a notification, not an access grant.
+
+**Q-A4: what hardening should a service key carry beyond S1 to S10?** Status: answered (owner, 2026-12-23). The key is held in the product's secret manager and never in a config file or a repository; this is a rule in the service-key runbook entry written with the build. An optional source-IP allow-list and a notice to the other tenant admins when a key is minted are not part of this amendment.
