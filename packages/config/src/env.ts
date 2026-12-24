@@ -423,7 +423,11 @@ const EnvSchema = z
       .enum(["true", "false"])
       .default("false")
       .transform((v) => v === "true"),
-    NOTIFY_BASE_URL: z.string().url().optional(),
+    // .env.example ships this line empty, and an empty string is a value to zod, not "unset".
+    NOTIFY_BASE_URL: z.preprocess(
+      (v) => (v === "" ? undefined : v),
+      z.string().url().optional(),
+    ),
     // At most one WhatsApp alert per ticket in this window, so a busy ticket
     // doesn't flood the phone (each message also costs money). 0 = no limit.
     NOTIFY_WHATSAPP_COOLDOWN_MINUTES: z.coerce
