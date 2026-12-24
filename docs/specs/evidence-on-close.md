@@ -63,7 +63,9 @@ person's data. Evidence is otherwise the tenant's business record, often under a
 being the work item's assignee or the transition's `performedBy` (integration contract D7) does not
 remove it: those roles stay as names in the audit trail, which erasure already pseudonymises. Each
 removed item keeps a tombstone: the file's hash, when it was accepted, the transition, and "erased on
-<date>".
+<date>". A data subject's request about their personal data inside evidence someone else uploaded,
+gave or accepted goes through the admin flag: a tenant admin flags the item as holding that person's
+data, and erasing the person then removes it.
 ✓ Erasing the person who uploaded or gave an evidence item removes its content and keeps a tombstone.
 ✓ Erasing the person who accepted an evidence item removes its content and keeps a tombstone.
 ✓ Erasing a person an admin flagged on an evidence item removes that item's content, even on a work
