@@ -68,8 +68,8 @@ item, not fields each workflow declares, so that at most one **open**, not delet
 acts as a registered service and uses its slug. A partner key acting with a person cannot send a
 source block (422 `SOURCE_NOT_REGISTERED`). So one caller cannot claim another's records, block them
 with a 409 or learn their ids. A slug stays with its service while the service exists, disabled or not.
-It moves only by an audited admin **transfer** to a successor service. A deleted service's slug stays
-reserved until it is transferred, or released once none of its work items is open.
+It moves only by an audited admin **transfer** to a successor service. A disabled (retired) service's
+slug stays reserved until it is transferred, or released once none of its work items is open.
 
 A transfer never rewrites `created_by` (S2 keeps the true creator). For a service caller, S5's "what it
 created" follows one precedence rule. **If the work item has a `source_system`, the slug decides:** the
