@@ -100,7 +100,8 @@ slug to the successor in one audited action: the old service is disabled if it i
 `source_slug` is cleared, and the successor takes the slug. Registered services are **disabled, never
 hard-deleted** (no `DELETE` route; the `api_keys` foreign key also blocks removing a referenced
 service), so a retired service's row and `source_slug` stay reserved until an admin transfers the
-slug or releases it once none of its work items is open (#1508).
+slug or releases it once none of its work items is open. Disable-only was decided by the reviewer,
+2026-12-24 ([#1508](https://github.com/TinyPhi/OpenWind/issues/1508#issuecomment-8034894991)), not proposed by the author.
 
 **How a transfer reaches work items: through the slug, never by rewriting history.** `created_by`
 stays `service:<old id>` for good (ADR-012 S2). For a **service caller**, "what it created" (S5) is
@@ -332,8 +333,8 @@ updatable and transitionable (under D9) by that service after T3 switches the ac
 transfer does not move it to the successor.
 ✓ A re-enabled old service cannot read a work item that has a `source_system` it no longer holds,
 even though `created_by` names it: 404, identical to a missing one.
-✓ A second service registered with a slug already held in the tenant, including by a disabled or
-deleted service, returns 409 `SOURCE_SLUG_TAKEN`.
+✓ A second service registered with a slug already held in the tenant, including by a disabled
+(retired) service, returns 409 `SOURCE_SLUG_TAKEN`.
 ✓ A same-key retry of a create returns the cached first response (existing idempotency behaviour);
 a same-key call with a different body returns 409 (existing).
 
