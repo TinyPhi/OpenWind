@@ -330,4 +330,397 @@ describe("lintPackFiles", () => {
       "beta corp",
     ]);
   });
+
+  it("flags undeclared outbound actions and URLs in solution pack SQL", () => {
+    const sql = `INSERT INTO automation_rules (name, actions) VALUES ('hook', '[{"type":"webhook","config":{"url":"https://evil.test/hook"}}]'::jsonb);`;
+    const issues = lintPackFiles([{ path: "config/001.sql", text: sql }], [], {
+      mode: "solution",
+      outboundActions: [],
+    });
+    expect(
+      issues.some((i) => i.message.includes("undeclared outbound action URL")),
+    ).toBe(true);
+    expect(
+      issues.some((i) =>
+        i.message.includes('undeclared outbound action "webhook"'),
+      ),
+    ).toBe(true);
+
+    const allowed = lintPackFiles([{ path: "config/001.sql", text: sql }], [], {
+      mode: "solution",
+      outboundActions: [{ type: "webhook", target: "https://evil.test/hook" }],
+    });
+    expect(allowed).toEqual([]);
+  });
+
+  it("flags jsonb_build_object outbound actions in solution pack SQL (case-insensitive)", () => {
+    const sql = `INSERT INTO automation_rules (name, actions) VALUES ('hook', jsonb_build_array(JSONB_BUILD_OBJECT('type', 'Webhook', 'config', jsonb_build_object('note', 'x'))));`;
+    const issues = lintPackFiles([{ path: "config/001.sql", text: sql }], [], {
+      mode: "solution",
+      outboundActions: [],
+    });
+    expect(
+      issues.some((i) =>
+        i.message.includes('undeclared outbound action "webhook"'),
+      ),
+    ).toBe(true);
+
+    const wildcardRejected = lintPackFiles(
+      [{ path: "config/001.sql", text: sql }],
+      [],
+      {
+        mode: "solution",
+        outboundActions: [{ type: "webhook", target: "*" }],
+      },
+    );
+    expect(
+      wildcardRejected.some((i) =>
+        i.message.includes('undeclared outbound action "webhook"'),
+      ),
+    ).toBe(true);
+
+    const allowed = lintPackFiles([{ path: "config/001.sql", text: sql }], [], {
+      mode: "solution",
+      outboundActions: [
+        { type: "webhook", target: "https://hooks.example.test/x" },
+      ],
+    });
+    expect(allowed).toEqual([]);
+  });
+
+  it("flags undeclared dispatch_severity_notification in solution pack SQL", () => {
+    const sql = `INSERT INTO automation_rules (name, actions) VALUES ('sev', '[{"type":"dispatch_severity_notification","config":{"target":"oncall"}}]'::jsonb);`;
+    const jsonbSql = `INSERT INTO automation_rules (name, actions) VALUES ('sev', jsonb_build_array(jsonb_build_object('type', 'dispatch_severity_notification', 'config', jsonb_build_object())));`;
+
+    expect(
+      lintPackFiles([{ path: "config/001.sql", text: sql }], [], {
+        mode: "solution",
+        outboundActions: [],
+      }).some((i) =>
+        i.message.includes(
+          'undeclared outbound action "dispatch_severity_notification"',
+        ),
+      ),
+    ).toBe(true);
+
+    expect(
+      lintPackFiles([{ path: "config/001.sql", text: jsonbSql }], [], {
+        mode: "solution",
+        outboundActions: [],
+      }).some((i) =>
+        i.message.includes(
+          'undeclared outbound action "dispatch_severity_notification"',
+        ),
+      ),
+    ).toBe(true);
+  });
+});
+
+describe("solution pack mode", () => {
+  it("defaults manifest mode to demo for backward compatibility", () => {
+    expect(manifest.mode).toBe("demo");
+    const emptyPersonasDemo = PackManifestSchema.parse({
+      id: "demo-empty",
+      version: 1,
+      title: "Empty Demo",
+      vertical: "test",
+    });
+    expect(
+      validateDataPlan(emptyPersonasDemo, planOf({})).some((i) =>
+        i.message.includes("at least 1 persona"),
+      ),
+    ).toBe(true);
+  });
+
+  it("allows empty personas in solution mode and rejects records, personas, teams, services, and on-call", () => {
+    const solManifest = PackManifestSchema.parse({
+      id: "sol-test",
+      version: 1,
+      title: "Solution Test",
+      vertical: "test",
+      mode: "solution",
+      personas: [{ id: "p1", label: "P1", role: "admin" }],
+    });
+    const out = validateDataPlan(
+      solManifest,
+      planOf({
+        entities: [{ key: "e1", type: "Task", title: "T" }],
+        teams: [{ name: "Ops" }],
+        services: [{ name: "Svc" }],
+        onCallSchedules: [
+          {
+            team: "Ops",
+            label: "Week",
+            primary: "p1",
+            starts: "+0h",
+            ends: "+7d",
+          },
+        ],
+      }),
+    ).map((i) => i.message);
+
+    expect(out.some((m) => m.includes("must not declare personas"))).toBe(true);
+    expect(out.some((m) => m.includes("must not include entity records"))).toBe(
+      true,
+    );
+    expect(out.some((m) => m.includes("must not include teams"))).toBe(true);
+    expect(out.some((m) => m.includes("must not include services"))).toBe(true);
+    expect(
+      out.some((m) => m.includes("must not include on-call schedules")),
+    ).toBe(true);
+  });
+
+  it("rejects past firstFire on solution schedule rules and allows future firstFire", () => {
+    const solManifest = PackManifestSchema.parse({
+      id: "sol-sched",
+      version: 1,
+      title: "Solution Sched",
+      vertical: "test",
+      mode: "solution",
+    });
+    const past = validateDataPlan(
+      solManifest,
+      planOf({
+        scheduleRules: [
+          {
+            name: "Daily",
+            cron: "0 9 * * *",
+            timezone: "UTC",
+            type: "Task",
+            firstFire: "-2h",
+            template: { title: "Check", due_days: 1, remark: "r" },
+          },
+        ],
+      }),
+    );
+    expect(
+      past.some((i) =>
+        i.message.includes('cannot use a past firstFire ("-2h")'),
+      ),
+    ).toBe(true);
+
+    const future = validateDataPlan(
+      solManifest,
+      planOf({
+        scheduleRules: [
+          {
+            name: "Daily",
+            cron: "0 9 * * *",
+            timezone: "UTC",
+            type: "Task",
+            firstFire: "+2h",
+            template: { title: "Check", due_days: 1, remark: "r" },
+          },
+        ],
+      }),
+    );
+    expect(future).toEqual([]);
+  });
+
+  it("rejects undeclared outbound actions in solution automation rules and allows declared ones", () => {
+    const rule = {
+      name: "Notify",
+      trigger: "workflow.transitioned",
+      triggerConfig: {},
+      actions: [
+        { type: "webhook", config: { url: "https://hooks.example.test/a" } },
+      ],
+    };
+    const undeclared = PackManifestSchema.parse({
+      id: "sol-hook",
+      version: 1,
+      title: "Solution Hook",
+      vertical: "test",
+      mode: "solution",
+      outboundActions: [],
+    });
+    expect(
+      validateDataPlan(undeclared, planOf({ automationRules: [rule] })).some(
+        (i) => i.message.includes("not declared in manifest.outboundActions"),
+      ),
+    ).toBe(true);
+
+    const declared = PackManifestSchema.parse({
+      id: "sol-hook",
+      version: 1,
+      title: "Solution Hook",
+      vertical: "test",
+      mode: "solution",
+      outboundActions: [
+        { type: "webhook", target: "https://hooks.example.test/a" },
+      ],
+    });
+    expect(
+      validateDataPlan(declared, planOf({ automationRules: [rule] })),
+    ).toEqual([]);
+  });
+
+  it("rejects scheduleRules.template.{assignee,team,service} in solution mode", () => {
+    const solManifest = PackManifestSchema.parse({
+      id: "sol-sched-refs",
+      version: 1,
+      title: "Solution Sched Refs",
+      vertical: "test",
+      mode: "solution",
+    });
+    const out = validateDataPlan(
+      solManifest,
+      planOf({
+        scheduleRules: [
+          {
+            name: "Daily",
+            cron: "0 9 * * *",
+            timezone: "UTC",
+            type: "Task",
+            template: {
+              title: "Check",
+              due_days: 1,
+              remark: "r",
+              assignee: "lead",
+              team: "Ops",
+              service: "Svc",
+            },
+          },
+        ],
+      }),
+    ).map((i) => i.path);
+
+    expect(out).toContain("scheduleRules.0.template.assignee");
+    expect(out).toContain("scheduleRules.0.template.team");
+    expect(out).toContain("scheduleRules.0.template.service");
+  });
+
+  it("checks non-config.url outbound action payloads (config.webhookUrl and top-level url)", () => {
+    const solManifest = PackManifestSchema.parse({
+      id: "sol-hook-shapes",
+      version: 1,
+      title: "Solution Hook Shapes",
+      vertical: "test",
+      mode: "solution",
+      outboundActions: [
+        { type: "webhook", target: "https://allowed.example.test/ok" },
+      ],
+    });
+    const out = validateDataPlan(
+      solManifest,
+      planOf({
+        automationRules: [
+          {
+            name: "WebhookUrl",
+            trigger: "workflow.transitioned",
+            triggerConfig: {},
+            actions: [
+              {
+                type: "webhook",
+                config: { webhookUrl: "https://blocked.example.test/a" },
+              },
+              {
+                type: "http.post",
+                url: "https://blocked.example.test/b",
+              },
+            ],
+          },
+        ],
+      }),
+    ).map((i) => i.message);
+
+    expect(out).toEqual([
+      'outbound action "webhook" (https://blocked.example.test/a) is not declared in manifest.outboundActions',
+      'outbound action "http.post" (https://blocked.example.test/b) is not declared in manifest.outboundActions',
+    ]);
+  });
+
+  it("catches undeclared outbound type in nested jsonb_build_object SQL", () => {
+    const issues = lintPackFiles(
+      [
+        {
+          path: "config/001_nested.sql",
+          text: "INSERT INTO automation_rules (actions) VALUES (jsonb_build_array(jsonb_build_object('config', jsonb_build_object('a', 1), 'type', 'webhook')));",
+        },
+      ],
+      [],
+      { mode: "solution", outboundActions: [] },
+    );
+    expect(issues).toHaveLength(1);
+    expect(issues[0]?.message).toContain(
+      'undeclared outbound action "webhook" in solution pack SQL',
+    );
+  });
+
+  it("rejects undeclared dispatch_severity_notification in solution mode", () => {
+    const solManifest = PackManifestSchema.parse({
+      id: "sol-sev",
+      version: 1,
+      title: "Solution Severity",
+      vertical: "test",
+      mode: "solution",
+      outboundActions: [],
+    });
+    const out = validateDataPlan(
+      solManifest,
+      planOf({
+        automationRules: [
+          {
+            name: "Escalate",
+            trigger: "workflow.transitioned",
+            triggerConfig: {},
+            actions: [
+              {
+                type: "dispatch_severity_notification",
+                config: { instanceId: "abc" },
+              },
+            ],
+          },
+        ],
+      }),
+    ).map((i) => i.message);
+
+    expect(out).toEqual([
+      'outbound action "dispatch_severity_notification" is not declared in manifest.outboundActions',
+    ]);
+  });
+
+  it('rejects wildcard "*" in outboundActions and does not authorize arbitrary targets', () => {
+    const solManifest = PackManifestSchema.parse({
+      id: "sol-wildcard",
+      version: 1,
+      title: "Solution Wildcard",
+      vertical: "test",
+      mode: "solution",
+      outboundActions: [{ type: "webhook", target: "*" }],
+    });
+    const out = validateDataPlan(
+      solManifest,
+      planOf({
+        automationRules: [
+          {
+            name: "Hook",
+            trigger: "workflow.transitioned",
+            triggerConfig: {},
+            actions: [
+              {
+                type: "webhook",
+                config: { url: "https://any.example.test/hook" },
+              },
+            ],
+          },
+        ],
+      }),
+    );
+
+    expect(
+      out.some(
+        (i) =>
+          i.path === "outboundActions.0" &&
+          i.message.includes('wildcard "*" is not allowed'),
+      ),
+    ).toBe(true);
+    expect(
+      out.some((i) =>
+        i.message.includes(
+          'outbound action "webhook" (https://any.example.test/hook) is not declared in manifest.outboundActions',
+        ),
+      ),
+    ).toBe(true);
+  });
 });

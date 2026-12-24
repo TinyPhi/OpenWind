@@ -132,6 +132,19 @@ describe("listDemoPacks", () => {
 
     expect(await listDemoPacks(root)).toEqual([]);
   });
+
+  it("excludes solution packs from the sandbox demo-pack picker", async () => {
+    pack("real-tenant-pack", {
+      ...goodManifest("real-tenant-pack"),
+      mode: "solution",
+      personas: [],
+    });
+    pack("sandbox-pack", goodManifest("sandbox-pack"));
+
+    expect((await listDemoPacks(root)).map((p) => p.id)).toEqual([
+      "sandbox-pack",
+    ]);
+  });
 });
 
 describe("findDemoPack", () => {

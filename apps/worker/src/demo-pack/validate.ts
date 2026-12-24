@@ -4,7 +4,13 @@
  * pack's own config SQL.
  */
 import { validateCronExpr, isValidTimezone } from "@platform/scheduler";
-import type { DataPlan, PackIssue, PackManifest } from "./schema.js";
+import { offsetMs } from "./offsets.js";
+import type {
+  DataPlan,
+  OutboundActionDeclaration,
+  PackIssue,
+  PackManifest,
+} from "./schema.js";
 
 const FILE = "data";
 
@@ -12,11 +18,125 @@ function issue(path: string, message: string): PackIssue {
   return { file: FILE, path, message };
 }
 
+function isOutboundActionType(type: string | undefined): boolean {
+  if (!type) return false;
+  const normalized = type.toLowerCase();
+  return (
+    normalized === "webhook" ||
+    normalized === "connector" ||
+    normalized.startsWith("connector.") ||
+    normalized.startsWith("connector_") ||
+    normalized.startsWith("connector-") ||
+    normalized === "http" ||
+    normalized.startsWith("http.") ||
+    normalized.startsWith("http_") ||
+    normalized.startsWith("http-") ||
+    normalized === "slack" ||
+    normalized === "email" ||
+    normalized === "notify" ||
+    normalized === "sms" ||
+    normalized === "whatsapp" ||
+    normalized === "dispatch_severity_notification"
+  );
+}
+
+const OUTBOUND_TARGET_KEYS = [
+  "url",
+  "target",
+  "connector",
+  "endpoint",
+  "webhookUrl",
+] as const;
+
+function extractOutboundTarget(action: unknown): string | undefined {
+  if (typeof action !== "object" || action === null) return undefined;
+  const top = action as Record<string, unknown>;
+  for (const key of OUTBOUND_TARGET_KEYS) {
+    if (typeof top[key] === "string" && top[key].length > 0) return top[key];
+  }
+  const config = top["config"];
+  if (typeof config !== "object" || config === null) return undefined;
+  const c = config as Record<string, unknown>;
+  for (const key of OUTBOUND_TARGET_KEYS) {
+    if (typeof c[key] === "string" && c[key].length > 0) return c[key];
+  }
+  return undefined;
+}
+
+function isOutboundDeclared(
+  type: string,
+  target: string | undefined,
+  declared: readonly OutboundActionDeclaration[],
+): boolean {
+  return declared.some((entry) => {
+    if (typeof entry === "string") {
+      if (entry === "*") return false;
+      return (
+        entry === target ||
+        entry === type ||
+        entry === `${type}:${target ?? ""}`
+      );
+    }
+    if (entry.type !== type) return false;
+    if (entry.target === "*") return false;
+    return target !== undefined && entry.target === target;
+  });
+}
+
 export function validateDataPlan(
   manifest: PackManifest,
   plan: DataPlan,
 ): PackIssue[] {
   const issues: PackIssue[] = [];
+  const isSolution = manifest.mode === "solution";
+  if (!isSolution && manifest.personas.length === 0) {
+    issues.push({
+      file: "pack.json",
+      path: "personas",
+      message: "demo packs must declare at least 1 persona",
+    });
+  }
+  if (isSolution) {
+    if (manifest.personas.length > 0) {
+      issues.push({
+        file: "pack.json",
+        path: "personas",
+        message: "solution packs must not declare personas",
+      });
+    }
+    if (plan.entities.length > 0) {
+      issues.push(
+        issue("entities", "solution packs must not include entity records"),
+      );
+    }
+    if (plan.teams.length > 0) {
+      issues.push(issue("teams", "solution packs must not include teams"));
+    }
+    if (plan.services.length > 0) {
+      issues.push(
+        issue("services", "solution packs must not include services"),
+      );
+    }
+    if (plan.onCallSchedules.length > 0) {
+      issues.push(
+        issue(
+          "onCallSchedules",
+          "solution packs must not include on-call schedules",
+        ),
+      );
+    }
+    manifest.outboundActions.forEach((entry, i) => {
+      const target = typeof entry === "string" ? entry : entry.target;
+      if (target === "*") {
+        issues.push({
+          file: "pack.json",
+          path: `outboundActions.${i}`,
+          message:
+            'wildcard "*" is not allowed in outboundActions — declare explicit targets',
+        });
+      }
+    });
+  }
   const personaIds = new Set<string>();
   const personaRole = new Map<string, string>();
   manifest.personas.forEach((p, i) => {
@@ -200,21 +320,56 @@ export function validateDataPlan(
         issue(`${base}.timezone`, `"${r.timezone}" is not an IANA timezone`),
       );
     }
+    if (isSolution && r.firstFire !== undefined && offsetMs(r.firstFire) < 0) {
+      issues.push(
+        issue(
+          `${base}.firstFire`,
+          `solution pack schedule rules cannot use a past firstFire ("${r.firstFire}")`,
+        ),
+      );
+    }
     const t = r.template;
-    if ((t.assignee === undefined) === (t.team === undefined)) {
-      issues.push(
-        issue(`${base}.template`, "set exactly one of assignee or team"),
-      );
-    }
-    if (t.assignee !== undefined)
-      checkPersona(`${base}.template.assignee`, t.assignee);
-    if (t.team !== undefined && !teamNames.has(t.team)) {
-      issues.push(issue(`${base}.template.team`, `unknown team "${t.team}"`));
-    }
-    if (t.service !== undefined && !serviceNames.has(t.service)) {
-      issues.push(
-        issue(`${base}.template.service`, `unknown service "${t.service}"`),
-      );
+    if (isSolution) {
+      if (t.assignee !== undefined) {
+        issues.push(
+          issue(
+            `${base}.template.assignee`,
+            "solution pack schedule rules must not specify template.assignee (no personas in solution mode)",
+          ),
+        );
+      }
+      if (t.team !== undefined) {
+        issues.push(
+          issue(
+            `${base}.template.team`,
+            "solution pack schedule rules must not specify template.team (no teams in solution mode)",
+          ),
+        );
+      }
+      if (t.service !== undefined) {
+        issues.push(
+          issue(
+            `${base}.template.service`,
+            "solution pack schedule rules must not specify template.service (no services in solution mode)",
+          ),
+        );
+      }
+    } else {
+      if ((t.assignee === undefined) === (t.team === undefined)) {
+        issues.push(
+          issue(`${base}.template`, "set exactly one of assignee or team"),
+        );
+      }
+      if (t.assignee !== undefined)
+        checkPersona(`${base}.template.assignee`, t.assignee);
+      if (t.team !== undefined && !teamNames.has(t.team)) {
+        issues.push(issue(`${base}.template.team`, `unknown team "${t.team}"`));
+      }
+      if (t.service !== undefined && !serviceNames.has(t.service)) {
+        issues.push(
+          issue(`${base}.template.service`, `unknown service "${t.service}"`),
+        );
+      }
     }
   });
   const automationNames = new Set<string>();
@@ -229,19 +384,34 @@ export function validateDataPlan(
     }
     automationNames.add(a.name);
     // A demo must not depend on network egress, and a sandbox shown to a prospect must not call
-    // out on its own: pack automation rules may not use the webhook action.
+    // out on its own: demo pack automation rules may not use the webhook action. Solution packs
+    // may use outbound actions only when declared in manifest.outboundActions.
     a.actions.forEach((action, j) => {
       const type =
         typeof action === "object" && action !== null
           ? (action as { type?: unknown }).type // shape is checked by the automation engine at run time
           : undefined;
-      if (type === "webhook") {
+      if (!isSolution && type === "webhook") {
         issues.push(
           issue(
             `automationRules.${i}.actions.${j}.type`,
             "webhook actions are not allowed in a demo pack",
           ),
         );
+      } else if (
+        isSolution &&
+        typeof type === "string" &&
+        isOutboundActionType(type)
+      ) {
+        const target = extractOutboundTarget(action);
+        if (!isOutboundDeclared(type, target, manifest.outboundActions)) {
+          issues.push(
+            issue(
+              `automationRules.${i}.actions.${j}`,
+              `outbound action "${type}"${target ? ` (${target})` : ""} is not declared in manifest.outboundActions`,
+            ),
+          );
+        }
       }
     });
   });

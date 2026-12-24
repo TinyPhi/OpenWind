@@ -86,6 +86,7 @@ BEGIN
   INSERT INTO tenant_messaging_credentials (tenant_id, provider, api_key_ciphertext, sender_number, templates, updated_by)
     VALUES (t, 'nms', 'fixture-placeholder-ciphertext', '+10000000000', '{}', u);
   INSERT INTO tenant_module_versions (tenant_id, module_slug) VALUES (t, 'helpdesk');
+  INSERT INTO tenant_pack_versions (tenant_id, pack_id, applied_version) VALUES (t, 'seed-pack', 1);
   -- A tenant-kind request carries no user id, so per-user erasure checks on __USER__ stay clean (#1212).
   INSERT INTO superset_erasure_requests (tenant_id, kind, requested_at) VALUES (t, 'tenant', now());
 

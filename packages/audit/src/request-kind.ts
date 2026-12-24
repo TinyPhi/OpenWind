@@ -103,6 +103,7 @@ const ALL_AUDIT_ACTIONS_EXHAUSTIVE: Record<AuditAction, true> = {
   "entity_field.added": true,
   "entity_field.updated": true,
   "entity_field.removed": true,
+  "pack.applied": true,
 };
 
 export const ALL_AUDIT_ACTIONS_FOR_REQUEST_KIND: readonly AuditAction[] =
@@ -189,6 +190,7 @@ const WRITE_ACTIONS: ReadonlySet<AuditAction> = new Set<AuditAction>([
   "entity_field.added",
   "entity_field.updated",
   "entity_field.removed",
+  "pack.applied",
   // Erasing personal data from Superset deletes rows; a breach marker records that it did not finish.
   "superset_erasure.completed",
   "superset_erasure.failed",

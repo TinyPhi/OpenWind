@@ -4,7 +4,12 @@
  * denylist (`<packs dir>/.denylist`, one word or phrase per line, `#` comments) lives in the
  * gitignored packs directory, so customer names never need to be written into a tracked file.
  */
-import type { PackIssue } from "./schema.js";
+import type { OutboundActionDeclaration, PackIssue } from "./schema.js";
+
+export interface LintOptions {
+  mode?: "demo" | "solution";
+  outboundActions?: readonly OutboundActionDeclaration[];
+}
 
 export interface PackTextFile {
   /** Path relative to the pack directory. */
@@ -61,10 +66,99 @@ function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+const SQL_OUTBOUND_URL = /https?:\/\/[^\s'"`,;)]+/gi;
+const OUTBOUND_TYPE_PATTERN =
+  "(webhook|connector(?:[._-][a-z0-9_-]+)?|http(?:[._-][a-z0-9_-]+)?|slack|email|notify|sms|whatsapp|dispatch_severity_notification)";
+const SQL_OUTBOUND_TYPE = new RegExp(
+  String.raw`"type"\s*:\s*"${OUTBOUND_TYPE_PATTERN}"`,
+  "gi",
+);
+const SQL_JSONB_BUILD_OBJECT = /\bjsonb_build_object\s*\(/gi;
+const SQL_JSONB_TYPE_PAIR = new RegExp(
+  String.raw`'type'\s*,\s*'${OUTBOUND_TYPE_PATTERN}'`,
+  "gi",
+);
+
+/**
+ * Finds `'type', '<outbound>'` literals inside any `jsonb_build_object(...)` call,
+ * tracking balanced parentheses while ignoring single-quoted SQL string literals so
+ * nested calls like `jsonb_build_object('config', jsonb_build_object('a', 1), 'type', 'webhook')`
+ * are still caught. Review aid only, not a hard security guarantee (SQL can build JSON dynamically).
+ */
+function findJsonbOutboundTypes(
+  text: string,
+): Array<{ index: number; type: string }> {
+  const results: Array<{ index: number; type: string }> = [];
+  const seen = new Set<string>();
+  for (const call of text.matchAll(SQL_JSONB_BUILD_OBJECT)) {
+    const start = call.index + call[0].length;
+    let depth = 1;
+    let inString = false;
+    let i = start;
+    while (i < text.length && depth > 0) {
+      const ch = text[i];
+      if (inString) {
+        if (ch === "'") {
+          if (text[i + 1] === "'") {
+            i += 2;
+            continue;
+          }
+          inString = false;
+        }
+      } else if (ch === "'") {
+        inString = true;
+      } else if (ch === "(") {
+        depth++;
+      } else if (ch === ")") {
+        depth--;
+      }
+      i++;
+    }
+    const body = text.slice(start, depth === 0 ? i - 1 : text.length);
+    for (const pair of body.matchAll(SQL_JSONB_TYPE_PAIR)) {
+      const absIndex = start + pair.index;
+      const type = (pair[1] as string).toLowerCase();
+      const key = `${absIndex}:${type}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        results.push({ index: absIndex, type });
+      }
+    }
+  }
+  return results;
+}
+
+function isTargetDeclared(
+  target: string,
+  declared: readonly OutboundActionDeclaration[],
+): boolean {
+  return declared.some((entry) => {
+    if (typeof entry === "string") {
+      return entry !== "*" && entry === target;
+    }
+    return entry.target !== "*" && entry.target === target;
+  });
+}
+
+function isTypeDeclared(
+  type: string,
+  declared: readonly OutboundActionDeclaration[],
+): boolean {
+  return declared.some((entry) => {
+    if (typeof entry === "string") {
+      return entry !== "*" && (entry === type || entry.startsWith(`${type}:`));
+    }
+    return entry.target !== "*" && entry.type === type;
+  });
+}
+
 export function lintPackFiles(
   files: readonly PackTextFile[],
   denylist: readonly string[],
+  options: LintOptions = {},
 ): PackIssue[] {
+  const isSolution = options.mode === "solution";
+  const outboundActions = options.outboundActions ?? [];
   const issues: PackIssue[] = [];
   const denyPatterns = denylist.map((word) => ({
     word,
@@ -83,6 +177,40 @@ export function lintPackFiles(
           path: `line ${line}`,
           message: `"${match[0].replace(/\s+/g, " ").trim()}" is not allowed in pack config SQL — only insert, update and delete of the tenant's own rows`,
         });
+      }
+      if (isSolution) {
+        for (const match of file.text.matchAll(SQL_OUTBOUND_URL)) {
+          const url = match[0];
+          if (!isTargetDeclared(url, outboundActions)) {
+            const line = file.text.slice(0, match.index).split("\n").length;
+            issues.push({
+              file: file.path,
+              path: `line ${line}`,
+              message: `undeclared outbound action URL "${url}" in solution pack SQL`,
+            });
+          }
+        }
+        for (const match of file.text.matchAll(SQL_OUTBOUND_TYPE)) {
+          const type = (match[1] as string).toLowerCase();
+          if (!isTypeDeclared(type, outboundActions)) {
+            const line = file.text.slice(0, match.index).split("\n").length;
+            issues.push({
+              file: file.path,
+              path: `line ${line}`,
+              message: `undeclared outbound action "${type}" in solution pack SQL`,
+            });
+          }
+        }
+        for (const hit of findJsonbOutboundTypes(file.text)) {
+          if (!isTypeDeclared(hit.type, outboundActions)) {
+            const line = file.text.slice(0, hit.index).split("\n").length;
+            issues.push({
+              file: file.path,
+              path: `line ${line}`,
+              message: `undeclared outbound action "${hit.type}" in solution pack SQL`,
+            });
+          }
+        }
       }
     }
     const lines = file.text.split(/\r?\n/);

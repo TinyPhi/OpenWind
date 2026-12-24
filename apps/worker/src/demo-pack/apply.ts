@@ -17,14 +17,20 @@
  * tab still shows the seed-time events; DEMO.md covers that.
  */
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { z } from "zod";
+import { writeAuditEntry } from "@platform/audit";
 import {
   db,
   entityFields,
   entityInstances,
   entityTypes,
   executeRawInTenantContext,
+  platformAdminAuditLog,
+  recordPlatformAdminAction,
+  tenantPackVersions,
   tenants,
   tenantUsers,
+  withPlatformAdminContext,
   withTenantContext,
   workflows,
   workflowTransitions,
@@ -41,10 +47,14 @@ import {
   applyTeamsAndServices,
   PackApplyError,
   type ConfigApplyContext,
+  type PlannedChange,
+  type RefusedEdit,
+  type UpgradeTracking,
 } from "./apply-config.js";
 import { expandEntities, type ExpandedEntity } from "./expand.js";
 import type { LoadedPack } from "./loader.js";
 import { createRng } from "./rng.js";
+import { outboundActionLabel } from "./schema.js";
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -58,6 +68,12 @@ export interface ApplyOptions {
   tenantId: string;
   /** persona id -> Zitadel user id. Personas left out are bound from the tenant's accounts. */
   personaUsers?: Record<string, string>;
+  /** Required in solution mode: explicit tenant admin who owns created config rows. */
+  ownerUserId?: string;
+  /** When true, computes planned changes and outbound actions without writing to the database. */
+  dryRun?: boolean;
+  /** Required in solution mode: platform operator identity recorded in audit logs. */
+  actorSub?: string;
   now?: Date;
 }
 
@@ -75,6 +91,9 @@ export interface ApplyResult {
   tenantId: string;
   packId: string;
   packVersion: number;
+  mode?: "demo" | "solution";
+  dryRun?: boolean;
+  skipped?: boolean;
   personas: PersonaBinding[];
   entities: number;
   /** entity type name -> state name -> record count. */
@@ -84,11 +103,16 @@ export interface ApplyResult {
   onCallSchedules: number;
   scheduleRules: number;
   automationRules: number;
+  plannedChanges?: PlannedChange[];
+  refusedEdits?: RefusedEdit[];
+  outboundActions?: string[];
+  notes?: string[];
 }
 
 export async function assertApplicableTenant(
   tenantId: string,
   requiresModules: readonly string[],
+  mode: "demo" | "solution" = "demo",
 ): Promise<void> {
   if (!UUID_RE.test(tenantId)) {
     throw new PackApplyError([`"${tenantId}" is not a tenant id`]);
@@ -99,9 +123,14 @@ export async function assertApplicableTenant(
     .where(eq(tenants.id, tenantId))
     .limit(1);
   if (!tenant) throw new PackApplyError(["tenant not found"]);
-  if (!tenant.isSandbox) {
+  if (mode === "demo" && !tenant.isSandbox) {
     throw new PackApplyError([
       "tenant is not a sandbox — demo packs only apply to sandboxes",
+    ]);
+  }
+  if (mode === "solution" && tenant.isSandbox) {
+    throw new PackApplyError([
+      "tenant is a sandbox — solution packs only apply to real tenants",
     ]);
   }
   const config = (tenant.config ?? {}) as Record<string, unknown>;
@@ -137,17 +166,64 @@ export function sandboxGuardSql(tenantId: string): string {
   return `SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM tenants WHERE id = '${tenantId}'::uuid AND is_sandbox) THEN CAST('tenant is not a sandbox' || substr(current_user, 1, 0) AS integer) ELSE 1 END;\n`;
 }
 
-async function runConfigSql(pack: LoadedPack, tenantId: string): Promise<void> {
+/**
+ * Prepended to each config SQL file in solution mode, so the file never runs against a sandbox
+ * tenant even if it changed after assertApplicableTenant (ADR-022 Amendment 2).
+ */
+export function realTenantGuardSql(tenantId: string): string {
+  const safeTenantId = z
+    .string()
+    .regex(UUID_RE, "Invalid UUID")
+    .parse(tenantId);
+  return `SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM tenants WHERE id = '${safeTenantId}'::uuid AND NOT is_sandbox) THEN CAST('tenant is a sandbox' || substr(current_user, 1, 0) AS integer) ELSE 1 END;\n`;
+}
+
+async function runConfigSqlInTx(
+  tx: DbOrTx,
+  pack: LoadedPack,
+  tenantId: string,
+): Promise<void> {
+  const safeTenantId = z
+    .string()
+    .regex(UUID_RE, "Invalid UUID")
+    .parse(tenantId);
+  const modeGuard =
+    pack.manifest.mode === "solution"
+      ? realTenantGuardSql(safeTenantId)
+      : sandboxGuardSql(safeTenantId);
   for (const file of pack.configSql) {
-    // tenantId is a validated UUID (assertApplicableTenant), so the substitution cannot inject SQL.
+    // safeTenantId is validated against UUID_RE directly above, so the substitution cannot inject SQL.
     const processed = file.sql.replaceAll(
       "'{TENANT_ID}'",
-      `'${tenantId}'::uuid`,
+      `'${safeTenantId}'::uuid`,
+    );
+    if (processed.trim().length > 0) {
+      await tx.execute(
+        sql.raw(modeGuard + processed + tenantGuardSql(safeTenantId)),
+      );
+    }
+  }
+}
+
+async function runConfigSql(pack: LoadedPack, tenantId: string): Promise<void> {
+  const safeTenantId = z
+    .string()
+    .regex(UUID_RE, "Invalid UUID")
+    .parse(tenantId);
+  const modeGuard =
+    pack.manifest.mode === "solution"
+      ? realTenantGuardSql(safeTenantId)
+      : sandboxGuardSql(safeTenantId);
+  for (const file of pack.configSql) {
+    // safeTenantId is validated against UUID_RE directly above, so the substitution cannot inject SQL.
+    const processed = file.sql.replaceAll(
+      "'{TENANT_ID}'",
+      `'${safeTenantId}'::uuid`,
     );
     if (processed.trim().length > 0) {
       await executeRawInTenantContext(
-        tenantId,
-        sandboxGuardSql(tenantId) + processed + tenantGuardSql(tenantId),
+        safeTenantId,
+        modeGuard + processed + tenantGuardSql(safeTenantId),
       );
     }
   }
@@ -371,13 +447,468 @@ async function assertNoExistingRecords(
   }
 }
 
+function formatLastError(err: unknown): string {
+  const errObj = err as {
+    code?: unknown;
+    cause?: { code?: unknown };
+    name?: unknown;
+  } | null;
+  const sqlState =
+    typeof errObj?.code === "string"
+      ? errObj.code
+      : typeof errObj?.cause?.code === "string"
+        ? errObj.cause.code
+        : undefined;
+  const errName =
+    typeof errObj?.name === "string" && errObj.name.length > 0
+      ? errObj.name
+      : "Error";
+  const summary = sqlState ? `${errName} (SQLSTATE ${sqlState})` : errName;
+  return summary.slice(0, 200);
+}
+
+async function ensurePlatformAuditRecorded(
+  tenantId: string,
+  packId: string,
+  version: number,
+  actorSub: string,
+): Promise<void> {
+  const existingAudit = await withPlatformAdminContext((tx) =>
+    tx
+      .select({ id: platformAdminAuditLog.id })
+      .from(platformAdminAuditLog)
+      .where(
+        and(
+          eq(platformAdminAuditLog.action, "pack.applied"),
+          eq(platformAdminAuditLog.targetTenantId, tenantId),
+          sql`${platformAdminAuditLog.metadata} ->> 'packId' = ${packId}`,
+          sql`${platformAdminAuditLog.metadata} ->> 'version' = ${String(version)}`,
+        ),
+      )
+      .limit(1),
+  );
+  if (existingAudit.length === 0) {
+    await recordPlatformAdminAction({
+      actorSub,
+      action: "pack.applied",
+      targetTenantId: tenantId,
+      metadata: {
+        packId,
+        version,
+        mode: "solution",
+      },
+    });
+  }
+}
+
+async function applySolutionPack(
+  pack: LoadedPack,
+  opts: ApplyOptions,
+  now: Date,
+): Promise<ApplyResult> {
+  const { tenantId } = opts;
+  const dryRun = opts.dryRun ?? false;
+  const ownerUserId = opts.ownerUserId?.trim();
+  if (!ownerUserId) {
+    throw new PackApplyError([
+      "solution packs require an explicit tenant admin --owner <userId>",
+    ]);
+  }
+  const actorSub = opts.actorSub?.trim();
+  if (!actorSub) {
+    throw new PackApplyError([
+      "solution packs require an explicit platform operator --actor <sub/email>",
+    ]);
+  }
+  await assertApplicableTenant(
+    tenantId,
+    pack.manifest.requiresModules,
+    "solution",
+  );
+
+  // Verify the owner exists in this tenant and read any previous applied version + row hashes.
+  const precheck = await withTenantContext(tenantId, async (tx) => {
+    const [owner] = await tx
+      .select({ userId: tenantUsers.userId })
+      .from(tenantUsers)
+      .where(
+        and(
+          eq(tenantUsers.tenantId, tenantId),
+          eq(tenantUsers.userId, ownerUserId),
+        ),
+      )
+      .limit(1);
+    if (!owner) {
+      throw new PackApplyError([
+        `owner "${ownerUserId}" is not a member of tenant ${tenantId}`,
+      ]);
+    }
+    const [existingVersion] = await tx
+      .select({
+        appliedVersion: tenantPackVersions.appliedVersion,
+        rowHashes: tenantPackVersions.rowHashes,
+      })
+      .from(tenantPackVersions)
+      .where(
+        and(
+          eq(tenantPackVersions.tenantId, tenantId),
+          eq(tenantPackVersions.packId, pack.manifest.id),
+        ),
+      )
+      .limit(1);
+    return existingVersion ?? null;
+  });
+
+  const outboundActions =
+    pack.manifest.outboundActions.map(outboundActionLabel);
+
+  // Reject version downgrades before touching config SQL or tenant rows.
+  if (precheck && pack.manifest.version < precheck.appliedVersion) {
+    throw new PackApplyError([
+      `cannot downgrade solution pack "${pack.manifest.id}" from v${precheck.appliedVersion} to v${pack.manifest.version}`,
+    ]);
+  }
+
+  // Idempotent: re-applying the exact same version is a no-op, except when a prior
+  // run committed the apply and failed before recording platform_admin_audit_log.
+  if (precheck?.appliedVersion === pack.manifest.version) {
+    if (!dryRun) {
+      await ensurePlatformAuditRecorded(
+        tenantId,
+        pack.manifest.id,
+        pack.manifest.version,
+        actorSub,
+      );
+    }
+    return {
+      tenantId,
+      packId: pack.manifest.id,
+      packVersion: pack.manifest.version,
+      mode: "solution",
+      dryRun,
+      skipped: true,
+      personas: [],
+      entities: 0,
+      byState: {},
+      teams: 0,
+      services: 0,
+      onCallSchedules: 0,
+      scheduleRules: 0,
+      automationRules: 0,
+      plannedChanges: [],
+      refusedEdits: [],
+      outboundActions,
+    };
+  }
+
+  const tracking: UpgradeTracking = {
+    previousHashes: precheck?.rowHashes ?? {},
+    dryRun,
+    plannedChanges: [],
+    refusedEdits: [],
+    nextHashes: {},
+  };
+  const typeNames = [...new Set(pack.plan.scheduleRules.map((r) => r.type))];
+
+  let txResult: {
+    skipped: boolean;
+    scheduleRules: number;
+    automationRules: number;
+  };
+  try {
+    txResult = await withTenantContext(tenantId, async (tx) => {
+      // Serialize concurrent applies per (tenant_id, pack_id) for the duration of this transaction.
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtextextended(${`${tenantId}:${pack.manifest.id}`}, 0))`,
+      );
+
+      // Re-check applied version inside the serialized write transaction.
+      const [currentVersion] = await tx
+        .select({
+          appliedVersion: tenantPackVersions.appliedVersion,
+          rowHashes: tenantPackVersions.rowHashes,
+        })
+        .from(tenantPackVersions)
+        .where(
+          and(
+            eq(tenantPackVersions.tenantId, tenantId),
+            eq(tenantPackVersions.packId, pack.manifest.id),
+          ),
+        )
+        .limit(1);
+
+      if (currentVersion) {
+        if (pack.manifest.version < currentVersion.appliedVersion) {
+          throw new PackApplyError([
+            `cannot downgrade solution pack "${pack.manifest.id}" from v${currentVersion.appliedVersion} to v${pack.manifest.version}`,
+          ]);
+        }
+        if (pack.manifest.version === currentVersion.appliedVersion) {
+          return { skipped: true, scheduleRules: 0, automationRules: 0 };
+        }
+        tracking.previousHashes = currentVersion.rowHashes;
+      }
+
+      const [stillReal] = await tx
+        .select({ isSandbox: tenants.isSandbox })
+        .from(tenants)
+        .where(eq(tenants.id, tenantId))
+        .limit(1);
+      if (!stillReal || stillReal.isSandbox) {
+        throw new PackApplyError([
+          "tenant is a sandbox — solution packs only apply to real tenants",
+        ]);
+      }
+      const types = await loadTypeInfo(tx, tenantId, typeNames);
+      const problems: string[] = [];
+      for (const r of pack.plan.scheduleRules) {
+        if (!types.get(r.type)?.workflowId) {
+          problems.push(
+            `schedule rule "${r.name}": type "${r.type}" is missing or has no workflow`,
+          );
+        }
+      }
+      if (problems.length > 0 && !dryRun) {
+        throw new PackApplyError(problems);
+      }
+
+      const ctx: ConfigApplyContext = {
+        tenantId,
+        now,
+        userOf: new Map(),
+        actorUserId: ownerUserId,
+        typeIds: new Map(
+          [...types.entries()].map(([name, t]) => [
+            name,
+            { entityTypeId: t.entityTypeId, workflowId: t.workflowId },
+          ]),
+        ),
+        tracking,
+      };
+
+      const scheduleRulesCount = await applyScheduleRules(
+        tx,
+        ctx,
+        pack.plan,
+        new Map(),
+        new Map(),
+      );
+      const automationRulesCount = await applyAutomationRules(
+        tx,
+        ctx,
+        pack.plan,
+      );
+
+      if (!dryRun && tracking.refusedEdits.length > 0) {
+        throw new PackApplyError([
+          `solution pack "${pack.manifest.id}" v${pack.manifest.version} rolled back — ${tracking.refusedEdits.length} managed row(s) refused:`,
+          ...tracking.refusedEdits.map(
+            (e) => `${e.kind} "${e.name}": ${e.reason}`,
+          ),
+        ]);
+      }
+
+      if (!dryRun) {
+        await runConfigSqlInTx(tx, pack, tenantId);
+        await tx
+          .insert(tenantPackVersions)
+          .values({
+            tenantId,
+            packId: pack.manifest.id,
+            appliedVersion: pack.manifest.version,
+            appliedAt: now,
+            appliedBy: ownerUserId,
+            rowHashes: tracking.nextHashes,
+            lastError: null,
+          })
+          .onConflictDoUpdate({
+            target: [tenantPackVersions.tenantId, tenantPackVersions.packId],
+            set: {
+              appliedVersion: pack.manifest.version,
+              appliedAt: now,
+              appliedBy: ownerUserId,
+              rowHashes: tracking.nextHashes,
+              lastError: null,
+            },
+            setWhere: sql`${tenantPackVersions.appliedVersion} < EXCLUDED.applied_version`,
+          });
+
+        await writeAuditEntry(tx, {
+          tenantId,
+          actorId: actorSub,
+          actorType: "system",
+          resourceType: "solution_pack",
+          resourceId: tenantId,
+          action: "pack.applied",
+          metadata: {
+            packId: pack.manifest.id,
+            version: pack.manifest.version,
+            mode: "solution",
+            ownerUserId,
+            operatorActorSub: actorSub,
+            plannedChanges: tracking.plannedChanges,
+            refusedEdits: tracking.refusedEdits,
+            outboundActions,
+          },
+        });
+      }
+
+      return {
+        skipped: false,
+        scheduleRules: scheduleRulesCount,
+        automationRules: automationRulesCount,
+      };
+    });
+  } catch (err) {
+    if (!dryRun) {
+      const lastError = formatLastError(err);
+      logger.error(
+        {
+          err,
+          tenantId,
+          packId: pack.manifest.id,
+          version: pack.manifest.version,
+        },
+        "solution pack apply failed",
+      );
+      try {
+        await withTenantContext(tenantId, async (tx) => {
+          await tx
+            .insert(tenantPackVersions)
+            .values({
+              tenantId,
+              packId: pack.manifest.id,
+              appliedVersion: precheck?.appliedVersion ?? 0,
+              appliedAt: now,
+              appliedBy: ownerUserId,
+              rowHashes: precheck?.rowHashes ?? {},
+              lastError,
+            })
+            .onConflictDoUpdate({
+              target: [tenantPackVersions.tenantId, tenantPackVersions.packId],
+              set: { lastError },
+            });
+        });
+      } catch (persistErr) {
+        logger.warn(
+          {
+            err: persistErr,
+            tenantId,
+            packId: pack.manifest.id,
+            version: pack.manifest.version,
+          },
+          "failed to persist last_error on tenant_pack_versions after partial apply failure",
+        );
+      }
+    }
+    throw err;
+  }
+
+  if (txResult.skipped) {
+    // Recover from a prior run where the pack committed but the post-commit
+    // platform_admin_audit_log write failed or crashed before completing.
+    if (!dryRun) {
+      await ensurePlatformAuditRecorded(
+        tenantId,
+        pack.manifest.id,
+        pack.manifest.version,
+        actorSub,
+      );
+    }
+    return {
+      tenantId,
+      packId: pack.manifest.id,
+      packVersion: pack.manifest.version,
+      mode: "solution",
+      dryRun,
+      skipped: true,
+      personas: [],
+      entities: 0,
+      byState: {},
+      teams: 0,
+      services: 0,
+      onCallSchedules: 0,
+      scheduleRules: 0,
+      automationRules: 0,
+      plannedChanges: [],
+      refusedEdits: [],
+      outboundActions,
+    };
+  }
+
+  if (!dryRun) {
+    try {
+      await recordPlatformAdminAction({
+        actorSub,
+        action: "pack.applied",
+        targetTenantId: tenantId,
+        metadata: {
+          packId: pack.manifest.id,
+          version: pack.manifest.version,
+          mode: "solution",
+        },
+      });
+    } catch (err) {
+      logger.error(
+        {
+          err,
+          tenantId,
+          packId: pack.manifest.id,
+          version: pack.manifest.version,
+        },
+        "solution pack applied, but failed to record platform admin audit action",
+      );
+      throw err;
+    }
+    logger.info(
+      {
+        tenantId,
+        pack: pack.manifest.id,
+        version: pack.manifest.version,
+        mode: "solution",
+        plannedChanges: tracking.plannedChanges.length,
+        refusedEdits: tracking.refusedEdits.length,
+      },
+      "solution pack applied",
+    );
+  }
+
+  return {
+    tenantId,
+    packId: pack.manifest.id,
+    packVersion: pack.manifest.version,
+    mode: "solution",
+    dryRun,
+    skipped: false,
+    personas: [],
+    entities: 0,
+    byState: {},
+    teams: 0,
+    services: 0,
+    onCallSchedules: 0,
+    scheduleRules: txResult.scheduleRules,
+    automationRules: txResult.automationRules,
+    plannedChanges: tracking.plannedChanges,
+    refusedEdits: tracking.refusedEdits,
+    outboundActions,
+    ...(dryRun
+      ? {
+          notes: ["config/*.sql changes are not previewed in dry-run mode."],
+        }
+      : {}),
+  };
+}
+
 export async function applyPack(
   pack: LoadedPack,
   opts: ApplyOptions,
 ): Promise<ApplyResult> {
   const { tenantId } = opts;
   const now = opts.now ?? new Date();
-  await assertApplicableTenant(tenantId, pack.manifest.requiresModules);
+  if (pack.manifest.mode === "solution") {
+    return applySolutionPack(pack, opts, now);
+  }
+  await assertApplicableTenant(tenantId, pack.manifest.requiresModules, "demo");
 
   // Before the config SQL: module-style config deletes and re-inserts workflow states, which must
   // never run over records a previous apply left behind.

@@ -31,6 +31,7 @@ const ManifestSummarySchema = z.object({
   id: z.string().regex(PACK_ID_PATTERN),
   version: z.number().int().min(1),
   title: z.string().min(1).max(200),
+  mode: z.enum(["demo", "solution"]).default("demo"),
   requiresModules: z.array(z.string().min(1)).default([]),
 });
 
@@ -81,6 +82,8 @@ function readManifest(root: string, id: string): DemoPackSummary | null {
     );
     // The folder name is the id: a manifest that says otherwise is not offered.
     if (!parsed.success || parsed.data.id !== id) return null;
+    // Solution packs target real tenants only and must never appear in the sandbox picker.
+    if (parsed.data.mode !== "demo") return null;
     return {
       id: parsed.data.id,
       title: parsed.data.title,

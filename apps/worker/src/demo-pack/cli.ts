@@ -37,6 +37,9 @@ interface Args {
   command: "validate" | "apply" | "verify";
   packId: string;
   tenantId?: string | undefined;
+  ownerUserId?: string | undefined;
+  actorSub?: string | undefined;
+  dryRun: boolean;
   personas: Record<string, string>;
   wipe: boolean;
   grantRoles: boolean;
@@ -48,6 +51,7 @@ function usage(): never {
       "usage:",
       "  demo:validate <pack-id>",
       "  demo:apply <pack-id> --tenant <uuid> [--persona <id>=<userId> ...] [--wipe] [--grant-roles]",
+      "  demo:apply <pack-id> --tenant <uuid> --owner <userId> --actor <sub/email> [--dry-run]   (solution mode)",
       "  demo:verify <pack-id> --tenant <uuid>",
     ].join("\n"),
   );
@@ -64,6 +68,7 @@ function parseArgs(argv: string[]): Args {
   const args: Args = {
     command,
     packId,
+    dryRun: false,
     personas: {},
     wipe: false,
     grantRoles: false,
@@ -71,6 +76,9 @@ function parseArgs(argv: string[]): Args {
   for (let i = 0; i < rest.length; i++) {
     const flag = rest[i];
     if (flag === "--tenant") args.tenantId = rest[++i];
+    else if (flag === "--owner") args.ownerUserId = rest[++i];
+    else if (flag === "--actor") args.actorSub = rest[++i];
+    else if (flag === "--dry-run") args.dryRun = true;
     else if (flag === "--persona") {
       const pair = rest[++i] ?? "";
       const eq = pair.indexOf("=");
@@ -132,9 +140,36 @@ async function grantRoles(
 }
 
 function printResult(result: ApplyResult): void {
+  const verb = result.dryRun
+    ? "Dry-run for"
+    : result.skipped
+      ? "Skipped (already applied)"
+      : "Applied";
   out(
-    `\nApplied ${result.packId} v${result.packVersion} to ${result.tenantId}`,
+    `\n${verb} ${result.packId} v${result.packVersion} to ${result.tenantId}`,
   );
+  if (result.mode === "solution") {
+    if (result.plannedChanges && result.plannedChanges.length > 0) {
+      out("Planned changes:");
+      for (const c of result.plannedChanges) {
+        out(`  ${c.action.toUpperCase()} ${c.kind}: ${c.name}`);
+      }
+    }
+    if (result.refusedEdits && result.refusedEdits.length > 0) {
+      out("Refused (tenant-edited rows left unchanged):");
+      for (const r of result.refusedEdits) {
+        out(`  SKIP ${r.kind}: ${r.name} — ${r.reason}`);
+      }
+    }
+    if (result.outboundActions && result.outboundActions.length > 0) {
+      out("Declared outbound actions:");
+      for (const a of result.outboundActions) out(`  ${a}`);
+    }
+    if (result.dryRun) {
+      out("Note: config/*.sql changes are not previewed in dry-run mode.");
+    }
+    return;
+  }
   out(
     `  ${result.entities} records, ${result.teams} teams, ${result.services} services, ${result.onCallSchedules} on-call windows, ${result.scheduleRules} schedule rules, ${result.automationRules} automation rules`,
   );
@@ -183,11 +218,37 @@ async function main(): Promise<void> {
     return;
   }
 
-  await assertApplicableTenant(tenantId, pack.manifest.requiresModules);
+  if (pack.manifest.mode === "solution") {
+    if (args.wipe) {
+      throw new PackApplyError(["--wipe is not allowed for solution packs"]);
+    }
+    if (args.grantRoles) {
+      throw new PackApplyError([
+        "--grant-roles is not allowed for solution packs",
+      ]);
+    }
+    if (!args.ownerUserId) {
+      throw new PackApplyError(["solution packs require --owner <userId>"]);
+    }
+    if (!args.actorSub) {
+      throw new PackApplyError(["solution packs require --actor <sub/email>"]);
+    }
+  }
+
+  await assertApplicableTenant(
+    tenantId,
+    pack.manifest.requiresModules,
+    pack.manifest.mode,
+  );
   if (args.wipe) await wipeTenant(tenantId);
   const result = await applyPack(pack, {
     tenantId,
     personaUsers: args.personas,
+    ...(args.ownerUserId !== undefined
+      ? { ownerUserId: args.ownerUserId }
+      : {}),
+    ...(args.actorSub !== undefined ? { actorSub: args.actorSub } : {}),
+    dryRun: args.dryRun,
   });
   const grants = args.grantRoles ? await grantRoles(tenantId, result) : null;
   printResult(result);

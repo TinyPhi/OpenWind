@@ -105,6 +105,7 @@ export const platformAdminAuditLog = pgTable("platform_admin_audit_log", {
   actorSub: text("actor_sub").notNull(),
   action: text("action").notNull(),
   targetTenantId: uuid("target_tenant_id").notNull(),
+  metadata: jsonb("metadata"),
   createdAt: timestamp("created_at", { withTimezone: true })
     .defaultNow()
     .notNull(),
@@ -540,6 +541,36 @@ export const tenantModuleVersions = pgTable(
       t.moduleSlug,
       t.nextAttemptAt,
     ),
+  }),
+);
+
+/**
+ * tenantPackVersions — tracks the last solution pack version applied to a tenant (#1474,
+ * ADR-022 Amendment 2). Tenant-scoped with RLS (migration 0186_tenant_pack_versions.sql).
+ * `rowHashes` stores SHA-256 content hashes of pack-owned configuration rows so upgrades
+ * deterministically detect tenant edits (even within the same second).
+ * NO grants to platform_admin_role.
+ */
+export const tenantPackVersions = pgTable(
+  "tenant_pack_versions",
+  {
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    packId: text("pack_id").notNull(),
+    appliedVersion: integer("applied_version").notNull(),
+    appliedAt: timestamp("applied_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    appliedBy: text("applied_by"),
+    rowHashes: jsonb("row_hashes")
+      .$type<Record<string, string>>()
+      .default({})
+      .notNull(),
+    lastError: text("last_error"),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.tenantId, t.packId] }),
   }),
 );
 
