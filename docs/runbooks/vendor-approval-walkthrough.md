@@ -227,10 +227,10 @@ docker exec ow-database psql -U platform -d platform -c "
       `delivered_at` is set **because the scheduler enqueued the job**, not because anything was processed. Do not read
       `delivered_at` as proof either way on its own. `docker compose logs ow-worker` shows
       `SLA scheduler: enqueued breach jobs`.
-- [ ] **7c.** The delayed job exists (use the `id` from 7a; queue name `sla`, job id `sla:<outbox id>`):
+- [ ] **7c.** The delayed job exists (use the `id` from 7a; queue name `sla`, job id `sla-<outbox id>`):
 
 ```bash
-docker exec ow-cache redis-cli ZSCORE bull:sla:delayed "sla:<id>"
+docker exec ow-cache redis-cli ZSCORE bull:sla:delayed "sla-<id>"
 ```
 
 Expected: a numeric score (BullMQ encodes the due time in the high bits, so it is not a plain epoch value;
@@ -244,7 +244,7 @@ http://localhost:3099, queue `sla`). **(score format unverified)**
       `SLA breach: instance already transitioned - skipping` with no `workflow.sla_breached` row
       (`apps/worker/src/sla-breacher.ts`). The old runbook's "leaving a state cancels the Redis job" is wrong for (ii).
 - [ ] **7e.** Breach path. 48 hours is too long to wait; an approximation, **(unverified)**: promote the delayed
-      job to run now from Bull Board (queue `sla`, delayed tab, job `sla:<id>`, Promote) while the vendor is still in
+      job to run now from Bull Board (queue `sla`, delayed tab, job `sla-<id>`, Promote) while the vendor is still in
       that state. Expected: `ow-worker` logs `SLA breach: outbox event written` and an outbox row
       `workflow.sla_breached` appears with `payload->>'state'` = the review state and `slaHours = 48`.
       Promote a job for a vendor that has already moved on and confirm the "already transitioned" log and no new row.

@@ -2,7 +2,8 @@
  * SLA Scheduler — polls the outbox for `workflow.sla_scheduled` events and
  * enqueues a BullMQ delayed job for each one.
  *
- * The job ID is deterministic: `sla:{outboxEventId}`.  This lets the engine
+ * The job ID is deterministic: `sla-{outboxEventId}`, with a dash because BullMQ
+ * rejects a custom job id that contains a colon.  This lets the engine
  * locate and cancel a job by computing its ID from the outbox record, without
  * needing a separate lookup table.
  *
@@ -42,6 +43,11 @@ export type SlaJobData = {
   slaHours: number;
   fireAt: string;
 };
+
+// A dash, not a colon: BullMQ throws "Custom Id cannot contain :" and the whole tick fails.
+export function slaJobId(outboxEventId: string): string {
+  return `sla-${outboxEventId}`;
+}
 
 const BATCH_SIZE = 50;
 const DEFAULT_POLL_INTERVAL_MS = 10_000;
@@ -158,7 +164,7 @@ export async function tick(): Promise<void> {
           fresh.map((row) => {
             const fireAt = new Date(row.payload.fireAt).getTime();
             const delay = Math.max(0, fireAt - now);
-            const jobId = `sla:${row.id}`;
+            const jobId = slaJobId(row.id);
 
             return slaQueue.add(
               "sla.breach",
