@@ -44,3 +44,18 @@ solution pack is applied until a dry run previews its configuration).
   off-peak; what to do when `track_counts` is off.
 - **Merged `main`** (#1513, #1518, #1519). The dry-run isolation test now mocks `readUserRoles` and seeds
   `zitadel_org_id`, so #1513's owner check accepts its owner.
+
+### Security review (#1511)
+
+No critical, high or medium findings: the rollback, tenant isolation and the `{TENANT_ID}` substitution are clean.
+Fixed from the low findings:
+
+- **Timeouts:** the dry run sets `statement_timeout` 60 s and `lock_timeout` 5 s for its config SQL, so it
+  cannot hold tenant rows for long or queue behind tenant locks. Isolation test: a row held by another
+  transaction makes the dry run fail with 55P03.
+- **A trace:** each dry run logs `solution pack dry run` with tenant, pack, version, actor and owner.
+- **Isolation coverage:** a second tenant whose rows must stay unchanged, and config SQL writing that tenant's
+  row is refused by RLS (42501).
+- **Runbook:** the timeouts, the log line, and that error text can quote tenant values.
+
+Moved to #1527, which owns the lint: forbidding session advisory locks and `pg_sleep` in pack SQL.

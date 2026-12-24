@@ -61,6 +61,7 @@ const mockRecordPlatformAdminAction = vi.fn().mockResolvedValue(undefined);
 const mockWriteAuditEntry = vi.fn().mockResolvedValue(undefined);
 const mockExecuteRawInTenantContext = vi.fn().mockResolvedValue(undefined);
 const mockLoggerError = vi.fn();
+const mockLoggerInfo = vi.fn();
 const mockReadUserRoles = vi.fn();
 
 const TABLE_NAMES = {
@@ -184,7 +185,7 @@ vi.mock("@platform/audit", () => ({
 
 vi.mock("@platform/logger", () => ({
   logger: {
-    info: vi.fn(),
+    info: (...args: unknown[]) => mockLoggerInfo(...args),
     warn: vi.fn(),
     error: (...args: unknown[]) => mockLoggerError(...args),
   },
@@ -669,13 +670,24 @@ describe("solution pack apply", () => {
       },
       { file: "config/002_empty.sql", tables: [] },
     ]);
-    // Advisory lock, track_counts, stats, the file wrapped in both guards, stats: all in the apply tx.
+    // Advisory lock, track_counts, timeouts, stats, the file wrapped in both guards, stats: all in the apply tx.
     const executed = mockState.executeCalls.map((q) => JSON.stringify(q));
-    expect(executed).toHaveLength(5);
+    expect(executed).toHaveLength(6);
     expect(executed[1]).toContain("SHOW track_counts");
-    expect(executed[3]).toContain("NOT is_sandbox");
-    expect(executed[3]).toContain(`'${TENANT_ID}'::uuid`);
-    expect(executed[3]).toContain("current_setting('app.tenant_id', true)");
+    expect(executed[2]).toContain("statement_timeout");
+    expect(executed[2]).toContain("lock_timeout");
+    expect(executed[4]).toContain("NOT is_sandbox");
+    expect(executed[4]).toContain(`'${TENANT_ID}'::uuid`);
+    expect(executed[4]).toContain("current_setting('app.tenant_id', true)");
+    expect(mockLoggerInfo).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tenantId: TENANT_ID,
+        actorSub: ACTOR_SUB,
+        ownerUserId: OWNER_ID,
+        dryRun: true,
+      }),
+      "solution pack dry run",
+    );
     expect(mockExecuteRawInTenantContext).not.toHaveBeenCalled();
     expect(mockState.insertedTables).toEqual([]);
     expect(mockState.upsertedPackVersion).toBeNull();

@@ -35,7 +35,13 @@ side effects:
 - **Rows the files touch stay locked until the rollback.** A long file holds those locks for as long as it
   runs, and tenant traffic on the same rows waits.
 
-For a large tenant or a heavy config file, run the dry run off-peak.
+To bound this, the dry run sets a **60-second statement timeout** and a **5-second lock timeout** for its
+config SQL. A file that runs longer fails with SQLSTATE 57014, and one that would wait on a row the tenant is
+using fails with 55P03, both writing nothing. For a large tenant or a heavy config file, run the dry run
+off-peak, and if it times out, review the file rather than retrying at once.
+
+Every dry run logs one `solution pack dry run` line with the tenant, pack, version, `--actor` and `--owner`. It
+writes no audit row.
 
 ## If the dry run refuses: `track_counts` is off
 
@@ -47,6 +53,8 @@ the dry run again.
 
 ## If a config file fails
 
-The dry run names the file and the database's own message, and writes nothing, not even `last_error`. A
+The dry run names the file and the database's own message, and writes nothing, not even `last_error`. That
+message can quote a value from the tenant's data (for example `invalid input syntax for type uuid: "…"`), so
+don't paste dry-run output into tickets or CI logs that people outside the tenant can read. A
 guard message such as "pack config SQL changed the tenant setting or the role" means the file tried to leave
 the tenant it is applied to; fix the file.

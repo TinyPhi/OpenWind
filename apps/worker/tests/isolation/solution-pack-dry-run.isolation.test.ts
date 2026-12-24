@@ -10,6 +10,8 @@ import { PackApplyError } from "../../src/demo-pack/apply-config.js";
 import type { LoadedPack } from "../../src/demo-pack/loader.js";
 
 const TENANT = "cccccccc-1497-4000-c000-0000000000c1";
+// A second real tenant whose rows a dry run must never touch.
+const OTHER = "cccccccc-1497-4000-c000-0000000000c2";
 const OWNER = "u-sol-dry-run-owner";
 const ACTOR = "pa-dry-run";
 
@@ -97,18 +99,27 @@ async function snapshot(): Promise<Record<string, number>> {
 }
 
 async function purge(): Promise<void> {
-  for (const table of [
-    "entity_fields",
-    "entity_types",
-    "automation_rules",
-    "tenant_pack_versions",
-    "tenant_users",
-  ]) {
-    await db.execute(
-      sql.raw(`DELETE FROM ${table} WHERE tenant_id = '${TENANT}'`),
-    );
+  for (const id of [TENANT, OTHER]) {
+    for (const table of [
+      "entity_fields",
+      "entity_types",
+      "automation_rules",
+      "tenant_pack_versions",
+      "tenant_users",
+    ]) {
+      await db.execute(
+        sql.raw(`DELETE FROM ${table} WHERE tenant_id = '${id}'`),
+      );
+    }
+    await db.delete(tenants).where(eq(tenants.id, id));
   }
-  await db.delete(tenants).where(eq(tenants.id, TENANT));
+}
+
+async function otherTenantTypes(): Promise<number> {
+  const rows = await db.execute<{ n: number }>(
+    sql`SELECT count(*)::int AS n FROM entity_types WHERE tenant_id = ${OTHER}`,
+  );
+  return Number(rows[0]?.n ?? 0);
 }
 
 beforeAll(async () => {
@@ -127,6 +138,18 @@ beforeAll(async () => {
     email: "owner@sol-dry-run.test",
     displayName: "Owner",
   });
+  await db.insert(tenants).values({
+    id: OTHER,
+    name: "Solution dry-run other tenant",
+    slug: "sol-dry-run-1497-other",
+    isSandbox: false,
+    config: { installed_modules: [] },
+  });
+  // Committed rows: one in the other tenant, one in this tenant for the lock-timeout case.
+  await db.execute(sql`
+    INSERT INTO entity_types (id, tenant_id, name, plural, icon, allow_custom_fields) VALUES
+      (gen_random_uuid(), ${OTHER}, 'Inspection', 'Inspections', 'other', true),
+      (gen_random_uuid(), ${TENANT}, 'Locked', 'Locked', 'lock', true)`);
 });
 
 afterAll(async () => {
@@ -161,7 +184,55 @@ describe("solution pack dry-run against real Postgres (#1497)", () => {
       { kind: "automation_rule", name: "Dry-run rule", action: "add" },
     ]);
     expect(await snapshot()).toEqual(before);
+    expect(await otherTenantTypes()).toBe(1);
   });
+
+  it("refuses config SQL that writes another tenant's row, and rolls everything back", async () => {
+    const before = await snapshot();
+
+    const err = await applyPack(
+      solutionPack([
+        { path: "config/001_types.sql", sql: CONFIG_SQL },
+        {
+          path: "config/002_cross.sql",
+          sql: `INSERT INTO entity_types (id, tenant_id, name, plural, icon, allow_custom_fields)
+VALUES (gen_random_uuid(), '${OTHER}', 'Planted', 'Planted', 'x', true);`,
+        },
+      ]),
+      { tenantId: TENANT, ownerUserId: OWNER, actorSub: ACTOR, dryRun: true },
+    ).catch((e: unknown) => e);
+
+    if (!(err instanceof PackApplyError)) throw err;
+    expect(err.problems[0]).toContain("dry-run: config/002_cross.sql failed");
+    // Row-level security refuses the row: insufficient_privilege.
+    expect(err.problems[0]).toContain("SQLSTATE 42501");
+    expect(await snapshot()).toEqual(before);
+    expect(await otherTenantTypes()).toBe(1);
+  });
+
+  it("gives up after the lock timeout instead of waiting on a row the tenant holds", async () => {
+    await db.transaction(async (holder) => {
+      await holder.execute(
+        sql`SELECT id FROM entity_types WHERE tenant_id = ${TENANT} AND name = 'Locked' FOR UPDATE`,
+      );
+      const started = Date.now();
+      const err = await applyPack(
+        solutionPack([
+          {
+            path: "config/001_touch.sql",
+            sql: "UPDATE entity_types SET icon = 'x' WHERE name = 'Locked' AND tenant_id = '{TENANT_ID}';",
+          },
+        ]),
+        { tenantId: TENANT, ownerUserId: OWNER, actorSub: ACTOR, dryRun: true },
+      ).catch((e: unknown) => e);
+
+      if (!(err instanceof PackApplyError)) throw err;
+      // lock_not_available, raised by lock_timeout well before statement_timeout.
+      expect(err.problems[0]).toContain("SQLSTATE 55P03");
+      expect(Date.now() - started).toBeLessThan(30_000);
+    });
+    // The lock timeout is 5 s, the same as vitest's default test timeout.
+  }, 30_000);
 
   it("reports a failing config file and rolls back the statements before it", async () => {
     const before = await snapshot();

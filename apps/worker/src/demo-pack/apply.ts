@@ -267,6 +267,9 @@ export function diffTableStats(
   return changes.sort((a, b) => a.table.localeCompare(b.table));
 }
 
+export const DRY_RUN_STATEMENT_TIMEOUT = "60s";
+export const DRY_RUN_LOCK_TIMEOUT = "5s";
+
 export const TRACK_COUNTS_OFF_MESSAGE =
   "dry-run: the server's track_counts setting is off, so it does not count row changes and the config SQL " +
   "preview would wrongly show none — nothing was written. Ask the database operator to turn track_counts on " +
@@ -311,6 +314,11 @@ async function previewConfigSqlInTx(
       : sandboxGuardSql(safeTenantId);
   if (pack.configSql.some((f) => f.sql.trim().length > 0)) {
     await assertTrackCountsOn(tx);
+    // A dry run holds the rows it touches until the rollback. Bound how long it can block tenant
+    // traffic, and give up rather than queue behind the tenant's own locks.
+    await tx.execute(
+      sql`SELECT set_config('statement_timeout', ${DRY_RUN_STATEMENT_TIMEOUT}, true), set_config('lock_timeout', ${DRY_RUN_LOCK_TIMEOUT}, true)`,
+    );
   }
   const preview: ConfigSqlPreview[] = [];
   for (const file of pack.configSql) {
@@ -976,6 +984,18 @@ async function applySolutionPack(
       throw err;
     }
     txResult = err.result;
+    // A dry run writes no audit row, but it ran tenant SQL, so leave a trace of who ran it.
+    logger.info(
+      {
+        tenantId,
+        packId: pack.manifest.id,
+        version: pack.manifest.version,
+        actorSub,
+        ownerUserId,
+        dryRun: true,
+      },
+      "solution pack dry run",
+    );
   }
 
   async function recordSolutionApplyFailure(err: unknown): Promise<void> {
