@@ -314,6 +314,33 @@ describe("solution pack apply", () => {
     ).rejects.toThrow("--actor");
   });
 
+  it("re-applies the applied version, audit backfill included, without asking Zitadel", async () => {
+    mockState.packVersionRow = { appliedVersion: 1, rowHashes: {} };
+    mockState.platformAuditRows = [];
+    mockReadUserRoles.mockRejectedValue(new Error("zitadel unreachable"));
+    const opts = {
+      tenantId: TENANT_ID,
+      ownerUserId: OWNER_ID,
+      actorSub: ACTOR_SUB,
+    };
+
+    const result = await applyPack(solutionPack(1), opts);
+
+    expect(result.skipped).toBe(true);
+    expect(mockReadUserRoles).not.toHaveBeenCalled();
+    expect(mockRecordPlatformAdminAction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        metadata: expect.objectContaining({ version: 1, backfilled: true }),
+      }),
+    );
+
+    // A new version still needs the owner's role, and fails closed without Zitadel.
+    await expect(applyPack(solutionPack(2), opts)).rejects.toThrow(
+      "zitadel unreachable",
+    );
+    expect(mockState.upsertedPackVersion).toBeNull();
+  });
+
   it("treats re-applying the same version as a no-op and backfills missing platform audit entry", async () => {
     // 1. Audit already present -> no-op, no audit write.
     mockState.packVersionRow = { appliedVersion: 1, rowHashes: {} };

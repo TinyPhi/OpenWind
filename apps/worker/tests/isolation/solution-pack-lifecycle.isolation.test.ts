@@ -169,8 +169,10 @@ async function purge(): Promise<void> {
   await db.delete(tenants).where(eq(tenants.id, TENANT));
 }
 
+// No catch: deleting rows that are not there never fails, so an error here is real (a foreign key,
+// say) and should fail with its own cause, not as a duplicate-slug error in the next run.
 beforeAll(async () => {
-  await purge().catch(() => undefined);
+  await purge();
   await db.insert(tenants).values({
     id: TENANT,
     name: "Solution lifecycle tenant",
@@ -188,7 +190,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await purge().catch(() => undefined);
+  await purge();
 });
 
 // The steps build on each other, so they run in order in one describe.
@@ -308,10 +310,17 @@ describe("solution pack lifecycle against real Postgres (#1500)", () => {
 
     const counts = await auditCounts(3);
     expect(counts.tenant).toBe(1);
-    // The winner writes the platform entry after its transaction commits, and the waiter runs the
-    // missing-entry backfill as soon as the lock is released, so both can write one. Not pinned here.
+    // #1526: the winner writes the platform entry after its transaction commits, and the waiter runs
+    // the missing-entry backfill as soon as the lock is released, so both can write one. Pinned as a
+    // todo below rather than asserted here.
     expect(counts.platform).toBeGreaterThanOrEqual(1);
   });
+
+  // #1526. Not it.fails: the race is rare, so the "exactly one" assertion passes on most runs and
+  // it.fails would turn CI red at random. Make this a real test when #1526 is fixed.
+  it.todo(
+    "leaves exactly one platform pack.applied entry after two concurrent applies of one version (#1526)",
+  );
 
   it("refuses to apply to a tenant that has become a sandbox, and changes nothing", async () => {
     await db

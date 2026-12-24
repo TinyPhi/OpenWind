@@ -661,6 +661,14 @@ describe("solution pack mode", () => {
       "jsonb_build_object('note', 'x' -- closes ) early\n, 'type', 'webhook')",
     ],
     [
+      "an E'...' string with a backslash-escaped quote",
+      "jsonb_build_object('note', E'it\\'s ) early', 'type', 'webhook')",
+    ],
+    [
+      "a double-quoted identifier",
+      "jsonb_build_object('note', \"a)b\", 'type', 'webhook')",
+    ],
+    [
       "a nested block comment",
       "jsonb_build_object('note', 'x' /* ) /* ) */ ) */, 'type', 'webhook')",
     ],

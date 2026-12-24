@@ -605,9 +605,6 @@ async function applySolutionPack(
     return existingVersion ?? null;
   });
 
-  // Outside the precheck transaction: it calls Zitadel.
-  await assertOwnerIsTenantAdmin(tenantId, ownerUserId);
-
   const outboundActions =
     pack.manifest.outboundActions.map(outboundActionLabel);
 
@@ -649,6 +646,10 @@ async function applySolutionPack(
       outboundActions,
     };
   }
+
+  // Outside the precheck transaction: it calls Zitadel. After the no-op return, so a re-apply of the
+  // applied version, and the audit backfill it runs, still work when Zitadel is unreachable.
+  await assertOwnerIsTenantAdmin(tenantId, ownerUserId);
 
   const tracking: UpgradeTracking = {
     previousHashes: precheck?.rowHashes ?? {},

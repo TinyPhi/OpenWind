@@ -86,22 +86,44 @@ const IDENTIFIER_CHAR = /[A-Za-z0-9_$]/;
  * Returns the index just past the string literal or comment starting at `i`, or `i` itself
  * when none starts there. Parentheses inside these never count toward call depth.
  */
+/**
+ * Returns the index just past a quoted run whose body starts at `j`, closed by `quote`; a doubled
+ * `quote` is an escaped one, and with `backslashEscapes` (an `E'...'` string) so is `\` + any char.
+ */
+function skipQuoted(
+  text: string,
+  j: number,
+  quote: string,
+  backslashEscapes: boolean,
+): number {
+  while (j < text.length) {
+    if (backslashEscapes && text[j] === "\\") {
+      j += 2;
+      continue;
+    }
+    if (text[j] === quote) {
+      if (text[j + 1] === quote) {
+        j += 2;
+        continue;
+      }
+      return j + 1;
+    }
+    j++;
+  }
+  return text.length;
+}
+
 function skipSqlLiteralOrComment(text: string, i: number): number {
   const ch = text[i];
-  if (ch === "'") {
-    let j = i + 1;
-    while (j < text.length) {
-      if (text[j] === "'") {
-        if (text[j + 1] === "'") {
-          j += 2;
-          continue;
-        }
-        return j + 1;
-      }
-      j++;
-    }
-    return text.length;
+  if (ch === "'") return skipQuoted(text, i + 1, "'", false);
+  if (
+    (ch === "E" || ch === "e") &&
+    text[i + 1] === "'" &&
+    (i === 0 || !IDENTIFIER_CHAR.test(text[i - 1] ?? ""))
+  ) {
+    return skipQuoted(text, i + 2, "'", true);
   }
+  if (ch === '"') return skipQuoted(text, i + 1, '"', false);
   if (ch === "-" && text[i + 1] === "-") {
     const end = text.indexOf("\n", i + 2);
     return end === -1 ? text.length : end + 1;
@@ -135,8 +157,8 @@ function skipSqlLiteralOrComment(text: string, i: number): number {
 
 /**
  * Finds `'type', '<outbound>'` literals inside any `jsonb_build_object(...)` call,
- * tracking balanced parentheses while skipping single-quoted and dollar-quoted strings and
- * line and (nested) block comments, so nested calls like
+ * tracking balanced parentheses while skipping single-quoted, `E'...'` and dollar-quoted strings,
+ * double-quoted identifiers, and line and (nested) block comments, so nested calls like
  * `jsonb_build_object('config', jsonb_build_object('a', 1), 'type', 'webhook')` are still caught.
  * Review aid only, not a hard security guarantee (SQL can build JSON dynamically).
  */
