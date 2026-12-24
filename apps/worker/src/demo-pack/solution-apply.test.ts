@@ -1,0 +1,534 @@
+import { describe, expect, it, vi, beforeEach } from "vitest";
+import {
+  automationRuleContentHash,
+  PackApplyError,
+  scheduleRuleContentHash,
+  stableContentHash,
+} from "./apply-config.js";
+
+const TENANT_ID = "11111111-1111-4111-8111-111111111111";
+const OWNER_ID = "owner-user-1";
+
+// Track all mock DB state across calls.
+const mockState = {
+  tenant: { isSandbox: false, config: { installed_modules: [] } },
+  ownerExists: true,
+  packVersionRow: null as {
+    appliedVersion: number;
+    rowHashes: Record<string, string>;
+  } | null,
+  automationRows: [] as Array<{
+    id: string;
+    name: string;
+    isEnabled: boolean;
+    triggerType: string;
+    triggerConfig: Record<string, unknown>;
+    conditions: unknown;
+    actions: unknown[];
+    priority: number;
+    updatedAt?: Date;
+  }>,
+  scheduleRows: [] as Array<{
+    id: string;
+    name: string;
+    description: string | null;
+    cronExpr: string;
+    timezone: string;
+    entityTypeId: string;
+    workflowId: string | null;
+    template: Record<string, unknown>;
+    status: string;
+    catchUp: boolean;
+    updatedAt?: Date;
+  }>,
+  entityTypesRows: [] as Array<{ id: string; name: string }>,
+  workflowRow: null as { id: string; initialState: string | null } | null,
+  executeCalls: [] as unknown[],
+  insertedTables: [] as string[],
+  updatedTables: [] as string[],
+  upsertedPackVersion: null as Record<string, unknown> | null,
+};
+
+const mockRecordPlatformAdminAction = vi.fn().mockResolvedValue(undefined);
+const mockWriteAuditEntry = vi.fn().mockResolvedValue(undefined);
+const mockExecuteRawInTenantContext = vi.fn().mockResolvedValue(undefined);
+
+const TABLE_NAMES = {
+  tenants: "tenants",
+  tenantUsers: "tenantUsers",
+  tenantPackVersions: "tenantPackVersions",
+  automationRules: "automationRules",
+  scheduleRules: "scheduleRules",
+  entityTypes: "entityTypes",
+} as const;
+
+function makeTx() {
+  return {
+    execute: async (query: unknown) => {
+      mockState.executeCalls.push(query);
+      return [];
+    },
+    select: () => ({
+      from: (table: string) => ({
+        where: () => {
+          const rows = () => {
+            if (table === TABLE_NAMES.tenants) return [mockState.tenant];
+            if (table === TABLE_NAMES.tenantUsers)
+              return mockState.ownerExists ? [{ userId: OWNER_ID }] : [];
+            if (table === TABLE_NAMES.tenantPackVersions)
+              return mockState.packVersionRow ? [mockState.packVersionRow] : [];
+            if (table === TABLE_NAMES.automationRules)
+              return mockState.automationRows;
+            if (table === TABLE_NAMES.scheduleRules)
+              return mockState.scheduleRows;
+            if (table === TABLE_NAMES.entityTypes)
+              return mockState.entityTypesRows;
+            if (table === "workflows")
+              return mockState.workflowRow ? [mockState.workflowRow] : [];
+            return [];
+          };
+          const p = Promise.resolve(rows());
+          return Object.assign(p, {
+            limit: async () => rows(),
+          });
+        },
+      }),
+    }),
+    insert: (table: string) => {
+      mockState.insertedTables.push(table);
+      return {
+        values: (vals: Record<string, unknown>) => {
+          if (table === TABLE_NAMES.tenantPackVersions) {
+            mockState.upsertedPackVersion = vals;
+            return {
+              onConflictDoUpdate: async () => {
+                mockState.upsertedPackVersion = vals;
+              },
+            };
+          }
+          return Promise.resolve([{ id: "new-id" }]);
+        },
+      };
+    },
+    update: (table: string) => {
+      mockState.updatedTables.push(table);
+      return {
+        set: () => ({
+          where: async () => undefined,
+        }),
+      };
+    },
+  };
+}
+
+vi.mock("@platform/db", () => ({
+  tenants: "tenants",
+  tenantUsers: "tenantUsers",
+  tenantPackVersions: "tenantPackVersions",
+  automationRules: "automationRules",
+  scheduleRules: "scheduleRules",
+  entityTypes: "entityTypes",
+  db: {
+    select: () => ({
+      from: () => ({
+        where: () => ({
+          limit: async () => [mockState.tenant],
+        }),
+      }),
+    }),
+  },
+  executeRawInTenantContext: (...args: unknown[]) =>
+    mockExecuteRawInTenantContext(...args),
+  recordPlatformAdminAction: (...args: unknown[]) =>
+    mockRecordPlatformAdminAction(...args),
+  withTenantContext: async (
+    _tenantId: string,
+    fn: (tx: ReturnType<typeof makeTx>) => Promise<unknown>,
+  ) => fn(makeTx()),
+  entityFields: "entityFields",
+  entityInstances: "entityInstances",
+  workflows: "workflows",
+  workflowTransitions: "workflowTransitions",
+  onCallSchedules: "onCallSchedules",
+  services: "services",
+  teams: "teams",
+}));
+
+vi.mock("@platform/audit", () => ({
+  writeAuditEntry: (...args: unknown[]) => mockWriteAuditEntry(...args),
+}));
+
+vi.mock("@platform/logger", () => ({
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+}));
+
+vi.mock("@platform/config", () => ({
+  env: { SCHEDULE_MIN_INTERVAL_MINUTES: 15 },
+}));
+
+vi.mock("@platform/scheduler", async (importOriginal) => {
+  const actual = (await importOriginal()) as Record<string, unknown>;
+  const templateSchema = actual["TemplateSchema"] as Record<string, unknown>;
+  return {
+    ...actual,
+    TemplateSchema: {
+      ...templateSchema,
+      parse: (value: unknown) => value,
+    },
+    validateScheduleRuleRefs: vi.fn().mockResolvedValue([]),
+  };
+});
+
+vi.mock("../sandbox-module-data-seed.js", () => ({
+  suppressOutboxEventsWrittenByThisTransaction: vi.fn(),
+}));
+
+import {
+  applyPack,
+  assertApplicableTenant,
+  realTenantGuardSql,
+} from "./apply.js";
+import type { LoadedPack } from "./loader.js";
+
+function solutionPack(
+  version: number,
+  actions: unknown[] = [
+    { type: "webhook", config: { url: "https://ok.test" } },
+  ],
+): LoadedPack {
+  return {
+    dir: "/tmp/sol",
+    manifest: {
+      id: "acme-sol",
+      version,
+      title: "Acme Solution",
+      vertical: "ops",
+      mode: "solution",
+      rngSeed: 1,
+      requiresModules: [],
+      personas: [],
+      outboundActions: [{ type: "webhook", target: "https://ok.test" }],
+    },
+    configSql: [],
+    plan: {
+      entities: [],
+      teams: [],
+      services: [],
+      onCallSchedules: [],
+      scheduleRules: [],
+      automationRules: [
+        {
+          name: "Auto Hook",
+          enabled: true,
+          trigger: "workflow.transitioned",
+          triggerConfig: { to: "closed" },
+          actions,
+          priority: 1,
+        },
+      ],
+    },
+    verify: null,
+    demoGuide: null,
+  };
+}
+
+describe("solution pack apply", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockState.tenant = { isSandbox: false, config: { installed_modules: [] } };
+    mockState.ownerExists = true;
+    mockState.packVersionRow = null;
+    mockState.automationRows = [];
+    mockState.scheduleRows = [];
+    mockState.entityTypesRows = [];
+    mockState.workflowRow = null;
+    mockState.executeCalls = [];
+    mockState.insertedTables = [];
+    mockState.updatedTables = [];
+    mockState.upsertedPackVersion = null;
+  });
+
+  it("enforces mode gate: solution refuses sandbox, demo refuses real", async () => {
+    mockState.tenant.isSandbox = true;
+    await expect(
+      assertApplicableTenant(TENANT_ID, [], "solution"),
+    ).rejects.toThrow("solution packs only apply to real tenants");
+
+    mockState.tenant.isSandbox = false;
+    await expect(assertApplicableTenant(TENANT_ID, [], "demo")).rejects.toThrow(
+      "demo packs only apply to sandboxes",
+    );
+  });
+
+  it("builds a NOT is_sandbox guard SQL for solution mode", () => {
+    const sql = realTenantGuardSql(TENANT_ID);
+    expect(sql).toContain("NOT is_sandbox");
+    expect(sql).toContain(TENANT_ID);
+  });
+
+  it("refuses solution apply when ownerUserId is missing", async () => {
+    await expect(
+      applyPack(solutionPack(1), { tenantId: TENANT_ID }),
+    ).rejects.toThrow("--owner");
+  });
+
+  it("treats re-applying the same version as a no-op", async () => {
+    mockState.packVersionRow = { appliedVersion: 1, rowHashes: {} };
+    const result = await applyPack(solutionPack(1), {
+      tenantId: TENANT_ID,
+      ownerUserId: OWNER_ID,
+    });
+    expect(result.skipped).toBe(true);
+    expect(mockState.insertedTables).toEqual([]);
+    expect(mockState.updatedTables).toEqual([]);
+    expect(mockWriteAuditEntry).not.toHaveBeenCalled();
+    expect(mockRecordPlatformAdminAction).not.toHaveBeenCalled();
+  });
+
+  it("dry-run writes nothing to config tables, version table, or audit logs", async () => {
+    const result = await applyPack(solutionPack(1), {
+      tenantId: TENANT_ID,
+      ownerUserId: OWNER_ID,
+      dryRun: true,
+    });
+    expect(result.dryRun).toBe(true);
+    expect(result.plannedChanges).toEqual([
+      { kind: "automation_rule", name: "Auto Hook", action: "add" },
+    ]);
+    expect(result.outboundActions).toEqual(["webhook:https://ok.test"]);
+    expect(mockState.insertedTables).toEqual([]);
+    expect(mockState.updatedTables).toEqual([]);
+    expect(mockWriteAuditEntry).not.toHaveBeenCalled();
+    expect(mockRecordPlatformAdminAction).not.toHaveBeenCalled();
+    expect(mockExecuteRawInTenantContext).not.toHaveBeenCalled();
+  });
+
+  it("writes both platform_admin_audit_log and admin_audit_log on completed apply", async () => {
+    const result = await applyPack(solutionPack(1), {
+      tenantId: TENANT_ID,
+      ownerUserId: OWNER_ID,
+      actorSub: "pa-99",
+    });
+    expect(result.skipped).toBe(false);
+    expect(mockState.insertedTables).toContain(TABLE_NAMES.automationRules);
+    expect(mockState.insertedTables).toContain(TABLE_NAMES.tenantPackVersions);
+    expect(mockWriteAuditEntry).toHaveBeenCalledTimes(1);
+    expect(mockWriteAuditEntry).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        tenantId: TENANT_ID,
+        action: "pack.applied",
+        metadata: expect.objectContaining({
+          packId: "acme-sol",
+          version: 1,
+          mode: "solution",
+        }),
+      }),
+    );
+    expect(mockRecordPlatformAdminAction).toHaveBeenCalledWith({
+      actorSub: "pa-99",
+      action: "pack.applied",
+      targetTenantId: TENANT_ID,
+      metadata: { packId: "acme-sol", version: 1, mode: "solution" },
+    });
+  });
+
+  it("on upgrade, updates unchanged row and refuses/reports same-second tenant-edited row", async () => {
+    const originalActions = [
+      { type: "webhook", config: { url: "https://ok.test" } },
+    ];
+    const hashV1 = automationRuleContentHash({
+      isEnabled: true,
+      triggerType: "workflow.transitioned",
+      triggerConfig: { to: "closed" },
+      conditions: null,
+      actions: originalActions,
+      priority: 1,
+    });
+
+    // Unchanged row upgrades cleanly.
+    mockState.packVersionRow = {
+      appliedVersion: 1,
+      rowHashes: { "automation_rule:Auto Hook": hashV1 },
+    };
+    mockState.automationRows = [
+      {
+        id: "rule-1",
+        name: "Auto Hook",
+        isEnabled: true,
+        triggerType: "workflow.transitioned",
+        triggerConfig: { to: "closed" },
+        conditions: null,
+        actions: originalActions,
+        priority: 1,
+      },
+    ];
+    const v2Actions = [
+      { type: "webhook", config: { url: "https://ok.test" } },
+      { type: "set_field", config: { field: "status", value: "done" } },
+    ];
+    const okUpgrade = await applyPack(solutionPack(2, v2Actions), {
+      tenantId: TENANT_ID,
+      ownerUserId: OWNER_ID,
+    });
+    expect(okUpgrade.plannedChanges).toEqual([
+      { kind: "automation_rule", name: "Auto Hook", action: "update" },
+    ]);
+    expect(okUpgrade.refusedEdits).toEqual([]);
+    expect(mockState.updatedTables).toContain(TABLE_NAMES.automationRules);
+
+    // Same-second 1-field edit (priority changed 1 -> 2, same updatedAt) is caught by hash.
+    mockState.updatedTables = [];
+    const now = new Date("2026-12-24T12:00:00.000Z");
+    mockState.automationRows = [
+      {
+        id: "rule-1",
+        name: "Auto Hook",
+        isEnabled: true,
+        triggerType: "workflow.transitioned",
+        triggerConfig: { to: "closed" },
+        conditions: null,
+        actions: originalActions,
+        priority: 2,
+        updatedAt: now,
+      },
+    ];
+    const refused = await applyPack(solutionPack(2, v2Actions), {
+      tenantId: TENANT_ID,
+      ownerUserId: OWNER_ID,
+      now,
+    });
+    expect(refused.refusedEdits).toHaveLength(1);
+    expect(refused.refusedEdits?.[0]?.name).toBe("Auto Hook");
+    expect(refused.refusedEdits?.[0]?.reason).toContain(
+      "modified by the tenant",
+    );
+    expect(mockState.updatedTables).toEqual([]);
+  });
+
+  it("computes deterministic hashes independent of key order", () => {
+    expect(stableContentHash({ a: 1, b: 2 })).toBe(
+      stableContentHash({ b: 2, a: 1 }),
+    );
+  });
+
+  it("rejects version downgrades (v2 -> v1) with PackApplyError", async () => {
+    mockState.packVersionRow = { appliedVersion: 2, rowHashes: {} };
+    await expect(
+      applyPack(solutionPack(1), {
+        tenantId: TENANT_ID,
+        ownerUserId: OWNER_ID,
+      }),
+    ).rejects.toBeInstanceOf(PackApplyError);
+    await expect(
+      applyPack(solutionPack(1), {
+        tenantId: TENANT_ID,
+        ownerUserId: OWNER_ID,
+      }),
+    ).rejects.toThrow("cannot downgrade");
+    expect(mockState.insertedTables).toEqual([]);
+    expect(mockState.updatedTables).toEqual([]);
+    expect(mockWriteAuditEntry).not.toHaveBeenCalled();
+    expect(mockRecordPlatformAdminAction).not.toHaveBeenCalled();
+  });
+
+  it("refuses schedule_rules overwrite on same-second 1-field edit", async () => {
+    const entityTypeId = "22222222-2222-4222-8222-222222222222";
+    const workflowId = "33333333-3333-4333-8333-333333333333";
+    mockState.entityTypesRows = [{ id: entityTypeId, name: "Task" }];
+    mockState.workflowRow = { id: workflowId, initialState: "open" };
+
+    const originalTemplate = {
+      title: "Daily check",
+      due_days: 1,
+      remark: "Scheduled",
+    };
+    const hashV1 = scheduleRuleContentHash({
+      description: null,
+      cronExpr: "0 9 * * *",
+      timezone: "UTC",
+      entityTypeId,
+      workflowId,
+      template: originalTemplate,
+      status: "active",
+      catchUp: false,
+    });
+
+    const now = new Date("2026-12-24T12:00:00.000Z");
+    mockState.packVersionRow = {
+      appliedVersion: 1,
+      rowHashes: { "schedule_rule:Daily Check": hashV1 },
+    };
+    // Same-second 1-field edit: catchUp flipped false -> true.
+    mockState.scheduleRows = [
+      {
+        id: "sched-1",
+        name: "Daily Check",
+        description: null,
+        cronExpr: "0 9 * * *",
+        timezone: "UTC",
+        entityTypeId,
+        workflowId,
+        template: originalTemplate,
+        status: "active",
+        catchUp: true,
+        updatedAt: now,
+      },
+    ];
+
+    const pack = solutionPack(2);
+    pack.plan.automationRules = [];
+    pack.plan.scheduleRules = [
+      {
+        name: "Daily Check",
+        cron: "0 10 * * *",
+        timezone: "UTC",
+        type: "Task",
+        catchUp: false,
+        template: originalTemplate,
+      },
+    ];
+
+    const result = await applyPack(pack, {
+      tenantId: TENANT_ID,
+      ownerUserId: OWNER_ID,
+      now,
+    });
+    expect(result.refusedEdits).toHaveLength(1);
+    expect(result.refusedEdits?.[0]).toEqual({
+      kind: "schedule_rule",
+      name: "Daily Check",
+      reason: "row was modified by the tenant since the previous pack apply",
+    });
+    expect(mockState.updatedTables).toEqual([]);
+  });
+
+  it("refuses overwriting an existing unmanaged row with the same name when expectedHash is undefined", async () => {
+    mockState.packVersionRow = { appliedVersion: 1, rowHashes: {} };
+    mockState.automationRows = [
+      {
+        id: "tenant-rule-1",
+        name: "Auto Hook",
+        isEnabled: true,
+        triggerType: "workflow.transitioned",
+        triggerConfig: { to: "closed" },
+        conditions: null,
+        actions: [{ type: "webhook", config: { url: "https://ok.test" } }],
+        priority: 1,
+      },
+    ];
+
+    const result = await applyPack(solutionPack(2), {
+      tenantId: TENANT_ID,
+      ownerUserId: OWNER_ID,
+    });
+    expect(result.refusedEdits).toEqual([
+      {
+        kind: "automation_rule",
+        name: "Auto Hook",
+        reason: "existing row is not managed by this pack",
+      },
+    ]);
+    expect(mockState.updatedTables).toEqual([]);
+  });
+});

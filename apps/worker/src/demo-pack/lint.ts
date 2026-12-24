@@ -4,7 +4,12 @@
  * denylist (`<packs dir>/.denylist`, one word or phrase per line, `#` comments) lives in the
  * gitignored packs directory, so customer names never need to be written into a tracked file.
  */
-import type { PackIssue } from "./schema.js";
+import type { OutboundActionDeclaration, PackIssue } from "./schema.js";
+
+export interface LintOptions {
+  mode?: "demo" | "solution";
+  outboundActions?: readonly OutboundActionDeclaration[];
+}
 
 export interface PackTextFile {
   /** Path relative to the pack directory. */
@@ -61,10 +66,41 @@ function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+const SQL_OUTBOUND_URL = /https?:\/\/[^\s'"`,;)]+/gi;
+const SQL_OUTBOUND_TYPE =
+  /"type"\s*:\s*"(webhook|connector(?:[._-][a-z0-9_-]+)?|http(?:[._-][a-z0-9_-]+)?|slack|email|notify|sms|whatsapp)"/gi;
+const SQL_JSONB_OUTBOUND_TYPE =
+  /\bjsonb_build_object\s*\([^)]{0,500}'type'\s*,\s*'(webhook|connector(?:[._-][a-z0-9_-]+)?|http(?:[._-][a-z0-9_-]+)?|slack|email|notify|sms|whatsapp)'/gi;
+
+function isTargetDeclared(
+  target: string,
+  declared: readonly OutboundActionDeclaration[],
+): boolean {
+  return declared.some((entry) => {
+    if (typeof entry === "string") return entry === target;
+    return entry.target === "*" || entry.target === target;
+  });
+}
+
+function isTypeDeclared(
+  type: string,
+  declared: readonly OutboundActionDeclaration[],
+): boolean {
+  return declared.some((entry) => {
+    if (typeof entry === "string") {
+      return entry === type || entry.startsWith(`${type}:`);
+    }
+    return entry.type === type;
+  });
+}
+
 export function lintPackFiles(
   files: readonly PackTextFile[],
   denylist: readonly string[],
+  options: LintOptions = {},
 ): PackIssue[] {
+  const isSolution = options.mode === "solution";
+  const outboundActions = options.outboundActions ?? [];
   const issues: PackIssue[] = [];
   const denyPatterns = denylist.map((word) => ({
     word,
@@ -83,6 +119,41 @@ export function lintPackFiles(
           path: `line ${line}`,
           message: `"${match[0].replace(/\s+/g, " ").trim()}" is not allowed in pack config SQL — only insert, update and delete of the tenant's own rows`,
         });
+      }
+      if (isSolution) {
+        for (const match of file.text.matchAll(SQL_OUTBOUND_URL)) {
+          const url = match[0];
+          if (!isTargetDeclared(url, outboundActions)) {
+            const line = file.text.slice(0, match.index).split("\n").length;
+            issues.push({
+              file: file.path,
+              path: `line ${line}`,
+              message: `undeclared outbound action URL "${url}" in solution pack SQL`,
+            });
+          }
+        }
+        for (const match of file.text.matchAll(SQL_OUTBOUND_TYPE)) {
+          const type = (match[1] as string).toLowerCase();
+          if (!isTypeDeclared(type, outboundActions)) {
+            const line = file.text.slice(0, match.index).split("\n").length;
+            issues.push({
+              file: file.path,
+              path: `line ${line}`,
+              message: `undeclared outbound action "${type}" in solution pack SQL`,
+            });
+          }
+        }
+        for (const match of file.text.matchAll(SQL_JSONB_OUTBOUND_TYPE)) {
+          const type = (match[1] as string).toLowerCase();
+          if (!isTypeDeclared(type, outboundActions)) {
+            const line = file.text.slice(0, match.index).split("\n").length;
+            issues.push({
+              file: file.path,
+              path: `line ${line}`,
+              message: `undeclared outbound action "${type}" in solution pack SQL`,
+            });
+          }
+        }
       }
     }
     const lines = file.text.split(/\r?\n/);

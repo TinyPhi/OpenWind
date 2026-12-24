@@ -310,7 +310,7 @@ export async function loadPack(
       else issues.push(...zodIssues("verify.json", parsed.error));
     }
   }
-  if (verify && manifest) {
+  if (verify && manifest && manifest.mode !== "solution") {
     const roleOf = new Map(manifest.personas.map((p) => [p.id, p.role]));
     verify.scenario.steps.forEach((step, i) => {
       if (!roleOf.has(step.as)) {
@@ -337,7 +337,12 @@ export async function loadPack(
   if (existsSync(denyPath)) {
     denylist = parseDenylist(await readSafeFile(denyRoot, DENYLIST_FILE));
   }
-  issues.push(...lintPackFiles(textFiles, denylist));
+  issues.push(
+    ...lintPackFiles(textFiles, denylist, {
+      mode: manifest?.mode ?? "demo",
+      outboundActions: manifest?.outboundActions ?? [],
+    }),
+  );
 
   if (manifest) issues.push(...validateDataPlan(manifest, plan));
 

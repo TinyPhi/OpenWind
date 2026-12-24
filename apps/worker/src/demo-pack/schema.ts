@@ -42,15 +42,36 @@ export const PersonaSchema = z.strictObject({
 });
 export type Persona = z.infer<typeof PersonaSchema>;
 
+export const OutboundActionDeclarationSchema = z.union([
+  z.string().min(1),
+  z.strictObject({
+    type: z.string().min(1),
+    target: z.string().min(1),
+    description: z.string().min(1).max(500).optional(),
+  }),
+]);
+export type OutboundActionDeclaration = z.infer<
+  typeof OutboundActionDeclarationSchema
+>;
+
+export function outboundActionLabel(decl: OutboundActionDeclaration): string {
+  return typeof decl === "string" ? decl : `${decl.type}:${decl.target}`;
+}
+
 export const PackManifestSchema = z.strictObject({
   id: z.string().regex(PACK_ID_PATTERN),
   version: z.number().int().min(1),
   title: z.string().min(1).max(200),
   vertical: z.string().min(1).max(100),
+  /** "demo" (default) targets sandboxes only; "solution" targets real tenants (ADR-022 Amendment 2). */
+  mode: z.enum(["demo", "solution"]).default("demo"),
   rngSeed: z.number().int().default(1),
   /** Core modules the tenant must already have installed (tenants.config.installed_modules). */
   requiresModules: z.array(z.string().min(1)).default([]),
-  personas: z.array(PersonaSchema).min(1).max(30),
+  /** Required (>=1) in demo mode; must be empty in solution mode (enforced in validate.ts). */
+  personas: z.array(PersonaSchema).max(30).default([]),
+  /** Declared outbound webhook/connector actions allowed in solution mode. */
+  outboundActions: z.array(OutboundActionDeclarationSchema).default([]),
 });
 export type PackManifest = z.infer<typeof PackManifestSchema>;
 

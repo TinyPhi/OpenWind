@@ -7,6 +7,7 @@
  * routes use (TeamFieldsSchema, ServiceFieldsSchema, OnCallLabelSchema, ScheduleRuleFieldsSchema,
  * TemplateSchema) and the shared checks (assertMinFireInterval, validateScheduleRuleRefs) (#1300).
  */
+import { createHash } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
 import type { z } from "zod";
 import { env } from "@platform/config";
@@ -44,6 +45,87 @@ export class PackApplyError extends Error {
   }
 }
 
+export interface PlannedChange {
+  kind: "schedule_rule" | "automation_rule";
+  name: string;
+  action: "add" | "update";
+}
+
+export interface RefusedEdit {
+  kind: "schedule_rule" | "automation_rule";
+  name: string;
+  reason: string;
+}
+
+export interface UpgradeTracking {
+  previousHashes: Readonly<Record<string, string>>;
+  dryRun: boolean;
+  plannedChanges: PlannedChange[];
+  refusedEdits: RefusedEdit[];
+  nextHashes: Record<string, string>;
+}
+
+function canonicalize(value: unknown): unknown {
+  if (value === null || value === undefined) return value;
+  if (value instanceof Date) return value.toISOString();
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (typeof value === "object") {
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      sorted[key] = canonicalize((value as Record<string, unknown>)[key]);
+    }
+    return sorted;
+  }
+  return value;
+}
+
+/** Deterministic SHA-256 hash of a config row's content (catches same-second 1-field edits). */
+export function stableContentHash(value: unknown): string {
+  return createHash("sha256")
+    .update(JSON.stringify(canonicalize(value)) || "")
+    .digest("hex");
+}
+
+export function scheduleRuleContentHash(row: {
+  description: string | null;
+  cronExpr: string;
+  timezone: string;
+  entityTypeId: string;
+  workflowId: string | null;
+  template: unknown;
+  status: string;
+  catchUp: boolean;
+}): string {
+  return stableContentHash({
+    description: row.description,
+    cronExpr: row.cronExpr,
+    timezone: row.timezone,
+    entityTypeId: row.entityTypeId,
+    workflowId: row.workflowId,
+    template: row.template,
+    status: row.status,
+    catchUp: row.catchUp,
+  });
+}
+
+export function automationRuleContentHash(row: {
+  isEnabled: boolean;
+  triggerType: string;
+  triggerConfig: unknown;
+  conditions: unknown;
+  actions: unknown;
+  priority: number;
+}): string {
+  return stableContentHash({
+    isEnabled: row.isEnabled,
+    triggerType: row.triggerType,
+    triggerConfig: row.triggerConfig,
+    conditions: row.conditions ?? null,
+    actions: row.actions,
+    priority: row.priority,
+  });
+}
+
 export interface ConfigApplyContext {
   tenantId: string;
   now: Date;
@@ -56,6 +138,8 @@ export interface ConfigApplyContext {
     string,
     { entityTypeId: string; workflowId: string | null }
   >;
+  /** Present in solution mode to track content hashes, dry-run plans, and tenant-edited refusals. */
+  tracking?: UpgradeTracking;
 }
 
 export interface ConfigApplyResult {
@@ -322,7 +406,9 @@ export async function applyScheduleRules(
       remark: t.remark,
       ...(t.assignee !== undefined
         ? { assignedTo: userId(ctx, t.assignee) }
-        : {}),
+        : t.team === undefined
+          ? { assignedTo: ctx.actorUserId }
+          : {}),
       ...(t.team !== undefined ? { teamId: teamIds.get(t.team) } : {}),
       ...(t.service !== undefined
         ? { service_id: serviceIds.get(t.service) }
@@ -372,7 +458,17 @@ export async function applyScheduleRules(
       updatedAt: ctx.now,
     };
     const [existing] = await tx
-      .select({ id: scheduleRules.id })
+      .select({
+        id: scheduleRules.id,
+        description: scheduleRules.description,
+        cronExpr: scheduleRules.cronExpr,
+        timezone: scheduleRules.timezone,
+        entityTypeId: scheduleRules.entityTypeId,
+        workflowId: scheduleRules.workflowId,
+        template: scheduleRules.template,
+        status: scheduleRules.status,
+        catchUp: scheduleRules.catchUp,
+      })
       .from(scheduleRules)
       .where(
         and(
@@ -382,6 +478,67 @@ export async function applyScheduleRules(
         ),
       )
       .limit(1);
+    const tracking = ctx.tracking;
+    if (tracking) {
+      const hashKey = `schedule_rule:${r.name}`;
+      const newHash = scheduleRuleContentHash(values);
+      if (existing) {
+        const expectedHash = tracking.previousHashes[hashKey];
+        const currentHash = scheduleRuleContentHash(existing);
+        if (expectedHash === undefined || currentHash !== expectedHash) {
+          tracking.refusedEdits.push({
+            kind: "schedule_rule",
+            name: r.name,
+            reason:
+              expectedHash === undefined
+                ? "existing row is not managed by this pack"
+                : "row was modified by the tenant since the previous pack apply",
+          });
+          if (expectedHash !== undefined) {
+            tracking.nextHashes[hashKey] = expectedHash;
+          }
+          continue;
+        }
+        if (currentHash === newHash) {
+          tracking.nextHashes[hashKey] = newHash;
+          continue;
+        }
+        tracking.plannedChanges.push({
+          kind: "schedule_rule",
+          name: r.name,
+          action: "update",
+        });
+        if (!tracking.dryRun) {
+          await tx
+            .update(scheduleRules)
+            .set(values)
+            .where(
+              and(
+                eq(scheduleRules.tenantId, tenantId),
+                eq(scheduleRules.id, existing.id),
+              ),
+            );
+          tracking.nextHashes[hashKey] = newHash;
+        }
+      } else {
+        tracking.plannedChanges.push({
+          kind: "schedule_rule",
+          name: r.name,
+          action: "add",
+        });
+        if (!tracking.dryRun) {
+          await tx.insert(scheduleRules).values({
+            tenantId,
+            name: r.name,
+            ...values,
+            createdBy: ctx.actorUserId,
+          });
+          tracking.nextHashes[hashKey] = newHash;
+        }
+      }
+      count++;
+      continue;
+    }
     if (existing) {
       await tx
         .update(scheduleRules)
@@ -412,6 +569,8 @@ export async function applyAutomationRules(
   plan: DataPlan,
 ): Promise<number> {
   const { tenantId } = ctx;
+  const tracking = ctx.tracking;
+  let count = 0;
   for (const a of plan.automationRules) {
     const values = {
       isEnabled: a.enabled,
@@ -423,7 +582,15 @@ export async function applyAutomationRules(
       updatedAt: ctx.now,
     };
     const [existing] = await tx
-      .select({ id: automationRules.id })
+      .select({
+        id: automationRules.id,
+        isEnabled: automationRules.isEnabled,
+        triggerType: automationRules.triggerType,
+        triggerConfig: automationRules.triggerConfig,
+        conditions: automationRules.conditions,
+        actions: automationRules.actions,
+        priority: automationRules.priority,
+      })
       .from(automationRules)
       .where(
         and(
@@ -432,6 +599,63 @@ export async function applyAutomationRules(
         ),
       )
       .limit(1);
+    if (tracking) {
+      const hashKey = `automation_rule:${a.name}`;
+      const newHash = automationRuleContentHash(values);
+      if (existing) {
+        const expectedHash = tracking.previousHashes[hashKey];
+        const currentHash = automationRuleContentHash(existing);
+        if (expectedHash === undefined || currentHash !== expectedHash) {
+          tracking.refusedEdits.push({
+            kind: "automation_rule",
+            name: a.name,
+            reason:
+              expectedHash === undefined
+                ? "existing row is not managed by this pack"
+                : "row was modified by the tenant since the previous pack apply",
+          });
+          if (expectedHash !== undefined) {
+            tracking.nextHashes[hashKey] = expectedHash;
+          }
+          continue;
+        }
+        if (currentHash === newHash) {
+          tracking.nextHashes[hashKey] = newHash;
+          continue;
+        }
+        tracking.plannedChanges.push({
+          kind: "automation_rule",
+          name: a.name,
+          action: "update",
+        });
+        if (!tracking.dryRun) {
+          await tx
+            .update(automationRules)
+            .set(values)
+            .where(
+              and(
+                eq(automationRules.tenantId, tenantId),
+                eq(automationRules.id, existing.id),
+              ),
+            );
+          tracking.nextHashes[hashKey] = newHash;
+        }
+      } else {
+        tracking.plannedChanges.push({
+          kind: "automation_rule",
+          name: a.name,
+          action: "add",
+        });
+        if (!tracking.dryRun) {
+          await tx
+            .insert(automationRules)
+            .values({ tenantId, name: a.name, ...values });
+          tracking.nextHashes[hashKey] = newHash;
+        }
+      }
+      count++;
+      continue;
+    }
     if (existing) {
       await tx
         .update(automationRules)
@@ -447,6 +671,7 @@ export async function applyAutomationRules(
         .insert(automationRules)
         .values({ tenantId, name: a.name, ...values });
     }
+    count++;
   }
-  return plan.automationRules.length;
+  return count;
 }

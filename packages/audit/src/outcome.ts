@@ -138,6 +138,8 @@ const ALL_AUDIT_ACTIONS_EXHAUSTIVE: Record<AuditAction, true> = {
   "entity_field.added": true,
   "entity_field.updated": true,
   "entity_field.removed": true,
+  // #1474: applying a solution pack to a tenant; never a caller denial.
+  "pack.applied": true,
 };
 
 // Object.keys() widens to string[] -- safe to narrow back since

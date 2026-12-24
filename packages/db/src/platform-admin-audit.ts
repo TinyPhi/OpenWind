@@ -16,12 +16,14 @@ export type PlatformAdminAction =
   | "sandbox.deleted"
   | "sandbox.trial_changed"
   | "sandbox.trial_ended"
-  | "sandbox.branding_changed";
+  | "sandbox.branding_changed"
+  | "pack.applied";
 
 export interface RecordPlatformAdminActionInput {
   actorSub: string;
   action: PlatformAdminAction;
   targetTenantId: string;
+  metadata?: Record<string, unknown> | null;
 }
 
 /**
@@ -54,6 +56,7 @@ export async function recordPlatformAdminAction(
     actorSub: input.actorSub,
     action: input.action,
     targetTenantId: input.targetTenantId,
+    ...(input.metadata !== undefined ? { metadata: input.metadata } : {}),
   });
 }
 
@@ -62,6 +65,7 @@ export interface PlatformAdminAuditEntryView {
   actorSub: string;
   action: PlatformAdminAction;
   targetTenantId: string;
+  metadata?: Record<string, unknown> | null;
   createdAt: string;
 }
 
@@ -72,10 +76,11 @@ function asPlatformAdminAction(action: string): PlatformAdminAction {
     action === "sandbox.deleted" ||
     action === "sandbox.trial_changed" ||
     action === "sandbox.trial_ended" ||
-    action === "sandbox.branding_changed"
+    action === "sandbox.branding_changed" ||
+    action === "pack.applied"
   )
     return action;
-  // The DB CHECK constraint (migrations 0141, 0142, 0155) already guarantees this is unreachable --
+  // The DB CHECK constraint (migrations 0141, 0142, 0155, 0186) already guarantees this is unreachable --
   // narrowing defensively, same pattern as platform-admin-view.ts's asProgressStatus.
   throw new Error(`unexpected platform_admin_audit_log.action: ${action}`);
 }
@@ -136,6 +141,9 @@ export async function listPlatformAdminAuditLog(
     actorSub: row.actorSub,
     action: asPlatformAdminAction(row.action),
     targetTenantId: row.targetTenantId,
+    ...(row.metadata !== null && row.metadata !== undefined
+      ? { metadata: row.metadata as Record<string, unknown> }
+      : {}),
     createdAt: row.createdAt.toISOString(),
   }));
 }

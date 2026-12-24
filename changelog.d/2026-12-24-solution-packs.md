@@ -1,0 +1,1 @@
+- feat(worker): add solution pack mode (`mode: "solution"`) to apply validated configuration packs to real tenants with content-hash upgrade safety, dry-run previews, dual audit entries, and `tenant_pack_versions` tracking (#1474).

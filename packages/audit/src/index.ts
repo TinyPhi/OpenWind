@@ -238,7 +238,10 @@ export type AuditAction =
   | "workflow.transition_removed"
   | "entity_field.added"
   | "entity_field.updated"
-  | "entity_field.removed";
+  | "entity_field.removed"
+  // #1474, ADR-022 Amendment 2 — solution pack applied to a real tenant. Migration 0186 extends
+  // the DB CHECK constraint in the same commit.
+  | "pack.applied";
 
 export type AuditEntryInput = {
   tenantId: string;
