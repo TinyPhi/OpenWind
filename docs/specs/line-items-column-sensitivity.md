@@ -25,7 +25,7 @@ The owner chose this design (option B, "per-column sensitivity") on 2026-12-13 a
 | storage                         | columns live in the field's config JSON; one optional key, no migration                                                                                                                                                 |
 | levels                          | the same four as a field: `public`, `internal`, `pii`, `financial`. Only `pii` and `financial` redact, as today.                                                                                                        |
 | a column can't weaken the field | a field tagged `pii` or `financial` redacts as a whole, exactly as Decision 8 says now                                                                                                                                  |
-| type availability               | `LINE_ITEMS_FIELD_ENABLED` is false: no data exists, so nothing needs migrating                                                                                                                                         |
+| type availability               | the line-items capability is off for every tenant (`tenant_settings.line_items_enabled`, default false): no data exists, so nothing needs migrating                                                                     |
 | out of scope                    | search (Decision 10, accepted 2026-12-13: cell text is searchable and `pii` does not hide it), user erasure (free text is not scrubbed), the analytics role (no grant on `fields`), a rows export (summary only, #1259) |
 
 ## §I Interfaces

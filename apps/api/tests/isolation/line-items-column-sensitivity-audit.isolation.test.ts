@@ -1,8 +1,8 @@
 /**
  * A column's sensitivity can change after records hold rows, and the change is audited (#1259 T4, spec
  * R5). Real Postgres and the real PATCH route; only auth is stood in for, as in
- * definition-edit-audit.isolation.test.ts. The field type cannot be created through the engine yet
- * (LINE_ITEMS_FIELD_ENABLED is off), so the field is inserted directly.
+ * definition-edit-audit.isolation.test.ts. The field type cannot be created through the engine for a tenant without the capability
+ * (the tenant capability is off by default), so the field is inserted directly.
  */
 import {
   describe,

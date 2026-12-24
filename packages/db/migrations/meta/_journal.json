@@ -1296,6 +1296,13 @@
       "when": 1795392000000,
       "tag": "0184_tenant_lifecycle_config_purge",
       "breakpoints": false
+    },
+    {
+      "idx": 185,
+      "version": "7",
+      "when": 1795478400000,
+      "tag": "0185_tenant_settings_line_items_capability",
+      "breakpoints": false
     }
   ]
 }

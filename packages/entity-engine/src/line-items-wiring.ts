@@ -11,8 +11,8 @@
  *   - a get returns the rows with their computed cells, a list returns only the count and totals;
  *   - the revision key is never part of any read.
  *
- * Nothing here runs for an entity type without a `line_items` field, and no `line_items` field can be
- * created yet (`LINE_ITEMS_FIELD_ENABLED`), so none of it is reachable until the last slice.
+ * Nothing here runs for an entity type without a `line_items` field, and a tenant cannot create one until
+ * its capability is switched on, so none of it is reachable for a tenant that has not been given it.
  */
 import { logger } from "@platform/logger";
 import type { EntityField } from "./types.js";
@@ -32,11 +32,12 @@ import {
 } from "./line-items-field.js";
 
 /**
- * The field type exists in the engine, but an admin cannot create one until every surface that reads
- * a record's fields has been made to shape it (partner API, exports, search, dashboards): see
- * `apps/api/src/lib/line-items-read-sites.architecture.test.ts`. The last slice of #1259 turns this on.
+ * The field type exists in the engine, but a tenant cannot define one until platform staff switch it on for
+ * that tenant (`tenant_settings.line_items_enabled`, read by `isLineItemsEnabledForTenant` when a field is
+ * created). They do so only once every surface that reads a record's fields shapes it (partner API,
+ * exports, search, dashboards): see `apps/api/src/lib/line-items-read-sites.architecture.test.ts`, which
+ * fails while any such site is unreviewed.
  */
-export const LINE_ITEMS_FIELD_ENABLED: boolean = false;
 
 export function lineItemFields(
   allFields: readonly EntityField[],

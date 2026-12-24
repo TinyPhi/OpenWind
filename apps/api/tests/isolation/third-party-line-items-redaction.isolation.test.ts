@@ -3,7 +3,7 @@
  *
  * Real Postgres, RLS + app_user enforced. The partner routes (get, list, create) are mounted as they are
  * in production; `actingPerson` is set by a stub, as in the other third-party isolation suites. The
- * field type cannot be created through the engine yet (LINE_ITEMS_FIELD_ENABLED is off), so the fields
+ * field type cannot be created through the engine for a tenant without the capability (the tenant capability is off by default), so the fields
  * are inserted directly, as line-items-engine.isolation.test.ts does.
  */
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";

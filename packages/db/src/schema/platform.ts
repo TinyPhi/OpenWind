@@ -494,6 +494,12 @@ export const tenantSettings = pgTable("tenant_settings", {
    * create modal) fall back to neutral "UTC".
    */
   defaultTimezone: text("default_timezone"),
+  /**
+   * Whether this tenant may define a line-items field (ADR-026, ADR-030 Decision 7). Off by default.
+   * Only platform staff change it, through PATCH /admin/tenants/:id/capabilities; a tenant admin
+   * can read it but not write it. A tenant with no row reads as off.
+   */
+  lineItemsEnabled: boolean("line_items_enabled").default(false).notNull(),
   createdAt: timestamp("created_at", { withTimezone: true })
     .defaultNow()
     .notNull(),

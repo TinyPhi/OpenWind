@@ -21,7 +21,7 @@ import {
   UpdateTenantRetentionSchema,
   resolveRetentionPolicy,
 } from "@platform/config";
-import { db, tenants, withTenantContext } from "@platform/db";
+import { db, tenants, tenantSettings, withTenantContext } from "@platform/db";
 import { writeAuditEntry } from "@platform/audit";
 import {
   ProvisionTenantSchema,
@@ -263,6 +263,88 @@ export const updateTenantRateLimitHandlers = factory.createHandlers(
 
     await setTenantRateLimitOverride(db, id, ratePerMin);
     return c.json({ data: { tenantId: id, ratePerMin } });
+  },
+);
+
+// ── PATCH /admin/tenants/:id/capabilities ───────────────────────────────────
+// ADR-030 Decision 7: a capability a tenant is given, stored as a typed column on tenant_settings.
+// Platform staff only (owner decision, #1477): a tenant admin can read a capability through
+// GET /admin/tenant-settings but never change it, because turning one on exposes a feature to the
+// tenant's data model before every consumer is ready.
+
+export const PatchTenantCapabilitiesSchema = z
+  .object({ lineItems: z.boolean().optional() })
+  .strict()
+  .refine((v) => v.lineItems !== undefined, {
+    message: "Name at least one capability to change",
+  });
+
+export const updateTenantCapabilitiesHandlers = factory.createHandlers(
+  requireAuth(db),
+  requireRole("superadmin"),
+  requireIntrospection(),
+  async (c, next) => {
+    if (denyUnlessPlatformOperator(c.get("auth").tenantId, c.req.path)) {
+      return c.json({ error: "NOT_FOUND", message: "Tenant not found" }, 404);
+    }
+    await next();
+    return;
+  },
+  zValidator("param", TenantIdParamSchema),
+  zValidator("json", PatchTenantCapabilitiesSchema),
+  async (c) => {
+    const { id } = c.req.valid("param");
+    const input = c.req.valid("json");
+    const { userId } = c.get("auth");
+
+    const result = await withTenantContext(id, async (tx) => {
+      const [tenant] = await tx
+        .select({ id: tenants.id })
+        .from(tenants)
+        .where(eq(tenants.id, id))
+        .limit(1);
+      if (!tenant) return null;
+
+      const [before] = await tx
+        .select({ lineItems: tenantSettings.lineItemsEnabled })
+        .from(tenantSettings)
+        .where(eq(tenantSettings.tenantId, id))
+        .for("update")
+        .limit(1);
+      const previous = before?.lineItems ?? false;
+      const next = input.lineItems ?? previous;
+
+      // A request that changes nothing writes nothing, so every write has an audit entry to explain it.
+      if (previous !== next) {
+        await tx
+          .insert(tenantSettings)
+          .values({
+            tenantId: id,
+            lineItemsEnabled: next,
+            updatedAt: new Date(),
+          })
+          .onConflictDoUpdate({
+            target: tenantSettings.tenantId,
+            set: { lineItemsEnabled: next, updatedAt: new Date() },
+          });
+        await writeAuditEntry(tx, {
+          tenantId: id,
+          actorId: userId,
+          actorType: "user",
+          resourceType: "tenant_settings",
+          resourceId: id,
+          action: "updated",
+          beforeSnapshot: { lineItemsEnabled: previous },
+          afterSnapshot: { lineItemsEnabled: next },
+        });
+      }
+      return { lineItems: next };
+    });
+
+    if (result === null) {
+      return c.json({ error: "NOT_FOUND", message: "Tenant not found" }, 404);
+    }
+    return c.json({ data: { tenantId: id, capabilities: result } });
   },
 );
 
