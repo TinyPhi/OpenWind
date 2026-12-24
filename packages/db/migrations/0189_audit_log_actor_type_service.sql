@@ -1,5 +1,5 @@
 -- ============================================================
--- Migration: 0188_audit_log_actor_type_service
+-- Migration: 0189_audit_log_actor_type_service
 -- #1473 -- Service API keys (PR 3 of 3): allow actor_type = 'service' in admin_audit_log
 -- ============================================================
 --

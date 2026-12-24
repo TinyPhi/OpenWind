@@ -19,7 +19,7 @@
  */
 
 import { Worker } from "@platform/telemetry";
-import { eq, and } from "drizzle-orm";
+import { eq, and, sql } from "drizzle-orm";
 import {
   withTenantContext,
   outboxEvents,
@@ -108,6 +108,43 @@ export const slaBreacher = new Worker<SlaJobData>(
             outboxEventId,
           },
           "SLA breach: instance already transitioned — skipping",
+        );
+        return;
+      }
+
+      // Guard: is this job from the stay the instance is in now? The engine cancels only
+      // outbox rows the scheduler has not queued yet, so a job queued for an earlier stay stays
+      // in Redis after the instance leaves. If the instance then re-enters the same state, the
+      // state check above passes for that old job. Every stay writes its own scheduled row, so a
+      // newer row for this instance and state means this job belongs to an earlier stay. The
+      // newer stay's own job raises its breach. An own row that can no longer be found falls
+      // through to the breach, as before (#1494). This assumes one scheduled row per stay: if a
+      // later feature writes a second row for the same stay (for example "SLA hours changed"), this
+      // check drops the first job's breach, which is right only if the new row replaces the old one.
+      const newer = await tx.execute<{ id: string }>(sql`
+        SELECT newer.id
+        FROM outbox_events AS own
+        JOIN outbox_events AS newer
+          ON newer.tenant_id = own.tenant_id
+          AND newer.event_type = 'workflow.sla_scheduled'
+          AND newer.payload ->> 'instanceId' = ${instanceId}
+          AND newer.payload ->> 'stateName' = ${stateName}
+          AND newer.created_at > own.created_at
+        WHERE own.id = ${outboxEventId}
+          AND own.tenant_id = ${tenantId}
+        LIMIT 1
+      `);
+      const newerStay = newer[0];
+      if (newerStay) {
+        logger.info(
+          {
+            tenantId,
+            instanceId,
+            stateName,
+            outboxEventId,
+            newerOutboxEventId: newerStay.id,
+          },
+          "SLA breach: instance re-entered the state after this job's stay — skipping",
         );
         return;
       }

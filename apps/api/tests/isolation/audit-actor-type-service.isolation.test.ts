@@ -1,6 +1,6 @@
 /**
  * Real-Postgres CHECK constraint verification for admin_audit_log.actor_type = 'service'
- * (#1473 PR 3, migration 0188).
+ * (#1473 PR 3, migration 0189).
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { eq, sql } from "drizzle-orm";
@@ -21,7 +21,7 @@ afterAll(async () => {
   await db.delete(tenants).where(eq(tenants.id, TENANT_ID));
 });
 
-describe("admin_audit_log — actor_type = 'service' (migration 0188)", () => {
+describe("admin_audit_log — actor_type = 'service' (migration 0189)", () => {
   it("accepts actor_type = 'service' inside tenant context", async () => {
     const [row] = await withTenantContext(TENANT_ID, (tx) =>
       tx

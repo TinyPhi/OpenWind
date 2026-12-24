@@ -21,6 +21,8 @@ PrabhuVijit approved #1486 (the SLA job id fix) and left four non-blocking items
 
 - Not done here: S-3 (an instance that leaves an SLA state and returns before the old job fires can get an early breach
   for the new stay) is a separate issue. S-4 (ADR-002 line 337 still shows the colon id) is a human edit.
+- Two notes from the #1495 review (S-5, S-7): the real-queue test says why it lives in `tests/isolation/`, and the runbook says
+  to read `fire_at` for the time of a miss and `created_at` only to filter. Not done: S-6 (clean up old test queues on a shared Redis).
 - Whether any deployed instance ran the broken builds is not known from the repository; the runbook is for the owner to
   run on each upgrade.
 - The runbook's query was run against a disposable database after the real `tick()` dead-lettered three seeded stale

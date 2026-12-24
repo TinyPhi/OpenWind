@@ -125,6 +125,17 @@ describe("slaBreacher processor", () => {
     );
   });
 
+  it("skips without writing when the instance re-entered the state after this job's stay (#1494)", async () => {
+    mockTxSelectLimit.mockResolvedValueOnce([
+      { currentState: "in_review", entityTypeId: "etype-aaa" },
+    ]);
+    mockTxExecute.mockResolvedValueOnce([{ id: "newer-outbox-row" }]);
+
+    await capturedProcessor!(BASE_JOB);
+
+    expect(mockTxInsert).not.toHaveBeenCalled();
+  });
+
   it("skips without writing when instance has already transitioned", async () => {
     mockTxSelectLimit.mockResolvedValueOnce([
       { currentState: "resolved", entityTypeId: "etype-aaa" },

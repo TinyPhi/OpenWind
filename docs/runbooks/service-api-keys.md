@@ -45,6 +45,6 @@ All mutating operations require a signed-in tenant admin (`apikey:` callers are 
 
 ### Auditing service actions
 
-- Migration `0188_audit_log_actor_type_service.sql` adds `'service'` to `audit_log_actor_type_check` and `AuditActorType` in `@platform/audit`, ready to distinguish machine callers (`actor_type = 'service'`, `actor_id = 'service:<id>'`) from human users and dual-identity partner keys (`actor_type = 'api_key'`).
+- Migration `0189_audit_log_actor_type_service.sql` adds `'service'` to `audit_log_actor_type_check` and `AuditActorType` in `@platform/audit`, ready to distinguish machine callers (`actor_type = 'service'`, `actor_id = 'service:<id>'`) from human users and dual-identity partner keys (`actor_type = 'api_key'`).
 - **Status:** the schema type is now available, but third-party routes do **not** yet emit `actor_type = 'service'` — wiring them is tracked as a follow-up on `#1473`. The Admin Third-Party Access Log (`GET /admin/third-party-access-logs`) now queries both `api_key` and `service` rows and resolves `service:<uuid>` names from `registered_services`.
 - User erasure (`anonymizeAuditLogForTenant`) keys strictly on `actor_type = 'user'`, so `actor_id` on `actor_type = 'service'` rows is never overwritten.

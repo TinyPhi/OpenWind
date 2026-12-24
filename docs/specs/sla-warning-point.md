@@ -5,7 +5,7 @@
 status: draft
 created: 2026-12-24
 updated: 2026-12-24
-issue: split out of #1472 in review (PR #1484)
+issue: split out of #1472 in review (PR #1484) (owner of the spec: PrabhuVijit; reviewer: abmish)
 
 ---
 

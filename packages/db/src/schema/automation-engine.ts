@@ -110,6 +110,11 @@ export const outboxEvents = pgTable(
       t.notifiedDeliveredAt,
       t.createdAt,
     ),
+    instanceIdx: index("outbox_events_instance_idx").on(
+      t.tenantId,
+      t.eventType,
+      sql`(${t.payload} ->> 'instanceId')`,
+    ),
   }),
 );
 

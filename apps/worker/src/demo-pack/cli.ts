@@ -160,13 +160,38 @@ function printResult(result: ApplyResult): void {
       for (const r of result.refusedEdits) {
         out(`  SKIP ${r.kind}: ${r.name} — ${r.reason}`);
       }
+      if (result.dryRun) {
+        out(
+          "  A real apply would be refused at this point and roll back: none of this version, config SQL included, would be written.",
+        );
+      }
+    }
+    if (result.skippedRows && result.skippedRows.length > 0) {
+      out("Skipped (archived or deleted by the tenant, not recreated):");
+      for (const r of result.skippedRows) {
+        out(`  SKIP ${r.kind}: ${r.name}`);
+      }
+    }
+    if (result.orphanedRows && result.orphanedRows.length > 0) {
+      out("No longer in this version (left unchanged, still managed):");
+      for (const r of result.orphanedRows) {
+        out(`  ORPHANED ${r.kind}: ${r.name}`);
+      }
     }
     if (result.outboundActions && result.outboundActions.length > 0) {
       out("Declared outbound actions:");
       for (const a of result.outboundActions) out(`  ${a}`);
     }
-    if (result.dryRun) {
-      out("Note: config/*.sql changes are not previewed in dry-run mode.");
+    if (result.configPreview && result.configPreview.length > 0) {
+      out("Config SQL (run, then rolled back):");
+      for (const f of result.configPreview) {
+        out(`  ${f.file}${f.tables.length === 0 ? ": no rows changed" : ""}`);
+        for (const t of f.tables) {
+          out(
+            `    ${t.table}: +${t.inserted} inserted, ~${t.updated} updated, -${t.deleted} deleted`,
+          );
+        }
+      }
     }
     return;
   }

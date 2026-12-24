@@ -647,6 +647,55 @@ describe("solution pack mode", () => {
     );
   });
 
+  it.each([
+    [
+      "a dollar-quoted string",
+      "jsonb_build_object('note', $$ closes ) early $$, 'type', 'webhook')",
+    ],
+    [
+      "a tagged dollar-quoted string",
+      "jsonb_build_object('note', $body$ ) and $$ ) $body$, 'type', 'webhook')",
+    ],
+    [
+      "a line comment",
+      "jsonb_build_object('note', 'x' -- closes ) early\n, 'type', 'webhook')",
+    ],
+    [
+      "a nested block comment",
+      "jsonb_build_object('note', 'x' /* ) /* ) */ ) */, 'type', 'webhook')",
+    ],
+  ])("finds an outbound type after a parenthesis inside %s", (_label, call) => {
+    const issues = lintPackFiles(
+      [
+        {
+          path: "config/001_quoted.sql",
+          text: `INSERT INTO automation_rules (actions) VALUES (jsonb_build_array(${call}));`,
+        },
+      ],
+      [],
+      { mode: "solution", outboundActions: [] },
+    );
+    expect(issues.map((i) => i.message)).toEqual([
+      expect.stringContaining(
+        'undeclared outbound action "webhook" in solution pack SQL',
+      ),
+    ]);
+  });
+
+  it("does not treat a positional parameter or an identifier with $ as a dollar quote", () => {
+    const issues = lintPackFiles(
+      [
+        {
+          path: "config/001_params.sql",
+          text: "SELECT jsonb_build_object('n', $1, 'm', col$x, 'type', 'webhook');",
+        },
+      ],
+      [],
+      { mode: "solution", outboundActions: [] },
+    );
+    expect(issues).toHaveLength(1);
+  });
+
   it("rejects undeclared dispatch_severity_notification in solution mode", () => {
     const solManifest = PackManifestSchema.parse({
       id: "sol-sev",
