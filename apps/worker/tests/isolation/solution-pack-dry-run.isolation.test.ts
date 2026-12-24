@@ -2,7 +2,7 @@
  * #1497 (ADR-022 Amendment 2, Decision 5): a solution-pack dry run runs config/*.sql against a real
  * Postgres inside the apply transaction, reports what each statement did, and rolls it all back.
  */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { db, tenants, tenantUsers } from "@platform/db";
 import { applyPack } from "../../src/demo-pack/apply.js";
@@ -12,6 +12,15 @@ import type { LoadedPack } from "../../src/demo-pack/loader.js";
 const TENANT = "cccccccc-1497-4000-c000-0000000000c1";
 const OWNER = "u-sol-dry-run-owner";
 const ACTOR = "pa-dry-run";
+
+// The apply reads the owner's roles from Zitadel (#1498); answer as an admin so this test does not
+// depend on a live Zitadel.
+vi.mock("@platform/auth", () => ({
+  readUserRoles: async () => ({
+    rolesByUserId: new Map([[OWNER, ["admin"]]]),
+    complete: true,
+  }),
+}));
 
 const CONFIG_SQL = `
 INSERT INTO entity_types (id, tenant_id, name, plural, icon, allow_custom_fields)
@@ -109,6 +118,7 @@ beforeAll(async () => {
     name: "Solution dry-run tenant",
     slug: "sol-dry-run-1497",
     isSandbox: false,
+    zitadelOrgId: "org-sol-dry-run-1497",
     config: { installed_modules: [] },
   });
   await db.insert(tenantUsers).values({

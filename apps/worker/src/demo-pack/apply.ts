@@ -19,6 +19,7 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { writeAuditEntry } from "@platform/audit";
+import { readUserRoles } from "@platform/auth";
 import {
   db,
   entityFields,
@@ -46,9 +47,12 @@ import {
   applyScheduleRules,
   applyTeamsAndServices,
   PackApplyError,
+  trackOrphanedRows,
   type ConfigApplyContext,
+  type OrphanedRow,
   type PlannedChange,
   type RefusedEdit,
+  type SkippedRow,
   type UpgradeTracking,
 } from "./apply-config.js";
 import { expandEntities, type ExpandedEntity } from "./expand.js";
@@ -105,6 +109,10 @@ export interface ApplyResult {
   automationRules: number;
   plannedChanges?: PlannedChange[];
   refusedEdits?: RefusedEdit[];
+  /** Managed rows the tenant archived or deleted, left as they are. */
+  skippedRows?: SkippedRow[];
+  /** Managed rows this version no longer declares, left unchanged and still managed. */
+  orphanedRows?: OrphanedRow[];
   outboundActions?: string[];
   /** Dry-run only: the rows each config/*.sql file changed before the transaction was rolled back. */
   configPreview?: ConfigSqlPreview[];
@@ -259,6 +267,24 @@ export function diffTableStats(
   return changes.sort((a, b) => a.table.localeCompare(b.table));
 }
 
+export const TRACK_COUNTS_OFF_MESSAGE =
+  "dry-run: the server's track_counts setting is off, so it does not count row changes and the config SQL " +
+  "preview would wrongly show none — nothing was written. Ask the database operator to turn track_counts on " +
+  "(the Postgres default) and run the dry run again";
+
+// With track_counts off, pg_stat_xact_user_tables stays at zero however many rows a file
+// changes (checked on Postgres 16), so an empty preview would be a false "nothing changes".
+async function assertTrackCountsOn(tx: DbOrTx): Promise<void> {
+  const rows: unknown = await tx.execute(sql`SHOW track_counts`);
+  // postgres-js returns SHOW as one row keyed by the setting's name.
+  const first: unknown = Array.isArray(rows) ? rows[0] : undefined;
+  const value =
+    first && typeof first === "object" && "track_counts" in first
+      ? first.track_counts
+      : undefined;
+  if (value !== "on") throw new PackApplyError([TRACK_COUNTS_OFF_MESSAGE]);
+}
+
 async function readTableStats(tx: DbOrTx): Promise<TableStatRow[]> {
   const rows: unknown = await tx.execute(XACT_TABLE_STATS);
   // postgres-js returns the rows of a single SELECT as an array of plain objects.
@@ -283,6 +309,9 @@ async function previewConfigSqlInTx(
     pack.manifest.mode === "solution"
       ? realTenantGuardSql(safeTenantId)
       : sandboxGuardSql(safeTenantId);
+  if (pack.configSql.some((f) => f.sql.trim().length > 0)) {
+    await assertTrackCountsOn(tx);
+  }
   const preview: ConfigSqlPreview[] = [];
   for (const file of pack.configSql) {
     // safeTenantId is validated against UUID_RE directly above, so the substitution cannot inject SQL.
@@ -626,8 +655,46 @@ async function ensurePlatformAuditRecorded(
         packId,
         version,
         mode: "solution",
+        backfilled: true,
       },
     });
+  }
+}
+
+const TENANT_ADMIN_ROLE = "admin";
+
+/**
+ * The owner becomes the administrator of the workflows and rules the pack creates (ADR-022
+ * Amendment 2, Decision 4), so it must hold the tenant admin role. Roles live in Zitadel, not in
+ * tenant_users. Anything short of a complete role list that shows the role refuses the apply.
+ */
+async function assertOwnerIsTenantAdmin(
+  tenantId: string,
+  ownerUserId: string,
+): Promise<void> {
+  // A platform operator command, like assertApplicableTenant: the tenant is addressed by id.
+  const [tenant] = await db
+    .select({ zitadelOrgId: tenants.zitadelOrgId })
+    .from(tenants)
+    .where(eq(tenants.id, tenantId))
+    .limit(1);
+  if (!tenant?.zitadelOrgId) {
+    throw new PackApplyError([
+      `tenant ${tenantId} has no Zitadel organisation, so --owner cannot be checked for the admin role`,
+    ]);
+  }
+  const roles = await readUserRoles(tenant.zitadelOrgId);
+  if (!roles.complete) {
+    throw new PackApplyError([
+      `could not read the tenant's roles from Zitadel, so --owner "${ownerUserId}" cannot be checked for the admin role; try again`,
+    ]);
+  }
+  if (
+    !(roles.rolesByUserId.get(ownerUserId) ?? []).includes(TENANT_ADMIN_ROLE)
+  ) {
+    throw new PackApplyError([
+      `owner "${ownerUserId}" is not an admin of tenant ${tenantId}`,
+    ]);
   }
 }
 
@@ -689,6 +756,9 @@ async function applySolutionPack(
     return existingVersion ?? null;
   });
 
+  // Outside the precheck transaction: it calls Zitadel.
+  await assertOwnerIsTenantAdmin(tenantId, ownerUserId);
+
   const outboundActions =
     pack.manifest.outboundActions.map(outboundActionLabel);
 
@@ -736,6 +806,8 @@ async function applySolutionPack(
     dryRun,
     plannedChanges: [],
     refusedEdits: [],
+    skippedRows: [],
+    orphanedRows: [],
     nextHashes: {},
   };
   const typeNames = [...new Set(pack.plan.scheduleRules.map((r) => r.type))];
@@ -824,6 +896,7 @@ async function applySolutionPack(
         ctx,
         pack.plan,
       );
+      trackOrphanedRows(tracking, pack.plan);
 
       if (!dryRun && tracking.refusedEdits.length > 0) {
         throw new PackApplyError([
@@ -874,6 +947,8 @@ async function applySolutionPack(
             operatorActorSub: actorSub,
             plannedChanges: tracking.plannedChanges,
             refusedEdits: tracking.refusedEdits,
+            skippedRows: tracking.skippedRows,
+            orphanedRows: tracking.orphanedRows,
             outboundActions,
           },
         });
@@ -1033,6 +1108,8 @@ async function applySolutionPack(
     automationRules: txResult.automationRules,
     plannedChanges: tracking.plannedChanges,
     refusedEdits: tracking.refusedEdits,
+    skippedRows: tracking.skippedRows,
+    orphanedRows: tracking.orphanedRows,
     outboundActions,
     ...(txResult.configPreview !== undefined
       ? { configPreview: txResult.configPreview }

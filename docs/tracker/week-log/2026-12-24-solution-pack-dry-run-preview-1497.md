@@ -31,3 +31,16 @@ solution pack is applied until a dry run previews its configuration).
 - **The preview runs after the rules are planned**, the same order as a real apply, so on a first apply a schedule
   rule for a type the config SQL creates is still reported missing. That predates this change.
 - `loader.test.ts` has three tests that fail on Windows (symlink permission, path separator) and pass on Linux CI.
+
+### After review (abmish, PR #1511)
+
+- **The dry run refuses when `track_counts` is off.** Checked on Postgres 16.15: with it off, 40 inserts and 45
+  updates in one transaction left `pg_stat_xact_user_tables` at zero, so the preview would have shown "no rows
+  changed". The dry run now reads `SHOW track_counts` before the first non-empty file and refuses unless it is `on`;
+  unit tests cover `off` and a missing value.
+- **A dry run with refused edits says the real apply would not run**, config SQL included.
+- **New runbook `docs/runbooks/solution-pack-dry-run.md`:** the preview is counts per table, not rows (names are in
+  the planned changes); a dry run advances sequences and holds row locks until the rollback, so run large ones
+  off-peak; what to do when `track_counts` is off.
+- **Merged `main`** (#1513, #1518, #1519). The dry-run isolation test now mocks `readUserRoles` and seeds
+  `zitadel_org_id`, so #1513's owner check accepts its owner.

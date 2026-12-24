@@ -57,12 +57,71 @@ export interface RefusedEdit {
   reason: string;
 }
 
+/** A managed row the tenant archived or deleted: left as the tenant left it, not recreated. */
+export interface SkippedRow {
+  kind: "schedule_rule" | "automation_rule";
+  name: string;
+  reason: string;
+}
+
+/** A row an earlier version of the pack manages that this version no longer declares. */
+export interface OrphanedRow {
+  kind: "schedule_rule" | "automation_rule";
+  name: string;
+}
+
 export interface UpgradeTracking {
   previousHashes: Readonly<Record<string, string>>;
   dryRun: boolean;
   plannedChanges: PlannedChange[];
   refusedEdits: RefusedEdit[];
+  skippedRows: SkippedRow[];
+  orphanedRows: OrphanedRow[];
   nextHashes: Record<string, string>;
+}
+
+const TENANT_REMOVED_REASON =
+  "archived or deleted by the tenant since the previous pack apply";
+
+/**
+ * A managed row (one whose hash the previous apply recorded) that is no longer live was archived or
+ * deleted by the tenant. It is reported and left alone, and its hash is carried forward so the pack
+ * keeps managing it.
+ */
+function skipTenantRemoved(
+  tracking: UpgradeTracking,
+  kind: SkippedRow["kind"],
+  name: string,
+): boolean {
+  const hashKey = `${kind}:${name}`;
+  const previous = tracking.previousHashes[hashKey];
+  if (previous === undefined) return false;
+  tracking.skippedRows.push({ kind, name, reason: TENANT_REMOVED_REASON });
+  tracking.nextHashes[hashKey] = previous;
+  return true;
+}
+
+/**
+ * Rows a previous version manages that this version does not declare are left unchanged, reported,
+ * and kept managed: a bad rule is backed out by a version that switches it off (ADR-022 Amendment 2,
+ * Q-3), never by deleting it.
+ */
+export function trackOrphanedRows(
+  tracking: UpgradeTracking,
+  plan: Pick<DataPlan, "scheduleRules" | "automationRules">,
+): void {
+  const declared = new Set([
+    ...plan.scheduleRules.map((r) => `schedule_rule:${r.name}`),
+    ...plan.automationRules.map((a) => `automation_rule:${a.name}`),
+  ]);
+  for (const [hashKey, hash] of Object.entries(tracking.previousHashes)) {
+    if (declared.has(hashKey)) continue;
+    const sep = hashKey.indexOf(":");
+    const kind = hashKey.slice(0, sep);
+    if (kind !== "schedule_rule" && kind !== "automation_rule") continue;
+    tracking.orphanedRows.push({ kind, name: hashKey.slice(sep + 1) });
+    tracking.nextHashes[hashKey] = hash;
+  }
 }
 
 function canonicalize(value: unknown): unknown {
@@ -521,6 +580,7 @@ export async function applyScheduleRules(
           tracking.nextHashes[hashKey] = newHash;
         }
       } else {
+        if (skipTenantRemoved(tracking, "schedule_rule", r.name)) continue;
         tracking.plannedChanges.push({
           kind: "schedule_rule",
           name: r.name,
@@ -641,6 +701,7 @@ export async function applyAutomationRules(
           tracking.nextHashes[hashKey] = newHash;
         }
       } else {
+        if (skipTenantRemoved(tracking, "automation_rule", a.name)) continue;
         tracking.plannedChanges.push({
           kind: "automation_rule",
           name: a.name,
