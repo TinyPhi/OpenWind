@@ -11,9 +11,8 @@
  * apps/api/src/lib/ticket-alerts-queue.ts) — a dash, not a colon, since
  * BullMQ rejects custom job ids containing ":" ("Custom Id cannot contain :").
  * This lets the API cancel or reschedule a job by computing its ID from the
- * alert record, without a separate lookup table — same trick as
- * sla-scheduler.ts's `sla:{outboxEventId}` (which is itself latently broken
- * by this same colon restriction — pre-existing, out of scope here).
+ * alert record, without a separate lookup table. sla-scheduler.ts uses the
+ * same dash form, `sla-{outboxEventId}`, for the same reason.
  *
  * Recovery after BullMQ downtime: on restart this scheduler re-polls the
  * outbox for undelivered `ticket.alert_scheduled` events. Events whose

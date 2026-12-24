@@ -3,9 +3,9 @@
  * enqueues a BullMQ delayed job for each one.
  *
  * The job ID is deterministic: `sla-{outboxEventId}`, with a dash because BullMQ
- * rejects a custom job id that contains a colon.  This lets the engine
- * locate and cancel a job by computing its ID from the outbox record, without
- * needing a separate lookup table.
+ * rejects a custom job id that contains a colon.  The id makes enqueueing
+ * idempotent: the same outbox row queued twice leaves one job.  Nothing looks a
+ * job up by its id; cancelling goes through the outbox row, as below.
  *
  * Cancellation path: when executeTransition fires, it marks the relevant
  * `workflow.sla_scheduled` outbox event as delivered (preventing scheduling).
