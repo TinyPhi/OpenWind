@@ -19,9 +19,15 @@ const mockTxSelect = vi.fn(() => ({ from: mockTxSelectFrom }));
 const mockTxInsertValues = vi.fn().mockResolvedValue([]);
 const mockTxInsert = vi.fn(() => ({ values: mockTxInsertValues }));
 
+const mockTxExecute = vi.fn().mockResolvedValue([]);
+
 const mockWithTenantContext = vi.fn(
   async (_tenantId: string, fn: (tx: unknown) => Promise<void>) => {
-    await fn({ select: mockTxSelect, insert: mockTxInsert });
+    await fn({
+      select: mockTxSelect,
+      insert: mockTxInsert,
+      execute: mockTxExecute,
+    });
   },
 );
 
@@ -38,6 +44,11 @@ vi.mock("@platform/db", () => ({
 vi.mock("drizzle-orm", () => ({
   eq: vi.fn((col, val) => ({ col, val, op: "eq" })),
   and: vi.fn((...args) => ({ args, op: "and" })),
+  sql: vi.fn((strings: TemplateStringsArray, ...values: unknown[]) => ({
+    strings,
+    values,
+    op: "sql",
+  })),
 }));
 
 let capturedProcessor: ((job: unknown) => Promise<void>) | null = null;
@@ -98,6 +109,16 @@ describe("dueDateApproachingWorker processor (§2.8)", () => {
         tenantId: "tenant-111",
       }),
     );
+  });
+
+  it("skips without writing when an approaching event already exists for this due date", async () => {
+    mockTxSelectLimit
+      .mockResolvedValueOnce([{ dueDate: new Date(DUE_DATE), deletedAt: null }])
+      .mockResolvedValueOnce([{ id: "existing-approaching-row" }]);
+
+    await capturedProcessor!(makeJob());
+
+    expect(mockTxInsert).not.toHaveBeenCalled();
   });
 
   it("skips without writing when the due date has already passed by the time the job runs", async () => {

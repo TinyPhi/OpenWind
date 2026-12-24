@@ -458,7 +458,7 @@ export async function resolveRecipients(
       };
     }
 
-    // ui-feature-checklist-and-rules.md §2.8 — deliberately the FULL access
+    // docs/specs/due-date.md R7 — deliberately the FULL access
     // list (creator + assignedTo + every __accessUsers entry), unlike §2.4/
     // §2.5/§2.9's creator+assignedTo-only scoping — this is the one rule that
     // explicitly wants everyone with a stake in the ticket warned, not just

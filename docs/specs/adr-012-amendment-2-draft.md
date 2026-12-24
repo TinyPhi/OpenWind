@@ -68,8 +68,8 @@ item, not fields each workflow declares, so that at most one **open**, not delet
 acts as a registered service and uses its slug. A partner key acting with a person cannot send a
 source block (422 `SOURCE_NOT_REGISTERED`). So one caller cannot claim another's records, block them
 with a 409 or learn their ids. A slug stays with its service while the service exists, disabled or not.
-It moves only by an audited admin **transfer** to a successor service. A deleted service's slug stays
-reserved until it is transferred, or released once none of its work items is open.
+It moves only by an audited admin **transfer** to a successor service. A disabled (retired) service's
+slug stays reserved until it is transferred, or released once none of its work items is open.
 
 A transfer never rewrites `created_by` (S2 keeps the true creator). For a service caller, S5's "what it
 created" follows one precedence rule. **If the work item has a `source_system`, the slug decides:** the
@@ -118,7 +118,7 @@ applies only where there is one. It does not apply to a person acting through a 
 `entity:ticket:transition` on a service key (422 `SERVICE_VERB_NOT_YET_AVAILABLE`), and the
 third-party transitions route refuses a service caller (403). The same change lifts both.
 
-**Residual, accepted by the reviewer 2026-12-24:** before outcomes exist, an admin could flag a
+**Residual, accepted by the reviewer (abmish) 2026-12-24** ([PR #1484 comment](https://github.com/TinyPhi/OpenWind/pull/1484#issuecomment-8030024402), point 3): before outcomes exist, an admin could flag a
 non-terminal step that is really an approval. It is off by default, per transition and audited. When
 transition-outcomes lands, every flagged transition is reviewed, and one given a deciding outcome loses
 the flag.

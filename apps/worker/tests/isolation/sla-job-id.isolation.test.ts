@@ -7,6 +7,10 @@
  * job id fails here and not in production.
  *
  * Real Redis and real BullMQ; no mocks.
+ *
+ * It sits in tests/isolation/ because that is the folder CI runs against a real Redis, not because
+ * it checks tenant isolation: it checks BullMQ's rule for a job id. Do not move it into the unit
+ * suite, where the queue would have to be replaced again.
  */
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";

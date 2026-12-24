@@ -46,6 +46,10 @@ The query lists **every** dead-lettered SLA event on the instance, not only the 
 48 hours. A row whose `fire_at` is not a timestamp was dead-lettered for a malformed time, not for being late: read its
 outbox row (`original_event_id`) instead of counting it as a missed breach.
 
+On a row from the broken builds, `created_at` (shown as `dead_lettered_at`) is usually when the **fixed** build first ran and
+dead-lettered it, not when the breach was missed. `fire_at` is when the breach should have fired, so read that column
+for the time of the miss and use `created_at` only to filter.
+
 ## What to do
 
 1. Run the query on each instance you upgrade, and keep the result with the upgrade notes.

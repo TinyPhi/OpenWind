@@ -16,6 +16,12 @@ function makeQ(result: () => unknown[]) {
   return q;
 }
 
+const { mockReschedule } = vi.hoisted(() => ({
+  mockReschedule: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock("./engine.js", () => ({ rescheduleDueDate: mockReschedule }));
+
 const mockUpdateWhere = vi.fn().mockResolvedValue([]);
 const mockExecute = vi.fn().mockResolvedValue([]);
 
@@ -47,6 +53,7 @@ vi.mock("drizzle-orm", () => ({
   eq: vi.fn((col, val) => ({ col, val, op: "eq" })),
   and: vi.fn((...args) => ({ args, op: "and" })),
   isNull: vi.fn((col) => ({ col, op: "isNull" })),
+  isNotNull: vi.fn((col) => ({ col, op: "isNotNull" })),
   inArray: vi.fn((col, vals) => ({ col, vals, op: "inArray" })),
   sql: Object.assign(
     vi.fn((s) => ({ raw: s })),
@@ -208,6 +215,31 @@ describe("restoreEntity", () => {
     expect(flatArgs).toContain("to_instance_id");
     expect(flatArgs).toContain(CHILD_A);
     expect(flatArgs).toContain("relation_type");
+  });
+
+  it("writes a fresh schedule for each restored ticket whose due date is ahead, and not for a passed one", async () => {
+    const ahead = new Date(Date.now() + 3 * 86_400_000);
+    const passed = new Date(Date.now() - 86_400_000);
+    mockSelectSeq.push(() => [{ id: PARENT_ID, deletedAt: ARCHIVE_TS }]);
+    mockSelectSeq.push(() => [{ toInstanceId: CHILD_A }]); // collect: one child
+    mockSelectSeq.push(() => [{ deletedAt: ARCHIVE_TS }]); // CHILD_A in the batch
+    mockSelectSeq.push(() => []); // CHILD_A's children
+    mockSelectSeq.push(() => [
+      { id: PARENT_ID, entityTypeId: "etype-1", dueDate: ahead },
+      { id: CHILD_A, entityTypeId: "etype-1", dueDate: passed },
+    ]);
+
+    await restoreEntity(dbMock as never, TENANT, PARENT_ID);
+
+    expect(mockReschedule).toHaveBeenCalledTimes(1);
+    expect(mockReschedule).toHaveBeenCalledWith(
+      dbMock,
+      TENANT,
+      PARENT_ID,
+      "etype-1",
+      null,
+      ahead,
+    );
   });
 
   it("does not restore descendants archived at a different time", async () => {
