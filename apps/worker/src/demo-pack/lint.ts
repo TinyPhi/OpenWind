@@ -67,12 +67,66 @@ function escapeRegExp(s: string): string {
 }
 
 const SQL_OUTBOUND_URL = /https?:\/\/[^\s'"`,;)]+/gi;
-const SQL_OUTBOUND_TYPE =
-  /"type"\s*:\s*"(webhook|connector(?:[._-][a-z0-9_-]+)?|http(?:[._-][a-z0-9_-]+)?|slack|email|notify|sms|whatsapp|dispatch_severity_notification)"/gi;
-// Review aid only, not a hard security guarantee: SQL can construct JSON dynamically
-// (e.g., concatenation, jsonb_set, variables), so this regex catches common literal patterns only.
-const SQL_JSONB_OUTBOUND_TYPE =
-  /\bjsonb_build_object\s*\([^)]{0,500}'type'\s*,\s*'(webhook|connector(?:[._-][a-z0-9_-]+)?|http(?:[._-][a-z0-9_-]+)?|slack|email|notify|sms|whatsapp|dispatch_severity_notification)'/gi;
+const OUTBOUND_TYPE_PATTERN =
+  "(webhook|connector(?:[._-][a-z0-9_-]+)?|http(?:[._-][a-z0-9_-]+)?|slack|email|notify|sms|whatsapp|dispatch_severity_notification)";
+const SQL_OUTBOUND_TYPE = new RegExp(
+  String.raw`"type"\s*:\s*"${OUTBOUND_TYPE_PATTERN}"`,
+  "gi",
+);
+const SQL_JSONB_BUILD_OBJECT = /\bjsonb_build_object\s*\(/gi;
+const SQL_JSONB_TYPE_PAIR = new RegExp(
+  String.raw`'type'\s*,\s*'${OUTBOUND_TYPE_PATTERN}'`,
+  "gi",
+);
+
+/**
+ * Finds `'type', '<outbound>'` literals inside any `jsonb_build_object(...)` call,
+ * tracking balanced parentheses while ignoring single-quoted SQL string literals so
+ * nested calls like `jsonb_build_object('config', jsonb_build_object('a', 1), 'type', 'webhook')`
+ * are still caught. Review aid only, not a hard security guarantee (SQL can build JSON dynamically).
+ */
+function findJsonbOutboundTypes(
+  text: string,
+): Array<{ index: number; type: string }> {
+  const results: Array<{ index: number; type: string }> = [];
+  const seen = new Set<string>();
+  for (const call of text.matchAll(SQL_JSONB_BUILD_OBJECT)) {
+    const start = call.index + call[0].length;
+    let depth = 1;
+    let inString = false;
+    let i = start;
+    while (i < text.length && depth > 0) {
+      const ch = text[i];
+      if (inString) {
+        if (ch === "'") {
+          if (text[i + 1] === "'") {
+            i += 2;
+            continue;
+          }
+          inString = false;
+        }
+      } else if (ch === "'") {
+        inString = true;
+      } else if (ch === "(") {
+        depth++;
+      } else if (ch === ")") {
+        depth--;
+      }
+      i++;
+    }
+    const body = text.slice(start, depth === 0 ? i - 1 : text.length);
+    for (const pair of body.matchAll(SQL_JSONB_TYPE_PAIR)) {
+      const absIndex = start + pair.index;
+      const type = (pair[1] as string).toLowerCase();
+      const key = `${absIndex}:${type}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        results.push({ index: absIndex, type });
+      }
+    }
+  }
+  return results;
+}
 
 function isTargetDeclared(
   target: string,
@@ -147,14 +201,13 @@ export function lintPackFiles(
             });
           }
         }
-        for (const match of file.text.matchAll(SQL_JSONB_OUTBOUND_TYPE)) {
-          const type = (match[1] as string).toLowerCase();
-          if (!isTypeDeclared(type, outboundActions)) {
-            const line = file.text.slice(0, match.index).split("\n").length;
+        for (const hit of findJsonbOutboundTypes(file.text)) {
+          if (!isTypeDeclared(hit.type, outboundActions)) {
+            const line = file.text.slice(0, hit.index).split("\n").length;
             issues.push({
               file: file.path,
               path: `line ${line}`,
-              message: `undeclared outbound action "${type}" in solution pack SQL`,
+              message: `undeclared outbound action "${hit.type}" in solution pack SQL`,
             });
           }
         }

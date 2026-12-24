@@ -48,6 +48,7 @@ const mockState = {
   insertedTables: [] as string[],
   updatedTables: [] as string[],
   upsertedPackVersion: null as Record<string, unknown> | null,
+  platformAuditRows: [] as Array<{ id: string }>,
 };
 
 const mockRecordPlatformAdminAction = vi.fn().mockResolvedValue(undefined);
@@ -59,6 +60,7 @@ const TABLE_NAMES = {
   tenants: "tenants",
   tenantUsers: "tenantUsers",
   tenantPackVersions: "tenantPackVersions",
+  platformAdminAuditLog: "platformAdminAuditLog",
   automationRules: "automationRules",
   scheduleRules: "scheduleRules",
   entityTypes: "entityTypes",
@@ -79,6 +81,8 @@ function makeTx() {
               return mockState.ownerExists ? [{ userId: OWNER_ID }] : [];
             if (table === TABLE_NAMES.tenantPackVersions)
               return mockState.packVersionRow ? [mockState.packVersionRow] : [];
+            if (table === TABLE_NAMES.platformAdminAuditLog)
+              return mockState.platformAuditRows;
             if (table === TABLE_NAMES.automationRules)
               return mockState.automationRows;
             if (table === TABLE_NAMES.scheduleRules)
@@ -127,6 +131,7 @@ vi.mock("@platform/db", () => ({
   tenants: "tenants",
   tenantUsers: "tenantUsers",
   tenantPackVersions: "tenantPackVersions",
+  platformAdminAuditLog: "platformAdminAuditLog",
   automationRules: "automationRules",
   scheduleRules: "scheduleRules",
   entityTypes: "entityTypes",
@@ -143,6 +148,9 @@ vi.mock("@platform/db", () => ({
     mockExecuteRawInTenantContext(...args),
   recordPlatformAdminAction: (...args: unknown[]) =>
     mockRecordPlatformAdminAction(...args),
+  withPlatformAdminContext: async (
+    fn: (tx: ReturnType<typeof makeTx>) => Promise<unknown>,
+  ) => fn(makeTx()),
   withTenantContext: async (
     _tenantId: string,
     fn: (tx: ReturnType<typeof makeTx>) => Promise<unknown>,
@@ -252,6 +260,7 @@ describe("solution pack apply", () => {
     mockState.insertedTables = [];
     mockState.updatedTables = [];
     mockState.upsertedPackVersion = null;
+    mockState.platformAuditRows = [];
   });
 
   it("enforces mode gate: solution refuses sandbox, demo refuses real", async () => {
@@ -288,8 +297,10 @@ describe("solution pack apply", () => {
     ).rejects.toThrow("--actor");
   });
 
-  it("treats re-applying the same version as a no-op", async () => {
+  it("treats re-applying the same version as a no-op and backfills missing platform audit entry", async () => {
+    // 1. Audit already present -> no-op, no audit write.
     mockState.packVersionRow = { appliedVersion: 1, rowHashes: {} };
+    mockState.platformAuditRows = [{ id: "audit-1" }];
     const result = await applyPack(solutionPack(1), {
       tenantId: TENANT_ID,
       ownerUserId: OWNER_ID,
@@ -300,6 +311,29 @@ describe("solution pack apply", () => {
     expect(mockState.updatedTables).toEqual([]);
     expect(mockWriteAuditEntry).not.toHaveBeenCalled();
     expect(mockRecordPlatformAdminAction).not.toHaveBeenCalled();
+
+    // 2. Prior run committed apply but platform audit write failed -> retry backfills it.
+    mockState.platformAuditRows = [];
+    const retryResult = await applyPack(solutionPack(1), {
+      tenantId: TENANT_ID,
+      ownerUserId: OWNER_ID,
+      actorSub: ACTOR_SUB,
+    });
+    expect(retryResult.skipped).toBe(true);
+    expect(mockWriteAuditEntry).not.toHaveBeenCalled();
+    expect(mockRecordPlatformAdminAction).toHaveBeenCalledTimes(1);
+    expect(mockRecordPlatformAdminAction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorSub: ACTOR_SUB,
+        action: "pack.applied",
+        targetTenantId: TENANT_ID,
+        metadata: expect.objectContaining({
+          packId: "acme-sol",
+          version: 1,
+          mode: "solution",
+        }),
+      }),
+    );
   });
 
   it("dry-run writes nothing to config tables, version table, or audit logs", async () => {
@@ -421,22 +455,20 @@ describe("solution pack apply", () => {
         updatedAt: now,
       },
     ];
-    const refused = await applyPack(solutionPack(2, v2Actions), {
-      tenantId: TENANT_ID,
-      ownerUserId: OWNER_ID,
-      actorSub: ACTOR_SUB,
-      now,
-    });
-    expect(refused.refusedEdits).toHaveLength(1);
-    expect(refused.refusedEdits?.[0]?.name).toBe("Auto Hook");
-    expect(refused.refusedEdits?.[0]?.reason).toContain(
-      "modified by the tenant",
-    );
+    await expect(
+      applyPack(solutionPack(2, v2Actions), {
+        tenantId: TENANT_ID,
+        ownerUserId: OWNER_ID,
+        actorSub: ACTOR_SUB,
+        now,
+      }),
+    ).rejects.toThrow("modified by the tenant");
     expect(mockState.updatedTables).toEqual([]);
-    expect(mockState.insertedTables).not.toContain(
-      TABLE_NAMES.tenantPackVersions,
-    );
-    expect(mockState.upsertedPackVersion).toBeNull();
+    // appliedVersion stays at v1; only lastError is recorded by the catch handler.
+    expect(mockState.upsertedPackVersion).toMatchObject({
+      appliedVersion: 1,
+      lastError: "PackApplyError",
+    });
     expect(mockWriteAuditEntry).not.toHaveBeenCalled();
     expect(mockRecordPlatformAdminAction).not.toHaveBeenCalled();
   });
@@ -521,17 +553,21 @@ describe("solution pack apply", () => {
         priority: 99,
       },
     ];
-    const refused = await applyPack(packWithSql(2), {
-      tenantId: TENANT_ID,
-      ownerUserId: OWNER_ID,
-      actorSub: ACTOR_SUB,
-    });
-    expect(refused.refusedEdits).toHaveLength(1);
+    await expect(
+      applyPack(packWithSql(2), {
+        tenantId: TENANT_ID,
+        ownerUserId: OWNER_ID,
+        actorSub: ACTOR_SUB,
+      }),
+    ).rejects.toThrow("rolled back");
     expect(mockExecuteRawInTenantContext).not.toHaveBeenCalled();
     // Only the advisory lock execute call ran inside tx; no config SQL executed.
     expect(mockState.executeCalls).toHaveLength(1);
-    // Version table and completed audit entries must not be written when edits are refused.
-    expect(mockState.upsertedPackVersion).toBeNull();
+    // appliedVersion stays at v1 and completed audit entries must not be written when edits are refused.
+    expect(mockState.upsertedPackVersion).toMatchObject({
+      appliedVersion: 1,
+      lastError: "PackApplyError",
+    });
     expect(mockWriteAuditEntry).not.toHaveBeenCalled();
     expect(mockRecordPlatformAdminAction).not.toHaveBeenCalled();
 
@@ -606,18 +642,16 @@ describe("solution pack apply", () => {
       },
     ];
 
-    const result = await applyPack(pack, {
-      tenantId: TENANT_ID,
-      ownerUserId: OWNER_ID,
-      actorSub: ACTOR_SUB,
-      now,
-    });
-    expect(result.refusedEdits).toHaveLength(1);
-    expect(result.refusedEdits?.[0]).toEqual({
-      kind: "schedule_rule",
-      name: "Daily Check",
-      reason: "row was modified by the tenant since the previous pack apply",
-    });
+    await expect(
+      applyPack(pack, {
+        tenantId: TENANT_ID,
+        ownerUserId: OWNER_ID,
+        actorSub: ACTOR_SUB,
+        now,
+      }),
+    ).rejects.toThrow(
+      'schedule_rule "Daily Check": row was modified by the tenant since the previous pack apply',
+    );
     expect(mockState.updatedTables).toEqual([]);
   });
 
@@ -636,18 +670,15 @@ describe("solution pack apply", () => {
       },
     ];
 
-    const result = await applyPack(solutionPack(2), {
-      tenantId: TENANT_ID,
-      ownerUserId: OWNER_ID,
-      actorSub: ACTOR_SUB,
-    });
-    expect(result.refusedEdits).toEqual([
-      {
-        kind: "automation_rule",
-        name: "Auto Hook",
-        reason: "existing row is not managed by this pack",
-      },
-    ]);
+    await expect(
+      applyPack(solutionPack(2), {
+        tenantId: TENANT_ID,
+        ownerUserId: OWNER_ID,
+        actorSub: ACTOR_SUB,
+      }),
+    ).rejects.toThrow(
+      'automation_rule "Auto Hook": existing row is not managed by this pack',
+    );
     expect(mockState.updatedTables).toEqual([]);
   });
 

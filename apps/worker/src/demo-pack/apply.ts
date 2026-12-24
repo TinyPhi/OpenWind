@@ -25,10 +25,12 @@ import {
   entityInstances,
   entityTypes,
   executeRawInTenantContext,
+  platformAdminAuditLog,
   recordPlatformAdminAction,
   tenantPackVersions,
   tenants,
   tenantUsers,
+  withPlatformAdminContext,
   withTenantContext,
   workflows,
   workflowTransitions,
@@ -465,6 +467,40 @@ function formatLastError(err: unknown): string {
   return summary.slice(0, 200);
 }
 
+async function ensurePlatformAuditRecorded(
+  tenantId: string,
+  packId: string,
+  version: number,
+  actorSub: string,
+): Promise<void> {
+  const existingAudit = await withPlatformAdminContext((tx) =>
+    tx
+      .select({ id: platformAdminAuditLog.id })
+      .from(platformAdminAuditLog)
+      .where(
+        and(
+          eq(platformAdminAuditLog.action, "pack.applied"),
+          eq(platformAdminAuditLog.targetTenantId, tenantId),
+          sql`${platformAdminAuditLog.metadata} ->> 'packId' = ${packId}`,
+          sql`${platformAdminAuditLog.metadata} ->> 'version' = ${String(version)}`,
+        ),
+      )
+      .limit(1),
+  );
+  if (existingAudit.length === 0) {
+    await recordPlatformAdminAction({
+      actorSub,
+      action: "pack.applied",
+      targetTenantId: tenantId,
+      metadata: {
+        packId,
+        version,
+        mode: "solution",
+      },
+    });
+  }
+}
+
 async function applySolutionPack(
   pack: LoadedPack,
   opts: ApplyOptions,
@@ -533,8 +569,17 @@ async function applySolutionPack(
     ]);
   }
 
-  // Idempotent: re-applying the exact same version is a no-op.
+  // Idempotent: re-applying the exact same version is a no-op, except when a prior
+  // run committed the apply and failed before recording platform_admin_audit_log.
   if (precheck?.appliedVersion === pack.manifest.version) {
+    if (!dryRun) {
+      await ensurePlatformAuditRecorded(
+        tenantId,
+        pack.manifest.id,
+        pack.manifest.version,
+        actorSub,
+      );
+    }
     return {
       tenantId,
       packId: pack.manifest.id,
@@ -654,7 +699,16 @@ async function applySolutionPack(
         pack.plan,
       );
 
-      if (!dryRun && tracking.refusedEdits.length === 0) {
+      if (!dryRun && tracking.refusedEdits.length > 0) {
+        throw new PackApplyError([
+          `solution pack "${pack.manifest.id}" v${pack.manifest.version} rolled back — ${tracking.refusedEdits.length} managed row(s) refused:`,
+          ...tracking.refusedEdits.map(
+            (e) => `${e.kind} "${e.name}": ${e.reason}`,
+          ),
+        ]);
+      }
+
+      if (!dryRun) {
         await runConfigSqlInTx(tx, pack, tenantId);
         await tx
           .insert(tenantPackVersions)
@@ -751,6 +805,16 @@ async function applySolutionPack(
   }
 
   if (txResult.skipped) {
+    // Recover from a prior run where the pack committed but the post-commit
+    // platform_admin_audit_log write failed or crashed before completing.
+    if (!dryRun) {
+      await ensurePlatformAuditRecorded(
+        tenantId,
+        pack.manifest.id,
+        pack.manifest.version,
+        actorSub,
+      );
+    }
     return {
       tenantId,
       packId: pack.manifest.id,
@@ -772,7 +836,7 @@ async function applySolutionPack(
     };
   }
 
-  if (!dryRun && tracking.refusedEdits.length === 0) {
+  if (!dryRun) {
     try {
       await recordPlatformAdminAction({
         actorSub,
@@ -806,18 +870,6 @@ async function applySolutionPack(
         refusedEdits: tracking.refusedEdits.length,
       },
       "solution pack applied",
-    );
-  } else if (!dryRun && tracking.refusedEdits.length > 0) {
-    logger.warn(
-      {
-        tenantId,
-        pack: pack.manifest.id,
-        version: pack.manifest.version,
-        mode: "solution",
-        plannedChanges: tracking.plannedChanges.length,
-        refusedEdits: tracking.refusedEdits.length,
-      },
-      "solution pack apply had refused tenant edits — applied_version not advanced and pack.applied audit not written",
     );
   }
 

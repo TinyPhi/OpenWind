@@ -630,6 +630,23 @@ describe("solution pack mode", () => {
     ]);
   });
 
+  it("catches undeclared outbound type in nested jsonb_build_object SQL", () => {
+    const issues = lintPackFiles(
+      [
+        {
+          path: "config/001_nested.sql",
+          text: "INSERT INTO automation_rules (actions) VALUES (jsonb_build_array(jsonb_build_object('config', jsonb_build_object('a', 1), 'type', 'webhook')));",
+        },
+      ],
+      [],
+      { mode: "solution", outboundActions: [] },
+    );
+    expect(issues).toHaveLength(1);
+    expect(issues[0]?.message).toContain(
+      'undeclared outbound action "webhook" in solution pack SQL',
+    );
+  });
+
   it("rejects undeclared dispatch_severity_notification in solution mode", () => {
     const solManifest = PackManifestSchema.parse({
       id: "sol-sev",
