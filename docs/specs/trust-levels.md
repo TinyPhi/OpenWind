@@ -36,8 +36,12 @@ both evidenced and source-confirmed, and shows both.
 R1: A closed work item carries its level.
 ✓ Closed by a person with no evidence: `self-reported`. Closed with the required evidence:
 `evidenced`.
-✓ A source update with `sourceDone: true` on a closed work item adds `source-confirmed`; on an open
-one it changes neither the state nor the level.
+✓ A source update with `sourceDone: true` on a closed work item adds `source-confirmed`.
+✓ On an open work item it is **remembered**, not lost: the work item stores `sourceDoneAt`, shows "source
+reports done" and changes neither its state nor a level. When it closes, it gets `source-confirmed`
+as well as its own level.
+✓ A later update with `sourceDone: false` while it is open clears `sourceDoneAt`; after it closes,
+nothing removes `source-confirmed` (R2).
 ✓ The level shows on the work item and in its list row, and a count of closed work can be split by
 level.
 ✓ A closing `work_item.transitioned` carries `trustLevel`.

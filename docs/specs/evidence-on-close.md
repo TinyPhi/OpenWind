@@ -1,6 +1,6 @@
 # Evidence on close
 
-> A closing transition can require evidence (a file, a link or a reference number), and OpenWind keeps
+> A transition into a terminal state (a **closing transition**) can require evidence (a file, a link or a reference number), and OpenWind keeps
 > what it accepted as part of the decision's audit.
 
 status: draft
@@ -17,12 +17,12 @@ decision. Any workflow can use it, whether or not the work item came from a sour
 
 ## §C Constraints
 
-| constraint | value                                                                                                           |
-| ---------- | --------------------------------------------------------------------------------------------------------------- |
-| files      | the existing upload, malware scan and storage path (`@platform/files`; ADR-012 Phase D for the third-party API) |
-| links      | never fetched by OpenWind (no SSRF surface, no content OpenWind did not choose to accept)                       |
-| erasure    | ADR-015: user erasure and tenant purge must still be able to remove personal data                               |
-| depends on | [transition-outcomes](transition-outcomes.md) for which transitions close a work item                           |
+| constraint | value                                                                                                                                                                                                                                                                                        |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| files      | the existing upload, malware scan and storage path (`@platform/files`; ADR-012 Phase D for the third-party API)                                                                                                                                                                              |
+| links      | never fetched by OpenWind (no SSRF surface, no content OpenWind did not choose to accept)                                                                                                                                                                                                    |
+| erasure    | ADR-015: user erasure and tenant purge must still be able to remove personal data                                                                                                                                                                                                            |
+| closing    | a closing transition is any transition into a state the workflow marks terminal. It sets the work item's `closed_at` (ADR-012 Amendment 2 C1, a platform column on every work item). This spec does not depend on transition-outcomes; it shows a transition's outcome where one is declared |
 
 ## §I Interfaces
 
@@ -36,15 +36,15 @@ Every accepted item records who accepted it (the person or service that made the
 and on which transition. A link is a pointer that can break or change; only an attached copy captures
 the page, and a transition's rule can require one.
 
-Declared on the workflow: per transition, which evidence kinds are required (none, any, or a named
+Declared on the workflow: per closing transition, which evidence kinds are required (none, any, or a named
 kind), and whether a link needs a file copy.
 
 ## §R Requirements
 
 R1: A transition can require evidence.
-✓ A transition configured to require evidence, called without it, returns 422 and the state is
+✓ A closing transition configured to require evidence, called without it, returns 422 and the state is
 unchanged.
-✓ A transition whose rule requires a copy with a link, given a link without one, returns 422.
+✓ A closing transition whose rule requires a copy with a link, given a link without one, returns 422.
 
 R2: OpenWind keeps what it accepted.
 ✓ With a file, the stored SHA-256 equals the hash of the uploaded bytes; a file that fails the
@@ -77,12 +77,12 @@ pseudonymised as ADR-015 pseudonymises every other actor reference, not kept as 
 
 ## §T Tasks
 
-| id  | task                                                                  | phase | status | depends                 |
-| --- | --------------------------------------------------------------------- | ----- | ------ | ----------------------- |
-| T1  | Owner sign-off; `/spec-review`; any ADR text written by a human       | 0     | todo   | —                       |
-| T2  | Evidence rule on transitions; kinds; refusal without evidence (R1)    | 1     | todo   | T1, transition-outcomes |
-| T3  | Storage, hashes, who and when, audit entry (R2)                       | 1     | todo   | T2                      |
-| T4  | Immutability; erasure and purge with tombstones; isolation tests (R3) | 1     | todo   | T3                      |
+| id  | task                                                                  | phase | status | depends            |
+| --- | --------------------------------------------------------------------- | ----- | ------ | ------------------ |
+| T1  | Owner sign-off; `/spec-review`; any ADR text written by a human       | 0     | todo   | —                  |
+| T2  | Evidence rule on transitions; kinds; refusal without evidence (R1)    | 1     | todo   | T1, C1 `closed_at` |
+| T3  | Storage, hashes, who and when, audit entry (R2)                       | 1     | todo   | T2                 |
+| T4  | Immutability; erasure and purge with tombstones; isolation tests (R3) | 1     | todo   | T3                 |
 
 ## §B Bugs / Backprop Log
 

@@ -5,9 +5,9 @@
 > protected from agent edits, so the text lives here until then. Delete this file in the PR that
 > places it.
 
-status: draft. **Do not place yet:** the reviewer (abmish) records a decision on each answer it
-rests on, as dated comments on PR #1484 (Q-1, Q-3 and Q-10 at least). Each decision below names its
-question.
+status: draft. **Do not place yet.** The reviewer (abmish) recorded a decision on every answer on
+2026-12-24 (PR #1484), with conditions; this revision meets them. It is placed as Proposed only after
+the reviewer re-reviews the fixes for their second review.
 created: 2026-12-24
 updated: 2026-12-24
 spec: [integration-contract](integration-contract.md) (#1472, PR #1484)
@@ -59,34 +59,46 @@ what that product sends and receives. Facts checked against the code on 2026-12-
 
 A work item may carry a source block: `source_system`, `external_ref`, `source_url`,
 `source_version`, `source_revision` and `source_updated_at`. These are platform columns on every work
-item, not fields each workflow declares, so that at most one **open** work item per (tenant,
-workflow, `source_system`, `external_ref`) can be a database constraint.
+item, not fields each workflow declares, so that at most one **open**, not deleted, work item per
+(tenant, workflow, `source_system`, `external_ref`) can be a database constraint.
 
-`source_system` is never taken from a request. It is the creating caller's own source slug, set when
-the service is registered, the inbound webhook installed or the partner key minted, and unique in the
-tenant. So one caller cannot claim another's records, block them with a 409 or learn their ids.
+`source_system` is never taken from a request. It is stored in one place, a `source_slug` column on
+`registered_services` (Amendment 1's table, #1489), unique per tenant. An inbound webhook installation
+acts as a registered service and uses its slug. A partner key acting with a person cannot send a
+source block (422 `SOURCE_NOT_REGISTERED`). So one caller cannot claim another's records, block them
+with a 409 or learn their ids. A slug stays with its service while the service exists, disabled or not.
+It moves only by an audited admin **transfer** to a successor service, which then reaches the old
+service's work items in place of it (S5's "what it created" follows the slug). A deleted service's
+slug stays reserved until it is transferred, or released once none of its work items is open.
 
 A second create by the same caller for an open pair returns 409 `SOURCE_REF_OPEN` with the existing
-id. The pair may be reused once the work item is terminal. Whether a state is terminal is workflow
-configuration in another table, and a partial unique index cannot refer to one, so the work item gets
-its own `closed_at`, empty while open, set and cleared by every transition (including bulk,
-automation and state-override ones). The index is partial on `closed_at IS NULL`. This changes the
-entity-engine data model, so the build follows the migration rules (RLS, an explicit tenant filter,
-an analytics annotation, isolation tests).
+id. The pair may be reused once the work item is terminal or deleted. Whether a state is terminal is
+workflow configuration in another table, and a partial unique index cannot refer to one, so the work
+item gets its own `closed_at`, empty while open, set and cleared by every transition (including bulk,
+automation and state-override ones). The index is partial on `closed_at IS NULL AND deleted_at IS
+NULL`. This changes the entity-engine data model, so the build follows the migration rules (RLS, an
+explicit tenant filter, an analytics annotation, isolation tests).
 
-### Decision C2: a decision keeps what it was made on, and the source never decides (Q-2, Q-13)
+### Decision C2: a decision keeps what it was made on, and a service never decides (Q-2, Q-13)
 
-Applies only to work items with a source block, and only to deciding transitions (outcome `approved`
-or `rejected`, as the transition-outcomes spec defines them). Other transitions are unchanged.
+**The version check** applies only to work items with a source block, and only to deciding
+transitions (outcome `approved` or `rejected`, as the transition-outcomes spec defines them). Other
+transitions and ordinary work items are unchanged. A deciding transition made by a person carries
+the `source_version` they were shown, on the internal transition route, the bulk state route (per
+item) and the admin-ui transition modal. If it no longer equals the work item's, the transition is
+refused with 409 `SOURCE_CHANGED` and nothing is recorded; in a bulk call, only that item fails. An
+accepted decision records the version, the revision and a **snapshot of the copied fields**, as its
+own row linked from the audit entry, so what was approved can always be shown. The snapshot keeps the
+fields' sensitivity tags, is redacted as the live copy is, and is reached by user erasure and tenant
+purge (ADR-015). An automation, SLA or admin-override transition reads the current version and is
+never refused.
 
-A deciding transition made by a person carries the `source_version` they were shown. If it no longer
-equals the work item's, the transition is refused with 409 `SOURCE_CHANGED` and nothing is recorded.
-An accepted decision's audit entry records the version, the revision and a **snapshot of the copied
-fields** at that moment, so what was approved can always be shown after later updates. An automation
-or SLA transition reads the current version and is never refused.
-
-A service may not make a deciding transition on any work item (403 `TRANSITION_FORBIDDEN`): the side
-that asked is not the side that decides.
+**Who may transition:** a service (actor `service:<id>`) may make only transitions its workflow marks
+`servicePermitted`, false by default; any other returns 403 `TRANSITION_FORBIDDEN`. A deciding
+transition, or a transition into a terminal state with no declared outcome, cannot be marked (422 on
+save). Until outcomes exist, that means no terminal transition can be marked. A service reaches only
+the work items it created, all of which carry a source block, so this rule and the version check
+cover the same work items. It does not apply to a person acting through a partner key.
 
 ### Decision C3: a team may stand in for a person on create (Q-3)
 
@@ -110,7 +122,9 @@ work items that caller created, and resolves to the open work item, else the mos
 one, else the standard 404.
 
 Updates are ordered by `source_revision`, an integer the source raises on every change, not by the
-source's clock. A higher revision applies. A lower or equal one does not, the response says why, and
+source's clock. A tool without one derives it from a timestamp as epoch milliseconds (an inbound
+webhook's mapping says which field); an etag or hash can only be `source_version`. A source with
+several writers takes the revision from one serialised counter. A higher revision applies. A lower or equal one does not, the response says why, and
 it is counted on the connection's health; the same revision with a different version is 409
 `SOURCE_REVISION_CONFLICT`, which the source recovers from by sending a higher revision. An admin can
 reset a work item's stored revision, audited, for a source that sent a runaway value. `summary` is
@@ -120,9 +134,11 @@ capped at 4000 characters a value and 16 KB in all.
 
 An outbound event names an assignee by email, never by internal user id, and only to a subscription
 or connector that a tenant administrator installed. Registering such a subscription adds an entry to
-the tenant's record of processing: purpose, recipient, data and that the receiver keeps its own copy.
+the tenant's outbound personal-data register (purpose, recipient, data, and that the receiver keeps its
+own copy), which is built first because none exists in the product today.
 Events held while a connection is disabled sit in the subscription's own delivery store under RLS,
-for at most 7 days; a tenant purge deletes them, and a user erasure removes the person's email from
+for at most 7 days, each with the assignee's user id stored beside it (never sent); a tenant purge
+deletes them, and a user erasure removes the person's email from
 them before they are sent. What has been delivered cannot be recalled by erasure, so the erasure
 runbook notes that the source system holds a copy.
 
@@ -151,10 +167,11 @@ never writes a domain field in a source.
 
 ### Consequences
 
-- **Build work, none started:** the source columns and constraint; the caller's source slug on
-  registration; the create, update and transition payload changes; the decision snapshot; the error
-  codes `SOURCE_REF_OPEN`, `SOURCE_CHANGED`, `SOURCE_REVISION_CONFLICT` and
-  `CONTRACT_VERSION_UNSUPPORTED` in the error handler; the subscription registration for a service;
+- **Build work, none started:** the source columns and constraint; `source_slug` on
+  `registered_services`, with transfer and release; `servicePermitted` on transitions; the
+  outbound personal-data register; the create, update and transition payload changes; the decision snapshot; the error
+  codes `SOURCE_REF_OPEN`, `SOURCE_CHANGED`, `SOURCE_REVISION_CONFLICT`,
+  `SOURCE_VERSION_REQUIRED`, `SOURCE_NOT_REGISTERED`, `SOURCE_SLUG_TAKEN` and `CONTRACT_VERSION_UNSUPPORTED` in the error handler; the subscription registration for a service;
   the write-back field check in the connector runtime. The phase plan is the spec's §T.
 - **Depends on:** #1473 (Amendment 1's service key), #1237 (ADR-010 Decision 3) for events, the
   transition-outcomes spec for C2, #368 for any named write-back connector.

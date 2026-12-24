@@ -31,6 +31,9 @@ after the due time returns 422.
 R2: The engine warns once.
 ✓ A work item still in the state at the warning point emits one warning event; one that leaves the
 state before then emits none.
+✓ Editing an SLA's hours or its warning point reschedules the unsent warnings of open work items to
+the new point. A warning already sent is not sent again. If the new point has already passed and no
+warning was sent, it is sent at once.
 ✓ The integration contract's subscribers receive `work_item.sla_warning` with the due time and the
 time left.
 

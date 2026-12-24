@@ -48,15 +48,16 @@ contract works without any of them; each adds fields to it as an additive change
 | stale work: check-in and escalation         | [stale-work-check-in](stale-work-check-in.md) | `work_item.stale`                                                        |
 | SLA warning point                           | [sla-warning-point](sla-warning-point.md)     | `work_item.sla_warning`                                                  |
 
-R6 and R7 (decisions) need the deciding transitions that transition-outcomes defines, so Phase 2 of
-this spec waits on it.
+R6 and R7 (decisions) need the deciding transitions that transition-outcomes defines, so T8 waits on
+it. Until it lands, D9's rule treats **every transition into a terminal state** as deciding, so Phase 1
+is safe without it.
 
 ## §C Constraints
 
 | constraint          | value                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| authentication      | a product calling the API acts as a **service key** (ADR-012 Amendment 1, build #1473): one registered service in one tenant, actor `service:<id>`, the six ticket verbs, access to what it created, no person token. A partner key acting with a person (ADR-012 Decision 1) may use the same contract                                                                                                                                                                                              |
-| source identity     | the **source system is the caller's, never claimed**: a registered service's source slug, set when it is registered; an inbound webhook installation's, set when it is installed; a partner application's, set when its key is minted. Each is unique in the tenant (D3)                                                                                                                                                                                                                             |
+| authentication      | a product calling the API acts as a **service key** (ADR-012 Amendment 1, build #1473): one registered service in one tenant, actor `service:<id>`, the six ticket verbs, access to what it created, no person token. A partner key acting with a person (ADR-012 Decision 1) keeps today's ticket API and cannot send a source block (422 `SOURCE_NOT_REGISTERED`), because a source belongs to a registered service                                                                                |
+| source identity     | the **source system is the caller's, never claimed**, and is stored in **one place**: a `source_slug` column on `registered_services` (#1489), unique per tenant. An inbound webhook installation acts as a registered service (R13) and uses that service's slug. A slug stays with its service while the service exists, disabled or not, and moves to another service only by an admin transfer (D3)                                                                                              |
 | idempotency         | `Idempotency-Key` is **mandatory** on a service's create and transition calls (ADR-012 S8). It stays optional for a partner key                                                                                                                                                                                                                                                                                                                                                                      |
 | outbound delivery   | an ADR-010 Decision 3 **event subscription** (`event_subscriptions`, build #1237, not started): a URL and an event filter registered in the caller's own tenant, delivered on the ADR-009 infrastructure (its own queue and retry tail, HMAC over `deliveryId.timestamp.body` in `X-OpenWind-Signature`, a stable `X-OpenWind-Delivery-Id`, a per-attempt SSRF check, a per-attempt record, the per-installation kill switch). Not the automation `webhook` action, and not a connector installation |
 | write-back          | through an ADR-009 connector installation (`ConnectorContext.callApi()`: credentials never seen by connector code, the per-connector egress allow-list, a per-call SSRF check, the attempt record, the kill switch). No named connector exists yet (#368)                                                                                                                                                                                                                                            |
@@ -89,9 +90,16 @@ configuration on the workflow; once the module manifest exists, a process pack d
 The product may update them at any time; OpenWind users cannot edit them.
 
 **D3. The source reference is the identity across systems, and the caller owns its half.**
-(`sourceSystem`, `externalRef`) names one source record in a tenant. `sourceSystem` comes from the
-caller's registration and is never accepted from a request (§C), so one service cannot claim
-another's records. At most one **open** work item per workflow carries a given pair (R2).
+(`sourceSystem`, `externalRef`) names one source record in a tenant. `sourceSystem` is the caller's
+registered service's `source_slug` and is never accepted from a request (§C), so one service cannot
+claim another's records. At most one **open**, not deleted, work item per workflow carries a given pair
+(R2).
+
+A slug is never reused by an unrelated service. To replace a service, a tenant admin **transfers** its
+slug to the successor in one audited action: the old service is disabled if it is not already, the
+successor takes the slug, and the old service's work items, open and closed, become the successor's
+"what it created" (ADR-012 S5). A slug whose service was deleted stays reserved until it is
+transferred, or released by an admin once none of its work items is open.
 
 **D4. A decision keeps what it was made on.** Every create or update carries the source record's
 `sourceVersion` (opaque, compared only for equality) and `sourceRevision` (an integer the source raises
@@ -99,7 +107,12 @@ on every change). A deciding transition on a source-linked work item records the
 snapshot of the copied fields the approver saw** (R6).
 
 **D5. Updates and events are ordered.** Inbound updates are ordered by `sourceRevision` alone: a higher
-revision applies, anything else does not and is counted on the connection's health (R5). Each outbound
+revision applies, anything else does not and is counted on the connection's health (R5). A tool with no
+integer revision derives one: a timestamp becomes epoch milliseconds. An etag or a hash cannot order
+anything, so it can only be `sourceVersion`. A source with several writers takes the revision from one
+serialised counter (a row version or a database sequence), not from each writer's clock. A
+timestamp-derived revision is accepted, but two writers in the same millisecond produce a
+`SOURCE_REVISION_CONFLICT`. It clears with the next change, and health counts how often it happens. Each outbound
 event carries a per-work-item `sequence` that only ever increases, plus `occurredAt`; a receiver keeps
 the highest sequence it has applied and ignores lower ones (R9).
 
@@ -118,9 +131,22 @@ performer is recorded as reported by the source; the audit's actor stays the ser
 an inbound webhook installation, or a write-back connector installation) has a health status an admin
 can see. A work item from an unhealthy connection says so wherever it is shown (R14).
 
-**D9. The source never decides its own work item.** A service may create, update the source block,
-comment and make other transitions on what it created, but it may not make a deciding transition
-(segregation of duties: the side that asked is not the side that decides).
+**D9. A service makes only the transitions a workflow permits it, and never a decision.** Each
+transition has a `servicePermitted` flag, **false by default**. A service (actor `service:<id>`) may make
+a transition only where the flag is true. Any other transition returns 403 `TRANSITION_FORBIDDEN`. A
+workflow cannot mark as service-permitted a deciding transition, or any transition into a terminal
+state that declares no outcome: saving one returns 422. Until transition-outcomes lands, no transition
+declares an outcome, so no transition into a terminal state can be service-permitted at all.
+Segregation of duties: the side that asked is not the side that decides.
+
+A service reaches only the work items it created (ADR-012 S5), and every one of them has a source block
+(R1), so "a service's work items" and "source-linked work items it can reach" are the same set. A
+person acting through a partner key is a person, and this rule does not apply to them. The flag ships
+in Phase 1 with the first service transition (T20), so a service is never able to transition freely.
+
+Residual risk, accepted: an admin can mark a non-terminal transition that is in fact an approval as
+service-permitted before transition-outcomes lands. The flag is off by default, is set per transition
+and audited, and once outcomes exist a deciding transition can no longer carry it.
 
 ## §I Interfaces
 
@@ -135,12 +161,12 @@ ADR-009. Everything below is `contractVersion: 1`.
 | `externalRef`     | string ≤ 256     | yes      | the record's id in the product; opaque to OpenWind; any printable characters; only ever sent in a request body, never in a path                               |
 | `sourceUrl`       | https URL ≤ 2048 | no       | the deep link back to the record; shown as a link with its host beside it, and never fetched by OpenWind                                                      |
 | `sourceVersion`   | string ≤ 128     | yes      | opaque; equality is all OpenWind compares                                                                                                                     |
-| `sourceRevision`  | integer ≥ 1      | yes      | raised by the source on every change to the record; orders updates (R5)                                                                                       |
+| `sourceRevision`  | integer ≥ 1      | yes      | raised by the source on every change to the record; orders updates (R5); a tool without one derives it (D5)                                                   |
 | `sourceUpdatedAt` | ISO 8601         | no       | when the product last changed the record; shown, never used for ordering                                                                                      |
 | `summary`         | object           | no       | copied fields; only keys on the workflow's declared list are accepted, others are 422 (R3); each value ≤ 4000 characters serialised, the whole object ≤ 16 KB |
 
-`sourceSystem` is not in the request. A read returns it, taken from the caller's registration (D3).
-A request that sends a `sourceSystem` other than the caller's returns 422 naming the field.
+`sourceSystem` is not in the request. A read returns it, taken from the caller's registered service
+(D3). A request that sends a `sourceSystem` other than the caller's returns 422 naming the field.
 
 The create call is today's `POST /api/v1/tickets` (`workflowId`, `title`, `assignedTo`, `dueDate`,
 `remark`, `fields`, `attachmentIds`) plus a `source` object with the fields above.
@@ -224,8 +250,11 @@ R1: A product creates a work item with a source block.
 `sourceSystem`.
 ✓ A create without `source`, or missing a required source field, returns 422 naming the field.
 ✓ A create whose `source` names a `sourceSystem` other than the caller's returns 422 naming the field.
-✓ A service-key create without `Idempotency-Key` returns 400; the same call with a partner key and a
-person token still succeeds (ADR-012 S8).
+✓ A service-key create without `Idempotency-Key` returns 400 (ADR-012 S8).
+✓ A partner-key create with a `source` block returns 422 `SOURCE_NOT_REGISTERED`; without one it
+behaves as today, with `Idempotency-Key` still optional.
+✓ A service whose registration has no `source_slug` cannot create through the contract: 422
+`SOURCE_NOT_REGISTERED`.
 
 R2: A source record maps to at most one open work item per workflow, within the caller's own source.
 ✓ Two creates by one caller with different `Idempotency-Key`s but the same `externalRef` in one
@@ -236,6 +265,12 @@ item's id, and one work item exists.
 ✓ The same `externalRef` is accepted again once the first work item is in a terminal state; a read by
 the key returns both, newest first.
 ✓ The same pair in another tenant, or another workflow, creates its own work item.
+✓ A soft-deleted work item does not hold the pair: a create after the open work item is deleted
+succeeds.
+✓ After an admin transfers a slug, the successor service reads, updates and transitions the old
+service's work items, and the old service gets 404 on each. The transfer is in the audit log.
+✓ A second service registered with a slug already held in the tenant, including by a disabled or
+deleted service, returns 409 `SOURCE_SLUG_TAKEN`.
 ✓ A same-key retry of a create returns the cached first response (existing idempotency behaviour);
 a same-key call with a different body returns 409 (existing).
 
@@ -283,19 +318,34 @@ denial does.
 R6: On a source-linked work item, a decision keeps what it was made on.
 Applies only to work items with a source block, and only to deciding transitions as
 [transition-outcomes](transition-outcomes.md) defines them. An ordinary work item's transitions are
-unchanged.
+unchanged. Who may make the transition at all is R17.
 ✓ A deciding transition records the work item's `sourceVersion` and `sourceRevision` and a snapshot of
-its `summary` in the transition's audit entry. The work item shows that snapshot next to the decision,
-and a later source update does not change it.
+its `summary`, stored as its own row keyed by work item and transition and linked from the audit
+entry. The work item shows that snapshot next to the decision, and a later source update does not
+change it.
 ✓ The outbound `work_item.transitioned` carries the version as `decidedOnVersion`.
-✓ A deciding transition made by a person carries the `sourceVersion` they were shown. If it no
-longer equals the work item's, the transition is refused with 409 `SOURCE_CHANGED` and nothing is
-recorded (Q-2). Without it, the transition returns 422.
-✓ A deciding transition made by an automation or the SLA path reads the work item's current version
-when it runs, records it with the snapshot, and is never refused for `SOURCE_CHANGED`.
-✓ A deciding transition attempted by a service returns 403 `TRANSITION_FORBIDDEN` and nothing is
-recorded (D9). Its other transitions behave as today.
+✓ A deciding transition made by a person through `POST /entities/:id/transitions`
+(`execute-transition.ts`) carries the `sourceVersion` they were shown. The admin-ui transition modal
+(`transition-modal.tsx`, opened from the workflow records list and the workflow detail page) shows
+the copied fields it is deciding on and sends the version it showed. If the version no longer equals
+the work item's, the transition is refused with 409 `SOURCE_CHANGED` and nothing is recorded (Q-2).
+Without it, the transition returns 422 `SOURCE_VERSION_REQUIRED`.
+✓ A bulk state change (`POST /entities/bulk/state`) takes an optional `sourceVersion` per item. A
+deciding move of a source-linked item without one, or with a stale one, fails as that item's entry
+in the response's `errors` (`SOURCE_VERSION_REQUIRED` or `SOURCE_CHANGED`), and the other items
+proceed.
+✓ A deciding transition made by an automation or the SLA path, or an admin state override into a
+terminal state (`override-state.ts`), reads the work item's current version when it runs, records it
+with the snapshot, and is never refused for `SOURCE_CHANGED`.
 ✓ A transition on a work item without a source block needs no version and records none.
+✓ The snapshot keeps each field's sensitivity tag. A `pii` or `financial` value in it is shown only to
+a role that may see that field on the live work item, and is redacted in every third-party read and
+outbound event, as R3 does for the live copy. A test reads the snapshot as each role and as a partner
+key.
+✓ A user erasure (ADR-015) clears the erased person's data from decision snapshots by the same rule it
+applies to the work item's own `pii` fields, keeping the field names and "erased on <date>". A tenant
+purge deletes the snapshots. Because a snapshot is its own row, not text inside the audit entry, the
+erasure sweep reaches it.
 
 R7: A copied field that changes after a decision is flagged.
 ✓ A source update applied after a deciding transition sets a visible "source changed after decision"
@@ -336,14 +386,22 @@ segregation-of-duties condition.
 ✓ The assignment events do tell the calling service whether an email it sent matched. This is
 accepted, not blocked: the service key lives in one tenant, an admin installed it, its rate limits
 bound how fast it can try emails, and every miss is listed for the admin.
-✓ The tenant's record of processing has an entry for the assignee email sent to each subscription:
-purpose (routing work back to the source), recipient (the registered service), data (a work contact's
-email), and that the receiver keeps its own copy. The entry is created when a subscription with
-assignment events is registered.
+✓ The tenant's **outbound personal-data register** has an entry for the assignee email sent to each
+subscription: purpose (routing work back to the source), recipient (the registered service), data (a
+work contact's email), and that the receiver keeps its own copy. The entry is created when a
+subscription with assignment events is registered, and an admin of that tenant can read and export
+the register.
+✓ No such register exists in the product today. `docs/client-onboarding.md` §6.1 is a manual Art.
+30(2) template marked TBD. Building the register (T21) is a prerequisite of T7 and T10, and §6.1 gains
+a processing category for "assignee email delivered to tenant-installed endpoints".
 
 R13: A tool that cannot call our API can send work items by inbound webhook.
-✓ An admin installs a generic inbound connection for a source system: its source slug, a signing
-secret, a field mapping (payload path → source-block or copied field), and the service it acts as.
+✓ An admin installs a generic inbound connection: a signing secret, a field mapping (payload path →
+source-block or copied field), and the registered service it acts as, whose slug it uses.
+✓ The mapping names the payload field for `sourceRevision`: an integer field, or a timestamp field
+converted to epoch milliseconds (D5). A mapping that sends an etag or hash to `sourceRevision` is
+refused when it is saved. A payload with no usable revision is recorded as a failed delivery on the
+connection's health.
 ✓ A signed payload creates or updates a work item exactly as R1–R5 would, attributed to that
 service.
 ✓ An unsigned, wrongly signed, replayed or out-of-window payload is refused with the gateway's single
@@ -365,14 +423,26 @@ list row and detail page.
 Events raised while it is disabled are held in the event subscription's delivery store (#1237's
 table, tenant-scoped with RLS) for 7 days and delivered when it is enabled again; older ones are
 dropped, counted on the connection's health, and the receiver can re-read the work items.
-✓ Held events follow ADR-015: a tenant purge deletes them, and a user erasure removes the erased
-person's email from the held payloads before they are sent.
+✓ Each held event stores the assignee's user id beside its payload (never sent), so a user erasure can
+find it. Held events follow ADR-015: a tenant purge deletes them, and a user erasure removes the
+erased person's email from the held payloads before they are sent.
 
 R15: Tenant isolation holds everywhere.
 ✓ Tenant A's service key, webhook installation or admin cannot read, update or see the health,
 unmatched people or events of tenant B; each attempt returns 404 or 401 as the route's rule says.
 ✓ The new rows (source block, decision snapshots, unmatched people, health, held events) are covered
 by the RLS isolation suite.
+
+R17: A service makes only service-permitted transitions, and never a decision.
+✓ A transition saved without `servicePermitted` reads back as false.
+✓ A service making a transition whose flag is false returns 403 `TRANSITION_FORBIDDEN`, and nothing
+is recorded.
+✓ Saving a workflow that marks as service-permitted a transition into a terminal state with no
+declared outcome, or a deciding transition, returns 422 naming the transition.
+✓ Before transition-outcomes lands, no transition into a terminal state can be marked
+service-permitted.
+✓ A person's transition, including one through a partner key, is unaffected by the flag.
+✓ Setting the flag is in the workflow's audit history.
 
 R8, R10 and R16 of the first draft moved to the split-out specs (§G).
 
@@ -388,7 +458,8 @@ R8, R10 and R16 of the first draft moved to the split-out specs (§G).
 - V4: Every deciding transition on a source-linked work item records the version and a snapshot of
   the copied fields it was made on, and nothing changes them afterwards.
 - V5: Per work item, outbound `sequence` never repeats for a new event and never decreases.
-- V6: A source never makes a deciding transition on its own work item.
+- V6: A service makes only transitions its workflow marks service-permitted. No deciding transition,
+  and no transition into a terminal state without a declared outcome, is ever service-permitted.
 - V7: An unmatched person is always a visible row; no inbound name is dropped.
 - V8: Nothing in this contract exists for one product only. A rule only one product needs belongs in
   that product.
@@ -407,7 +478,7 @@ R8, R10 and R16 of the first draft moved to the split-out specs (§G).
 | spoofing               | a source names someone else in `performedBy` to blame them or pass a guard    | recorded as reported by the source; the actor stays the service; no access or guard effect (R12)                                                                                                          |
 | tampering              | a product rewrites history by sending an old version                          | ordering on `sourceRevision`; old updates not applied, and counted (R5)                                                                                                                                   |
 | tampering              | a key with only `comment` rewrites the copied fields an approver decides on   | a source update needs `transition` (R5)                                                                                                                                                                   |
-| tampering              | a source approves its own request                                             | a service cannot make a deciding transition (D9, R6)                                                                                                                                                      |
+| tampering              | a source approves its own request                                             | only service-permitted transitions, off by default, and never a deciding or unlabelled terminal one (D9, R17)                                                                                             |
 | tampering              | a write-back is used to change a domain field in the source tool              | write-back output limited to the §I fields; egress allow-list (R4)                                                                                                                                        |
 | tampering              | a user edits a copied field to steer an approval                              | copied fields read-only in OpenWind (R3, V2)                                                                                                                                                              |
 | tampering              | the record changes between review and decision                                | `SOURCE_CHANGED` refusal and the post-decision flag (R6, R7)                                                                                                                                              |
@@ -417,48 +488,52 @@ R8, R10 and R16 of the first draft moved to the split-out specs (§G).
 | information disclosure | a sensitive copied field leaves in an event                                   | ADR-009 redaction of `pii`/`financial` (R3)                                                                                                                                                               |
 | denial of service      | a product floods creates or updates                                           | ADR-012 per-key and per-tenant rate limits; the gateway's IP flood guard                                                                                                                                  |
 | denial of service      | a source sends a runaway `sourceRevision` and freezes the copy                | updates not applied are counted on health, and an admin can reset the revision (R5)                                                                                                                       |
+| spoofing               | a new service takes over a retired service's slug to reach its work items     | slugs are unique and reserved; only an audited admin transfer moves one (D3, R2)                                                                                                                          |
+| information disclosure | a decision snapshot keeps a personal value after the live copy is redacted    | snapshots keep sensitivity tags, are redacted like the live copy, and are reached by erasure (R6)                                                                                                         |
 | elevation of privilege | a service uses a mention or assignment to reach other tickets                 | ADR-012 S5 and S6 unchanged (V9)                                                                                                                                                                          |
 
 ## Questions
 
-The author (PrabhuVijit) agreed every proposed answer below on 2026-12-24. **They are not settled.**
-The reviewer (abmish) records a decision on each ADR-level answer as a dated comment on PR #1484, and
-named Q-1, Q-3 and Q-10 at least. Until then T1 stays open and the ADR-012 Amendment 2 draft
-([adr-012-amendment-2-draft.md](adr-012-amendment-2-draft.md)) is not placed. Q-5, Q-7, Q-8 and Q-12
+The author (PrabhuVijit) agreed every answer on 2026-12-24. The reviewer (abmish) recorded a decision on
+each, with conditions, in a dated comment on PR #1484 the same day. Those decisions do not accept the
+five split-out specs and do not place ADR-012 Amendment 2. A human places it as Proposed once the
+reviewer has re-reviewed the fixes for their second review, and T1 then closes. Q-5, Q-7, Q-8 and Q-12
 moved with their features to the split-out specs.
 
-| id   | question                                                                                                                                                                                                                                                                             | author's answer                                                                                                                                                                                                                                                                                              | reviewer |
-| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------- |
-| Q-1  | Where does the source block live: platform columns on every work item, or entity fields each workflow declares (the vendor-approval pattern)?                                                                                                                                        | Platform columns. V3 needs a unique constraint, and per-workflow fields cannot carry one. This changes the entity-engine contract, so it needs an ADR amendment                                                                                                                                              | pending  |
-| Q-2  | If the source changes while an approver is looking, refuse the decision or record it with a flag?                                                                                                                                                                                    | Refuse, so a decision is always on the version shown. The approver reloads and decides again                                                                                                                                                                                                                 | pending  |
-| Q-3  | `assignedTo` is mandatory on create today. May a product name a team instead (on-call resolution), and if a person does not match, does the work item go to the team?                                                                                                                | Allow `team` in place of `assignedTo`; on a miss, use the team if one is named, otherwise leave it unassigned and list it (R12). Needs an amendment to `mandatory-ticket-fields`                                                                                                                             | pending  |
-| Q-4  | Which verb does a source update need, and how is it addressed without our id?                                                                                                                                                                                                        | Changed in review (2026-12-24): require `transition`, not `comment`, because a source update rewrites what an approver decides on; no seventh verb (ADR-012 S5). Address by (`workflowId`, the caller's `sourceSystem`, `externalRef` in the body): the open work item, else the latest closed one, else 404 | pending  |
-| Q-6  | Does an outbound event carry the assignee's email? It is personal data leaving the tenant.                                                                                                                                                                                           | Yes, as the one listed exception to outbound redaction (§C): only to an endpoint the tenant admin installed, with an entry in the tenant's record of processing (R12); never the internal user id                                                                                                            | pending  |
-| Q-9  | How long is a contract version accepted after the next one ships?                                                                                                                                                                                                                    | 12 months, matching a service key's lifetime                                                                                                                                                                                                                                                                 | pending  |
-| Q-10 | How does a product receive events? ADR-010 Decision 3 already decides the mechanism (`event_subscriptions`, #1237, not built and waiting for a sign-off and its own spec). May a service key register its own subscription, and is #1237 signed off as this contract's prerequisite? | Yes to both. A service registers one subscription in its own tenant, filtered to `work_item.*` for the work items it created. #1237 is built first and Phase 2 rides on it. ADR-010 OQ-5 (no combined cap across the three outbound paths) gets an answer before Phase 2                                     | pending  |
-| Q-11 | For write-back, what counts as "status and notes" in a given tool?                                                                                                                                                                                                                   | The named connector defines it (#368), within the §I write-back fields. This spec only fixes the fields and the never-a-domain-field rule                                                                                                                                                                    | pending  |
-| Q-13 | May a service make a deciding transition on its own work item?                                                                                                                                                                                                                       | No (D9): segregation of duties, the side that asked is not the side that decides. It may make the workflow's other transitions                                                                                                                                                                               | pending  |
-| Q-14 | How are inbound updates ordered?                                                                                                                                                                                                                                                     | By a source-supplied `sourceRevision`, raised on every change, not by the source's clock. Updates not applied are counted on health; an admin can reset a runaway revision (R5)                                                                                                                              | pending  |
+| id   | question                                                                      | answer                                                                                                                                                    | reviewer, 2026-12-24                                                                                                                                                        |
+| ---- | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Q-1  | Where does the source block live?                                             | Platform columns on every work item, so V3 can be a constraint                                                                                            | **Accepted.** Condition: the partial index also covers `deleted_at IS NULL` (done: R2, C1); the slug's storage is settled before the migration (done: §C, D3)               |
+| Q-2  | If the source changes while an approver is looking, refuse or flag?           | Refuse with `SOURCE_CHANGED`; the approver reloads and decides again                                                                                      | **Accepted.** Condition: scope stays source-linked work items and deciding transitions; the route and screen are named (done: R6)                                           |
+| Q-3  | May a product name a team in place of `assignedTo`?                           | Yes; on a miss, the team if named, otherwise unassigned and listed (R12)                                                                                  | **Accepted.** Condition: amend mandatory-ticket-fields to align the third-party create with the internal rule (done: its R6)                                                |
+| Q-4  | Which verb does a source update need, and how is it addressed without our id? | `transition`; by (`workflowId`, the caller's `sourceSystem`, `externalRef` in the body)                                                                   | **Accepted.** No condition                                                                                                                                                  |
+| Q-6  | Does an outbound event carry the assignee's email?                            | Yes, as the one listed exception to outbound redaction, to admin-installed endpoints only; never the internal user id                                     | **Accepted.** Condition: name where the record lives, build it first if none exists (done: R12, T21); store the assignee id beside held payloads (done: R14)                |
+| Q-9  | How long is a contract version accepted after the next ships?                 | 12 months, matching a service key's lifetime                                                                                                              | **Accepted.** No condition                                                                                                                                                  |
+| Q-10 | How does a product receive events?                                            | One subscription per service, for the work items it created, on #1237                                                                                     | **Accepted as sequencing only.** #1237 is not signed off by this; it needs its own spec, and OQ-5 is answered before Phase 2. Phase 1 (T3 to T6, T20) does not depend on it |
+| Q-11 | What counts as "status and notes" in a given tool?                            | The named connector defines it (#368), within the §I write-back fields                                                                                    | **Accepted.** No condition                                                                                                                                                  |
+| Q-13 | May a service make a deciding transition on its own work item?                | No. A service makes only transitions marked service-permitted, off by default; a deciding or unlabelled terminal transition can never be marked (D9, R17) | **Accepted in principle**, final once the safe default is in and C2, D9, R6 and V6 agree (done in this revision; awaiting re-review)                                        |
+| Q-14 | How are inbound updates ordered?                                              | By a source-supplied `sourceRevision`                                                                                                                     | **Accepted.** Condition: say how a webhook or a tool with no integer revision supplies one (done: D5, R13)                                                                  |
 
 ## §T Tasks
 
-| id  | task                                                                                                                                                             | phase | status      | depends                     |
-| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ----------- | --------------------------- |
-| T1  | Reviewer records a decision on each answer; a human places ADR-012 Amendment 2 as Proposed and accepts it                                                        | 0     | in progress | —                           |
-| T2  | `/spec-review` on this spec; fix blockers; status → review                                                                                                       | 0     | done        | —                           |
-| T3  | Source block on create and read, source system from the caller, contract version check, duplicate open ref 409 (R1, R2, R11, V3)                                 | 1     | todo        | T1, #1473                   |
-| T4  | Copied-field list on the workflow, read-only in OpenWind, size caps, redaction (R3, V2)                                                                          | 1     | todo        | T3                          |
-| T5  | Source update by id and by key, revision ordering, counted ignored updates, revision reset, timeline entry (R5, V10)                                             | 1     | todo        | T3                          |
-| T6  | Isolation tests for every new row and route (R15)                                                                                                                | 1     | todo        | T3–T5                       |
-| T7  | Event emission with per-item sequence over an event subscription (Q-10); envelope and contract tests; held events and their erasure (R4, R9, R14, V5)            | 2     | todo        | T3, #1237                   |
-| T8  | Decision version and snapshot, `SOURCE_CHANGED`, no deciding transition by a service, post-decision flag and event (R6, R7, V4, V6)                              | 2     | todo        | T5, T7, transition-outcomes |
-| T10 | Email → org directory matching on verified email; unmatched-people list and resolution; record-of-processing entry (R12, V7)                                     | 2     | todo        | T3                          |
-| T13 | Connection health screen, status changes, admin notice, note on work items (R14)                                                                                 | 3     | todo        | T7, T10                     |
-| T14 | Generic inbound webhook connection with source slug and field mapping, acting as a service (R13)                                                                 | 4     | todo        | T3–T5, T13                  |
-| T15 | Inbound email: design and `/security-review` before any spec text. A free-text reply never counts as an approval; an approval goes through a signed confirm link | 5     | todo        | T14                         |
-| T16 | Sheet or CSV import                                                                                                                                              | 6     | todo        | T14                         |
-| T17 | `docs/third-party-api-design.md`: the contract, its versions, the events; partner reference kept in step                                                         | each  | todo        | T3                          |
-| T19 | Write-back contract for connectors: the fields, the output check, failure handling (R4)                                                                          | 4     | todo        | T7, #368                    |
+| id  | task                                                                                                                                                                         | phase | status      | depends                     |
+| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ----------- | --------------------------- |
+| T1  | Reviewer decisions recorded 2026-12-24; reviewer re-reviews the second-review fixes; a human places ADR-012 Amendment 2 as Proposed and accepts it                           | 0     | in progress | —                           |
+| T2  | `/spec-review` on this spec; fix blockers; status → review                                                                                                                   | 0     | done        | —                           |
+| T3  | Source block on create and read; `source_slug` on `registered_services` (#1489), slug transfer and release; contract version check; duplicate open ref 409 (R1, R2, R11, V3) | 1     | todo        | T1, #1473                   |
+| T4  | Copied-field list on the workflow, read-only in OpenWind, size caps, redaction (R3, V2)                                                                                      | 1     | todo        | T3                          |
+| T5  | Source update by id and by key, revision ordering, counted ignored updates, revision reset, timeline entry (R5, V10)                                                         | 1     | todo        | T3                          |
+| T6  | Isolation tests for every new row and route (R15)                                                                                                                            | 1     | todo        | T3–T5                       |
+| T7  | Event emission with per-item sequence over an event subscription (Q-10); envelope and contract tests; held events and their erasure (R4, R9, R14, V5)                        | 2     | todo        | T3, T21, #1237              |
+| T8  | Decision version and snapshot with redaction and erasure, `SOURCE_CHANGED` on the single and bulk routes and the transition modal, post-decision flag and event (R6, R7, V4) | 2     | todo        | T5, T7, transition-outcomes |
+| T10 | Email → org directory matching on verified email; unmatched-people list and resolution; register entry (R12, V7)                                                             | 2     | todo        | T3, T21                     |
+| T20 | `servicePermitted` on transitions, off by default; the 422 save check; 403 for a service (R17, V6). Lands before any service transition is allowed                           | 1     | todo        | T3                          |
+| T21 | Outbound personal-data register per tenant, readable and exportable by its admin; §6.1 processing category (R12)                                                             | 2     | todo        | T1                          |
+| T13 | Connection health screen, status changes, admin notice, note on work items (R14)                                                                                             | 3     | todo        | T7, T10                     |
+| T14 | Generic inbound webhook connection with source slug and field mapping, acting as a service (R13)                                                                             | 4     | todo        | T3–T5, T13                  |
+| T15 | Inbound email: design and `/security-review` before any spec text. A free-text reply never counts as an approval; an approval goes through a signed confirm link             | 5     | todo        | T14                         |
+| T16 | Sheet or CSV import                                                                                                                                                          | 6     | todo        | T14                         |
+| T17 | `docs/third-party-api-design.md`: the contract, its versions, the events; partner reference kept in step                                                                     | each  | todo        | T3                          |
+| T19 | Write-back contract for connectors: the fields, the output check, failure handling (R4)                                                                                      | 4     | todo        | T7, #368                    |
 
 T9, T11, T12 and T18 moved to the split-out specs. Task ids are kept so earlier references still
 resolve.

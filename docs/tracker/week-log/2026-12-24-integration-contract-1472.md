@@ -86,3 +86,27 @@ the thing. This spec is the one contract both sides meet at.
   - `externalRef` is sent in the body only.
   - Held events live in #1237's delivery store and follow ADR-015.
   - The assignee email gets a record-of-processing entry.
+
+### Review round 3 (abmish: second review and reviewer decisions)
+
+- **Reviewer decisions** recorded in the questions table: Q-1, Q-2, Q-3, Q-4, Q-6, Q-9, Q-11 and Q-14 accepted, Q-10
+  accepted as sequencing only, Q-13 accepted in principle. Each condition is met in this revision, and each row says
+  where. T1 stays in progress until the re-review.
+- **1, D9's safe default:** a service makes only transitions marked `servicePermitted`, which is off by default. A
+  deciding transition, or a terminal one with no declared outcome, cannot be marked. New R17 and T20, in Phase 1.
+- **2:** D9, R6, V6 and C2 now say the same thing. A service reaches only source-linked work items it created.
+- **3:** the slug is stored once, as `registered_services.source_slug` (#1489). A partner key cannot send a source
+  block. A slug is reserved, and moves only by an audited admin transfer.
+- **4:** the decision snapshot keeps its sensitivity tags, is redacted as the live copy is, and is reached by erasure.
+- **5:** a revision can be derived from a timestamp (epoch ms), but not from an etag. There is guidance for sources with
+  several writers, and the inbound webhook mapping names the revision field.
+- **6:** stale-work counts only a source update that changes `summary`. Check-in answers are in the app only.
+- **Nits:**
+  - evidence-on-close is keyed on terminal states and `closed_at`.
+  - A `sourceDone` sent while the item is open is remembered.
+  - Each held event stores the assignee id.
+  - An SLA edit reschedules its warning.
+  - R6 names the transition routes, the bulk behaviour and the modal.
+- **Q-3 condition:** mandatory-ticket-fields R6 gains the planned team-in-place-of-assignee check.
+- **Q-6 condition:** no record of processing exists in the product (client-onboarding §6.1 is a manual template), so
+  an outbound personal-data register (T21) comes before T7 and T10.

@@ -92,6 +92,12 @@ R5: The server rejects edits that would remove a mandatory value.
 
 R6: Partner API: an unresolvable assignee leaves the ticket unassigned, with a system comment.
 ✓ Already ADR-012's behaviour; no amendment needed since unassigned is allowed (2026-10-19)
+✓ Planned (integration contract Q-3, accepted by the reviewer 2026-12-24, not built): a create
+through the integration contract may name a `team` in place of `assignedTo`. This aligns the
+third-party create (`third-party/tickets.ts`) with the internal rule: at most one of a person or a
+team, and a team resolves to its on-call person. A person who does not match goes to the named team,
+otherwise the ticket is unassigned and listed for an admin. It never errors. Until that is built,
+`assignedTo` stays required on the third-party create
 
 R7: Automation and schedule rules use a full template.
 ✓ Picking a workflow pre-fills a template: title, due (in N days), assignee/team, remark, severity (default medium); rule can't be saved without them
