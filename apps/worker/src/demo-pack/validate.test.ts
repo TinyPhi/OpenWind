@@ -223,6 +223,10 @@ describe("lintPackFiles", () => {
       "CREATE FUNCTION f() RETURNS void AS $$ select 1 $$ LANGUAGE sql;",
       "COPY tenants TO '/tmp/x';",
       "SELECT pg_read_file('/etc/passwd');",
+      "SELECT pg_advisory_lock(42);",
+      "SELECT pg_try_advisory_lock_shared(42);",
+      "SELECT pg_sleep(30);",
+      "SELECT pg_sleep_for('1 minute');",
       "INSERT INTO t VALUES ('--'); DROP TABLE x;",
     ];
     for (const sql of bad) {
@@ -661,6 +665,18 @@ describe("solution pack mode", () => {
       "jsonb_build_object('note', 'x' -- closes ) early\n, 'type', 'webhook')",
     ],
     [
+      "an E'...' string with a backslash-escaped quote",
+      "jsonb_build_object('note', E'it\\'s ) early', 'type', 'webhook')",
+    ],
+    [
+      "a plain string after a non-ASCII identifier ending in e",
+      "jsonb_build_object('a', üe'b\\', ')', 'type', 'webhook')",
+    ],
+    [
+      "a double-quoted identifier",
+      "jsonb_build_object('note', \"a)b\", 'type', 'webhook')",
+    ],
+    [
       "a nested block comment",
       "jsonb_build_object('note', 'x' /* ) /* ) */ ) */, 'type', 'webhook')",
     ],
@@ -680,6 +696,37 @@ describe("solution pack mode", () => {
         'undeclared outbound action "webhook" in solution pack SQL',
       ),
     ]);
+  });
+
+  it("finds an outbound type written as an E'' or N'' string", () => {
+    const issues = lintPackFiles(
+      [
+        {
+          path: "config/001_prefixed.sql",
+          text: "SELECT jsonb_build_object('type', E'webhook');\nSELECT jsonb_build_object(N'type', N'slack');",
+        },
+      ],
+      [],
+      { mode: "solution", outboundActions: [] },
+    );
+    expect(issues.map((i) => i.message)).toEqual([
+      expect.stringContaining('undeclared outbound action "webhook"'),
+      expect.stringContaining('undeclared outbound action "slack"'),
+    ]);
+  });
+
+  it("allows a transaction-scoped advisory lock in config SQL", () => {
+    const issues = lintPackFiles(
+      [
+        {
+          path: "config/001_lock.sql",
+          text: "SELECT pg_advisory_xact_lock(42);",
+        },
+      ],
+      [],
+      { mode: "solution", outboundActions: [] },
+    );
+    expect(issues).toEqual([]);
   });
 
   it("does not treat a positional parameter or an identifier with $ as a dollar quote", () => {
