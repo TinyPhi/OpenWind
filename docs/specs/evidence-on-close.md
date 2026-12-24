@@ -6,7 +6,7 @@
 status: draft
 created: 2026-12-24
 updated: 2026-12-24
-issue: split out of #1472 in review (PR #1484)
+issue: split out of #1472 in review (PR #1484) (owner of the spec: PrabhuVijit; reviewer: abmish)
 
 ---
 
@@ -56,8 +56,20 @@ transition's audit entry.
 
 R3: Evidence is immutable to users and services, and erasure still works.
 ✓ Accepted evidence cannot be edited or removed by a user or a service through any API.
-✓ A user erasure or tenant purge removes evidence content that holds the erased person's data and
-keeps a tombstone: the file's hash, when it was accepted, the transition, and "erased on <date>".
+✓ OpenWind cannot read a file or a screenshot to tell whether it holds a person's data, so a user
+erasure applies one rule instead. It removes the content of every evidence item on a work item where
+the erased person is the assignee, the performer the transition recorded (`performedBy`, integration
+contract D7), or the person who accepted the evidence, plus any item an admin has flagged as holding
+that person's data. Each removed item keeps a tombstone: the file's hash, when it was accepted, the
+transition, and "erased on <date>".
+✓ Erasing the assignee of a work item removes the content of its evidence and keeps a tombstone.
+✓ Erasing the `performedBy` of a closing transition removes the content of that transition's evidence
+and keeps a tombstone.
+✓ Erasing the person who accepted an evidence item removes its content and keeps a tombstone.
+✓ Erasing a person an admin flagged on an evidence item removes that item's content, even on a work
+item where the person has no other role, and keeps a tombstone.
+✓ Erasing a person with none of these roles on a work item leaves its evidence unchanged.
+✓ A tenant purge removes all evidence content in the tenant.
 ✓ If the erased person is the one who accepted the evidence, the tombstone's "accepted by" is
 pseudonymised as ADR-015 pseudonymises every other actor reference, not kept as their id.
 ✓ A link that is erased is removed outright; nothing of it is kept, since its URL is the content.
@@ -77,12 +89,12 @@ pseudonymised as ADR-015 pseudonymises every other actor reference, not kept as 
 
 ## §T Tasks
 
-| id  | task                                                                  | phase | status | depends            |
-| --- | --------------------------------------------------------------------- | ----- | ------ | ------------------ |
-| T1  | Owner sign-off; `/spec-review`; any ADR text written by a human       | 0     | todo   | —                  |
-| T2  | Evidence rule on transitions; kinds; refusal without evidence (R1)    | 1     | todo   | T1, C1 `closed_at` |
-| T3  | Storage, hashes, who and when, audit entry (R2)                       | 1     | todo   | T2                 |
-| T4  | Immutability; erasure and purge with tombstones; isolation tests (R3) | 1     | todo   | T3                 |
+| id  | task                                                                                                                                                                | phase | status | depends            |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ------ | ------------------ |
+| T1  | Owner sign-off; `/spec-review`; any ADR text written by a human                                                                                                     | 0     | todo   | —                  |
+| T2  | Evidence rule on transitions; kinds; refusal without evidence (R1)                                                                                                  | 1     | todo   | T1, C1 `closed_at` |
+| T3  | Storage, hashes, who and when, audit entry (R2)                                                                                                                     | 1     | todo   | T2                 |
+| T4  | Immutability; erasure by the R3 rule (assignee, `performedBy`, acceptor, admin flag) and purge, with tombstones; the admin flag; isolation tests for each case (R3) | 1     | todo   | T3                 |
 
 ## §B Bugs / Backprop Log
 

@@ -118,7 +118,7 @@ applies only where there is one. It does not apply to a person acting through a 
 `entity:ticket:transition` on a service key (422 `SERVICE_VERB_NOT_YET_AVAILABLE`), and the
 third-party transitions route refuses a service caller (403). The same change lifts both.
 
-**Residual, accepted by the reviewer 2026-12-24:** before outcomes exist, an admin could flag a
+**Residual, accepted by the reviewer (abmish) 2026-12-24** ([PR #1484 comment](https://github.com/TinyPhi/OpenWind/pull/1484#issuecomment-8030024402), point 3): before outcomes exist, an admin could flag a
 non-terminal step that is really an approval. It is off by default, per transition and audited. When
 transition-outcomes lands, every flagged transition is reviewed, and one given a deciding outcome loses
 the flag.

@@ -145,7 +145,10 @@ integer revision derives one: a timestamp becomes epoch milliseconds. An etag or
 anything, so it can only be `sourceVersion`. A source with several writers takes the revision from one
 serialised counter (a row version or a database sequence), not from each writer's clock. A
 timestamp-derived revision is accepted, but two writers in the same millisecond produce a
-`SOURCE_REVISION_CONFLICT`. It clears with the next change, and health counts how often it happens. Each outbound
+`SOURCE_REVISION_CONFLICT`. It clears with the next change, and health counts how often it happens. A
+timestamp-derived revision more than 5 minutes ahead of server time is refused where the inbound mapping
+converts it, so a source whose clock runs fast cannot freeze later updates; the admin revision reset (R5)
+stays for a runaway that gets past this check. Each outbound
 event carries a per-work-item `sequence` that only ever increases, plus `occurredAt`; a receiver keeps
 the highest sequence it has applied and ignores lower ones (R9).
 
@@ -185,7 +188,7 @@ service caller (403 `TRANSITION_FORBIDDEN`), until T20 is merged. T20 lifts both
 that adds the flag. A source update needs `transition` (Q-4), so it waits on T20 too. A service
 therefore never holds a usable `transition` verb without the D9 check.
 
-Residual risk, **accepted by the reviewer on 2026-12-24** for now: an admin can mark a non-terminal
+Residual risk, **accepted by the reviewer (abmish) on 2026-12-24** for now ([PR #1484 comment](https://github.com/TinyPhi/OpenWind/pull/1484#issuecomment-8030024402), point 3): an admin can mark a non-terminal
 transition that is in fact an approval as service-permitted before transition-outcomes lands. The flag
 is off by default, is set per transition and audited, and once outcomes exist a deciding transition can
 no longer carry it. **When transition-outcomes lands, every transition already flagged
@@ -462,6 +465,9 @@ source-block or copied field), and the registered service it acts as, whose slug
 converted to epoch milliseconds (D5). A mapping that sends an etag or hash to `sourceRevision` is
 refused when it is saved. A payload with no usable revision is recorded as a failed delivery on the
 connection's health.
+✓ A payload whose timestamp-derived revision is more than 5 minutes ahead of server time is refused,
+changes nothing, and is recorded as a failed delivery on the connection's health (D5). An integer
+revision field is not checked against the clock.
 ✓ A signed payload creates or updates a work item exactly as R1–R5 would, attributed to that
 service.
 ✓ An unsigned, wrongly signed, replayed or out-of-window payload is refused with the gateway's single
