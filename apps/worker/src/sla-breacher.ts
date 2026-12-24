@@ -118,7 +118,9 @@ export const slaBreacher = new Worker<SlaJobData>(
       // state check above passes for that old job. Every stay writes its own scheduled row, so a
       // newer row for this instance and state means this job belongs to an earlier stay. The
       // newer stay's own job raises its breach. An own row that can no longer be found falls
-      // through to the breach, as before (#1494).
+      // through to the breach, as before (#1494). This assumes one scheduled row per stay: if a
+      // later feature writes a second row for the same stay (for example "SLA hours changed"), this
+      // check drops the first job's breach, which is right only if the new row replaces the old one.
       const newer = await tx.execute<{ id: string }>(sql`
         SELECT newer.id
         FROM outbox_events AS own

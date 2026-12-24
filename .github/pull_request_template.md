@@ -35,7 +35,8 @@ Closes #
 **If this PR touches `modules/*/seed/`:**
 
 Nothing propagates a seed change to tenants that already installed the module (#673), and some seeds
-reset tenant-edited config when re-run (ADR-020, Decision 2).
+reset tenant-edited config when re-run (ADR-020, Decision 2). The backfill pattern is in
+[module-upgrade-workflow.md](../docs/specs/module-upgrade-workflow.md).
 
 - [ ] How do installed tenants receive this change? Write the backfill, or "new installs only"
 - [ ] Does re-running this seed reset tenant-edited states or transitions? Say which, or "no"

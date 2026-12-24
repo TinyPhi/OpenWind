@@ -1317,6 +1317,13 @@
       "when": 1795651200000,
       "tag": "0187_registered_services",
       "breakpoints": false
+    },
+    {
+      "idx": 188,
+      "version": "7",
+      "when": 1795737600000,
+      "tag": "0188_outbox_events_instance_idx",
+      "breakpoints": false
     }
   ]
 }
