@@ -707,6 +707,8 @@ async function assertOwnerIsTenantAdmin(
     ]);
   }
   // A grant outlives a deactivated or locked account, so the roles alone do not show a usable owner.
+  // readUserState is not scoped to an organisation: it is safe only because the org-scoped roles
+  // check above has already refused a user from any other organisation. Keep the two together.
   const user = await readUserState(ownerUserId);
   if (!user.complete) {
     throw new PackApplyError([
