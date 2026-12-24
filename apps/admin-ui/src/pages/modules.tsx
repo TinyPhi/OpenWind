@@ -1,4 +1,6 @@
 import React, { useState, useMemo } from "react";
+import { WorkflowRolesPanel } from "../components/workflow-roles-panel.js";
+import { roleNoticeFromInstall } from "../lib/workflow-roles-client.js";
 import { useList } from "@refinedev/core";
 import { useTranslation } from "react-i18next";
 import {
@@ -325,6 +327,7 @@ export function Modules(): React.ReactElement {
     query: { isLoading },
   } = useList<Module>({ resource: "modules" });
   const [actionError, setActionError] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [search, setSearch] = useState("");
 
   // Preview modal state
@@ -388,11 +391,28 @@ export function Modules(): React.ReactElement {
     setForking(true);
     setActionError(null);
     try {
-      await fetchWithAuth(`${API_URL}/modules/${forkTarget.slug}/install`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ workflowName: name }),
-      });
+      const installed = await fetchWithAuth(
+        `${API_URL}/modules/${forkTarget.slug}/install`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ workflowName: name }),
+        },
+      );
+      const roles = roleNoticeFromInstall(installed);
+      setActionNotice(
+        roles === null
+          ? null
+          : !roles.verified
+            ? t("workflowRoles.installUnverified")
+            : roles.notDefined.length > 0
+              ? t("workflowRoles.installNotDefined", {
+                  roles: roles.notDefined.join(", "),
+                })
+              : t("workflowRoles.installHeldByNobody", {
+                  roles: roles.heldByNobody.join(", "),
+                }),
+      );
       closeForkModal();
     } catch (err) {
       setActionError(
@@ -460,6 +480,18 @@ export function Modules(): React.ReactElement {
           ⚠ {actionError}
         </div>
       )}
+
+      {actionNotice && (
+        <div
+          className="alert alert-warning"
+          role="status"
+          style={{ marginBottom: "16px" }}
+        >
+          {actionNotice}
+        </div>
+      )}
+
+      <WorkflowRolesPanel />
 
       {/* ── Search bar ──────────────────────────────────────────────────── */}
       <div style={{ marginBottom: "16px" }}>

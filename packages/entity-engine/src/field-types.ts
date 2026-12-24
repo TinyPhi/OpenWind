@@ -25,7 +25,7 @@ export const FIELD_TYPES = [
   "files",
   "formula",
   "lookup",
-  // A table of rows inside the record (ADR-026). Not creatable until LINE_ITEMS_FIELD_ENABLED.
+  // A table of rows inside the record (ADR-026). Not creatable until platform staff switch it on for the tenant.
   "line_items",
 ] as const;
 

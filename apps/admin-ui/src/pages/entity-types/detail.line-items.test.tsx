@@ -11,11 +11,7 @@ import {
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 // docs/specs/line-items-field.md T8: the entity-type page defines a line-items field with the builder.
-// The flag is mocked on here; detail.test.tsx covers the page with it at its real value (off).
-
-vi.mock("../../lib/line-items-builder-flag.js", () => ({
-  LINE_ITEMS_BUILDER_ENABLED: true,
-}));
+// The tenant's settings say the capability is on here; detail.test.tsx covers a tenant that has not got it.
 
 vi.mock("@refinedev/core", () => ({
   useOne: () => ({
@@ -111,11 +107,21 @@ const LINE_ITEMS_FIELD = {
 function mockApi(
   fields: unknown[],
   write: () => Promise<unknown> = () => Promise.resolve({ data: {} }),
+  lineItemsCapability = true,
 ): void {
   mocks.fetch.mockImplementation((url, init) =>
     init?.method === undefined || init.method === "GET"
       ? Promise.resolve(
-          url.endsWith("/fields") ? fieldsResponse(fields) : { data: [] },
+          url.endsWith("/fields")
+            ? fieldsResponse(fields)
+            : url.endsWith("/admin/tenant-settings")
+              ? {
+                  data: {
+                    defaultTimezone: null,
+                    capabilities: { lineItems: lineItemsCapability },
+                  },
+                }
+              : { data: [] },
         )
       : write(),
   );
@@ -151,7 +157,45 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-describe("EntityTypeDetail: adding a line-items field (flag on)", () => {
+describe("EntityTypeDetail: the tenant's line-items capability", () => {
+  it("does not offer the line_items type to a tenant whose settings say it is off", async () => {
+    mockApi([], undefined, false);
+    renderPage();
+    const dialog = await openAddDialog();
+    const select = within(dialog).getAllByRole(
+      "combobox",
+    )[0] as HTMLSelectElement;
+    expect([...select.options].map((o) => o.value)).not.toContain("line_items");
+  });
+
+  it("still opens an existing line-items field for editing when the capability reads as off", async () => {
+    mockApi([LINE_ITEMS_FIELD], undefined, false);
+    renderPage();
+    await screen.findByText("Lines");
+    const row = screen.getByText("Lines").closest("tr") as HTMLElement;
+    fireEvent.click(within(row).getByTitle("Edit field"));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByTestId("line-items-field-section")).toBeTruthy();
+  });
+
+  it("does not offer it when the settings cannot be read", async () => {
+    mocks.fetch.mockImplementation((url) =>
+      url.endsWith("/admin/tenant-settings")
+        ? Promise.reject(new Error("down"))
+        : Promise.resolve(
+            url.endsWith("/fields") ? fieldsResponse([]) : { data: [] },
+          ),
+    );
+    renderPage();
+    const dialog = await openAddDialog();
+    const select = within(dialog).getAllByRole(
+      "combobox",
+    )[0] as HTMLSelectElement;
+    expect([...select.options].map((o) => o.value)).not.toContain("line_items");
+  });
+});
+
+describe("EntityTypeDetail: adding a line-items field (capability on)", () => {
   it("offers the line_items type, and shows the builder only once it is chosen", async () => {
     mockApi([]);
     renderPage();
@@ -289,7 +333,7 @@ describe("EntityTypeDetail: adding a line-items field (flag on)", () => {
   });
 });
 
-describe("EntityTypeDetail: editing a line-items field (flag on)", () => {
+describe("EntityTypeDetail: editing a line-items field (capability on)", () => {
   async function openEdit(): Promise<HTMLElement> {
     await screen.findByText("Lines");
     const row = screen.getByText("Lines").closest("tr") as HTMLElement;

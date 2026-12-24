@@ -28,6 +28,7 @@ import { scheduleRulesRouter } from "./routes/admin/schedule-rules.js";
 import { labelsRouter } from "./routes/admin/labels.js";
 import { notificationPoliciesRouter } from "./routes/admin/notification-policies.js";
 import { membersRouter } from "./routes/admin/members.js";
+import { workflowRolesRouter } from "./routes/admin/workflow-roles.js";
 import { rolesRouter } from "./routes/platform/roles.js";
 import { usersRouter } from "./routes/platform/users.js";
 import { filesRouter } from "./routes/files/index.js";
@@ -186,6 +187,7 @@ export function createApp(): Hono<AppVars> {
   app.route("/admin/labels", labelsRouter);
   app.route("/admin/notification-policies", notificationPoliciesRouter);
   app.route("/admin/members", membersRouter);
+  app.route("/admin/workflow-roles", workflowRolesRouter);
   app.route("/roles", rolesRouter);
   app.route("/users", usersRouter);
   app.route("/files", filesRouter);

@@ -90,7 +90,6 @@ import {
 } from "./mandatory-refs.js";
 import { redactFields, buildSensitivityMap } from "./redact.js";
 import {
-  LINE_ITEMS_FIELD_ENABLED,
   bulkLineItemErrors,
   bumpWrittenRevisions,
   lineItemFields,
@@ -101,6 +100,7 @@ import {
   shapeLineItemsForRead,
 } from "./line-items-wiring.js";
 import { REVISION_KEY, parseLineItemsConfig } from "./line-items-field.js";
+import { isLineItemsEnabledForTenant } from "./tenant-capabilities.js";
 
 type EntityValidator = (
   fields: Record<string, unknown>,
@@ -1896,7 +1896,7 @@ export async function addEntityField(
   }
 
   if (field.fieldType === "line_items") {
-    if (!LINE_ITEMS_FIELD_ENABLED) {
+    if (!(await isLineItemsEnabledForTenant(db, tenantId))) {
       throw new ValidationError([
         {
           field: "fieldType",

@@ -7,6 +7,7 @@ export {
   listOrgUsers,
   listUserIdsWithRole,
   listUserRolesByUserId,
+  readUserRoles,
   getUserById,
   invalidateUserCache,
   deleteUser,

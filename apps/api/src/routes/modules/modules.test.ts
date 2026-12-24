@@ -47,6 +47,13 @@ vi.mock("../../services/module-service.js", () => ({
 
 const mockInstallModule = vi.fn();
 const mockUninstallModule = vi.fn();
+const mockSummarizeModuleRoles = vi.fn();
+
+vi.mock("../../lib/workflow-roles-report.js", () => ({
+  summarizeModuleRoles: (...args: unknown[]) =>
+    mockSummarizeModuleRoles(...args),
+}));
+
 const { modulesRouter } = await import("./index.js");
 
 function makeApp() {
@@ -166,6 +173,40 @@ describe("POST /modules/:slug/install", () => {
         workflowName: "Support desk",
       },
     );
+  });
+
+  it("lists the roles its workflows name that nobody can use yet, and still installs", async () => {
+    currentRoles = ["admin"];
+    mockInstallModule.mockResolvedValue(undefined);
+    mockSummarizeModuleRoles.mockResolvedValue({
+      verified: true,
+      notDefined: ["it_security"],
+      heldByNobody: ["legal"],
+    });
+
+    const res = await makeApp().request("/modules/vendor-approval/install", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+
+    expect(res.status).toBe(201);
+    expect(mockSummarizeModuleRoles).toHaveBeenCalledWith(
+      "t-aaa",
+      undefined,
+      "vendor-approval",
+    );
+    expect(await res.json()).toEqual({
+      data: {
+        slug: "vendor-approval",
+        status: "installed",
+        roles: {
+          verified: true,
+          notDefined: ["it_security"],
+          heldByNobody: ["legal"],
+        },
+      },
+    });
   });
 });
 

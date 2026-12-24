@@ -4,7 +4,11 @@ import type { Context, Next } from "hono";
 import type { AuthContext } from "@platform/auth";
 
 let mockAuth: AuthContext;
-let storedSetting: { defaultTimezone: string | null } | null = null;
+let storedSetting: {
+  defaultTimezone: string | null;
+  lineItemsEnabled?: boolean;
+} | null = null;
+let lastInsertedValues: Record<string, unknown> | null = null;
 const mockAudit = vi.fn();
 
 vi.mock("@platform/auth", () => ({
@@ -28,6 +32,7 @@ vi.mock("@platform/db", () => ({
   tenantSettings: {
     tenantId: "tenant_id",
     defaultTimezone: "default_timezone",
+    lineItemsEnabled: "line_items_enabled",
   },
   withTenantContext: (_tenantId: string, fn: (tx: unknown) => unknown) => {
     const tx = {
@@ -38,6 +43,7 @@ vi.mock("@platform/db", () => ({
       limit: () => Promise.resolve(storedSetting ? [storedSetting] : []),
       insert: () => tx,
       values: (val: { defaultTimezone: string | null }) => {
+        lastInsertedValues = val as Record<string, unknown>;
         storedSetting = { defaultTimezone: val.defaultTimezone };
         return tx;
       },
@@ -67,6 +73,7 @@ function makeApp() {
 beforeEach(() => {
   vi.clearAllMocks();
   storedSetting = null;
+  lastInsertedValues = null;
   mockAuth = {
     tenantId: "t-1",
     userId: "u-admin",
@@ -80,7 +87,15 @@ describe("GET /admin/tenant-settings", () => {
     const res = await makeApp().request("/admin/tenant-settings");
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
-      data: { defaultTimezone: null },
+      data: { defaultTimezone: null, capabilities: { lineItems: false } },
+    });
+  });
+
+  it("reports a capability as on for a tenant platform staff switched it on for", async () => {
+    storedSetting = { defaultTimezone: null, lineItemsEnabled: true };
+    const res = await makeApp().request("/admin/tenant-settings");
+    expect(await res.json()).toEqual({
+      data: { defaultTimezone: null, capabilities: { lineItems: true } },
     });
   });
 
@@ -89,7 +104,10 @@ describe("GET /admin/tenant-settings", () => {
     const res = await makeApp().request("/admin/tenant-settings");
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
-      data: { defaultTimezone: "Europe/Berlin" },
+      data: {
+        defaultTimezone: "Europe/Berlin",
+        capabilities: { lineItems: false },
+      },
     });
   });
 
@@ -99,12 +117,34 @@ describe("GET /admin/tenant-settings", () => {
     const res = await makeApp().request("/admin/tenant-settings");
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
-      data: { defaultTimezone: "Asia/Kolkata" },
+      data: {
+        defaultTimezone: "Asia/Kolkata",
+        capabilities: { lineItems: false },
+      },
     });
   });
 });
 
 describe("PATCH /admin/tenant-settings", () => {
+  it("never writes a capability, even when a tenant admin sends one", async () => {
+    storedSetting = { defaultTimezone: null, lineItemsEnabled: false };
+    const res = await makeApp().request("/admin/tenant-settings", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        defaultTimezone: "Europe/Paris",
+        lineItems: true,
+        capabilities: { lineItems: true },
+        lineItemsEnabled: true,
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(lastInsertedValues).not.toBeNull();
+    expect(lastInsertedValues).not.toHaveProperty("lineItemsEnabled");
+    expect(lastInsertedValues).not.toHaveProperty("capabilities");
+  });
+
   it("updates timezone and records audit log", async () => {
     storedSetting = { defaultTimezone: null };
     const res = await makeApp().request("/admin/tenant-settings", {

@@ -145,6 +145,13 @@ vi.mock("@platform/logger", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
+const mockListProjectRoles = vi.fn();
+const mockReadUserRoles = vi.fn();
+vi.mock("../../lib/zitadel-management.js", () => ({
+  listProjectRoles: (...args: unknown[]) => mockListProjectRoles(...args),
+  readUserRoles: (...args: unknown[]) => mockReadUserRoles(...args),
+}));
+
 const { canvasSaveHandler } = await import("./canvas.js");
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────
@@ -927,5 +934,177 @@ describe("PUT /workflows/:id/canvas", () => {
 
       expect(res.status).toBe(500);
     });
+  });
+});
+
+// ADR-030 Decision 3: a transition may only name a role the identity provider's project defines.
+describe("PUT /workflows/:id/canvas role check", () => {
+  const sameTransition = {
+    id: "t-1",
+    fromState: "open",
+    toState: "closed",
+    label: "Close",
+    allowedRoles: [] as string[],
+    requiresComment: false,
+    requiresFields: [] as string[],
+  };
+  const addTransition = (roles: string[]) => ({
+    ...sameTransition,
+    id: "__new_1",
+    fromState: "closed",
+    toState: "open",
+    label: "Reopen",
+    allowedRoles: roles,
+  });
+  const save = (transitions: unknown[]) =>
+    makeApp().request(`/${WF_ID}/canvas`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ states: BASE_WORKFLOW.states, transitions }),
+    });
+  const roleCheckOf = async (
+    res: Response,
+  ): Promise<{
+    verified: boolean;
+    warnings: Array<{ code: string; role: string }>;
+  }> =>
+    (
+      (await res.json()) as {
+        meta: {
+          roleCheck: ReturnType<typeof roleCheckOf> extends Promise<infer R>
+            ? R
+            : never;
+        };
+      }
+    ).meta.roleCheck;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetWorkflow.mockResolvedValue(BASE_WORKFLOW);
+    mockIsWorkflowAdmin.mockReturnValue(true);
+    mockWorkflowRow = null;
+    mockInsertedStates = [];
+    mockInsertedTransitions = [
+      {
+        id: "t-new",
+        fromState: "closed",
+        toState: "open",
+        allowedRoles: ["legal"],
+      },
+    ];
+    mockWriteAuditEntry.mockResolvedValue(undefined);
+    mockAuthCtx = {
+      tenantId: "t-aaa",
+      userId: "u-bbb",
+      roles: ["admin"],
+      email: "test@example.com",
+      orgId: "org-1",
+    };
+    mockListProjectRoles.mockResolvedValue(["admin", "agent", "user", "legal"]);
+    mockReadUserRoles.mockResolvedValue({
+      rolesByUserId: new Map([
+        ["u-1", ["admin"]],
+        ["u-2", ["legal"]],
+      ]),
+      complete: true,
+    });
+  });
+
+  it("refuses a save that adds a role the project does not define, and writes nothing", async () => {
+    const res = await save([sameTransition, addTransition(["legla"])]);
+
+    expect(res.status).toBe(422);
+    const body = (await res.json()) as {
+      error: string;
+      message: string;
+      meta: { roles: string[] };
+    };
+    expect(body.error).toBe("UNKNOWN_PROJECT_ROLE");
+    expect(body.meta.roles).toEqual(["legla"]);
+    expect(body.message).toContain("legla");
+    expect(mockInsertTransitions).not.toHaveBeenCalled();
+    expect(mockDeleteTransitions).not.toHaveBeenCalled();
+    expect(mockWriteAuditEntry).not.toHaveBeenCalled();
+  });
+
+  it("refuses a role added to an existing transition when the project does not define it", async () => {
+    const res = await save([{ ...sameTransition, allowedRoles: ["ghost"] }]);
+
+    expect(res.status).toBe(422);
+    expect(mockUpdateTransitions).not.toHaveBeenCalled();
+  });
+
+  it("accepts a role the project defines and someone holds, with no warning", async () => {
+    const res = await save([sameTransition, addTransition(["legal"])]);
+
+    expect(res.status).toBe(200);
+    expect(await roleCheckOf(res)).toEqual({ verified: true, warnings: [] });
+  });
+
+  it("accepts a defined role that nobody in the organisation holds yet, with a warning", async () => {
+    mockListProjectRoles.mockResolvedValue([
+      "admin",
+      "agent",
+      "user",
+      "legal",
+      "auditor",
+    ]);
+
+    const res = await save([sameTransition, addTransition(["auditor"])]);
+
+    expect(res.status).toBe(200);
+    expect(await roleCheckOf(res)).toEqual({
+      verified: true,
+      warnings: [{ code: "ROLE_HELD_BY_NOBODY", role: "auditor" }],
+    });
+  });
+
+  it("saves and reports the roles as unverified when the project's roles cannot be read", async () => {
+    mockListProjectRoles.mockResolvedValue([]);
+
+    const res = await save([sameTransition, addTransition(["anything"])]);
+
+    expect(res.status).toBe(200);
+    expect(await roleCheckOf(res)).toEqual({ verified: false, warnings: [] });
+  });
+
+  it("saves when the identity provider throws while the roles are read", async () => {
+    mockListProjectRoles.mockRejectedValue(new Error("idp down"));
+
+    const res = await save([sameTransition, addTransition(["legal"])]);
+
+    expect(res.status).toBe(200);
+    expect((await roleCheckOf(res)).verified).toBe(false);
+  });
+
+  it("does not check a role the transition already carried, so an unrelated edit still saves", async () => {
+    mockGetWorkflow.mockResolvedValue({
+      ...BASE_WORKFLOW,
+      transitions: [
+        { ...BASE_WORKFLOW.transitions[0], allowedRoles: ["ghost"] },
+      ],
+    });
+
+    const res = await save([
+      { ...sameTransition, allowedRoles: ["ghost"], label: "Close it" },
+    ]);
+
+    expect(res.status).toBe(200);
+  });
+
+  it("ignores a transition the save does not write, so an unknown id cannot fail the save", async () => {
+    const res = await save([
+      sameTransition,
+      { ...addTransition(["ghost"]), id: "t-not-in-this-workflow" },
+    ]);
+
+    expect(res.status).toBe(200);
+  });
+
+  it("does not read the identity provider when no transition names a role", async () => {
+    const res = await save([sameTransition]);
+
+    expect(res.status).toBe(200);
+    expect(mockListProjectRoles).not.toHaveBeenCalled();
   });
 });

@@ -1300,6 +1300,13 @@
     {
       "idx": 185,
       "version": "7",
+      "when": 1795478400000,
+      "tag": "0185_tenant_settings_line_items_capability",
+      "breakpoints": false
+    },
+    {
+      "idx": 186,
+      "version": "7",
       "when": 1795564800000,
       "tag": "0186_tenant_pack_versions",
       "breakpoints": false

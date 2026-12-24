@@ -6,6 +6,7 @@ import { requireAuth, requireRole } from "@platform/auth";
 import { db } from "@platform/db";
 import { logger } from "@platform/logger";
 import { ModuleService } from "../../services/module-service.js";
+import { summarizeModuleRoles } from "../../lib/workflow-roles-report.js";
 
 type Vars = { Variables: { auth: AuthContext } };
 
@@ -70,7 +71,9 @@ router.post(
         installedBy: auth.userId,
         ...(workflowName !== undefined ? { workflowName } : {}),
       });
-      return c.json({ data: { slug, status: "installed" } }, 201);
+      // ADR-030 Decision 5: an install is never blocked by roles; it says which ones nobody can use yet.
+      const roles = await summarizeModuleRoles(auth.tenantId, auth.orgId, slug);
+      return c.json({ data: { slug, status: "installed", roles } }, 201);
     } catch (err: unknown) {
       logger.error(
         { err, tenantId: auth.tenantId, slug },
