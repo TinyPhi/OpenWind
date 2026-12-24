@@ -306,4 +306,42 @@ describe("anonymizeAuditLogForTenant", () => {
 
     expect(mockUpdate).not.toHaveBeenCalled();
   });
+
+  it("accepts actorType: 'service' in writeAuditEntry (#1473 PR 3)", async () => {
+    const insertValues = vi.fn(() => Promise.resolve(undefined));
+    const mockTx = {
+      insert: () => ({ values: insertValues }),
+    };
+    const { writeAuditEntry } = await import("./index.js");
+    await writeAuditEntry(mockTx as never, {
+      tenantId: "tenant-a",
+      actorId: "service:svc-1",
+      actorType: "service",
+      resourceType: "ticket",
+      resourceId: "ticket-1",
+      action: "created",
+    });
+    expect(insertValues).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tenantId: "tenant-a",
+        actorId: "service:svc-1",
+        actorType: "service",
+      }),
+    );
+  });
+
+  it("leaves actor_type = 'service' rows untouched during anonymizeAuditLogForTenant (#1473 PR 3)", async () => {
+    mockExecute.mockResolvedValueOnce([{ current_setting: null }]);
+    mockExecute.mockResolvedValueOnce([]);
+    await anonymizeAuditLogForTenant(mockPurgeDb as never, "tenant-a");
+    // The UPDATE only anonymises actor_id WHEN actor_type = 'user'; machine
+    // identities ('api_key' and 'service') are preserved by the CASE expression.
+    expect(mockUpdateSet).toHaveBeenCalledTimes(1);
+    const setArg = mockUpdateSet.mock.calls[0]?.[0] as {
+      actorId?: unknown;
+    };
+    const serialized = JSON.stringify(setArg.actorId);
+    expect(serialized).toContain("user");
+    expect(serialized).not.toContain("service");
+  });
 });

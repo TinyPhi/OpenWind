@@ -357,6 +357,63 @@ describe("POST /api/v1/tickets", () => {
     ).toEqual([ACTING_PERSON.userId]);
   });
 
+  // #1473: a service is never an assignee. With an org mapping the lookup
+  // matches only org members; without one, tickets.ts refuses the machine
+  // prefixes itself instead of storing them verbatim.
+  it("creates the ticket unassigned when assignedTo names a service (#1473)", async () => {
+    const app = makeApp(apiKeyAuth(), ACTING_PERSON);
+    const res = await app.request("/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: ticketBody({
+        assignedTo: "service:22222222-2222-4222-8222-222222222222",
+      }),
+    });
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as {
+      data: { id: string; assignedTo: string | null };
+    };
+    createdInstanceIds.push(body.data.id);
+    expect(body.data.assignedTo).toBeNull();
+  });
+
+  it.each([
+    "service:22222222-2222-4222-8222-222222222222",
+    "SERVICE:22222222-2222-4222-8222-222222222222",
+    "apikey:33333333-3333-3333-3333-333333333333",
+  ])(
+    "creates the ticket unassigned for %s when the tenant has no org mapping (#1473)",
+    async (assignedTo) => {
+      const app = makeApp(apiKeyAuth({ orgId: undefined }), ACTING_PERSON);
+      const res = await app.request("/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: ticketBody({ assignedTo }),
+      });
+      expect(res.status).toBe(201);
+      const body = (await res.json()) as {
+        data: { id: string; assignedTo: string | null };
+      };
+      createdInstanceIds.push(body.data.id);
+      expect(body.data.assignedTo).toBeNull();
+    },
+  );
+
+  it("still stores a person's assignedTo verbatim when the tenant has no org mapping", async () => {
+    const app = makeApp(apiKeyAuth({ orgId: undefined }), ACTING_PERSON);
+    const res = await app.request("/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: ticketBody({ assignedTo: "plain-person-id" }),
+    });
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as {
+      data: { id: string; assignedTo: string | null };
+    };
+    createdInstanceIds.push(body.data.id);
+    expect(body.data.assignedTo).toBe("plain-person-id");
+  });
+
   it("records actor_type=api_key plus a populated acting_person_id distinct from actor_id", async () => {
     const app = makeApp(apiKeyAuth(), ACTING_PERSON);
     const res = await app.request("/", {

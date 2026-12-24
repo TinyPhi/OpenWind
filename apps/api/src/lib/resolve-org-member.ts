@@ -3,6 +3,15 @@ import { listOrgUsers } from "./zitadel-management.js";
 export type OrgMemberResolution = { ok: true; userId: string } | { ok: false };
 
 /**
+ * A service or an API key is never an assignee (#1473). resolveOrgMemberUserId
+ * enforces that by matching only org members; a create path that skips the
+ * lookup (no org mapping) checks this instead.
+ */
+export function isMachineActorId(value: string): boolean {
+  return /^(?:service|apikey):/i.test(value);
+}
+
+/**
  * Resolves a caller-supplied identifier to the canonical Zitadel user id
  * every other part of the platform expects wherever a user reference is
  * stored (e.g. entity_instances.assigned_to -- admin-ui's AssignDropdown

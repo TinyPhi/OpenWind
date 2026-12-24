@@ -9,7 +9,7 @@
 import { zValidator } from "../../lib/validator.js";
 import { z } from "zod";
 import { requireAuth, requireRole } from "@platform/auth";
-import { withTenantContext, apiKeys } from "@platform/db";
+import { withTenantContext, apiKeys, registeredServices } from "@platform/db";
 import {
   queryAuditLog,
   classifyOutcome,
@@ -60,7 +60,7 @@ export const getThirdPartyAccessLogsHandler = factory.createHandlers(
     const result = await withTenantContext(tenantId, async (tx) => {
       const logResult = await queryAuditLog(tx, {
         tenantId,
-        actorType: "api_key",
+        actorType: ["api_key", "service"],
         actorId: q.application,
         actingPersonId: q.personId,
         // resourceType is only pinned to "ticket" when filtering by a
@@ -91,7 +91,20 @@ export const getThirdPartyAccessLogsHandler = factory.createHandlers(
       const keyIds = [
         ...new Set(
           logResult.entries
+            .filter((e) => e.actorType !== "service")
             .map((e) => e.actorId)
+            .filter((id) => UUID_RE.test(id)),
+        ),
+      ];
+      const serviceIds = [
+        ...new Set(
+          logResult.entries
+            .filter((e) => e.actorType === "service")
+            .map((e) =>
+              e.actorId.startsWith("service:")
+                ? e.actorId.slice("service:".length)
+                : e.actorId,
+            )
             .filter((id) => UUID_RE.test(id)),
         ),
       ];
@@ -110,6 +123,24 @@ export const getThirdPartyAccessLogsHandler = factory.createHandlers(
           );
         for (const key of keys) {
           applicationNames.set(key.id, key.applicationName);
+        }
+      }
+      if (serviceIds.length > 0) {
+        const svcs = await tx
+          .select({
+            id: registeredServices.id,
+            name: registeredServices.name,
+          })
+          .from(registeredServices)
+          .where(
+            and(
+              inArray(registeredServices.id, serviceIds),
+              eq(registeredServices.tenantId, tenantId),
+            ),
+          );
+        for (const svc of svcs) {
+          applicationNames.set(`service:${svc.id}`, svc.name);
+          applicationNames.set(svc.id, svc.name);
         }
       }
 
