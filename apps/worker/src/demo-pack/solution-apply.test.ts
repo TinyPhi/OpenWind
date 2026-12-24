@@ -12,7 +12,11 @@ const ACTOR_SUB = "pa-99";
 
 // Track all mock DB state across calls.
 const mockState = {
-  tenant: { isSandbox: false, config: { installed_modules: [] } },
+  tenant: {
+    isSandbox: false,
+    config: { installed_modules: [] },
+    zitadelOrgId: "org-1" as string | null,
+  },
   ownerExists: true,
   packVersionRow: null as {
     appliedVersion: number;
@@ -55,6 +59,7 @@ const mockRecordPlatformAdminAction = vi.fn().mockResolvedValue(undefined);
 const mockWriteAuditEntry = vi.fn().mockResolvedValue(undefined);
 const mockExecuteRawInTenantContext = vi.fn().mockResolvedValue(undefined);
 const mockLoggerError = vi.fn();
+const mockReadUserRoles = vi.fn();
 
 const TABLE_NAMES = {
   tenants: "tenants",
@@ -164,6 +169,10 @@ vi.mock("@platform/db", () => ({
   teams: "teams",
 }));
 
+vi.mock("@platform/auth", () => ({
+  readUserRoles: (...args: unknown[]) => mockReadUserRoles(...args),
+}));
+
 vi.mock("@platform/audit", () => ({
   writeAuditEntry: (...args: unknown[]) => mockWriteAuditEntry(...args),
 }));
@@ -249,7 +258,15 @@ function solutionPack(
 describe("solution pack apply", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockState.tenant = { isSandbox: false, config: { installed_modules: [] } };
+    mockState.tenant = {
+      isSandbox: false,
+      config: { installed_modules: [] },
+      zitadelOrgId: "org-1",
+    };
+    mockReadUserRoles.mockResolvedValue({
+      rolesByUserId: new Map([[OWNER_ID, ["admin"]]]),
+      complete: true,
+    });
     mockState.ownerExists = true;
     mockState.packVersionRow = null;
     mockState.automationRows = [];
@@ -583,6 +600,177 @@ describe("solution pack apply", () => {
     expect(mockExecuteRawInTenantContext).not.toHaveBeenCalled();
     // Advisory lock + 1 config SQL statement.
     expect(mockState.executeCalls).toHaveLength(2);
+  });
+
+  it("refuses an --owner who is a member but not a tenant admin, and fails closed", async () => {
+    const opts = {
+      tenantId: TENANT_ID,
+      ownerUserId: OWNER_ID,
+      actorSub: ACTOR_SUB,
+    };
+
+    mockReadUserRoles.mockResolvedValue({
+      rolesByUserId: new Map([[OWNER_ID, ["agent"]]]),
+      complete: true,
+    });
+    await expect(applyPack(solutionPack(1), opts)).rejects.toThrow(
+      `owner "${OWNER_ID}" is not an admin of tenant ${TENANT_ID}`,
+    );
+
+    // An incomplete list cannot prove the role, even if it shows it.
+    mockReadUserRoles.mockResolvedValue({
+      rolesByUserId: new Map([[OWNER_ID, ["admin"]]]),
+      complete: false,
+    });
+    await expect(applyPack(solutionPack(1), opts)).rejects.toThrow(
+      "could not read the tenant's roles from Zitadel",
+    );
+
+    mockState.tenant.zitadelOrgId = null;
+    await expect(
+      applyPack(solutionPack(1), { ...opts, dryRun: true }),
+    ).rejects.toThrow("has no Zitadel organisation");
+
+    expect(mockReadUserRoles).toHaveBeenCalledWith("org-1");
+    expect(mockState.insertedTables).toEqual([]);
+    expect(mockWriteAuditEntry).not.toHaveBeenCalled();
+  });
+
+  it("accepts an --owner holding the admin role", async () => {
+    await applyPack(solutionPack(1), {
+      tenantId: TENANT_ID,
+      ownerUserId: OWNER_ID,
+      actorSub: ACTOR_SUB,
+    });
+    expect(mockReadUserRoles).toHaveBeenCalledWith("org-1");
+    expect(mockState.insertedTables).toContain("automationRules");
+  });
+
+  it("does not recreate a managed automation rule the tenant deleted, and applies the rest", async () => {
+    const hashV1 = automationRuleContentHash({
+      isEnabled: true,
+      triggerType: "workflow.transitioned",
+      triggerConfig: { to: "closed" },
+      conditions: null,
+      actions: [{ type: "webhook", config: { url: "https://ok.test" } }],
+      priority: 1,
+    });
+    mockState.packVersionRow = {
+      appliedVersion: 1,
+      rowHashes: { "automation_rule:Auto Hook": hashV1 },
+    };
+    mockState.automationRows = [];
+
+    const result = await applyPack(solutionPack(2), {
+      tenantId: TENANT_ID,
+      ownerUserId: OWNER_ID,
+      actorSub: ACTOR_SUB,
+    });
+
+    expect(result.skippedRows).toEqual([
+      {
+        kind: "automation_rule",
+        name: "Auto Hook",
+        reason:
+          "archived or deleted by the tenant since the previous pack apply",
+      },
+    ]);
+    expect(result.plannedChanges).toEqual([]);
+    expect(mockState.insertedTables).not.toContain("automationRules");
+    // Applied, and the row stays managed under its previous hash.
+    expect(mockState.upsertedPackVersion).toMatchObject({
+      appliedVersion: 2,
+      rowHashes: { "automation_rule:Auto Hook": hashV1 },
+    });
+    expect(mockWriteAuditEntry).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        metadata: expect.objectContaining({
+          skippedRows: result.skippedRows,
+        }),
+      }),
+    );
+  });
+
+  it("does not recreate a managed schedule rule the tenant archived", async () => {
+    const entityTypeId = "22222222-2222-4222-8222-222222222222";
+    const workflowId = "33333333-3333-4333-8333-333333333333";
+    mockState.entityTypesRows = [{ id: entityTypeId, name: "Task" }];
+    mockState.workflowRow = { id: workflowId, initialState: "open" };
+    mockState.packVersionRow = {
+      appliedVersion: 1,
+      rowHashes: { "schedule_rule:Daily Check": "previous-hash" },
+    };
+    // The archived row has deleted_at set, so the live-row lookup finds nothing.
+    mockState.scheduleRows = [];
+
+    const pack = solutionPack(2);
+    pack.plan.automationRules = [];
+    pack.plan.scheduleRules = [
+      {
+        name: "Daily Check",
+        cron: "0 9 * * *",
+        timezone: "UTC",
+        type: "Task",
+        catchUp: false,
+        template: { title: "Daily check", due_days: 1, remark: "Scheduled" },
+      },
+    ];
+
+    const result = await applyPack(pack, {
+      tenantId: TENANT_ID,
+      ownerUserId: OWNER_ID,
+      actorSub: ACTOR_SUB,
+      dryRun: true,
+    });
+
+    expect(result.skippedRows).toEqual([
+      {
+        kind: "schedule_rule",
+        name: "Daily Check",
+        reason:
+          "archived or deleted by the tenant since the previous pack apply",
+      },
+    ]);
+    expect(result.plannedChanges).toEqual([]);
+    expect(result.scheduleRules).toBe(0);
+  });
+
+  it("reports a managed rule a later version drops as orphaned and keeps managing it", async () => {
+    mockState.packVersionRow = {
+      appliedVersion: 1,
+      rowHashes: {
+        "automation_rule:Old Hook": "hash-old",
+        "schedule_rule:Old Check": "hash-sched",
+      },
+    };
+    const pack = solutionPack(2);
+
+    const dry = await applyPack(pack, {
+      tenantId: TENANT_ID,
+      ownerUserId: OWNER_ID,
+      actorSub: ACTOR_SUB,
+      dryRun: true,
+    });
+    expect(dry.orphanedRows).toEqual([
+      { kind: "automation_rule", name: "Old Hook" },
+      { kind: "schedule_rule", name: "Old Check" },
+    ]);
+
+    const applied = await applyPack(pack, {
+      tenantId: TENANT_ID,
+      ownerUserId: OWNER_ID,
+      actorSub: ACTOR_SUB,
+    });
+    expect(applied.orphanedRows).toEqual(dry.orphanedRows);
+    expect(mockState.updatedTables).toEqual([]);
+    expect(mockState.upsertedPackVersion).toMatchObject({
+      appliedVersion: 2,
+      rowHashes: expect.objectContaining({
+        "automation_rule:Old Hook": "hash-old",
+        "schedule_rule:Old Check": "hash-sched",
+      }),
+    });
   });
 
   it("refuses schedule_rules overwrite on same-second 1-field edit", async () => {
