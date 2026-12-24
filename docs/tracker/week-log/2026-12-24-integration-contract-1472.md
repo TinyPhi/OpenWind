@@ -65,3 +65,24 @@ the thing. This spec is the one contract both sides meet at.
   - S-4: held events are kept 7 days.
   - S-5: the `sourceUrl` host is shown beside the link.
   - S-6: the invariants are renumbered in order.
+
+### Review round 2 (abmish, changes requested)
+
+- **Process:** T1 is back to in progress. The questions table now separates the author's answers from the reviewer's
+  decisions, all pending. The ADR-012 Amendment 2 draft says not to place it until abmish decides.
+- **Scope:** five generic features moved to their own draft specs: transition-outcomes, evidence-on-close,
+  trust-levels, stale-work-check-in and sla-warning-point. The contract now covers only the source block, the source
+  update, events, write-back and health. The split-out specs add fields to it as additive changes. R8, R10, R16 and
+  T9, T11, T12, T18 moved with them.
+- **3:** `sourceSystem` comes from the caller's registration, never the request, so one service cannot claim another's
+  records.
+- **4:** a deciding transition on a source-linked work item records a snapshot of the copied fields.
+- **5:** updates are ordered by a source-supplied `sourceRevision`. Ignored updates and conflicts are counted on health,
+  a conflict recovers with a higher revision, and an admin can reset a runaway revision.
+- **6:** R6 applies only to source-linked work items. A service may not make a deciding transition (D9, Q-13).
+- **7:** the tombstone pseudonymises an erased acceptor, and the link hash is dropped (evidence-on-close).
+- **Non-blocking:**
+  - `verified` becomes `source-confirmed`.
+  - `externalRef` is sent in the body only.
+  - Held events live in #1237's delivery store and follow ADR-015.
+  - The assignee email gets a record-of-processing entry.

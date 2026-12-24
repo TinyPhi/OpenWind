@@ -1,0 +1,90 @@
+# Evidence on close
+
+> A closing transition can require evidence (a file, a link or a reference number), and OpenWind keeps
+> what it accepted as part of the decision's audit.
+
+status: draft
+created: 2026-12-24
+updated: 2026-12-24
+issue: split out of #1472 in review (PR #1484)
+
+---
+
+## §G Goal
+
+A work item can be closed only with the proof its workflow asks for, and the proof stays with the
+decision. Any workflow can use it, whether or not the work item came from a source system.
+
+## §C Constraints
+
+| constraint | value                                                                                                           |
+| ---------- | --------------------------------------------------------------------------------------------------------------- |
+| files      | the existing upload, malware scan and storage path (`@platform/files`; ADR-012 Phase D for the third-party API) |
+| links      | never fetched by OpenWind (no SSRF surface, no content OpenWind did not choose to accept)                       |
+| erasure    | ADR-015: user erasure and tenant purge must still be able to remove personal data                               |
+| depends on | [transition-outcomes](transition-outcomes.md) for which transitions close a work item                           |
+
+## §I Interfaces
+
+| kind        | carries                                   | OpenWind keeps                                                            |
+| ----------- | ----------------------------------------- | ------------------------------------------------------------------------- |
+| `file`      | an attachment id                          | the file, scanned, and its SHA-256                                        |
+| `link`      | an https URL, and optionally a file copy  | the URL as given (immutable once accepted); any attached copy as a `file` |
+| `reference` | a string ≤ 256 (such as a receipt number) | the string                                                                |
+
+Every accepted item records who accepted it (the person or service that made the transition), when,
+and on which transition. A link is a pointer that can break or change; only an attached copy captures
+the page, and a transition's rule can require one.
+
+Declared on the workflow: per transition, which evidence kinds are required (none, any, or a named
+kind), and whether a link needs a file copy.
+
+## §R Requirements
+
+R1: A transition can require evidence.
+✓ A transition configured to require evidence, called without it, returns 422 and the state is
+unchanged.
+✓ A transition whose rule requires a copy with a link, given a link without one, returns 422.
+
+R2: OpenWind keeps what it accepted.
+✓ With a file, the stored SHA-256 equals the hash of the uploaded bytes; a file that fails the
+malware scan is not accepted.
+✓ With a link, the stored URL is returned on read and in `work_item.transitioned`; OpenWind makes no
+request to it.
+✓ Each accepted item returns who accepted it, when, and the transition, and the same appears in the
+transition's audit entry.
+
+R3: Evidence is immutable to users and services, and erasure still works.
+✓ Accepted evidence cannot be edited or removed by a user or a service through any API.
+✓ A user erasure or tenant purge removes evidence content that holds the erased person's data and
+keeps a tombstone: the file's hash, when it was accepted, the transition, and "erased on <date>".
+✓ If the erased person is the one who accepted the evidence, the tombstone's "accepted by" is
+pseudonymised as ADR-015 pseudonymises every other actor reference, not kept as their id.
+✓ A link that is erased is removed outright; nothing of it is kept, since its URL is the content.
+
+## §V Invariants
+
+- V1: Accepted evidence is immutable to users and services; only erasure and purge remove content,
+  and a tombstone never holds the erased person's identity.
+- V2: OpenWind never requests a link given as evidence.
+
+## Questions
+
+| id  | question                                                    | proposed answer                                                                                         |
+| --- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Q-1 | Should OpenWind fetch a snapshot of a page given as a link? | No. The rule can require the person to attach a copy. Deliberately narrower than a snapshot by OpenWind |
+| Q-2 | Is this ADR-level?                                          | Likely an amendment to ADR-002 (what a transition can require); a human decides and writes it           |
+
+## §T Tasks
+
+| id  | task                                                                  | phase | status | depends                 |
+| --- | --------------------------------------------------------------------- | ----- | ------ | ----------------------- |
+| T1  | Owner sign-off; `/spec-review`; any ADR text written by a human       | 0     | todo   | —                       |
+| T2  | Evidence rule on transitions; kinds; refusal without evidence (R1)    | 1     | todo   | T1, transition-outcomes |
+| T3  | Storage, hashes, who and when, audit entry (R2)                       | 1     | todo   | T2                      |
+| T4  | Immutability; erasure and purge with tombstones; isolation tests (R3) | 1     | todo   | T3                      |
+
+## §B Bugs / Backprop Log
+
+| id  | what failed | root cause | promoted to §V? |
+| --- | ----------- | ---------- | --------------- |
