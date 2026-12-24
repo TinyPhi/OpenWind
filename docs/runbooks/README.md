@@ -12,6 +12,7 @@ behind it lives in an ADR under [docs/decisions/](../decisions/) and is linked f
 | [Superset erasure](superset-erasure.md)                                      | An erased user's or purged tenant's data may still be in Superset, or the `SupersetErasureFailed` alert fired (#728) | In use                                                        |
 | [Vendor approval walk-through](vendor-approval-walkthrough.md)               | Running the live Zitadel -> admin-ui -> SLA worker check for the vendor-approval module (#691, T12)                  | Ready to run; unverified steps marked                         |
 | [SLA breaches missed while the scheduler was broken](sla-missed-breaches.md) | Upgrading an instance that ran builds before #1485 and you need to list the SLA breaches that were never raised      |
+| [Service API keys](service-api-keys.md)                                      | Operating in-tenant service keys (`contact_email` role mailbox policy, rotation, disable kill switch, slug transfer) | In use (#1473, #1508)                                         |
 
 Other operational docs that are not runbooks: [deployment hardening](../deployment-hardening.md)
 (go-live controls), [local setup](../local-setup.md), and the

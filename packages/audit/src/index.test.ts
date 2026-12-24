@@ -306,4 +306,27 @@ describe("anonymizeAuditLogForTenant", () => {
 
     expect(mockUpdate).not.toHaveBeenCalled();
   });
+
+  it("accepts actorType: 'service' in writeAuditEntry (#1473 PR 3)", async () => {
+    const insertValues = vi.fn(() => Promise.resolve(undefined));
+    const mockTx = {
+      insert: () => ({ values: insertValues }),
+    };
+    const { writeAuditEntry } = await import("./index.js");
+    await writeAuditEntry(mockTx as never, {
+      tenantId: "tenant-a",
+      actorId: "service:svc-1",
+      actorType: "service",
+      resourceType: "ticket",
+      resourceId: "ticket-1",
+      action: "created",
+    });
+    expect(insertValues).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tenantId: "tenant-a",
+        actorId: "service:svc-1",
+        actorType: "service",
+      }),
+    );
+  });
 });
