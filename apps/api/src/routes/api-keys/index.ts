@@ -6,9 +6,20 @@ import { deleteApiKeyHandler } from "./delete.js";
 import { updateApiKeyHandler } from "./update.js";
 import { rotateApiKeyHandler } from "./rotate.js";
 import { emergencyRotateApiKeyHandler } from "./emergency-rotate.js";
+import {
+  listRegisteredServicesHandler,
+  updateRegisteredServiceHandler,
+  transferRegisteredServiceSlugHandler,
+} from "./registered-services.js";
 
 const router = new Hono<{ Variables: { auth: AuthContext } }>();
 
+router.get("/services", ...listRegisteredServicesHandler);
+router.patch("/services/:id", ...updateRegisteredServiceHandler);
+router.post(
+  "/services/:id/transfer-slug",
+  ...transferRegisteredServiceSlugHandler,
+);
 router.post("/", ...createApiKeyHandler);
 router.get("/", ...listApiKeysHandler);
 router.patch("/:id", ...updateApiKeyHandler);

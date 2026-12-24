@@ -17,6 +17,7 @@ import {
   db,
   withTenantContext,
   apiKeys,
+  registeredServices,
   isUniqueViolation,
   isCheckViolation,
 } from "@platform/db";
@@ -65,12 +66,21 @@ const CreateApiKeySchema = z.object({
   serviceId: z.string().uuid().optional(),
   serviceName: z.string().trim().min(1).max(200).optional(),
   serviceContactEmail: z.string().trim().email().max(320).optional(),
+  // Optional source slug for the integration contract (#1472/#1489); validated
+  // identically to registered_services_source_slug_format CHECK constraint.
+  sourceSlug: z
+    .string()
+    .regex(
+      /^[a-z0-9-]{1,64}$/,
+      "sourceSlug must be 1-64 lowercase alphanumeric or hyphen characters",
+    )
+    .optional(),
 });
 
 const THREE_MONTHS_MS = 90 * 24 * 60 * 60 * 1000;
-// Note: service keys use a 365-day year in milliseconds (not calendar 12
-// months) when minting is enabled in PR 2/3 (see rotate.ts for the active
-// TWELVE_MONTHS_MS = 365 * 24 * 60 * 60 * 1000 constant).
+// Service keys use a 365-day year in milliseconds (not calendar 12 months),
+// matching rotate.ts and emergency-rotate.ts.
+const TWELVE_MONTHS_MS = 365 * 24 * 60 * 60 * 1000;
 
 export const createApiKeyHandler = factory.createHandlers(
   requireAuth(),
@@ -91,6 +101,7 @@ export const createApiKeyHandler = factory.createHandlers(
       serviceId,
       serviceName,
       serviceContactEmail,
+      sourceSlug,
     } = c.req.valid("json");
     const { tenantId, roles, userId } = c.get("auth");
     // M-2 (#1473): API keys must never mint other API keys — a role-format
@@ -180,14 +191,28 @@ export const createApiKeyHandler = factory.createHandlers(
           422,
         );
       }
+      if (scopes.includes("entity:ticket:transition")) {
+        // #1508 / #1484 D9: keep entity:ticket:transition gated until contract
+        // T20 adds servicePermitted on workflow transitions.
+        return c.json(
+          {
+            error: "SERVICE_VERB_NOT_YET_AVAILABLE",
+            message:
+              "entity:ticket:transition is not yet available on service keys until workflow transitions support servicePermitted.",
+          },
+          422,
+        );
+      }
       const hasInlineService =
-        serviceName !== undefined || serviceContactEmail !== undefined;
+        serviceName !== undefined ||
+        serviceContactEmail !== undefined ||
+        sourceSlug !== undefined;
       if (serviceId && hasInlineService) {
         return c.json(
           {
             error: "VALIDATION_ERROR",
             message:
-              "Provide either serviceId or inline serviceName/serviceContactEmail, not both",
+              "Provide either serviceId or inline serviceName/serviceContactEmail/sourceSlug, not both",
           },
           422,
         );
@@ -202,30 +227,13 @@ export const createApiKeyHandler = factory.createHandlers(
           422,
         );
       }
-      // M-3 (#1473): refuse service key minting until caller identity (PR 2)
-      // and audit actor_type='service' (PR 3) land. Also planned for PR 2/3:
-      // - disable-service route (kill switch)
-      // - inline registered_services audit entry
-      // - contactEmail personal-data handling (erasure / processing record)
-      //   if not a role mailbox
-      // - per-service rate limit consideration (PR 2)
-      // Runs BEFORE any raw key generation, argon2id hashing, or
-      // registered_services / api_keys insert.
-      return c.json(
-        {
-          error: "SERVICE_KEYS_NOT_YET_AVAILABLE",
-          message:
-            "Service key minting is not yet available until caller identity (PR 2) and audit actor_type='service' (PR 3) land.",
-        },
-        501,
-      );
     } else {
-      if (serviceId || serviceName || serviceContactEmail) {
+      if (serviceId || serviceName || serviceContactEmail || sourceSlug) {
         return c.json(
           {
             error: "VALIDATION_ERROR",
             message:
-              "serviceId, serviceName, and serviceContactEmail only apply to service keys",
+              "serviceId, serviceName, serviceContactEmail, and sourceSlug only apply to service keys",
           },
           422,
         );
@@ -252,7 +260,7 @@ export const createApiKeyHandler = factory.createHandlers(
       if (scopeError) {
         return c.json({ error: "FORBIDDEN", message: scopeError }, 403);
       }
-    } else {
+    } else if (!isServiceKey) {
       // docs/specs/third-party-key-external-org-mapping.md §I's 4-way
       // validation.
       if (externalOrgId && !externalIssuer) {
@@ -363,18 +371,52 @@ export const createApiKeyHandler = factory.createHandlers(
     // Generate a cryptographically random key with a recognisable prefix.
     // The raw key is returned exactly once — after this the hash is all that
     // is stored.  The caller is responsible for storing it securely.
+    const expiresAt = isServiceKey
+      ? new Date(Date.now() + TWELVE_MONTHS_MS)
+      : scopesFormat === "action"
+        ? new Date(Date.now() + THREE_MONTHS_MS)
+        : new Date(Date.now() + API_KEY_DEFAULT_TTL_DAYS * 24 * 60 * 60 * 1000);
+
+    // Pre-check existing serviceId before spending CPU on argon2id hashing.
+    if (isServiceKey && serviceId) {
+      const [existingSvc] = await withTenantContext(tenantId, (tx) =>
+        tx
+          .select({
+            id: registeredServices.id,
+            status: registeredServices.status,
+          })
+          .from(registeredServices)
+          .where(
+            and(
+              eq(registeredServices.id, serviceId),
+              eq(registeredServices.tenantId, tenantId),
+            ),
+          )
+          .limit(1),
+      );
+      if (!existingSvc) {
+        return c.json(
+          {
+            error: "NOT_FOUND",
+            message: "Registered service not found for this tenant",
+          },
+          404,
+        );
+      }
+      if (existingSvc.status !== "active") {
+        return c.json(
+          {
+            error: "SERVICE_DISABLED",
+            message: "Cannot mint a key for a disabled service",
+          },
+          422,
+        );
+      }
+    }
+
     const rawKey = `sk_live_${randomBytes(32).toString("base64url")}`;
     const keyHash = hashApiKey(rawKey);
     const keyHashArgon2 = await hashApiKeyArgon2(rawKey);
-    // Spec R6 / #1473: third-party partner keys keep their fixed 3-month
-    // (90-day) expiry, and internal role-format keys keep
-    // API_KEY_DEFAULT_TTL_DAYS. Once service key minting is enabled (PR 2/3),
-    // service keys will use a 365-day year in ms (TWELVE_MONTHS_MS, not
-    // calendar 12 months), matching rotate.ts.
-    const expiresAt =
-      scopesFormat === "action"
-        ? new Date(Date.now() + THREE_MONTHS_MS)
-        : new Date(Date.now() + API_KEY_DEFAULT_TTL_DAYS * 24 * 60 * 60 * 1000);
 
     // Spec R7/§V + migration 0068's own comment: the partial unique index
     // only excludes *revoked* keys from the uniqueness check, not
@@ -521,6 +563,94 @@ export const createApiKeyHandler = factory.createHandlers(
 
     try {
       const created = await withTenantContext(tenantId, async (tx) => {
+        let resolvedServiceId: string | null = null;
+        if (isServiceKey) {
+          if (serviceId) {
+            const [svc] = await tx
+              .select({
+                id: registeredServices.id,
+                status: registeredServices.status,
+              })
+              .from(registeredServices)
+              .where(
+                and(
+                  eq(registeredServices.id, serviceId),
+                  eq(registeredServices.tenantId, tenantId),
+                ),
+              )
+              .limit(1);
+            if (!svc) {
+              throw new ServiceNotFoundError();
+            }
+            if (svc.status !== "active") {
+              throw new ServiceDisabledError();
+            }
+            resolvedServiceId = svc.id;
+          } else {
+            if (!serviceName || !serviceContactEmail) {
+              throw new Error(
+                "serviceName and serviceContactEmail are required for inline registration",
+              );
+            }
+            let newService;
+            try {
+              [newService] = await tx
+                .insert(registeredServices)
+                .values({
+                  tenantId,
+                  name: serviceName,
+                  sourceSlug: sourceSlug ?? null,
+                  contactEmail: serviceContactEmail,
+                  status: "active",
+                  createdBy: userId,
+                })
+                .returning({
+                  id: registeredServices.id,
+                  name: registeredServices.name,
+                  sourceSlug: registeredServices.sourceSlug,
+                  contactEmail: registeredServices.contactEmail,
+                  status: registeredServices.status,
+                });
+            } catch (err) {
+              if (
+                isUniqueViolation(
+                  err,
+                  "registered_services_tenant_name_active_unique",
+                )
+              ) {
+                throw new ServiceNameInUseError();
+              }
+              if (
+                isUniqueViolation(
+                  err,
+                  "registered_services_tenant_source_slug_unique",
+                )
+              ) {
+                throw new SourceSlugInUseError();
+              }
+              throw err;
+            }
+            if (!newService) {
+              throw new Error("registered_services insert returned no row");
+            }
+            resolvedServiceId = newService.id;
+            await writeAuditEntry(tx, {
+              tenantId,
+              actorId: userId,
+              actorType: "user",
+              resourceType: "registered_service",
+              resourceId: newService.id,
+              action: "created",
+              afterSnapshot: {
+                name: newService.name,
+                sourceSlug: newService.sourceSlug,
+                contactEmail: newService.contactEmail,
+                status: newService.status,
+              },
+            });
+          }
+        }
+
         let row;
         try {
           [row] = await tx
@@ -534,16 +664,21 @@ export const createApiKeyHandler = factory.createHandlers(
               scopesFormat,
               createdBy: userId,
               expiresAt,
-              ...(scopesFormat === "action"
+              ...(isServiceKey
                 ? {
-                    applicationName,
-                    applicationDescription,
-                    applicationContactEmail,
-                    oidcClientId,
-                    externalIssuer: normalizedExternalIssuer,
-                    externalOrgId,
+                    keyKind: "service" as const,
+                    serviceId: resolvedServiceId,
                   }
-                : {}),
+                : scopesFormat === "action"
+                  ? {
+                      applicationName,
+                      applicationDescription,
+                      applicationContactEmail,
+                      oidcClientId,
+                      externalIssuer: normalizedExternalIssuer,
+                      externalOrgId,
+                    }
+                  : {}),
             })
             .returning({
               id: apiKeys.id,
@@ -614,6 +749,7 @@ export const createApiKeyHandler = factory.createHandlers(
             scopesFormat,
             expiresAt,
             keyKind,
+            ...(resolvedServiceId ? { serviceId: resolvedServiceId } : {}),
           },
         });
 
@@ -659,6 +795,42 @@ export const createApiKeyHandler = factory.createHandlers(
           409,
         );
       }
+      if (err instanceof ServiceNotFoundError) {
+        return c.json(
+          {
+            error: "NOT_FOUND",
+            message: "Registered service not found for this tenant",
+          },
+          404,
+        );
+      }
+      if (err instanceof ServiceDisabledError) {
+        return c.json(
+          {
+            error: "SERVICE_DISABLED",
+            message: "Cannot mint a key for a disabled service",
+          },
+          422,
+        );
+      }
+      if (err instanceof ServiceNameInUseError) {
+        return c.json(
+          {
+            error: "SERVICE_NAME_IN_USE",
+            message: `A service named "${serviceName ?? ""}" is already active for this tenant`,
+          },
+          409,
+        );
+      }
+      if (err instanceof SourceSlugInUseError) {
+        return c.json(
+          {
+            error: "SOURCE_SLUG_IN_USE",
+            message: `Source slug "${sourceSlug ?? ""}" is already reserved for this tenant`,
+          },
+          409,
+        );
+      }
       throw err;
     }
   },
@@ -667,3 +839,7 @@ export const createApiKeyHandler = factory.createHandlers(
 class ClientIdInUseError extends Error {}
 class FieldTooLongError extends Error {}
 class ApplicationNameInUseError extends Error {}
+class ServiceNotFoundError extends Error {}
+class ServiceDisabledError extends Error {}
+class ServiceNameInUseError extends Error {}
+class SourceSlugInUseError extends Error {}

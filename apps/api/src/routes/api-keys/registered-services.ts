@@ -1,0 +1,383 @@
+import { z } from "zod";
+import { and, desc, eq } from "drizzle-orm";
+import { requireAuth, requireRole, requireIntrospection } from "@platform/auth";
+import {
+  withTenantContext,
+  registeredServices,
+  isUniqueViolation,
+} from "@platform/db";
+import { writeAuditEntry } from "@platform/audit";
+import { zValidator } from "../../lib/validator.js";
+import { factory } from "./factory.js";
+
+const UpdateRegisteredServiceSchema = z
+  .object({
+    name: z.string().trim().min(1).max(200).optional(),
+    contactEmail: z.string().trim().email().max(320).optional(),
+    // Disable-only (#1508, D3/T3): no hard-delete route exists. A service can
+    // be disabled immediately (revoking all of its keys on auth lookup) while
+    // keeping its row and source_slug reserved.
+    status: z.enum(["active", "disabled"]).optional(),
+  })
+  .refine(
+    (v) =>
+      v.name !== undefined ||
+      v.contactEmail !== undefined ||
+      v.status !== undefined,
+    { message: "At least one of name, contactEmail, or status is required" },
+  );
+
+const TransferSlugSchema = z.object({
+  targetServiceId: z.string().uuid(),
+});
+
+function refuseApiKeyCaller(userId: string): boolean {
+  return userId.startsWith("apikey:");
+}
+
+export const listRegisteredServicesHandler = factory.createHandlers(
+  requireAuth(),
+  requireRole("admin"),
+  requireIntrospection(),
+  async (c) => {
+    const { tenantId } = c.get("auth");
+    const rows = await withTenantContext(tenantId, (tx) =>
+      tx
+        .select({
+          id: registeredServices.id,
+          name: registeredServices.name,
+          sourceSlug: registeredServices.sourceSlug,
+          contactEmail: registeredServices.contactEmail,
+          status: registeredServices.status,
+          createdBy: registeredServices.createdBy,
+          createdAt: registeredServices.createdAt,
+          updatedAt: registeredServices.updatedAt,
+        })
+        .from(registeredServices)
+        .where(eq(registeredServices.tenantId, tenantId))
+        .orderBy(desc(registeredServices.createdAt)),
+    );
+    return c.json({ data: rows });
+  },
+);
+
+export const updateRegisteredServiceHandler = factory.createHandlers(
+  requireAuth(),
+  requireRole("admin"),
+  requireIntrospection(),
+  zValidator("json", UpdateRegisteredServiceSchema),
+  async (c) => {
+    const id = c.req.param("id") ?? "";
+    const { tenantId, userId } = c.get("auth");
+    if (refuseApiKeyCaller(userId)) {
+      return c.json(
+        {
+          error: "FORBIDDEN",
+          message:
+            "API keys cannot modify registered services; a signed-in person is required.",
+        },
+        403,
+      );
+    }
+    const input = c.req.valid("json");
+
+    const result = await withTenantContext(tenantId, async (tx) => {
+      const [existing] = await tx
+        .select({
+          id: registeredServices.id,
+          name: registeredServices.name,
+          sourceSlug: registeredServices.sourceSlug,
+          contactEmail: registeredServices.contactEmail,
+          status: registeredServices.status,
+        })
+        .from(registeredServices)
+        .where(
+          and(
+            eq(registeredServices.id, id),
+            eq(registeredServices.tenantId, tenantId),
+          ),
+        )
+        .limit(1);
+
+      if (!existing) return { error: "not_found" as const };
+
+      let updated;
+      try {
+        [updated] = await tx
+          .update(registeredServices)
+          .set({
+            ...(input.name !== undefined ? { name: input.name } : {}),
+            ...(input.contactEmail !== undefined
+              ? { contactEmail: input.contactEmail }
+              : {}),
+            ...(input.status !== undefined ? { status: input.status } : {}),
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(registeredServices.id, id),
+              eq(registeredServices.tenantId, tenantId),
+            ),
+          )
+          .returning({
+            id: registeredServices.id,
+            name: registeredServices.name,
+            sourceSlug: registeredServices.sourceSlug,
+            contactEmail: registeredServices.contactEmail,
+            status: registeredServices.status,
+            createdBy: registeredServices.createdBy,
+            createdAt: registeredServices.createdAt,
+            updatedAt: registeredServices.updatedAt,
+          });
+      } catch (err) {
+        if (
+          isUniqueViolation(
+            err,
+            "registered_services_tenant_name_active_unique",
+          )
+        ) {
+          return { error: "name_in_use" as const };
+        }
+        throw err;
+      }
+      if (!updated) return { error: "not_found" as const };
+
+      await writeAuditEntry(tx, {
+        tenantId,
+        actorId: userId,
+        actorType: "user",
+        resourceType: "registered_service",
+        resourceId: updated.id,
+        action: "updated",
+        beforeSnapshot: {
+          name: existing.name,
+          contactEmail: existing.contactEmail,
+          status: existing.status,
+        },
+        afterSnapshot: {
+          name: updated.name,
+          contactEmail: updated.contactEmail,
+          status: updated.status,
+        },
+      });
+
+      return { updated };
+    });
+
+    if ("error" in result) {
+      if (result.error === "name_in_use") {
+        return c.json(
+          {
+            error: "SERVICE_NAME_IN_USE",
+            message: `A service named "${input.name ?? ""}" is already active for this tenant`,
+          },
+          409,
+        );
+      }
+      return c.json(
+        {
+          error: "NOT_FOUND",
+          message: "Registered service not found for this tenant",
+        },
+        404,
+      );
+    }
+
+    return c.json({ data: result.updated });
+  },
+);
+
+/**
+ * POST /api-keys/services/:id/transfer-slug
+ *
+ * Atomically transfers a source_slug from a source service to an active
+ * successor service in the same tenant (integration contract D3, R2):
+ *   - disables the source service if not already disabled
+ *   - clears the source service's source_slug
+ *   - assigns that source_slug to the successor
+ *   - writes audit entries for both rows
+ */
+export const transferRegisteredServiceSlugHandler = factory.createHandlers(
+  requireAuth(),
+  requireRole("admin"),
+  requireIntrospection(),
+  zValidator("json", TransferSlugSchema),
+  async (c) => {
+    const sourceId = c.req.param("id") ?? "";
+    const { tenantId, userId } = c.get("auth");
+    if (refuseApiKeyCaller(userId)) {
+      return c.json(
+        {
+          error: "FORBIDDEN",
+          message:
+            "API keys cannot transfer service source slugs; a signed-in person is required.",
+        },
+        403,
+      );
+    }
+    const { targetServiceId } = c.req.valid("json");
+    if (targetServiceId === sourceId) {
+      return c.json(
+        {
+          error: "VALIDATION_ERROR",
+          message: "Target service must differ from source service",
+        },
+        422,
+      );
+    }
+
+    const result = await withTenantContext(tenantId, async (tx) => {
+      const [source] = await tx
+        .select({
+          id: registeredServices.id,
+          name: registeredServices.name,
+          sourceSlug: registeredServices.sourceSlug,
+          status: registeredServices.status,
+        })
+        .from(registeredServices)
+        .where(
+          and(
+            eq(registeredServices.id, sourceId),
+            eq(registeredServices.tenantId, tenantId),
+          ),
+        )
+        .limit(1);
+      if (!source) return { error: "not_found" as const };
+
+      const [target] = await tx
+        .select({
+          id: registeredServices.id,
+          name: registeredServices.name,
+          sourceSlug: registeredServices.sourceSlug,
+          status: registeredServices.status,
+        })
+        .from(registeredServices)
+        .where(
+          and(
+            eq(registeredServices.id, targetServiceId),
+            eq(registeredServices.tenantId, tenantId),
+          ),
+        )
+        .limit(1);
+      if (!target) return { error: "not_found" as const };
+
+      if (!source.sourceSlug) {
+        return { error: "source_slug_missing" as const };
+      }
+      if (target.sourceSlug) {
+        return { error: "target_has_slug" as const };
+      }
+      if (target.status !== "active") {
+        return { error: "target_disabled" as const };
+      }
+
+      const now = new Date();
+      const slug = source.sourceSlug;
+
+      // Clear source first so the unique index on (tenant_id, source_slug)
+      // never sees both rows holding the same slug simultaneously.
+      const [updatedSource] = await tx
+        .update(registeredServices)
+        .set({
+          sourceSlug: null,
+          status: "disabled",
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(registeredServices.id, source.id),
+            eq(registeredServices.tenantId, tenantId),
+          ),
+        )
+        .returning({
+          id: registeredServices.id,
+          name: registeredServices.name,
+          sourceSlug: registeredServices.sourceSlug,
+          status: registeredServices.status,
+        });
+
+      const [updatedTarget] = await tx
+        .update(registeredServices)
+        .set({
+          sourceSlug: slug,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(registeredServices.id, target.id),
+            eq(registeredServices.tenantId, tenantId),
+          ),
+        )
+        .returning({
+          id: registeredServices.id,
+          name: registeredServices.name,
+          sourceSlug: registeredServices.sourceSlug,
+          status: registeredServices.status,
+        });
+
+      await writeAuditEntry(tx, {
+        tenantId,
+        actorId: userId,
+        actorType: "user",
+        resourceType: "registered_service",
+        resourceId: source.id,
+        action: "updated",
+        beforeSnapshot: { sourceSlug: slug, status: source.status },
+        afterSnapshot: { sourceSlug: null, status: "disabled" },
+        metadata: { transferredSlugTo: target.id },
+      });
+      await writeAuditEntry(tx, {
+        tenantId,
+        actorId: userId,
+        actorType: "user",
+        resourceType: "registered_service",
+        resourceId: target.id,
+        action: "updated",
+        beforeSnapshot: { sourceSlug: null, status: target.status },
+        afterSnapshot: { sourceSlug: slug, status: target.status },
+        metadata: { transferredSlugFrom: source.id },
+      });
+
+      return { source: updatedSource, target: updatedTarget, sourceSlug: slug };
+    });
+
+    if ("error" in result) {
+      if (result.error === "source_slug_missing") {
+        return c.json(
+          {
+            error: "SOURCE_SLUG_MISSING",
+            message: "Source service has no sourceSlug to transfer",
+          },
+          422,
+        );
+      }
+      if (result.error === "target_has_slug") {
+        return c.json(
+          {
+            error: "SOURCE_SLUG_IN_USE",
+            message: "Target service already owns a sourceSlug",
+          },
+          409,
+        );
+      }
+      if (result.error === "target_disabled") {
+        return c.json(
+          {
+            error: "SERVICE_DISABLED",
+            message: "Cannot transfer a sourceSlug to a disabled service",
+          },
+          422,
+        );
+      }
+      return c.json(
+        {
+          error: "NOT_FOUND",
+          message: "Registered service not found for this tenant",
+        },
+        404,
+      );
+    }
+
+    return c.json({ data: result });
+  },
+);

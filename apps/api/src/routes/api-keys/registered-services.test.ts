@@ -1,0 +1,324 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { Hono } from "hono";
+import type { Context, Next } from "hono";
+import type { AuthContext } from "@platform/auth";
+
+const { mockAuth } = vi.hoisted(() => ({
+  mockAuth: {
+    tenantId: "t-aaa",
+    userId: "u-admin",
+    roles: ["admin"] as string[],
+    email: "admin@example.com",
+  },
+}));
+
+vi.mock("@platform/auth", () => ({
+  requireAuth:
+    () =>
+    async (c: Context<{ Variables: { auth: AuthContext } }>, next: Next) => {
+      c.set("auth", mockAuth as AuthContext);
+      await next();
+    },
+  requireRole: () => async (_c: Context, next: Next) => {
+    await next();
+  },
+  requireIntrospection: () => async (_c: Context, next: Next) => {
+    await next();
+  },
+}));
+
+const mockWriteAuditEntry = vi.fn();
+vi.mock("@platform/audit", () => ({
+  writeAuditEntry: (...args: unknown[]) => mockWriteAuditEntry(...args),
+}));
+
+const mockSelectQueue: Array<unknown[]> = [];
+const mockUpdateRows: Array<unknown> = [];
+let mockUpdateError: unknown = null;
+
+vi.mock("@platform/db", () => {
+  const tx = {
+    select: () => ({
+      from: () => ({
+        where: () => {
+          const result = {
+            orderBy: async () => mockSelectQueue.shift() ?? [],
+            limit: async () => mockSelectQueue.shift() ?? [],
+          };
+          return result;
+        },
+      }),
+    }),
+    update: () => ({
+      set: (patch: Record<string, unknown>) => ({
+        where: () => ({
+          returning: async () => {
+            if (mockUpdateError) {
+              const err = mockUpdateError;
+              mockUpdateError = null;
+              throw err;
+            }
+            const next = mockUpdateRows.shift();
+            if (next) return [{ ...(next as object), ...patch }];
+            return [];
+          },
+        }),
+      }),
+    }),
+  };
+  return {
+    registeredServices: {
+      id: "id",
+      tenantId: "tenant_id",
+      name: "name",
+      sourceSlug: "source_slug",
+      contactEmail: "contact_email",
+      status: "status",
+      createdBy: "created_by",
+      createdAt: "created_at",
+      updatedAt: "updated_at",
+    },
+    withTenantContext: (_tenantId: string, fn: (txArg: unknown) => unknown) =>
+      fn(tx),
+    isUniqueViolation: (err: unknown, constraint: string) =>
+      Boolean(
+        err &&
+        typeof err === "object" &&
+        (err as { code?: string }).code === "23505" &&
+        (err as { constraint_name?: string }).constraint_name === constraint,
+      ),
+  };
+});
+
+import {
+  listRegisteredServicesHandler,
+  updateRegisteredServiceHandler,
+  transferRegisteredServiceSlugHandler,
+} from "./registered-services.js";
+
+const SVC_A = "11111111-1111-4111-8111-111111111111";
+const SVC_B = "22222222-2222-4222-8222-222222222222";
+
+function makeApp() {
+  const app = new Hono<{ Variables: { auth: AuthContext } }>();
+  app.get("/services", ...listRegisteredServicesHandler);
+  app.patch("/services/:id", ...updateRegisteredServiceHandler);
+  app.post(
+    "/services/:id/transfer-slug",
+    ...transferRegisteredServiceSlugHandler,
+  );
+  return app;
+}
+
+describe("registered-services routes (#1473 PR 2 / #1508)", () => {
+  beforeEach(() => {
+    mockAuth.tenantId = "t-aaa";
+    mockAuth.userId = "u-admin";
+    mockAuth.roles = ["admin"];
+    mockSelectQueue.length = 0;
+    mockUpdateRows.length = 0;
+    mockUpdateError = null;
+    mockWriteAuditEntry.mockClear();
+  });
+
+  it("lists registered services for the tenant", async () => {
+    mockSelectQueue.push([
+      {
+        id: SVC_A,
+        name: "AssetFlow",
+        sourceSlug: "assetflow",
+        contactEmail: "ops@example.com",
+        status: "active",
+      },
+    ]);
+    const res = await makeApp().request("/services");
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.data).toHaveLength(1);
+    expect(json.data[0].sourceSlug).toBe("assetflow");
+  });
+
+  it("refuses apikey:* callers from PATCH /services/:id with 403", async () => {
+    mockAuth.userId = "apikey:key-admin-1";
+    const res = await makeApp().request(`/services/${SVC_A}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: "disabled" }),
+    });
+    expect(res.status).toBe(403);
+    expect(mockWriteAuditEntry).not.toHaveBeenCalled();
+  });
+
+  it("disables a service and writes an audit entry", async () => {
+    mockSelectQueue.push([
+      {
+        id: SVC_A,
+        name: "AssetFlow",
+        sourceSlug: "assetflow",
+        contactEmail: "ops@example.com",
+        status: "active",
+      },
+    ]);
+    mockUpdateRows.push({
+      id: SVC_A,
+      name: "AssetFlow",
+      sourceSlug: "assetflow",
+      contactEmail: "ops@example.com",
+      status: "disabled",
+    });
+    const res = await makeApp().request(`/services/${SVC_A}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: "disabled" }),
+    });
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.data.status).toBe("disabled");
+    expect(mockWriteAuditEntry).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        resourceType: "registered_service",
+        resourceId: SVC_A,
+        action: "updated",
+        beforeSnapshot: expect.objectContaining({ status: "active" }),
+        afterSnapshot: expect.objectContaining({ status: "disabled" }),
+      }),
+    );
+  });
+
+  it("returns 404 when updating a missing or cross-tenant service", async () => {
+    mockSelectQueue.push([]);
+    const res = await makeApp().request(`/services/${SVC_A}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: "disabled" }),
+    });
+    expect(res.status).toBe(404);
+    expect(mockWriteAuditEntry).not.toHaveBeenCalled();
+  });
+
+  it("atomically transfers source_slug, disables source, and audits both rows", async () => {
+    mockSelectQueue.push(
+      [
+        {
+          id: SVC_A,
+          name: "Old AssetFlow",
+          sourceSlug: "assetflow",
+          status: "active",
+        },
+      ],
+      [
+        {
+          id: SVC_B,
+          name: "New AssetFlow",
+          sourceSlug: null,
+          status: "active",
+        },
+      ],
+    );
+    mockUpdateRows.push(
+      {
+        id: SVC_A,
+        name: "Old AssetFlow",
+        sourceSlug: null,
+        status: "disabled",
+      },
+      {
+        id: SVC_B,
+        name: "New AssetFlow",
+        sourceSlug: "assetflow",
+        status: "active",
+      },
+    );
+    const res = await makeApp().request(`/services/${SVC_A}/transfer-slug`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetServiceId: SVC_B }),
+    });
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.data.sourceSlug).toBe("assetflow");
+    expect(json.data.source.status).toBe("disabled");
+    expect(json.data.source.sourceSlug).toBeNull();
+    expect(json.data.target.sourceSlug).toBe("assetflow");
+    expect(mockWriteAuditEntry).toHaveBeenCalledTimes(2);
+  });
+
+  it("refuses transfer-slug from apikey:* callers with 403", async () => {
+    mockAuth.userId = "apikey:key-admin-1";
+    const res = await makeApp().request(`/services/${SVC_A}/transfer-slug`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetServiceId: SVC_B }),
+    });
+    expect(res.status).toBe(403);
+    expect(mockWriteAuditEntry).not.toHaveBeenCalled();
+  });
+
+  it("refuses transfer-slug to the same service with 422", async () => {
+    const res = await makeApp().request(`/services/${SVC_A}/transfer-slug`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetServiceId: SVC_A }),
+    });
+    expect(res.status).toBe(422);
+  });
+
+  it("returns 409 when target service already owns a sourceSlug", async () => {
+    mockSelectQueue.push(
+      [
+        {
+          id: SVC_A,
+          name: "Old",
+          sourceSlug: "assetflow",
+          status: "active",
+        },
+      ],
+      [
+        {
+          id: SVC_B,
+          name: "New",
+          sourceSlug: "other-slug",
+          status: "active",
+        },
+      ],
+    );
+    const res = await makeApp().request(`/services/${SVC_A}/transfer-slug`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetServiceId: SVC_B }),
+    });
+    expect(res.status).toBe(409);
+    const json = await res.json();
+    expect(json.error).toBe("SOURCE_SLUG_IN_USE");
+  });
+
+  it("returns 422 when target service is disabled", async () => {
+    mockSelectQueue.push(
+      [
+        {
+          id: SVC_A,
+          name: "Old",
+          sourceSlug: "assetflow",
+          status: "active",
+        },
+      ],
+      [
+        {
+          id: SVC_B,
+          name: "New",
+          sourceSlug: null,
+          status: "disabled",
+        },
+      ],
+    );
+    const res = await makeApp().request(`/services/${SVC_A}/transfer-slug`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetServiceId: SVC_B }),
+    });
+    expect(res.status).toBe(422);
+    const json = await res.json();
+    expect(json.error).toBe("SERVICE_DISABLED");
+  });
+});

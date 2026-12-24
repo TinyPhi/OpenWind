@@ -70,7 +70,7 @@ export const createThirdPartyChildHandler = factory.createHandlers(
   async (c) => {
     const parentId = c.req.param("id") ?? "";
     const { tenantId, orgId, userId: authUserId } = c.get("auth");
-    const { userId: actingPersonId } = c.get("actingPerson");
+    const { userId: actingPersonId, isService } = c.get("actingPerson");
     const input = c.req.valid("json");
     const applicationActorId = applicationActorIdFromUserId(authUserId);
     const idempotencyKey = c.req.header("Idempotency-Key");
@@ -90,11 +90,11 @@ export const createThirdPartyChildHandler = factory.createHandlers(
     // docs/specs/third-party-api-origin-tagging.md R4/§V -- sub-tickets follow
     // the exact same tagging rules as top-level tickets (see tickets.ts's
     // identical check for the full rationale).
-    const originOidcClientId = await resolveOriginOidcClientId(
-      tenantId,
-      applicationActorId,
-    );
-    if (!originOidcClientId) {
+    const originOidcClientId =
+      isService === true
+        ? null
+        : await resolveOriginOidcClientId(tenantId, applicationActorId);
+    if (isService !== true && !originOidcClientId) {
       return c.json({ error: "UNAUTHORIZED", message: "Invalid API key" }, 401);
     }
 
@@ -226,7 +226,7 @@ export const createThirdPartyChildHandler = factory.createHandlers(
               actingPersonId,
               maxAncestorDepth: 1,
               originMechanism: "api",
-              originOidcClientId,
+              originOidcClientId: originOidcClientId ?? undefined,
               originPerformerUserId: actingPersonId,
             });
             await writeAuditEntry(tx, {

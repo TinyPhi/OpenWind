@@ -82,7 +82,7 @@ export const createThirdPartyCommentHandler = factory.createHandlers(
   async (c) => {
     const id = c.req.param("id") ?? "";
     const { tenantId, orgId, userId: authUserId } = c.get("auth");
-    const { userId: actingPersonId } = c.get("actingPerson");
+    const { userId: actingPersonId, isService } = c.get("actingPerson");
     const { text, mentions, attachmentIds } = c.req.valid("json");
     const applicationActorId = applicationActorIdFromUserId(authUserId);
     const idempotencyKey = c.req.header("Idempotency-Key");
@@ -115,11 +115,11 @@ export const createThirdPartyCommentHandler = factory.createHandlers(
     // docs/specs/third-party-api-origin-tagging.md §V -- same fail-closed
     // rationale as tickets.ts's identical check (the key just authenticated
     // this request; a null here means it was revoked/deleted in between).
-    const originOidcClientId = await resolveOriginOidcClientId(
-      tenantId,
-      applicationActorId,
-    );
-    if (!originOidcClientId) {
+    const originOidcClientId =
+      isService === true
+        ? null
+        : await resolveOriginOidcClientId(tenantId, applicationActorId);
+    if (isService !== true && !originOidcClientId) {
       return c.json({ error: "UNAUTHORIZED", message: "Invalid API key" }, 401);
     }
 
@@ -307,16 +307,20 @@ export const createThirdPartyCommentHandler = factory.createHandlers(
         // mentions would silently not resolve, which is an accepted trade-off of
         // the fire-and-forget enqueue (no synchronous confirmation is possible
         // without reintroducing the very latency this design avoids).
-        for (const mentionIdentifier of mentions) {
-          void mentionResolutionQueue.add("resolve", {
-            tenantId,
-            orgId: orgId ?? "",
-            ticketId: id,
-            workflowId,
-            mentionIdentifier,
-            actingPersonId,
-            commentId: event.id,
-          });
+        // ADR-012 Amendment 1 S6: mentions in a service's comment resolve to
+        // nothing and never auto-grant access.
+        if (isService !== true) {
+          for (const mentionIdentifier of mentions) {
+            void mentionResolutionQueue.add("resolve", {
+              tenantId,
+              orgId: orgId ?? "",
+              ticketId: id,
+              workflowId,
+              mentionIdentifier,
+              actingPersonId,
+              commentId: event.id,
+            });
+          }
         }
 
         return { status: 201, body: { data: { id: event.id } } };
