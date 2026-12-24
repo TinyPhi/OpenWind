@@ -48,3 +48,31 @@ All mutating operations require a signed-in tenant admin (`apikey:` callers are 
 - Migration `0189_audit_log_actor_type_service.sql` adds `'service'` to `audit_log_actor_type_check` and `AuditActorType` in `@platform/audit`, ready to distinguish machine callers (`actor_type = 'service'`, `actor_id = 'service:<id>'`) from human users and dual-identity partner keys (`actor_type = 'api_key'`).
 - **Status:** the schema type is now available, but third-party routes do **not** yet emit `actor_type = 'service'` — wiring them is tracked as a follow-up on `#1473`. The Admin Third-Party Access Log (`GET /admin/third-party-access-logs`) now queries both `api_key` and `service` rows and resolves `service:<uuid>` names from `registered_services`.
 - User erasure (`anonymizeAuditLogForTenant`) keys strictly on `actor_type = 'user'`, so `actor_id` on `actor_type = 'service'` rows is never overwritten.
+- **All actions by one service in the last 30 days.** Until the routes are wired, a service's calls are stored as its
+  keys' rows (`actor_type = 'api_key'`, `actor_id` = the key's id), so the query covers both forms. It also covers keys
+  the service has rotated away, since a rotation adds a key row and keeps the old one:
+
+  ```sql
+  SELECT a.created_at, a.action, a.resource_type, a.resource_id, a.actor_type, a.actor_id
+  FROM admin_audit_log a
+  WHERE a.tenant_id = :tenant_id
+    AND a.created_at > now() - interval '30 days'
+    AND (
+      (a.actor_type = 'api_key' AND a.actor_id IN (
+        SELECT k.id::text FROM api_keys k
+        WHERE k.tenant_id = :tenant_id AND k.service_id = :service_id))
+      OR (a.actor_type = 'service' AND a.actor_id = 'service:' || :service_id)
+    )
+  ORDER BY a.created_at;
+  ```
+
+### Deploying migration 0189
+
+- The migration runner applies every pending migration in **one transaction**. The `ACCESS EXCLUSIVE` lock that
+  `DROP CONSTRAINT` and `ADD CONSTRAINT ... NOT VALID` take is held until that transaction commits, so `VALIDATE
+CONSTRAINT` scans `admin_audit_log` while the table is still locked: writes to the audit log, and so every audited
+  request, wait for the scan. Deploy it at a quiet time, and check the table's size first on a large tenant base.
+- The 2-second `lock_timeout` only bounds the wait to _take_ the lock. If it fires, the whole migration run rolls
+  back and can be retried; nothing is left half-applied.
+- **Rollback:** once any `actor_type = 'service'` row exists, keep the CHECK widened. Narrowing it would fail on those
+  rows, and audit rows are never deleted to make it pass.

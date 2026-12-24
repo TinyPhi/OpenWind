@@ -4,21 +4,28 @@
 -- ============================================================
 --
 -- DOWN MIGRATION (rollback):
--- -- Ensure no 'service' rows exist before narrowing the CHECK constraint.
+-- -- Only while no actor_type = 'service' row exists. Once one does, keep the CHECK widened:
+-- -- narrowing it would fail on those rows, and audit rows are never deleted to make it pass.
 -- ALTER TABLE "admin_audit_log" DROP CONSTRAINT IF EXISTS "audit_log_actor_type_check";
 -- ALTER TABLE "admin_audit_log"
 --   ADD CONSTRAINT "audit_log_actor_type_check"
 --   CHECK ("actor_type" IN ('user', 'api_key', 'system'));
 --
 -- Additive CHECK widening only: no table rewrite, no new column, no RLS change.
--- Uses DROP CONSTRAINT + ADD CONSTRAINT NOT VALID + VALIDATE CONSTRAINT so
--- readers/writers are not blocked while existing rows are verified.
 --
--- Locking: admin_audit_log takes ACCESS EXCLUSIVE briefly for DROP CONSTRAINT
--- and ADD CONSTRAINT NOT VALID (metadata-only, milliseconds; guarded by
--- SET LOCAL lock_timeout = '2s' so it aborts cleanly instead of queuing behind
--- long readers). VALIDATE CONSTRAINT then scans existing rows under
--- SHARE UPDATE EXCLUSIVE, which does not block reads or writes.
+-- Locking: the migration runner (drizzle) applies every pending file in ONE
+-- transaction. DROP CONSTRAINT and ADD CONSTRAINT ... NOT VALID take
+-- ACCESS EXCLUSIVE on admin_audit_log, and that lock is held until the run
+-- commits, so VALIDATE CONSTRAINT scans the existing rows while the table is
+-- still locked: audit-log reads and writes wait for the scan. NOT VALID +
+-- VALIDATE is kept so the file stays correct if it is ever run on its own,
+-- where VALIDATE's SHARE UPDATE EXCLUSIVE would not block. Deploy at a quiet time
+-- (runbook: docs/runbooks/service-api-keys.md, "Deploying migration 0189").
+--
+-- SET LOCAL lock_timeout = '2s' bounds the wait to TAKE the lock, so the run
+-- aborts and rolls back instead of queuing behind long readers. It is reset at
+-- the end of this file: SET LOCAL lasts for the whole transaction, so it would
+-- otherwise apply to every later migration in the same run.
 
 SET LOCAL lock_timeout = '2s';
 
@@ -31,3 +38,5 @@ ALTER TABLE "admin_audit_log"
 
 ALTER TABLE "admin_audit_log"
   VALIDATE CONSTRAINT "audit_log_actor_type_check";
+
+SET LOCAL lock_timeout = DEFAULT;
