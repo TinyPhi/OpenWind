@@ -33,6 +33,7 @@ other ten, in six files.
 
 ### Good to know
 
-- The comment-only diff ships no test, so the PR title carries `[skip-tests-check]` with that reason.
+- No test was added, since only comments changed. Two of the touched files are test files, so the contribution
+  guardrails pass without a skip token (`pnpm pr:preflight` confirms).
 - One of my own greps ran against a local `main` that was behind `origin/main` and showed the four §2.8 comments as
   still citing the file. Always search `origin/main` after a fetch.
