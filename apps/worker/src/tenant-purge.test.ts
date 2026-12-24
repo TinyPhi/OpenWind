@@ -181,6 +181,7 @@ vi.mock("@platform/db", () => {
     "tenantSettings",
     "tenantMessagingCredentials",
     "tenantModuleVersions",
+    "tenantPackVersions",
   ];
   return {
     ...Object.fromEntries(tableNames.map((name) => [name, { table: name }])),

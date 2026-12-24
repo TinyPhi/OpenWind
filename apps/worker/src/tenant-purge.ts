@@ -91,6 +91,7 @@ import {
   tenantSettings,
   tenantMessagingCredentials,
   tenantModuleVersions,
+  tenantPackVersions,
 } from "@platform/db";
 import { env, supersetErasureMode } from "@platform/config";
 import { logger } from "@platform/logger";
@@ -588,6 +589,10 @@ export const tenantPurgeWorker = new Worker<PurgeJobData>(
       await tx
         .delete(tenantModuleVersions)
         .where(eq(tenantModuleVersions.tenantId, tenantId));
+      // Solution pack versions (#1474): bookkeeping, no personal data, but the tenant is gone.
+      await tx
+        .delete(tenantPackVersions)
+        .where(eq(tenantPackVersions.tenantId, tenantId));
     });
 
     // Mark the tenant row as 'purged' (keeps a tombstone for audit trail, minus the sandbox
