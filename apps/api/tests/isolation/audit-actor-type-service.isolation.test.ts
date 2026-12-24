@@ -31,7 +31,7 @@ describe("admin_audit_log — actor_type = 'service' (migration 0188)", () => {
           actorId: "service:svc-1",
           actorType: "service",
           resourceType: "ticket",
-          resourceId: "ticket-1",
+          resourceId: "00000000-0000-4000-8000-000000000001",
           action: "created",
         })
         .returning({
@@ -46,7 +46,7 @@ describe("admin_audit_log — actor_type = 'service' (migration 0188)", () => {
     await expect(
       db.execute(sql`
         INSERT INTO admin_audit_log (tenant_id, actor_id, actor_type, resource_type, resource_id, action)
-        VALUES (${TENANT_ID}, 'bot:1', 'bot', 'ticket', 'ticket-2', 'created')
+        VALUES (${TENANT_ID}, 'bot:1', 'bot', 'ticket', '00000000-0000-4000-8000-000000000002', 'created')
       `),
     ).rejects.toBeTruthy();
   });
