@@ -30,7 +30,22 @@ are the gate (`.claude/README.md`), so two parts were cut that added friction wi
   `pnpm ship` wrapper that runs the checks and writes the remaining markers.
 - Any PR touching `.claude/` needs a code-owner approval from someone other than its author.
 
+### Review round 1 (PrabhuVijit, changes requested)
+
+- M-1: the fast path read the working tree, so code staged earlier could ride along behind a reverted copy. It now
+  also requires `git diff HEAD` to equal `git diff --staged`.
+- M-2: a quoted or indirect `git add` (`sh -c`, `eval`, `-c alias.…`) was invisible to the check. The fast path now
+  takes only a bare `git commit` (optionally after `cd <dir> &&` or with `-C <dir>`), so any chained command, command
+  substitution or redirect sends the commit to the full gate.
+- G-1: `ship-cleanup` treated a review with no `head_sha` as committed; it now keeps it. G-2: the allow-case runs in a
+  throwaway worktree with this checkout's hooks, so a dirty tree cannot skip it. G-3: heredoc bodies are ignored when
+  looking for a commit. S-1: the README says the path rule leans on `protected-paths` and CODEOWNERS. S-2: a `.png`
+  over 512 KB is off the fast path.
+- Cost: a commit message written as `-m "$(cat <<EOF …)"` leaves the fast path; use `-m "…"` or `-F file`.
+
 ### Verification
 
-- `bash scripts/test-claude-hooks.sh`: 96 passed, 0 failed locally; the ALLOW assertions skip on a dirty tree and run
-  in CI's clean checkout.
+- `bash scripts/test-claude-hooks.sh`: 106 passed, 3 failed locally. The same 3 (`dod_met` default, the `approve-plan`
+  prompt stamp, `edit-gate` after approval) fail on the unmodified branch here, where two other worktrees hold pending
+  plan-locks; CI's clean checkout is the gate for them. All 14 fast-path assertions pass, and the allow-case now runs
+  in a throwaway worktree instead of being skipped on a dirty tree.

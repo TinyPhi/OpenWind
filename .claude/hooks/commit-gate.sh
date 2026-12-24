@@ -8,9 +8,10 @@
 # Exit 2 = block.
 #
 # Docs-only fast path: a commit whose whole diff is Markdown or PNG images under docs/ or changelog.d/ needs
-# none of the above. CI and the PR review are the gate for prose. The path is refused when the same
-# command changes the index or the repo it targets (`git add && git commit`, `GIT_INDEX_FILE=`), amends, adds a
-# symlink or an executable, or touches anything else, so it cannot be used to carry code through. It does not apply to .claude/, .github/, CLAUDE.md or any code or config.
+# none of the above. CI and the PR review are the gate for prose. The command must be a bare `git commit` (see
+# BARE_COMMIT below), and the path is refused when the commit amends, adds a symlink, an executable or a large image,
+# when the index differs from the working tree, or when anything else is touched, so it cannot be used to carry code
+# through. It does not apply to .claude/, .github/, CLAUDE.md or any code or config.
 #
 # Worktree-aware: this hook is spawned with cwd == the main checkout regardless of what
 # the actual Bash command targets (the harness resets the session shell's cwd after every
@@ -37,7 +38,10 @@ function gitSub(c, s) {
 }
 // Strip QUOTED SPANS (their content is data: messages, grep patterns, echo text) before detecting a
 // real subcommand - so `grep "git commit"` / `echo "...git commit..."` are not treated as commits.
-const noStr = cmd.replace(/"[^"]*"/g, " ").replace(/\x27[^\x27]*\x27/g, " ");
+// Heredoc bodies are data too: a file written with cat and a heredoc (a review, a PR body) may mention a commit.
+// Only the body is dropped, so a command on the same line as the marker (cat <<EOF | git commit -F -) still counts.
+const noDoc = cmd.replace(/(<<-?\s*(["\x27]?)(\w+)\2[^\n]*\n)[\s\S]*?\n[ \t]*\3[ \t]*(?=\n|$)/g, "$1");
+const noStr = noDoc.replace(/"[^"]*"/g, " ").replace(/\x27[^\x27]*\x27/g, " ");
 if (!gitSub(noStr, "commit")) process.exit(0);
 if (/--help\b|\s-h\b|--version\b/.test(cmd)) process.exit(0);
 const targetDir = ctx.targetDirFromCommand(cmd, fallbackRepo);
@@ -53,18 +57,33 @@ function sha(gitArgs) {
 }
 // Docs-only fast path (see the header). The gate runs BEFORE the command, so anything the same command
 // does to the index is invisible here: refuse the fast path when it could change what gets committed.
+// The command must be a commit and nothing else. Anything more in the same command (a second git command,
+// sh -c or eval, an alias, a command substitution, a redirect) could change what is committed after this
+// check runs, and quoted spans are exactly where such a thing hides. So the fast path takes only
+// [cd <dir> &&] git [-C <dir>] commit followed by plain or quoted words: inside double quotes no dollar
+// sign, backtick or backslash; no control operator, redirect, newline or environment assignment outside them.
+const ARG = /(?:"[^"$`\\]*"|\x27[^\x27]*\x27|[^\s;&|<>(){}`$\\"\x27]+)/.source;
+const SP = "[ \\t]+";
+const BARE_COMMIT = new RegExp("^(?:cd" + SP + ARG + SP + "&&" + SP + ")?git(?:" + SP + "-C" + SP + ARG + ")?" + SP + "commit(?:" + SP + ARG + ")*[ \\t]*$");
+const PNG_MAX_BYTES = 512 * 1024;
 function docsOnlyCommit() {
+  if (!BARE_COMMIT.test(cmd.trim())) return false;
   if (/--amend\b/.test(noStr)) return false;
-  if (/\bGIT_(?:INDEX_FILE|DIR|WORK_TREE|COMMON_DIR)=|\s-c\s+core\./.test(noStr)) return false;
-  for (const s of ["add", "rm", "mv", "restore", "checkout", "switch", "reset", "stash", "apply", "cherry-pick", "merge", "rebase", "pull"]) {
-    if (gitSub(noStr, s)) return false;
-  }
   const mergeHead = ctx.sh("git rev-parse --git-path MERGE_HEAD", repo);
   if (mergeHead && fs.existsSync(require("path").resolve(repo, mergeHead))) return false;
+  // What lands is the index, what the checks below read is the working tree: they must be the same, so
+  // code staged earlier cannot ride along behind a doc edit.
+  if (sha("diff HEAD") !== sha("diff --staged")) return false;
   // A symlink, a submodule or an executable named like a doc is not prose.
   if (ctx.sh("git diff HEAD --raw --no-renames", repo).split("\n").some((l) => /^:(?:120000|160000|100755) |^:\d{6} (?:120000|160000|100755) /.test(l))) return false;
   const files = ctx.sh("git diff HEAD --name-only --no-renames", repo).split("\n").filter(Boolean);
-  return files.length > 0 && files.every((f) => /^(docs|changelog\.d)\/.+\.(md|png)$/i.test(f));
+  if (files.length === 0 || !files.every((f) => /^(docs|changelog\.d)\/.+\.(md|png)$/i.test(f))) return false;
+  // Nobody reviews a binary in a diff, so an image is allowed only while it is small.
+  for (const f of files) {
+    if (!/\.png$/i.test(f)) continue;
+    try { if (fs.statSync(require("path").join(repo, f)).size > PNG_MAX_BYTES) return false; } catch (e) { /* deleted: nothing to carry */ }
+  }
+  return true;
 }
 if (docsOnlyCommit()) process.exit(0);
 const branch = ctx.branchOf(repo);

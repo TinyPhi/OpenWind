@@ -51,10 +51,16 @@ confirms docs kept pace, the loop's commit procedure ships. No new skill to lear
 A commit whose whole diff is Markdown or PNG images under `docs/` or `changelog.d/` needs no plan-lock,
 review, docs marker or `approve-ship`: `commit-gate.sh` lets it through. CI and the PR review are the gate
 for prose, and prettier, `pnpm check-adr-references` and `pnpm pr:preflight` still apply. The fast path is
-refused when the command that commits also changes the index (`git add … && git commit`), amends, runs
-during a merge, or when any other file is changed, so it cannot carry code through. It does not cover
-`.claude/`, `.github/`, `CLAUDE.md`, scripts, code or config. It is not a bypass and writes nothing to
-`bypass.log`.
+refused unless the whole command is a bare `git commit` (optionally after `cd <dir> &&` or with `-C <dir>`) with
+plain or quoted words after it: a chained command, `sh -c`, `eval`, `-c alias.…`, a `$(…)` message or a redirect sends it
+to the full gate, because anything more could change what lands after the check runs. It is also refused when the
+commit amends, runs during a merge, adds a symlink or an executable, adds a `.png` over 512 KB, or when the index
+differs from the working tree (code staged earlier cannot ride along). So write a message with `-m "…"` or `-F file`,
+not a command substitution. It does not cover `.claude/`, `.github/`, `CLAUDE.md`, scripts, code or config. It is not
+a bypass and writes nothing to `bypass.log`.
+
+The fast path trusts the path rule, not the content: a docs-only commit that edits an ADR is still stopped by
+`protected-paths` on the edit, and CODEOWNERS plus the PR review cover what the hook cannot see.
 
 ### Docs stay in sync, commit by commit
 

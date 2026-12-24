@@ -25,12 +25,12 @@ const targetDir = ctx.targetDirFromCommand(cmd, fallbackRepo);
 const repo = targetDir ? ctx.repoRootFromAnchor(targetDir, fallbackRepo) : fallbackRepo;
 const branch = ctx.branchOf(repo);
 // Clean up only when the commit verifiably landed: a review exists AND HEAD advanced past the
-// HEAD it recorded. If there is no review (the SHIP_BYPASS path and the docs-only fast path write none)
+// HEAD it recorded (a review with no recorded HEAD proves nothing, so it does not count). If there is no review (the SHIP_BYPASS path and the docs-only fast path write none)
 // or HEAD is unchanged (commit rejected by husky), do NOT delete claimed-done — leave it for verify-stop,
 // which inspects the working tree and will block a false "done".
 const review = ctx.readJSON(ctx.statePath(repo, "review", branch));
 const head = ctx.sh("git rev-parse HEAD", repo);
-const committed = review && head && (review.head_sha ? head !== review.head_sha : true);
+const committed = !!(review && head && review.head_sha && head !== review.head_sha);
 if (committed) {
   try { fs.unlinkSync(ctx.statePath(repo, "review", branch)); } catch (e) {}
   try { fs.unlinkSync(ctx.statePath(repo, "pass-approved", branch)); } catch (e) {}

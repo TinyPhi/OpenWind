@@ -166,6 +166,10 @@ printf '{"branch":"%s","head_sha":"deadbeef","diff_sha":"z"}' "$BRANCH" >"$REVIE
 printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git commit -m x"}}' | "$H/ship-cleanup.sh" >/dev/null 2>&1
 [ -f "$REVIEW_JSON" ]
 ck 1 "deletes review when HEAD advanced (commit landed)" $?
+printf '{"branch":"%s","diff_sha":"z"}' "$BRANCH" >"$REVIEW_JSON"
+printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git commit -m x"}}' | "$H/ship-cleanup.sh" >/dev/null 2>&1
+[ -f "$REVIEW_JSON" ]
+ck 0 "keeps review that records no HEAD (nothing proves the commit landed)" $?
 rm -f "$REVIEW_JSON"
 : >"$CLAIMED_DONE"
 printf '%s' '{"tool_name":"Bash","tool_input":{"command":"SHIP_BYPASS=1 git commit -m x"}}' | "$H/ship-cleanup.sh" >/dev/null 2>&1
@@ -404,12 +408,40 @@ rm -f "$DOCTMP"
 printf '# t\n' >"$DOCTMP"
 git add "$DOCTMP"
 ck 2 "docs-only is blocked when the command swaps the index (GIT_INDEX_FILE)" "$(gc 'GIT_INDEX_FILE=/tmp/i git commit -m x')"
-OTHER=$(git status --porcelain | grep -v '_hooktest_tmp' || true)
-if [ -n "$OTHER" ]; then
-  echo "  skip  fast-path ALLOW assertion (working tree has uncommitted changes; it always runs in CI's clean checkout)"
+ck 2 "docs-only is blocked when a quoted shell stages more (sh -c)" "$(gc "sh -c 'git add apps/x.ts'; git commit -m x")"
+ck 2 "docs-only is blocked when eval stages more" "$(gc "eval 'git add apps/x.ts'; git commit -m x")"
+ck 2 "docs-only is blocked when an alias is defined for the commit" "$(gc 'git -c alias.ci=add commit -m x')"
+ck 2 "docs-only is blocked when a command is chained after the commit" "$(gc 'git commit -m x && git push')"
+printf 'export const _d = 1;\n' >"$TMP"
+git add "$TMP"
+rm -f "$TMP"
+ck 2 "docs-only is blocked when staged code is absent from the working tree" "$(gc 'git commit -m x')"
+git reset -q -- "$TMP"
+head -c 600000 /dev/zero >docs/_hooktest_big.png
+git add docs/_hooktest_big.png
+ck 2 "an image over the size cap is not on the fast path" "$(gc 'git commit -m x')"
+git reset -q -- docs/_hooktest_big.png
+rm -f docs/_hooktest_big.png
+# A heredoc body is data: writing a file that mentions a commit is not a commit.
+HD=$(printf '{"tool_name":"Bash","tool_input":{"command":"cat > /dev/null <<EOF\\ngit commit -m x\\nEOF"}}' | "$H/commit-gate.sh" >/dev/null 2>&1; echo $?)
+ck 0 "a heredoc body that mentions git commit is not a commit" "$HD"
+# The allow-case runs in a clean throwaway worktree with this checkout's hooks, so a dirty working tree
+# here cannot skip it.
+FP_WT="$(mktemp -d)/ow-hooktest-fastpath"
+if git worktree add -q --detach "$FP_WT" HEAD >/dev/null 2>&1; then
+  ORIG="$PWD"
+  fp() { (cd "$FP_WT" && CLAUDE_PROJECT_DIR="$ORIG" bash "$ORIG/$H/commit-gate.sh" >/dev/null 2>&1 <<<"$1"; echo $?); }
+  printf '# t\n' >"$FP_WT/docs/_hooktest_tmp.md"
+  git -C "$FP_WT" add docs/_hooktest_tmp.md
+  ck 0 "docs-only diff commits with no plan, review or marker" "$(fp '{"tool_name":"Bash","tool_input":{"command":"git commit -m x"}}')"
+  ck 0 "docs-only diff commits through a leading cd" "$(fp '{"tool_name":"Bash","tool_input":{"command":"cd . && git commit -m x"}}')"
+  ck 2 "a second command on the next line leaves the fast path" "$(fp '{"tool_name":"Bash","tool_input":{"command":"git commit -m x\ngit push"}}')"
+  ck 2 "a message with a command substitution leaves the fast path" "$(fp '{"tool_name":"Bash","tool_input":{"command":"git commit -m \"$(cat f)\""}}')"
+  git worktree remove --force "$FP_WT" >/dev/null 2>&1
 else
-  ck 0 "docs-only diff commits with no plan, review or marker" "$(gc 'git commit -m x')"
+  echo "  skip  fast-path ALLOW assertions (could not create a test worktree in this environment)"
 fi
+rmdir "$(dirname "$FP_WT")" 2>/dev/null
 git reset -q -- "$DOCTMP"
 rm -f "$DOCTMP"
 
