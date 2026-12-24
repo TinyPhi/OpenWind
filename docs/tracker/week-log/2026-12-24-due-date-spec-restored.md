@@ -18,7 +18,7 @@ specs index already listed it under "Specs still cited by code". This restores i
 
 ### Good to know
 
-- Five gaps are written down in the spec's §B. None is filed as an issue yet, and none is built:
+- Five gaps are written down in the spec's §B. The first three are filed (#1501, #1502, #1503); none is built:
   1. Sub-tickets store a due date but schedule nothing, so they never fire overdue or approaching (the child path does
      not call the engine's reschedule helper).
   2. Restoring an archived ticket does not schedule again (a known limit of the original, still true).
