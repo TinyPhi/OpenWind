@@ -453,6 +453,26 @@ describe("WhatsApp alerts through NMS", () => {
     expect(EnvSchema.safeParse(noUrl).success).toBe(false);
   });
 
+  it("reads an empty base URL as not set, as .env.example ships it", () => {
+    expect(
+      EnvSchema.parse({ ...MINIMAL_VALID_ENV, NOTIFY_BASE_URL: "" })
+        .NOTIFY_BASE_URL,
+    ).toBeUndefined();
+  });
+
+  it("still needs a base URL when switched on and the URL is empty", () => {
+    expect(EnvSchema.safeParse({ ...ON, NOTIFY_BASE_URL: "" }).success).toBe(
+      false,
+    );
+  });
+
+  it("still refuses a base URL that is not a URL", () => {
+    expect(
+      EnvSchema.safeParse({ ...MINIMAL_VALID_ENV, NOTIFY_BASE_URL: "notify" })
+        .success,
+    ).toBe(false);
+  });
+
   it("refuses a plain http base URL", () => {
     expect(
       EnvSchema.safeParse({
