@@ -229,7 +229,7 @@ describe("listEntities — cross-tenant list isolation", () => {
   });
 });
 
-// ── ACCESS-LIST SCOPING (ui-feature-checklist-and-rules.md §1) ────────────────
+// ── ACCESS-LIST SCOPING ───────────────────────────────────────────────────────
 // Real-Postgres proof of the three-tier records-visibility rule's third tier:
 // a plain (non-privileged) caller sees a ticket via scopeToUserId if they
 // created it, are assigned to it, OR hold ANY __accessUsers entry — including
