@@ -72,9 +72,13 @@ It moves only by an audited admin **transfer** to a successor service. A deleted
 reserved until it is transferred, or released once none of its work items is open.
 
 A transfer never rewrites `created_by` (S2 keeps the true creator). For a service caller, S5's "what it
-created" becomes "the work items whose `source_system` equals the caller's slug". This is one check on
-the row, used by every third-party route and by the service branch of `hasEntityAccess`, and it agrees
-with the creator test until a transfer. When the actor is a service, `actor_is_creator` and
+created" follows one precedence rule. **If the work item has a `source_system`, the slug decides:** the
+service reaches it only when that equals its slug, and `created_by` is ignored. **If it has none,
+`created_by` decides, as today:** this covers items a service created through the ticket API before
+the contract's source block existed, and a transfer never moves them. This is one check on the row,
+used by every third-party route and by the service branch of `hasEntityAccess`. For items with a
+`source_system` it agrees with the creator test until a transfer. Rule 1 is also what keeps a
+re-enabled old service away from its former items. When the actor is a service, `actor_is_creator` and
 `actor_not_creator` resolve the same way, so a successor counts as the creator for separation of
 duties. A person's access and guards are unchanged. Work items that closed before the transfer are
 read-only to the successor (403 `SOURCE_TRANSFERRED_READ_ONLY` on a transition or source update); open
@@ -105,9 +109,9 @@ never refused.
 **Who may transition:** a service (actor `service:<id>`) may make only transitions its workflow marks
 `servicePermitted`, false by default; any other returns 403 `TRANSITION_FORBIDDEN`. A deciding
 transition, or a transition into a terminal state with no declared outcome, cannot be marked (422 on
-save). Until outcomes exist, that means no terminal transition can be marked. A service reaches only
-the work items it created, all of which carry a source block, so this rule and the version check
-cover the same work items. It does not apply to a person acting through a partner key.
+save). Until outcomes exist, that means no terminal transition can be marked. The flag applies to
+every transition a service makes, with or without a source block on the work item; the version check
+applies only where there is one. It does not apply to a person acting through a partner key.
 
 **Order:** S5's six verbs are unchanged, but a service key cannot hold a usable `transition` before
 `servicePermitted` exists. Until that build (the spec's T20) merges, mint and rotate refuse

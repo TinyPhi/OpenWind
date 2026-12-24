@@ -132,3 +132,14 @@ the thing. This spec is the one contract both sides meet at.
   service is disabled and loses its slug: 401, and 404 if it is re-enabled.
 - R2 gains a check for each of these. The draft's "Amends" line names S2 and S5 for transfer.
 - T3 records that `source_slug` comes from #1489 (agreed 2026-12-24; the hand-off is in a comment on #1489).
+
+### Review round 6 (abmish: items with no source block)
+
+- **Precedence rule (abmish's preferred option) in D3, C1 and T3:** if a work item has a `source_system`, the slug
+  decides, and `created_by` is ignored for a service caller. If it has none, `created_by` decides, as today. This keeps
+  access for items a service creates through the existing ticket API before T3, and keeps a re-enabled old service out
+  of its former items.
+- D9 and C2 no longer claim that every service item has a source block: the `servicePermitted` rule covers every
+  service transition, and the version check applies only where there is a source block.
+- R2 gains three checks: an item with no source block stays the service's after T3, a re-enabled old service gets 404,
+  and the slug and creator tests agree for items that have a `source_system`.
