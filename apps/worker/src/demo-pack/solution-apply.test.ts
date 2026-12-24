@@ -21,6 +21,7 @@ const mockState = {
   packVersionRow: null as {
     appliedVersion: number;
     rowHashes: Record<string, string>;
+    appliedBy?: string | null;
   } | null,
   automationRows: [] as Array<{
     id: string;
@@ -315,7 +316,12 @@ describe("solution pack apply", () => {
   });
 
   it("re-applies the applied version, audit backfill included, without asking Zitadel", async () => {
-    mockState.packVersionRow = { appliedVersion: 1, rowHashes: {} };
+    // The stored owner, not this run's --owner, is who applied the version (review of #1527).
+    mockState.packVersionRow = {
+      appliedVersion: 1,
+      rowHashes: {},
+      appliedBy: "stored-owner",
+    };
     mockState.platformAuditRows = [];
     mockReadUserRoles.mockRejectedValue(new Error("zitadel unreachable"));
     const opts = {
@@ -332,7 +338,7 @@ describe("solution pack apply", () => {
       expect.objectContaining({
         metadata: expect.objectContaining({
           version: 1,
-          ownerUserId: OWNER_ID,
+          ownerUserId: "stored-owner",
           backfilled: true,
           backfilledBy: ACTOR_SUB,
         }),

@@ -45,3 +45,10 @@ refuse, and the scanner changes can only make the scanned body longer. Fixed fro
 
 Not fixed here: `readUserRoles` does not check the Zitadel user's state, so a deactivated user who still
 holds the `admin` grant passes the owner check (from #1513, low). The fix is in `packages/auth`.
+
+### Review of #1527 (abmish)
+
+The backfilled `pack.applied` entry named this run's `--owner`, which on the no-op path is only checked for
+tenant membership, so it could name any member. It now names `tenant_pack_versions.applied_by`, the owner
+stored when the version was applied. A real-Postgres test re-applies with a different non-admin `--owner`
+while Zitadel is down and finds the stored owner in the entry; it fails on the previous commit.

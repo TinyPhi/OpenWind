@@ -480,7 +480,8 @@ async function ensurePlatformAuditRecorded(
   packId: string,
   version: number,
   actorSub: string,
-  ownerUserId: string,
+  // The owner stored on the applied version, never the --owner of the run that repairs the entry.
+  appliedOwner: string | null,
 ): Promise<void> {
   const existingAudit = await withPlatformAdminContext((tx) =>
     tx
@@ -505,7 +506,7 @@ async function ensurePlatformAuditRecorded(
         packId,
         version,
         mode: "solution",
-        ownerUserId,
+        ownerUserId: appliedOwner,
         backfilled: true,
         // Who repaired the entry, not who first applied the version.
         backfilledBy: actorSub,
@@ -597,6 +598,7 @@ async function applySolutionPack(
       .select({
         appliedVersion: tenantPackVersions.appliedVersion,
         rowHashes: tenantPackVersions.rowHashes,
+        appliedBy: tenantPackVersions.appliedBy,
       })
       .from(tenantPackVersions)
       .where(
@@ -628,7 +630,7 @@ async function applySolutionPack(
         pack.manifest.id,
         pack.manifest.version,
         actorSub,
-        ownerUserId,
+        precheck.appliedBy,
       );
     }
     return {
@@ -671,6 +673,7 @@ async function applySolutionPack(
     skipped: boolean;
     scheduleRules: number;
     automationRules: number;
+    appliedBy?: string | null;
   };
   try {
     txResult = await withTenantContext(tenantId, async (tx) => {
@@ -684,6 +687,7 @@ async function applySolutionPack(
         .select({
           appliedVersion: tenantPackVersions.appliedVersion,
           rowHashes: tenantPackVersions.rowHashes,
+          appliedBy: tenantPackVersions.appliedBy,
         })
         .from(tenantPackVersions)
         .where(
@@ -701,7 +705,12 @@ async function applySolutionPack(
           ]);
         }
         if (pack.manifest.version === currentVersion.appliedVersion) {
-          return { skipped: true, scheduleRules: 0, automationRules: 0 };
+          return {
+            skipped: true,
+            scheduleRules: 0,
+            automationRules: 0,
+            appliedBy: currentVersion.appliedBy,
+          };
         }
         tracking.previousHashes = currentVersion.rowHashes;
       }
@@ -873,7 +882,7 @@ async function applySolutionPack(
         pack.manifest.id,
         pack.manifest.version,
         actorSub,
-        ownerUserId,
+        txResult.appliedBy ?? null,
       );
     }
     return {
