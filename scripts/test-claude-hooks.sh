@@ -83,6 +83,40 @@ BIG=$((2 * 1024 * 1024))
 ck "$BIG" "shBuf returns >1 MiB output in full (not an empty buffer)" "$(node -e 'const c=require(require("path").resolve(process.argv[1],"lib/context.js"));process.stdout.write(String(c.shBuf("head -c "+process.argv[2]+" /dev/zero",".").length))' "$H" "$BIG")"
 ck "$BIG" "sh returns >1 MiB output in full (not an empty string)" "$(node -e 'const c=require(require("path").resolve(process.argv[1],"lib/context.js"));process.stdout.write(String(c.sh("head -c "+process.argv[2]+" /dev/zero | tr \"\\\\0\" x",".").length))' "$H" "$BIG")"
 
+echo "context.js (target directory from a Bash command):"
+# tdir <cmd> <base>: what targetDirFromCommand returns, backslashes made forward for comparison.
+tdir() { MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL="*" node -e 'const c=require(require("path").resolve(process.argv[1],"lib/context.js"));process.stdout.write(String(c.targetDirFromCommand(process.argv[2],process.argv[3])).replace(/\\/g,"/"))' "$H" "$1" "$2"; }
+# native <path> <platform>: toNativePath under an explicit platform, so the win32 branch is tested on any OS.
+native() { MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL="*" node -e 'const c=require(require("path").resolve(process.argv[1],"lib/context.js"));process.stdout.write(c.toNativePath(process.argv[2],process.argv[3]))' "$H" "$1" "$2"; }
+ck "D:/myrepo/x" "win32: Git Bash /d/... becomes D:/..." "$(native /d/myrepo/x win32)"
+ck "C:/" "win32: a bare /c becomes C:/" "$(native /c win32)"
+ck "/tmp/x" "win32: a longer top-level name is not a drive" "$(native /tmp/x win32)"
+ck "D:/x" "win32: a drive path is unchanged" "$(native D:/x win32)"
+ck "/d/myrepo/x" "linux: /d/... is an ordinary directory" "$(native /d/myrepo/x linux)"
+ck "/d/myrepo/x" "darwin: /d/... is an ordinary directory" "$(native /d/myrepo/x darwin)"
+TD_ROOT="$(mktemp -d)"
+mkdir -p "$TD_ROOT/with space/sub" "$TD_ROOT/plain/sub"
+# Node's spelling of the temp dir: on Git Bash /tmp/... is a mount Node cannot see, so use the drive form.
+if command -v cygpath >/dev/null 2>&1; then TD="$(cygpath -m "$TD_ROOT")"; else TD="$TD_ROOT"; fi
+ck "$TD/plain" "-C <abs path> takes the whole path, not a prefix" "$(tdir "git -C $TD/plain status" /)"
+ck "$TD/plain/sub" "-C <rel path> resolves against the preceding cd" "$(tdir "cd $TD/plain && git -C sub status" /)"
+ck "$TD/with space" "-C \"<path with space>\"" "$(tdir "git -C \"$TD/with space\" status" /)"
+ck "$TD/with space" "-C '<path with space>'" "$(tdir "git -C '$TD/with space' status" /)"
+ck "$TD/with space" "cd \"<path with space>\" &&" "$(tdir "cd \"$TD/with space\" && git status" /)"
+ck "$TD/plain" "cd <abs path> &&" "$(tdir "cd $TD/plain && git status" /)"
+ck "$TD/plain/sub" "relative cd after an absolute one" "$(tdir "cd $TD/plain && cd sub && git status" /)"
+ck "null" "no cd / -C: no target" "$(tdir "git status" /)"
+ck "null" "a missing directory: no target" "$(tdir "git -C $TD/missing status" /)"
+case "$TD" in
+  [A-Za-z]:/*)
+    TD_GB="/$(printf '%s' "${TD:0:1}" | tr '[:upper:]' '[:lower:]')${TD:2}"
+    ck "$TD/plain" "win32: cd /<drive>/... (Git Bash form)" "$(tdir "cd $TD_GB/plain && git status" /)"
+    ck "$TD/plain" "win32: -C /<drive>/... (Git Bash form)" "$(tdir "git -C $TD_GB/plain status" /)"
+    ;;
+  *) echo "  skip  Git Bash drive-path forms (not a Windows checkout)" ;;
+esac
+rm -rf "$TD_ROOT"
+
 echo "edit-gate (source-only, tests exempt):"
 ck 0 "docs under packages/ not gated" "$(hook edit-gate.sh '{"tool_name":"Write","tool_input":{"file_path":"packages/db/README.md"}}')"
 ck 2 ".ts under packages/ gated" "$(hook edit-gate.sh '{"tool_name":"Write","tool_input":{"file_path":"packages/db/x.ts"}}')"
@@ -293,6 +327,26 @@ if git worktree add "$WT_DIR" HEAD >/dev/null 2>&1; then
   chained_commit=$(printf '%s' "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"cd /tmp && cd $WT_DIR && git commit -m x\"}}" | "$H/commit-gate.sh" 2>&1)
   printf '%s' "$chained_commit" | grep -q "$WT_DIR"
   ck 0 "commit-gate follows a chained cd to its LAST target, not the first hop" $?
+  # Every way of naming the worktree must reach ITS state: blocked with the worktree in the report, and a
+  # SHIP_BYPASS commit logged to the worktree's own .claude/state/bypass.log, never the main checkout's.
+  # On Git Bash, WT_NODE is the drive form (D:/...) and WT_GB the Git Bash form (/d/...); elsewhere both are WT_DIR.
+  if command -v cygpath >/dev/null 2>&1; then
+    WT_NODE="$(cygpath -m "$WT_DIR")"
+    # Not `cygpath -u`: it prints the /tmp mount, which only MSYS programs can see.
+    WT_GB="/$(printf '%s' "${WT_NODE:0:1}" | tr '[:upper:]' '[:lower:]')${WT_NODE:2}"
+  else
+    WT_NODE="$WT_DIR"
+    WT_GB="$WT_DIR"
+  fi
+  for form in "cd $WT_NODE && git commit -m x" "cd $WT_GB && git commit -m x" "git -C $WT_NODE commit -m x" "git -C $WT_GB commit -m x"; do
+    out=$(printf '%s' "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"$form\"}}" | "$H/commit-gate.sh" 2>&1)
+    rc=$?
+    printf '%s' "$out" | grep -q "$WT_NODE"
+    ck "2 0" "commit-gate blocks against the worktree's state: $form" "$rc $?"
+    rm -f "$WT_DIR/.claude/state/bypass.log"
+    printf '%s' "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"${form/git /SHIP_BYPASS=1 git }\"}}" | "$H/commit-gate.sh" >/dev/null 2>&1
+    ck "0 yes" "commit-gate bypass logs to the worktree's state: $form" "$? $([ -f "$WT_DIR/.claude/state/bypass.log" ] && echo yes || echo no)"
+  done
   git worktree remove "$WT_DIR" --force >/dev/null 2>&1
 else
   echo "  skip  worktree-aware resolution (could not create a test worktree in this environment)"
