@@ -27,6 +27,7 @@ import {
   rescheduleDueDate,
   resolveAssignedBy,
   shapeFieldsForList,
+  STALE_DUE_DATE_THRESHOLD_MS,
 } from "./engine.js";
 import { redactFields, buildSensitivityMap } from "./redact.js";
 import type {
@@ -464,14 +465,21 @@ export async function createChildRelation(
 
   // A sub-ticket's due date is scheduled like a top-level ticket's, in this same transaction
   // (docs/specs/due-date.md R4); without it no overdue or approaching signal ever fires for it.
-  await rescheduleDueDate(
-    db,
-    tenantId,
-    childInstance.id,
-    entityTypeId,
-    null,
-    childInstance.dueDate,
-  );
+  // This is the only create path that accepts a past date, so a date already over 48 hours
+  // gone is not scheduled: it would fire overdue at once for a ticket nobody has missed.
+  if (
+    childInstance.dueDate &&
+    childInstance.dueDate.getTime() >= Date.now() - STALE_DUE_DATE_THRESHOLD_MS
+  ) {
+    await rescheduleDueDate(
+      db,
+      tenantId,
+      childInstance.id,
+      entityTypeId,
+      null,
+      childInstance.dueDate,
+    );
+  }
 
   // Insert both relation rows atomically
   const relationRows = await db
