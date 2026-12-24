@@ -39,6 +39,7 @@ Last reconciled: 2026-10-26 (#200).
 | [audit-log-json-anonymization](audit-log-json-anonymization.md)                                   | —           | #860                                                                             |
 | [automation-trigger-config-scoping](automation-trigger-config-scoping.md)                         | —           | see header                                                                       |
 | [backup-dr-runbook](backup-dr-runbook.md)                                                         | —           | #482                                                                             |
+| [due-date](due-date.md)                                                                           | —           | #347; restored 2026-12-24 after #619 deleted it, brought up to date, gaps in §B  |
 | [export-audit-trail](export-audit-trail.md)                                                       | —           | #687                                                                             |
 | [gdpr-erasure-coverage](gdpr-erasure-coverage.md)                                                 | ✓           | #681                                                                             |
 | [hosted-ticket-create-handoff](hosted-ticket-create-handoff.md)                                   | —           | #542                                                                             |
@@ -99,7 +100,7 @@ comments and tests still cite. Recover any of them with `git show 94fbaa2^:docs/
 
 `2d-no-code-builders-reporting`, `api-request-observability`, `auto-logout-on-inactivity`,
 `child-tickets`, `connector-kill-switch` (+tasks), `connector-polling-scheduler` (+tasks),
-`due-date`, `group-e-withtenant-context-gaps`, `in-app-notification-hub`,
+`group-e-withtenant-context-gaps`, `in-app-notification-hub`,
 `local-disk-file-storage` (+tasks), `packages-ui-button-primitive`, `personal-dashboard`,
 `security-group-b-api-access-control`, `settings-page-tabs-redesign`, `tenant-org-id-mapping`,
 `tenant-scoped-rate-limit-195`, `ticket-alerts`, `ticket-live-updates`, `ticket-reference-linking`,
