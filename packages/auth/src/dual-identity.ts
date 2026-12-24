@@ -1,7 +1,7 @@
 import { createMiddleware } from "hono/factory";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, gt, isNull, or, sql } from "drizzle-orm";
 import type { Context, Next, MiddlewareHandler } from "hono";
-import { apiKeys, withTenantContext } from "@platform/db";
+import { apiKeys, registeredServices, withTenantContext } from "@platform/db";
 import { logger } from "@platform/logger";
 import { verifyJwtWithAudience, verifyJwtForIssuer } from "./jwks.js";
 import { ORG_ID_CLAIM } from "./claims.js";
@@ -19,6 +19,8 @@ export interface ActingPersonContext {
   email: string;
   displayName: string;
   orgId: string | undefined;
+  /** True when authenticated via a service API key (no X-Acting-Person-Token). */
+  isService?: boolean;
 }
 
 type ActingPersonVariables = {
@@ -141,27 +143,71 @@ export const requireActingPerson = (): MiddlewareHandler =>
       }
 
       const personToken = c.req.header(ACTING_PERSON_TOKEN_HEADER);
-      if (!personToken) {
-        return unauthorized(c);
-      }
 
-      // Only a third-party key (one minted with a registered Client ID, per
-      // Phase A) is eligible for dual-identity verification — there is
-      // nothing valid to check `aud` against otherwise, and treating that
-      // as a generic unauthorized (rather than a distinct error) avoids
-      // revealing which case applied.
+      // Single tenant-scoped lookup verifying key existence, revocation,
+      // expiry, tenant scoping, and (for service keys) the linked
+      // registered_services row. Partner keys still require a registered
+      // Client ID and X-Acting-Person-Token; service keys must NOT carry
+      // X-Acting-Person-Token (S1) and bypass aud/Client ID checks (S3).
       const [keyRow] = await withTenantContext(auth.tenantId, (tx) =>
         tx
           .select({
+            keyKind: apiKeys.keyKind,
+            serviceId: apiKeys.serviceId,
+            serviceStatus: registeredServices.status,
+            serviceName: registeredServices.name,
             oidcClientId: apiKeys.oidcClientId,
             externalIssuer: apiKeys.externalIssuer,
             externalOrgId: apiKeys.externalOrgId,
           })
           .from(apiKeys)
-          .where(and(eq(apiKeys.id, apiKeyId), isNull(apiKeys.revokedAt)))
+          .leftJoin(
+            registeredServices,
+            and(
+              eq(apiKeys.serviceId, registeredServices.id),
+              eq(registeredServices.tenantId, auth.tenantId),
+            ),
+          )
+          .where(
+            and(
+              eq(apiKeys.id, apiKeyId),
+              eq(apiKeys.tenantId, auth.tenantId),
+              isNull(apiKeys.revokedAt),
+              or(isNull(apiKeys.expiresAt), gt(apiKeys.expiresAt, sql`now()`)),
+            ),
+          )
           .limit(1),
       );
-      if (!keyRow?.oidcClientId) {
+      if (!keyRow) {
+        return unauthorized(c);
+      }
+
+      if (keyRow.keyKind === "service") {
+        // S1: service keys MUST NOT carry X-Acting-Person-Token.
+        if (personToken) {
+          return unauthorized(c);
+        }
+        // Disabled or missing registered_services row rejects immediately.
+        if (!keyRow.serviceId || keyRow.serviceStatus !== "active") {
+          return unauthorized(c);
+        }
+        const serviceActorId = `service:${keyRow.serviceId}`;
+        c.set("actingPerson", {
+          userId: serviceActorId,
+          email: "",
+          displayName: keyRow.serviceName ?? serviceActorId,
+          orgId: auth.orgId,
+          isService: true,
+        });
+        await next();
+        return;
+      }
+
+      // Partner key path (S1): X-Acting-Person-Token is mandatory.
+      if (!personToken) {
+        return unauthorized(c);
+      }
+      if (!keyRow.oidcClientId) {
         return unauthorized(c);
       }
 

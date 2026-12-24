@@ -23,11 +23,16 @@ vi.mock("./jwks.js", () => ({
 // overrides them.
 let mockKeyRow:
   | {
+      keyKind?: "partner" | "service";
+      serviceId?: string | null;
+      serviceStatus?: "active" | "disabled" | null;
+      serviceName?: string | null;
       oidcClientId: string | null;
       externalIssuer?: string | null;
       externalOrgId?: string | null;
     }
   | undefined = {
+  keyKind: "partner",
   oidcClientId: "client-abc",
   externalIssuer: null,
   externalOrgId: null,
@@ -35,8 +40,10 @@ let mockKeyRow:
 
 const mockDbSelect = vi.fn(() => ({
   from: vi.fn(() => ({
-    where: vi.fn(() => ({
-      limit: vi.fn(() => Promise.resolve(mockKeyRow ? [mockKeyRow] : [])),
+    leftJoin: vi.fn(() => ({
+      where: vi.fn(() => ({
+        limit: vi.fn(() => Promise.resolve(mockKeyRow ? [mockKeyRow] : [])),
+      })),
     })),
   })),
 }));
@@ -44,10 +51,20 @@ const mockDbSelect = vi.fn(() => ({
 vi.mock("@platform/db", () => ({
   apiKeys: {
     id: "api_keys.id",
+    tenantId: "api_keys.tenant_id",
+    keyKind: "api_keys.key_kind",
+    serviceId: "api_keys.service_id",
     oidcClientId: "api_keys.oidc_client_id",
     revokedAt: "api_keys.revoked_at",
+    expiresAt: "api_keys.expires_at",
     externalIssuer: "api_keys.external_issuer",
     externalOrgId: "api_keys.external_org_id",
+  },
+  registeredServices: {
+    id: "registered_services.id",
+    tenantId: "registered_services.tenant_id",
+    status: "registered_services.status",
+    name: "registered_services.name",
   },
   withTenantContext: vi.fn((_tenantId: string, fn: (tx: unknown) => unknown) =>
     fn({ select: mockDbSelect }),
@@ -57,7 +74,13 @@ vi.mock("@platform/db", () => ({
 vi.mock("drizzle-orm", () => ({
   eq: vi.fn((col, val) => ({ col, val, op: "eq" })),
   and: vi.fn((...conds) => ({ op: "and", conds })),
+  or: vi.fn((...conds) => ({ op: "or", conds })),
+  gt: vi.fn((col, val) => ({ col, val, op: "gt" })),
   isNull: vi.fn((col) => ({ col, op: "isNull" })),
+  sql: vi.fn((strings: TemplateStringsArray) => ({
+    op: "sql",
+    text: strings.join(""),
+  })),
 }));
 
 const { requireActingPerson, ACTING_PERSON_TOKEN_MAX_AGE_MINUTES } =
@@ -462,6 +485,79 @@ describe("requireActingPerson", () => {
         "client-abc",
       );
       expect(mockVerifyJwtForIssuer).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("service API keys (#1473 PR 1)", () => {
+    const SERVICE_ID = "22222222-2222-4222-8222-222222222222";
+
+    it("accepts a service key without X-Acting-Person-Token and returns caller identity service:<id>", async () => {
+      mockKeyRow = {
+        keyKind: "service",
+        serviceId: SERVICE_ID,
+        serviceStatus: "active",
+        serviceName: "Billing Sync Bot",
+        oidcClientId: null,
+      };
+      const res = await get(makeApp(API_KEY_AUTH));
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        actingPerson: {
+          userId: string;
+          email: string;
+          displayName: string;
+          orgId: string | undefined;
+          isService?: boolean;
+        };
+      };
+      expect(body.actingPerson).toEqual({
+        userId: `service:${SERVICE_ID}`,
+        email: "",
+        displayName: "Billing Sync Bot",
+        orgId: "org-ccc",
+        isService: true,
+      });
+      // S3: no aud / Client ID verification for service keys.
+      expect(mockVerifyJwtWithAudience).not.toHaveBeenCalled();
+      expect(mockVerifyJwtForIssuer).not.toHaveBeenCalled();
+    });
+
+    it("rejects a service key that carries X-Acting-Person-Token with 401 (S1)", async () => {
+      mockKeyRow = {
+        keyKind: "service",
+        serviceId: SERVICE_ID,
+        serviceStatus: "active",
+        serviceName: "Billing Sync Bot",
+        oidcClientId: null,
+      };
+      const res = await get(makeApp(API_KEY_AUTH), "unexpected-person-token");
+      expect(res.status).toBe(401);
+      expect(mockVerifyJwtWithAudience).not.toHaveBeenCalled();
+      expect(mockVerifyJwtForIssuer).not.toHaveBeenCalled();
+    });
+
+    it("rejects a service key whose registered_services row is disabled with 401", async () => {
+      mockKeyRow = {
+        keyKind: "service",
+        serviceId: SERVICE_ID,
+        serviceStatus: "disabled",
+        serviceName: "Billing Sync Bot",
+        oidcClientId: null,
+      };
+      const res = await get(makeApp(API_KEY_AUTH));
+      expect(res.status).toBe(401);
+    });
+
+    it("rejects a service key whose registered_services row is missing with 401", async () => {
+      mockKeyRow = {
+        keyKind: "service",
+        serviceId: SERVICE_ID,
+        serviceStatus: null,
+        serviceName: null,
+        oidcClientId: null,
+      };
+      const res = await get(makeApp(API_KEY_AUTH));
+      expect(res.status).toBe(401);
     });
   });
 });

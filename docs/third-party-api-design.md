@@ -18,6 +18,12 @@ updated: 2026-08-31
   tenant + grants scopes; `X-Acting-Person-Token` (a short-lived Zitadel/OIDC token) identifies
   the human the key is acting on behalf of. Both are required on every route unless noted.
   See ADR-012 and `packages/auth`.
+- **Service keys (`key_kind = 'service'`, #1473)**: machine/service callers linked to a
+  tenant-scoped `registered_services` row authenticate with their API key _without_
+  `X-Acting-Person-Token` (sending one is rejected with `401`). Service keys allow only the
+  six ticket verbs (no delete), carry no `oidcClientId` / `externalIssuer` / `externalOrgId`,
+  have a 12-month expiry (partner keys stay 3 months), resolve caller identity `service:<id>`,
+  and skip the per-`(key, person)` rate-limit tier while keeping per-tenant and per-key limits.
 - **Scopes**: each route requires one `entity:ticket:<verb>` scope, enforced by
   `requireTicketScope(verb)` (`apps/api/src/routes/third-party/require-ticket-scope.ts`), which
   also does rate-limit checks and misuse-alert recording (ADR-013).

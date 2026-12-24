@@ -1,0 +1,3 @@
+### Added
+
+- **Service API keys (#1473 PR 1):** Added `registered_services` table with forced tenant RLS (migration `0185_registered_services.sql`) and `api_keys.key_kind` (`'partner' | 'service'`) / `service_id`. Admins can mint and rotate `service` keys scoped to the six ticket verbs (`create`, `read`, `comment`, `transition`, `subticket`, `attach`) with a 12-month expiry. `requireActingPerson` rejects `X-Acting-Person-Token` on service keys, still requires it on partner keys, rejects disabled services, and resolves caller identity `service:<id>`. Per-`(key, person)` rate limiting is skipped for service keys while per-tenant and per-key limits remain active.

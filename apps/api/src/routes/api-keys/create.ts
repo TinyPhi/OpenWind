@@ -17,6 +17,7 @@ import {
   db,
   withTenantContext,
   apiKeys,
+  registeredServices,
   isUniqueViolation,
   isCheckViolation,
 } from "@platform/db";
@@ -57,9 +58,16 @@ const CreateApiKeySchema = z.object({
   // whitespace-only externalOrgId now correctly fails .min(1) up front.
   externalIssuer: z.string().trim().url().max(500).optional(),
   externalOrgId: z.string().trim().min(1).max(200).optional(),
+  // #1473: discriminates dual-identity 'partner' keys (default) from machine
+  // 'service' keys linked to a registered_services row.
+  keyKind: z.enum(["partner", "service"]).default("partner"),
+  serviceId: z.string().uuid().optional(),
+  serviceName: z.string().trim().min(1).max(200).optional(),
+  serviceContactEmail: z.string().trim().email().max(320).optional(),
 });
 
 const THREE_MONTHS_MS = 90 * 24 * 60 * 60 * 1000;
+const TWELVE_MONTHS_MS = 365 * 24 * 60 * 60 * 1000;
 
 export const createApiKeyHandler = factory.createHandlers(
   requireAuth(),
@@ -76,8 +84,13 @@ export const createApiKeyHandler = factory.createHandlers(
       oidcClientId,
       externalIssuer,
       externalOrgId,
+      keyKind,
+      serviceId,
+      serviceName,
+      serviceContactEmail,
     } = c.req.valid("json");
     const { tenantId, roles, userId } = c.get("auth");
+    const isServiceKey = keyKind === "service";
 
     // PR #545 review (PrabhuVijit, MUST FIX) -- stored separately from the
     // raw `externalIssuer` input. A trailing-slash variant
@@ -118,6 +131,72 @@ export const createApiKeyHandler = factory.createHandlers(
         },
         422,
       );
+    }
+
+    if (isServiceKey) {
+      if (oidcClientId || externalIssuer || externalOrgId) {
+        return c.json(
+          {
+            error: "VALIDATION_ERROR",
+            message:
+              "oidcClientId, externalIssuer, and externalOrgId are not allowed for service keys",
+          },
+          422,
+        );
+      }
+      if (scopesFormat !== "action") {
+        return c.json(
+          {
+            error: "INVALID_SCOPES",
+            message:
+              "Service keys require one or more entity:ticket:<verb> action scopes",
+          },
+          422,
+        );
+      }
+      const unknown = unknownTicketActionScopes(scopes);
+      if (unknown.length > 0) {
+        return c.json(
+          {
+            error: "INVALID_SCOPES",
+            message: `Unknown scope(s): ${unknown.join(", ")}`,
+          },
+          422,
+        );
+      }
+      const hasInlineService =
+        serviceName !== undefined || serviceContactEmail !== undefined;
+      if (serviceId && hasInlineService) {
+        return c.json(
+          {
+            error: "VALIDATION_ERROR",
+            message:
+              "Provide either serviceId or inline serviceName/serviceContactEmail, not both",
+          },
+          422,
+        );
+      }
+      if (!serviceId && (!serviceName || !serviceContactEmail)) {
+        return c.json(
+          {
+            error: "VALIDATION_ERROR",
+            message:
+              "Service keys require either serviceId or both serviceName and serviceContactEmail",
+          },
+          422,
+        );
+      }
+    } else {
+      if (serviceId || serviceName || serviceContactEmail) {
+        return c.json(
+          {
+            error: "VALIDATION_ERROR",
+            message:
+              "serviceId, serviceName, and serviceContactEmail only apply to service keys",
+          },
+          422,
+        );
+      }
     }
 
     if (scopesFormat === "role") {
@@ -234,9 +313,12 @@ export const createApiKeyHandler = factory.createHandlers(
       }
 
       // Spec R7: a formal application record is mandatory for a third-party
-      // key — these fields are optional at the schema level only so the
-      // role-format path above doesn't need to supply dummy values.
-      if (!applicationName || !applicationContactEmail || !oidcClientId) {
+      // partner key — these fields are optional at the schema level only so
+      // the role-format and service-key paths don't need dummy values.
+      if (
+        !isServiceKey &&
+        (!applicationName || !applicationContactEmail || !oidcClientId)
+      ) {
         return c.json(
           {
             error: "VALIDATION_ERROR",
@@ -254,10 +336,12 @@ export const createApiKeyHandler = factory.createHandlers(
     const rawKey = `sk_live_${randomBytes(32).toString("base64url")}`;
     const keyHash = hashApiKey(rawKey);
     const keyHashArgon2 = await hashApiKeyArgon2(rawKey);
-    // Spec R6: third-party keys get a fixed 3-month expiry, distinct from
-    // the internal-key default TTL (which stays whatever it already was).
-    const expiresAt =
-      scopesFormat === "action"
+    // Spec R6 / #1473: service keys get a 12-month expiry, third-party
+    // partner keys keep their fixed 3-month expiry, and internal role-format
+    // keys keep API_KEY_DEFAULT_TTL_DAYS.
+    const expiresAt = isServiceKey
+      ? new Date(Date.now() + TWELVE_MONTHS_MS)
+      : scopesFormat === "action"
         ? new Date(Date.now() + THREE_MONTHS_MS)
         : new Date(Date.now() + API_KEY_DEFAULT_TTL_DAYS * 24 * 60 * 60 * 1000);
 
@@ -287,7 +371,7 @@ export const createApiKeyHandler = factory.createHandlers(
     // design (see client.ts's own comment on this), same precedent already
     // relied on by isTenantActive() for the same "this must see across
     // tenants" reason.
-    if (scopesFormat === "action" && oidcClientId) {
+    if (!isServiceKey && scopesFormat === "action" && oidcClientId) {
       const [conflict] = await db
         .select({
           id: apiKeys.id,
@@ -336,7 +420,7 @@ export const createApiKeyHandler = factory.createHandlers(
     // non-revoked through its grace window, but rotate.ts already flipped
     // its applicationNameActive to false, so it correctly never counts as
     // a conflict against its own successor or anything else.
-    if (scopesFormat === "action" && applicationName) {
+    if (!isServiceKey && scopesFormat === "action" && applicationName) {
       // PR #546 review (PrabhuVijit) -- was an unbounded fetch-all-then-
       // filter-in-JS scan; pushed the comparison into the same
       // lower(btrim(...)) form migration 0088's own unique index uses, plus
@@ -406,6 +490,65 @@ export const createApiKeyHandler = factory.createHandlers(
 
     try {
       const created = await withTenantContext(tenantId, async (tx) => {
+        let resolvedServiceId: string | undefined;
+        if (isServiceKey) {
+          if (serviceId) {
+            const [svc] = await tx
+              .select({
+                id: registeredServices.id,
+                status: registeredServices.status,
+              })
+              .from(registeredServices)
+              .where(
+                and(
+                  eq(registeredServices.id, serviceId),
+                  eq(registeredServices.tenantId, tenantId),
+                ),
+              )
+              .limit(1);
+            if (!svc) {
+              throw new ServiceNotFoundError();
+            }
+            if (svc.status !== "active") {
+              throw new ServiceDisabledError();
+            }
+            resolvedServiceId = svc.id;
+          } else {
+            if (!serviceName || !serviceContactEmail) {
+              throw new Error(
+                "serviceName and serviceContactEmail are required for inline service registration",
+              );
+            }
+            let svc;
+            try {
+              [svc] = await tx
+                .insert(registeredServices)
+                .values({
+                  tenantId,
+                  name: serviceName,
+                  contactEmail: serviceContactEmail,
+                  status: "active",
+                  createdBy: userId,
+                })
+                .returning({ id: registeredServices.id });
+            } catch (err) {
+              if (
+                isUniqueViolation(
+                  err,
+                  "registered_services_tenant_name_active_unique",
+                )
+              ) {
+                throw new ServiceNameInUseError();
+              }
+              throw err;
+            }
+            if (!svc) {
+              throw new Error("registered_services insert returned no row");
+            }
+            resolvedServiceId = svc.id;
+          }
+        }
+
         let row;
         try {
           [row] = await tx
@@ -419,16 +562,21 @@ export const createApiKeyHandler = factory.createHandlers(
               scopesFormat,
               createdBy: userId,
               expiresAt,
-              ...(scopesFormat === "action"
+              ...(isServiceKey
                 ? {
-                    applicationName,
-                    applicationDescription,
-                    applicationContactEmail,
-                    oidcClientId,
-                    externalIssuer: normalizedExternalIssuer,
-                    externalOrgId,
+                    keyKind: "service" as const,
+                    serviceId: resolvedServiceId,
                   }
-                : {}),
+                : scopesFormat === "action"
+                  ? {
+                      applicationName,
+                      applicationDescription,
+                      applicationContactEmail,
+                      oidcClientId,
+                      externalIssuer: normalizedExternalIssuer,
+                      externalOrgId,
+                    }
+                  : {}),
             })
             .returning({
               id: apiKeys.id,
@@ -441,6 +589,8 @@ export const createApiKeyHandler = factory.createHandlers(
               oidcClientId: apiKeys.oidcClientId,
               externalIssuer: apiKeys.externalIssuer,
               externalOrgId: apiKeys.externalOrgId,
+              keyKind: apiKeys.keyKind,
+              serviceId: apiKeys.serviceId,
             });
         } catch (err) {
           // Defense-in-depth for the race the pre-insert conflict check above
@@ -491,7 +641,14 @@ export const createApiKeyHandler = factory.createHandlers(
           resourceType: "api_key",
           resourceId: row.id,
           action: "created",
-          afterSnapshot: { name, scopes, scopesFormat, expiresAt },
+          afterSnapshot: {
+            name,
+            scopes,
+            scopesFormat,
+            expiresAt,
+            keyKind,
+            ...(resolvedServiceId ? { serviceId: resolvedServiceId } : {}),
+          },
         });
 
         return row;
@@ -536,6 +693,33 @@ export const createApiKeyHandler = factory.createHandlers(
           409,
         );
       }
+      if (err instanceof ServiceNotFoundError) {
+        return c.json(
+          {
+            error: "SERVICE_NOT_FOUND",
+            message: "Registered service not found for this tenant",
+          },
+          404,
+        );
+      }
+      if (err instanceof ServiceDisabledError) {
+        return c.json(
+          {
+            error: "SERVICE_DISABLED",
+            message: "Cannot mint a key for a disabled service",
+          },
+          422,
+        );
+      }
+      if (err instanceof ServiceNameInUseError) {
+        return c.json(
+          {
+            error: "SERVICE_NAME_IN_USE",
+            message: `An active service named "${serviceName ?? ""}" is already registered for this tenant`,
+          },
+          409,
+        );
+      }
       throw err;
     }
   },
@@ -544,3 +728,6 @@ export const createApiKeyHandler = factory.createHandlers(
 class ClientIdInUseError extends Error {}
 class FieldTooLongError extends Error {}
 class ApplicationNameInUseError extends Error {}
+class ServiceNotFoundError extends Error {}
+class ServiceDisabledError extends Error {}
+class ServiceNameInUseError extends Error {}

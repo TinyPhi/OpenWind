@@ -7,6 +7,7 @@ import {
   timestamp,
   date,
   index,
+  foreignKey,
   unique,
   uniqueIndex,
   boolean,
@@ -138,6 +139,48 @@ export const modules = pgTable("modules", {
     .notNull(),
 });
 
+/**
+ * registeredServices — tenant-scoped registry of machine/service callers that
+ * authenticate with a service API key (api_keys.key_kind = 'service') without
+ * an X-Acting-Person-Token (#1473, migration 0185).
+ *
+ * RLS is enabled AND forced. Disabling a service (`status = 'disabled'`)
+ * immediately causes dual-identity middleware to reject its keys with 401.
+ */
+export const registeredServices = pgTable(
+  "registered_services",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    contactEmail: text("contact_email").notNull(),
+    status: text("status", { enum: ["active", "disabled"] })
+      .default("active")
+      .notNull(),
+    createdBy: text("created_by"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => ({
+    tenantIdx: index("registered_services_tenant_idx").on(t.tenantId),
+    tenantIdIdUnique: unique("registered_services_tenant_id_id_unique").on(
+      t.tenantId,
+      t.id,
+    ),
+    tenantNameActiveUnique: uniqueIndex(
+      "registered_services_tenant_name_active_unique",
+    )
+      .on(t.tenantId, sql`lower(btrim(${t.name}))`)
+      .where(sql`${t.status} = 'active'`),
+  }),
+);
+
 export const apiKeys = pgTable(
   "api_keys",
   {
@@ -184,9 +227,23 @@ export const apiKeys = pgTable(
       .notNull(),
     /** Migration 0175 — the tightest expiry-notice threshold (14 or 3 days) already sent to the creator; NULL = none yet. apps/worker/src/api-key-expiry-worker.ts claims it with a conditional UPDATE. expires_at only ever shortens (rotation overlap), so the marker only moves towards a tighter threshold; extending an expiry would have to clear it. Never returned by an API route. */
     expiryNoticeDays: smallint("expiry_notice_days"),
+    /** Migration 0185 (#1473) — discriminates 'partner' (dual-identity, requires X-Acting-Person-Token) from 'service' (machine caller linked to registered_services, rejects X-Acting-Person-Token). DB CHECK enforces the exact pairing with serviceId and oidcClientId. */
+    keyKind: text("key_kind", { enum: ["partner", "service"] })
+      .default("partner")
+      .notNull(),
+    /** Migration 0185 (#1473) — references registered_services(tenant_id, id) via composite FK api_keys_tenant_service_fk for key_kind = 'service'; NULL for key_kind = 'partner'. */
+    serviceId: uuid("service_id"),
   },
   (t) => ({
     tenantIdx: index("api_keys_tenant_idx").on(t.tenantId),
+    tenantServiceFk: foreignKey({
+      name: "api_keys_tenant_service_fk",
+      columns: [t.tenantId, t.serviceId],
+      foreignColumns: [registeredServices.tenantId, registeredServices.id],
+    }),
+    tenantServiceIdx: index("api_keys_tenant_service_idx")
+      .on(t.tenantId, t.serviceId)
+      .where(sql`${t.serviceId} IS NOT NULL`),
     // Migration 0068/0069/0072 — active (non-revoked, oidc_client_id_active)
     // keys only; see those migrations' comments for why expired-but-not-
     // revoked reuse can't also live in this predicate (partial-index
