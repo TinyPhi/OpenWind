@@ -40,7 +40,19 @@ export const listRegisteredServicesHandler = factory.createHandlers(
   requireRole("admin"),
   requireIntrospection(),
   async (c) => {
-    const { tenantId } = c.get("auth");
+    const { tenantId, userId } = c.get("auth");
+    // G-3 (#1524): refuse API key callers from listing services and their
+    // contact_email addresses — a signed-in human admin is required.
+    if (refuseApiKeyCaller(userId)) {
+      return c.json(
+        {
+          error: "FORBIDDEN",
+          message:
+            "API keys cannot list registered services; a signed-in person is required.",
+        },
+        403,
+      );
+    }
     const rows = await withTenantContext(tenantId, (tx) =>
       tx
         .select({
@@ -423,6 +435,11 @@ export const transferRegisteredServiceSlugHandler = factory.createHandlers(
       );
     }
 
-    return c.json({ data: result });
+    return c.json({
+      data: {
+        ...result,
+        note: "Source service has been disabled; its existing API keys stop authenticating immediately.",
+      },
+    });
   },
 );

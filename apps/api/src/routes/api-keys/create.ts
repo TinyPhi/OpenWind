@@ -68,13 +68,14 @@ const CreateApiKeySchema = z.object({
   serviceId: z.string().uuid().optional(),
   serviceName: z.string().trim().min(1).max(200).optional(),
   serviceContactEmail: z.string().trim().email().max(320).optional(),
-  // Optional source slug for the integration contract (#1472/#1489); validated
-  // identically to registered_services_source_slug_format CHECK constraint.
+  // Optional source slug for the integration contract (#1472/#1489); strict
+  // subset of registered_services_source_slug_format CHECK (no leading/trailing
+  // hyphen or consecutive "--", so slugs stay readable in URLs and logs).
   sourceSlug: z
     .string()
     .regex(
-      /^[a-z0-9-]{1,64}$/,
-      "sourceSlug must be 1-64 lowercase alphanumeric or hyphen characters",
+      /^[a-z0-9](?:[a-z0-9]|-(?!-)){0,62}[a-z0-9]$|^[a-z0-9]$/,
+      "sourceSlug must be 1-64 lowercase alphanumeric or single hyphen characters (no leading, trailing, or consecutive hyphens)",
     )
     .optional(),
 });

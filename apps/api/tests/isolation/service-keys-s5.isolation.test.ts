@@ -28,6 +28,7 @@ import {
 } from "@platform/auth";
 import { createEntity, createEntityType } from "@platform/entity-engine";
 import { hasEntityAccess } from "../../src/lib/entity-access.js";
+import { withIdempotency } from "../../src/lib/idempotency.js";
 
 const TENANT_A = "aaaaaaaa-1473-4500-a000-000000000001";
 const TENANT_B = "bbbbbbbb-1473-4500-b000-000000000002";
@@ -201,6 +202,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   for (const table of [
+    "idempotency_keys",
     "workflow_events",
     "outbox_events",
     "entity_instances",
@@ -320,5 +322,65 @@ describe("service keys S1 / S5 isolation (#1473 PR 2 / #1508)", () => {
     } as AuthContext);
     const res = await app.request("/check");
     expect(res.status).toBe(401);
+  });
+
+  it("retried create with the same Idempotency-Key returns the cached response and creates only one ticket (S8)", async () => {
+    const actor = `service:${serviceAId}`;
+    const idempotencyKey = `s8-retry-${Date.now()}`;
+    const payload = {
+      workflowId: workflowAId,
+      title: "Idempotent service ticket",
+    };
+    let handlerCalls = 0;
+    const execute = () =>
+      withIdempotency(
+        {
+          tenantId: TENANT_A,
+          applicationActorId: serviceKeyAId,
+          actingPersonId: actor,
+          idempotencyKey,
+        },
+        payload,
+        async () => {
+          handlerCalls += 1;
+          const created = await withTenantContext(TENANT_A, (tx) =>
+            createEntity(tx, TENANT_A, {
+              entityTypeId: entityTypeAId,
+              workflowId: workflowAId,
+              fields: { title: "Idempotent service ticket" },
+              assignedTo: "u-assignee",
+              dueDate: new Date(Date.now() + 86_400_000).toISOString(),
+              remark: "Created via idempotency test",
+              createdBy: actor,
+              actorId: serviceKeyAId,
+              actorType: "api_key",
+              actingPersonId: actor,
+              severity: "medium",
+            }),
+          );
+          return { status: 201 as const, body: { data: { id: created.id } } };
+        },
+      );
+
+    const first = await execute();
+    const second = await execute();
+    expect(first.status).toBe(201);
+    expect(second.status).toBe(201);
+    expect(handlerCalls).toBe(1);
+    expect(second.body).toEqual(first.body);
+
+    const createdId = (first.body as { data: { id: string } }).data.id;
+    const rows = await withTenantContext(TENANT_A, (tx) =>
+      tx
+        .select({ id: entityInstances.id })
+        .from(entityInstances)
+        .where(
+          and(
+            eq(entityInstances.tenantId, TENANT_A),
+            eq(entityInstances.id, createdId),
+          ),
+        ),
+    );
+    expect(rows).toHaveLength(1);
   });
 });

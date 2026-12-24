@@ -1126,7 +1126,14 @@ describe("POST /api-keys — service keys (#1473 PR 1)", () => {
   });
 
   it("returns 400 when sourceSlug fails format validation", async () => {
-    for (const badSlug of ["Bad_Slug", "", "a".repeat(65)]) {
+    for (const badSlug of [
+      "Bad_Slug",
+      "",
+      "-leading",
+      "trailing-",
+      "double--dash",
+      "a".repeat(65),
+    ]) {
       const res = await makeApp().request("/", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

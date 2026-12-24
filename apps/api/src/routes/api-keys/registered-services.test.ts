@@ -151,6 +151,12 @@ describe("registered-services routes (#1473 PR 2 / #1508)", () => {
     expect(json.data[0].sourceSlug).toBe("assetflow");
   });
 
+  it("refuses apikey:* callers from GET /services with 403 (G-3)", async () => {
+    mockAuth.userId = "apikey:key-admin-1";
+    const res = await makeApp().request("/services");
+    expect(res.status).toBe(403);
+  });
+
   it("refuses apikey:* callers from PATCH /services/:id with 403", async () => {
     mockAuth.userId = "apikey:key-admin-1";
     const res = await makeApp().request(`/services/${SVC_A}`, {
