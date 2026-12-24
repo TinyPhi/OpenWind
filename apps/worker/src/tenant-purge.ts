@@ -187,6 +187,7 @@ export const PURGED_TENANT_TABLES: readonly string[] = [
   "tenant_settings",
   "tenant_messaging_credentials",
   "tenant_module_versions",
+  "tenant_pack_versions",
 ];
 
 /**

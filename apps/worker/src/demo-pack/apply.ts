@@ -169,7 +169,10 @@ export function sandboxGuardSql(tenantId: string): string {
  * tenant even if it changed after assertApplicableTenant (ADR-022 Amendment 2).
  */
 export function realTenantGuardSql(tenantId: string): string {
-  const safeTenantId = z.uuid().parse(tenantId);
+  const safeTenantId = z
+    .string()
+    .regex(UUID_RE, "Invalid UUID")
+    .parse(tenantId);
   return `SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM tenants WHERE id = '${safeTenantId}'::uuid AND NOT is_sandbox) THEN CAST('tenant is a sandbox' || substr(current_user, 1, 0) AS integer) ELSE 1 END;\n`;
 }
 
@@ -178,13 +181,16 @@ async function runConfigSqlInTx(
   pack: LoadedPack,
   tenantId: string,
 ): Promise<void> {
-  const safeTenantId = z.uuid().parse(tenantId);
+  const safeTenantId = z
+    .string()
+    .regex(UUID_RE, "Invalid UUID")
+    .parse(tenantId);
   const modeGuard =
     pack.manifest.mode === "solution"
       ? realTenantGuardSql(safeTenantId)
       : sandboxGuardSql(safeTenantId);
   for (const file of pack.configSql) {
-    // safeTenantId is validated with z.uuid() directly above, so the substitution cannot inject SQL.
+    // safeTenantId is validated against UUID_RE directly above, so the substitution cannot inject SQL.
     const processed = file.sql.replaceAll(
       "'{TENANT_ID}'",
       `'${safeTenantId}'::uuid`,
@@ -198,13 +204,16 @@ async function runConfigSqlInTx(
 }
 
 async function runConfigSql(pack: LoadedPack, tenantId: string): Promise<void> {
-  const safeTenantId = z.uuid().parse(tenantId);
+  const safeTenantId = z
+    .string()
+    .regex(UUID_RE, "Invalid UUID")
+    .parse(tenantId);
   const modeGuard =
     pack.manifest.mode === "solution"
       ? realTenantGuardSql(safeTenantId)
       : sandboxGuardSql(safeTenantId);
   for (const file of pack.configSql) {
-    // safeTenantId is validated with z.uuid() directly above, so the substitution cannot inject SQL.
+    // safeTenantId is validated against UUID_RE directly above, so the substitution cannot inject SQL.
     const processed = file.sql.replaceAll(
       "'{TENANT_ID}'",
       `'${safeTenantId}'::uuid`,

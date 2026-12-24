@@ -48,6 +48,25 @@ afterAll(async () => {
   await db.delete(tenants).where(eq(tenants.id, TENANT_B));
 });
 
+async function expectPgError(
+  fn: () => Promise<unknown>,
+  pattern: RegExp,
+): Promise<void> {
+  let caught: unknown;
+  try {
+    await fn();
+  } catch (err) {
+    caught = err;
+  }
+  expect(caught).toBeDefined();
+  const msg = caught instanceof Error ? caught.message : String(caught);
+  const causeMsg =
+    caught instanceof Error && caught.cause instanceof Error
+      ? caught.cause.message
+      : "";
+  expect(`${msg}\n${causeMsg}`).toMatch(pattern);
+}
+
 describe("tenant_pack_versions isolation (#1474)", () => {
   it("isolates rows per tenant under app_user RLS", async () => {
     await withTenantContext(TENANT_A, async (tx) => {
@@ -79,11 +98,13 @@ describe("tenant_pack_versions isolation (#1474)", () => {
   });
 
   it("denies platform_admin_role access to tenant_pack_versions", async () => {
-    await expect(
-      withPlatformAdminContext((tx) =>
-        tx.execute(sql`SELECT * FROM tenant_pack_versions LIMIT 1`),
-      ),
-    ).rejects.toThrow(/permission denied/i);
+    await expectPgError(
+      () =>
+        withPlatformAdminContext((tx) =>
+          tx.execute(sql`SELECT * FROM tenant_pack_versions LIMIT 1`),
+        ),
+      /permission denied/i,
+    );
   });
 
   it("returns 0 rows for app_user when app.tenant_id is unset", async () => {
@@ -96,40 +117,43 @@ describe("tenant_pack_versions isolation (#1474)", () => {
   });
 
   it("rejects cross-tenant INSERT and UPDATE via RLS WITH CHECK", async () => {
-    await expect(
-      withTenantContext(TENANT_B, (tx) =>
-        tx.insert(tenantPackVersions).values({
-          tenantId: TENANT_A,
-          packId: "cross-tenant-insert",
-          appliedVersion: 1,
-          appliedBy: "admin-b",
-          rowHashes: {},
-        }),
-      ),
-    ).rejects.toThrow(/row-level security/i);
+    await expectPgError(
+      () =>
+        withTenantContext(TENANT_B, (tx) =>
+          tx.insert(tenantPackVersions).values({
+            tenantId: TENANT_A,
+            packId: "cross-tenant-insert",
+            appliedVersion: 1,
+            appliedBy: "admin-b",
+            rowHashes: {},
+          }),
+        ),
+      /row-level security/i,
+    );
 
-    await expect(
-      withTenantContext(TENANT_A, (tx) =>
-        tx
-          .update(tenantPackVersions)
-          .set({ tenantId: TENANT_B })
-          .where(eq(tenantPackVersions.packId, "acme-solution")),
-      ),
-    ).rejects.toThrow(/row-level security/i);
+    await expectPgError(
+      () =>
+        withTenantContext(TENANT_A, (tx) =>
+          tx
+            .update(tenantPackVersions)
+            .set({ tenantId: TENANT_B })
+            .where(eq(tenantPackVersions.packId, "acme-solution")),
+        ),
+      /row-level security/i,
+    );
   });
 
   it("has FORCE ROW LEVEL SECURITY enabled on tenant_pack_versions", async () => {
     const res = await db.execute(
       sql`SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE relname = 'tenant_pack_versions' LIMIT 1`,
     );
-    const row = (
-      res as {
-        rows?: Array<{
-          relrowsecurity: boolean;
-          relforcerowsecurity: boolean;
-        }>;
-      }
-    ).rows?.[0];
+    type PgClassRow = {
+      relrowsecurity: boolean;
+      relforcerowsecurity: boolean;
+    };
+    const row = Array.isArray(res)
+      ? (res[0] as PgClassRow | undefined)
+      : (res as { rows?: PgClassRow[] }).rows?.[0];
     expect(row?.relrowsecurity).toBe(true);
     expect(row?.relforcerowsecurity).toBe(true);
   });

@@ -57,6 +57,10 @@ BEGIN
 END
 $$;
 
+-- Locking: platform_admin_audit_log and admin_audit_log take ACCESS EXCLUSIVE for DROP/ADD
+-- CHECK constraint (brief metadata swap + constraint validation; guarded by lock_timeout = '5s').
+SET LOCAL lock_timeout = '5s';
+
 -- Preserve existing platform_admin_role GRANTs (SELECT only, no privilege widening).
 ALTER TABLE platform_admin_audit_log ADD COLUMN IF NOT EXISTS metadata jsonb;
 
