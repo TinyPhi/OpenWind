@@ -79,11 +79,66 @@ const SQL_JSONB_TYPE_PAIR = new RegExp(
   "gi",
 );
 
+const DOLLAR_QUOTE_TAG = /\$([A-Za-z_][A-Za-z0-9_]*)?\$/y;
+const IDENTIFIER_CHAR = /[A-Za-z0-9_$]/;
+
+/**
+ * Returns the index just past the string literal or comment starting at `i`, or `i` itself
+ * when none starts there. Parentheses inside these never count toward call depth.
+ */
+function skipSqlLiteralOrComment(text: string, i: number): number {
+  const ch = text[i];
+  if (ch === "'") {
+    let j = i + 1;
+    while (j < text.length) {
+      if (text[j] === "'") {
+        if (text[j + 1] === "'") {
+          j += 2;
+          continue;
+        }
+        return j + 1;
+      }
+      j++;
+    }
+    return text.length;
+  }
+  if (ch === "-" && text[i + 1] === "-") {
+    const end = text.indexOf("\n", i + 2);
+    return end === -1 ? text.length : end + 1;
+  }
+  if (ch === "/" && text[i + 1] === "*") {
+    let depth = 1;
+    let j = i + 2;
+    while (j < text.length && depth > 0) {
+      if (text[j] === "/" && text[j + 1] === "*") {
+        depth++;
+        j += 2;
+      } else if (text[j] === "*" && text[j + 1] === "/") {
+        depth--;
+        j += 2;
+      } else {
+        j++;
+      }
+    }
+    return j;
+  }
+  if (ch === "$" && (i === 0 || !IDENTIFIER_CHAR.test(text[i - 1] ?? ""))) {
+    DOLLAR_QUOTE_TAG.lastIndex = i;
+    const open = DOLLAR_QUOTE_TAG.exec(text);
+    if (open) {
+      const close = text.indexOf(open[0], i + open[0].length);
+      return close === -1 ? text.length : close + open[0].length;
+    }
+  }
+  return i;
+}
+
 /**
  * Finds `'type', '<outbound>'` literals inside any `jsonb_build_object(...)` call,
- * tracking balanced parentheses while ignoring single-quoted SQL string literals so
- * nested calls like `jsonb_build_object('config', jsonb_build_object('a', 1), 'type', 'webhook')`
- * are still caught. Review aid only, not a hard security guarantee (SQL can build JSON dynamically).
+ * tracking balanced parentheses while skipping single-quoted and dollar-quoted strings and
+ * line and (nested) block comments, so nested calls like
+ * `jsonb_build_object('config', jsonb_build_object('a', 1), 'type', 'webhook')` are still caught.
+ * Review aid only, not a hard security guarantee (SQL can build JSON dynamically).
  */
 function findJsonbOutboundTypes(
   text: string,
@@ -93,21 +148,15 @@ function findJsonbOutboundTypes(
   for (const call of text.matchAll(SQL_JSONB_BUILD_OBJECT)) {
     const start = call.index + call[0].length;
     let depth = 1;
-    let inString = false;
     let i = start;
     while (i < text.length && depth > 0) {
+      const skipped = skipSqlLiteralOrComment(text, i);
+      if (skipped !== i) {
+        i = skipped;
+        continue;
+      }
       const ch = text[i];
-      if (inString) {
-        if (ch === "'") {
-          if (text[i + 1] === "'") {
-            i += 2;
-            continue;
-          }
-          inString = false;
-        }
-      } else if (ch === "'") {
-        inString = true;
-      } else if (ch === "(") {
+      if (ch === "(") {
         depth++;
       } else if (ch === ")") {
         depth--;
