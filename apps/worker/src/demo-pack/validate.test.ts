@@ -581,11 +581,9 @@ describe("solution pack mode", () => {
       }),
     ).map((i) => i.message);
 
-    expect(out.some((m) => m.includes("https://blocked.example.test/a"))).toBe(
-      true,
-    );
-    expect(out.some((m) => m.includes("https://blocked.example.test/b"))).toBe(
-      true,
-    );
+    expect(out).toEqual([
+      'outbound action "webhook" (https://blocked.example.test/a) is not declared in manifest.outboundActions',
+      'outbound action "http.post" (https://blocked.example.test/b) is not declared in manifest.outboundActions',
+    ]);
   });
 });
