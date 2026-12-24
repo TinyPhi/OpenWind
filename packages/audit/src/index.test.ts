@@ -329,4 +329,19 @@ describe("anonymizeAuditLogForTenant", () => {
       }),
     );
   });
+
+  it("leaves actor_type = 'service' rows untouched during anonymizeAuditLogForTenant (#1473 PR 3)", async () => {
+    mockExecute.mockResolvedValueOnce([{ current_setting: null }]);
+    mockExecute.mockResolvedValueOnce([]);
+    await anonymizeAuditLogForTenant(mockPurgeDb as never, "tenant-a");
+    // The UPDATE only anonymises actor_id WHEN actor_type = 'user'; machine
+    // identities ('api_key' and 'service') are preserved by the CASE expression.
+    expect(mockUpdateSet).toHaveBeenCalledTimes(1);
+    const setArg = mockUpdateSet.mock.calls[0]?.[0] as {
+      actorId?: unknown;
+    };
+    const serialized = JSON.stringify(setArg.actorId);
+    expect(serialized).toContain("user");
+    expect(serialized).not.toContain("service");
+  });
 });

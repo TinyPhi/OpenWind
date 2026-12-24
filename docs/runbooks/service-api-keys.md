@@ -23,7 +23,7 @@ All mutating operations require a signed-in tenant admin (`apikey:` callers are 
   - an existing active `serviceId`, or
   - inline `serviceName`, `serviceContactEmail` (role mailbox), and optional `sourceSlug` (`^[a-z0-9-]{1,64}$`).
 - Service keys have a 365-day lifetime (`API_KEY_SERVICE_TTL_DAYS` in `@platform/auth`).
-- The existing `api-key-expiry-worker` sends expiry notices at 14 days and 3 days before expiration.
+- The existing `api-key-expiry-worker` sends expiry notices at 14 days and 3 days before expiration **to the key's creator** (or current tenant admins if the creator is gone). Emailing `registered_services.contact_email` directly (Q-A2) is tracked as a follow-up on `#1473`.
 
 ### Rotating keys
 
@@ -35,6 +35,7 @@ All mutating operations require a signed-in tenant admin (`apikey:` callers are 
 - Registered services are **disabled, never hard-deleted** (no `DELETE` route exists; see `#1508` and contract D3).
 - Disable immediately via `PATCH /api-keys/services/:id` with `{ "status": "disabled" }`.
 - Every key linked to the service is rejected with `401` on auth lookup immediately, and its `source_slug` stays reserved.
+- **Warning:** re-enabling a disabled service (`status: "active"`) **brings its same existing keys back to life**. For a suspected key compromise, always use `POST /api-keys/:id/emergency-rotate` (zero grace) instead of relying on disable/re-enable.
 
 ### Transferring a `source_slug` to a successor service
 
@@ -44,5 +45,6 @@ All mutating operations require a signed-in tenant admin (`apikey:` callers are 
 
 ### Auditing service actions
 
-- Migration `0188_audit_log_actor_type_service.sql` allows `actor_type = 'service'` in `admin_audit_log`, distinguishing machine callers (`actor_type = 'service'`, `actor_id = 'service:<id>'`) from human users and dual-identity partner keys (`actor_type = 'api_key'`).
-- User erasure never overwrites `actor_id` on `actor_type = 'service'` rows.
+- Migration `0188_audit_log_actor_type_service.sql` adds `'service'` to `audit_log_actor_type_check` and `AuditActorType` in `@platform/audit`, ready to distinguish machine callers (`actor_type = 'service'`, `actor_id = 'service:<id>'`) from human users and dual-identity partner keys (`actor_type = 'api_key'`).
+- **Status:** the schema type is now available, but third-party routes do **not** yet emit `actor_type = 'service'` — wiring them is tracked as a follow-up on `#1473`. The Admin Third-Party Access Log (`GET /admin/third-party-access-logs`) now queries both `api_key` and `service` rows and resolves `service:<uuid>` names from `registered_services`.
+- User erasure (`anonymizeAuditLogForTenant`) keys strictly on `actor_type = 'user'`, so `actor_id` on `actor_type = 'service'` rows is never overwritten.

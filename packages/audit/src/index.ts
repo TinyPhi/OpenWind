@@ -343,7 +343,7 @@ export type QueryAuditLogInput = {
    * rows (rotations), so its access-log filter needs to match any one of
    * several actorIds, not just a single exact key. */
   actorId?: string | string[] | undefined;
-  actorType?: AuditActorType | undefined;
+  actorType?: AuditActorType | AuditActorType[] | undefined;
   /** ADR-012 Phase F — the real person acting through a third-party API key, distinct from actorId (the key itself). */
   actingPersonId?: string | undefined;
   /** ADR-012 Phase F — outcome is derived (see classifyOutcome), not stored; this filters by the set of AuditAction values that classify to the given outcome. */
@@ -409,8 +409,13 @@ export async function queryAuditLog(
         : eq(adminAuditLog.actorId, input.actorId),
     );
   }
-  if (input.actorType !== undefined)
-    conditions.push(eq(adminAuditLog.actorType, input.actorType));
+  if (input.actorType !== undefined) {
+    conditions.push(
+      Array.isArray(input.actorType)
+        ? inArray(adminAuditLog.actorType, input.actorType)
+        : eq(adminAuditLog.actorType, input.actorType),
+    );
+  }
   if (input.resourceType !== undefined)
     conditions.push(eq(adminAuditLog.resourceType, input.resourceType));
   if (input.resourceId !== undefined)
