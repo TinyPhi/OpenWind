@@ -73,6 +73,14 @@ The fast path trusts the path rule, not the content: a docs-only commit that edi
 `protected-paths` on the edit, and CODEOWNERS plus the PR review cover what the hook cannot see. A merge commit
 that only resolves a docs conflict still takes the full gate (#1488).
 
+**What `commit-gate`, `push-gate` and `ship-cleanup` recognise.** They find `git commit` or `git push` as the
+subcommand, after any global flags: `-C <dir>`, `-c <k=v>` and `--<opt>=<v>`, whose argument may be quoted with
+double or single quotes, with or without spaces (`git -C "a b" commit`, #1492). Text inside quotes is otherwise data,
+so `grep "git commit"` and `echo "git push"` are not treated as a commit or a push. Not recognised, because the gate
+is best-effort: a quoted subcommand (`git "commit"`), a long option whose value is a separate word
+(`git --git-dir <dir> commit`), and a commit run through `sh -c`, `eval`, an alias, a script or a variable-built
+command. A command built that way is out of scope (see the paragraph above).
+
 ### Docs stay in sync, commit by commit
 
 Every commit either updates the relevant docs (`docs/**`, `CLAUDE.md`, `README.md`, or a

@@ -19,7 +19,8 @@ function gitSub(c, s) {
   const re = /\bgit\b((?:\s+(?:-C\s+\S+|-c\s+\S+|--[\w-]+(?:=\S+)?|-[A-Za-z]+))*)\s+([a-z][a-z-]*)/g;
   let m; while ((m = re.exec(c)) !== null) { if (m[2] === s) return true; } return false;
 }
-const noStr = cmd.replace(/"[^"]*"/g, " ").replace(/\x27[^\x27]*\x27/g, " ");
+// A placeholder word, not a space, so a quoted -C or -c argument still takes its place (see commit-gate.sh, #1492).
+const noStr = cmd.replace(/"[^"]*"/g, "_Q_").replace(/\x27[^\x27]*\x27/g, "_Q_");
 if (!gitSub(noStr, "commit")) process.exit(0);
 const targetDir = ctx.targetDirFromCommand(cmd, fallbackRepo);
 const repo = targetDir ? ctx.repoRootFromAnchor(targetDir, fallbackRepo) : fallbackRepo;
