@@ -64,7 +64,7 @@ A `tenant_pack_versions` table (by analogy with `tenant_module_versions`, migrat
 - `restrict_agents` (default false): for that workflow, `agent` is treated like a non-privileged user for listing, reading, attachments and files.
 - `assignee_editable_fields` (default empty): for that workflow, the plain assignee may edit the named fields. This reverses, only for flagged workflows, the deliberate rule in the comment of `apps/api/src/routes/entities/update.ts` (the plain assignee is excluded). That rule is written in `docs/specs/due-date.md`, section V, so a change here updates that spec too.
 
-- `actor_is_assignee` (#1516): a transition condition beside `actor_is_creator`, so "only the assignee, or an admin, can start and submit" can be configured. `ActorContext` gains the instance's assignee, which the engine already holds; like the other actor rules it fails closed when the context is missing and cannot sit under `not`.
+- `actor_is_assignee` (#1516, built 2026-12-25): a transition condition beside `actor_is_creator`, so "only the assignee can start and submit" can be configured. `ActorContext` gains the instance's assignee, which the engine already holds; like the other actor rules it fails closed when the context is missing and cannot sit under `not`. The role list and the conditions are both required, so "or an admin" is a second transition between the same states with role `admin` and no assignee rule, not a role listed on the first.
 
 A single helper replaces the inline `roles.includes("agent")` checks. 22 route files carry that check today (re-counted 2026-12-24) (list, update, update-severity, the access routes, files status and download, reporting guest-token, and others), so the work is finding and testing every one.
 
