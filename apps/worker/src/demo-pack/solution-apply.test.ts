@@ -402,7 +402,11 @@ describe("solution pack apply", () => {
     expect(mockState.updatedTables).toContain(TABLE_NAMES.automationRules);
 
     // Same-second 1-field edit (priority changed 1 -> 2, same updatedAt) is caught by hash.
+    mockState.insertedTables = [];
     mockState.updatedTables = [];
+    mockState.upsertedPackVersion = null;
+    mockWriteAuditEntry.mockClear();
+    mockRecordPlatformAdminAction.mockClear();
     const now = new Date("2026-12-24T12:00:00.000Z");
     mockState.automationRows = [
       {
@@ -429,6 +433,12 @@ describe("solution pack apply", () => {
       "modified by the tenant",
     );
     expect(mockState.updatedTables).toEqual([]);
+    expect(mockState.insertedTables).not.toContain(
+      TABLE_NAMES.tenantPackVersions,
+    );
+    expect(mockState.upsertedPackVersion).toBeNull();
+    expect(mockWriteAuditEntry).not.toHaveBeenCalled();
+    expect(mockRecordPlatformAdminAction).not.toHaveBeenCalled();
   });
 
   it("computes deterministic hashes independent of key order", () => {
@@ -520,6 +530,10 @@ describe("solution pack apply", () => {
     expect(mockExecuteRawInTenantContext).not.toHaveBeenCalled();
     // Only the advisory lock execute call ran inside tx; no config SQL executed.
     expect(mockState.executeCalls).toHaveLength(1);
+    // Version table and completed audit entries must not be written when edits are refused.
+    expect(mockState.upsertedPackVersion).toBeNull();
+    expect(mockWriteAuditEntry).not.toHaveBeenCalled();
+    expect(mockRecordPlatformAdminAction).not.toHaveBeenCalled();
 
     // 3. Clean apply: config SQL executes inside the guarded tx (not via executeRawInTenantContext).
     mockState.packVersionRow = null;

@@ -68,19 +68,21 @@ function escapeRegExp(s: string): string {
 
 const SQL_OUTBOUND_URL = /https?:\/\/[^\s'"`,;)]+/gi;
 const SQL_OUTBOUND_TYPE =
-  /"type"\s*:\s*"(webhook|connector(?:[._-][a-z0-9_-]+)?|http(?:[._-][a-z0-9_-]+)?|slack|email|notify|sms|whatsapp)"/gi;
+  /"type"\s*:\s*"(webhook|connector(?:[._-][a-z0-9_-]+)?|http(?:[._-][a-z0-9_-]+)?|slack|email|notify|sms|whatsapp|dispatch_severity_notification)"/gi;
 // Review aid only, not a hard security guarantee: SQL can construct JSON dynamically
 // (e.g., concatenation, jsonb_set, variables), so this regex catches common literal patterns only.
 const SQL_JSONB_OUTBOUND_TYPE =
-  /\bjsonb_build_object\s*\([^)]{0,500}'type'\s*,\s*'(webhook|connector(?:[._-][a-z0-9_-]+)?|http(?:[._-][a-z0-9_-]+)?|slack|email|notify|sms|whatsapp)'/gi;
+  /\bjsonb_build_object\s*\([^)]{0,500}'type'\s*,\s*'(webhook|connector(?:[._-][a-z0-9_-]+)?|http(?:[._-][a-z0-9_-]+)?|slack|email|notify|sms|whatsapp|dispatch_severity_notification)'/gi;
 
 function isTargetDeclared(
   target: string,
   declared: readonly OutboundActionDeclaration[],
 ): boolean {
   return declared.some((entry) => {
-    if (typeof entry === "string") return entry === target;
-    return entry.target === "*" || entry.target === target;
+    if (typeof entry === "string") {
+      return entry !== "*" && entry === target;
+    }
+    return entry.target !== "*" && entry.target === target;
   });
 }
 
@@ -90,9 +92,9 @@ function isTypeDeclared(
 ): boolean {
   return declared.some((entry) => {
     if (typeof entry === "string") {
-      return entry === type || entry.startsWith(`${type}:`);
+      return entry !== "*" && (entry === type || entry.startsWith(`${type}:`));
     }
-    return entry.type === type;
+    return entry.target !== "*" && entry.type === type;
   });
 }
 

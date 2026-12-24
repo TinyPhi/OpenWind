@@ -20,7 +20,7 @@
 -- upgrades can detect tenant edits even when edited within the same second.
 -- NO grants to platform_admin_role: this table is tenant-scoped operational bookkeeping.
 --
--- Numbered 0186 because 0185 is reserved for #1473.
+-- Numbered 0186 (after main's 0185_tenant_settings_line_items_capability).
 
 CREATE TABLE "tenant_pack_versions" (
   "tenant_id"       uuid        NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,

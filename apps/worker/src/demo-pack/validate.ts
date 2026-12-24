@@ -35,7 +35,8 @@ function isOutboundActionType(type: string | undefined): boolean {
     normalized === "email" ||
     normalized === "notify" ||
     normalized === "sms" ||
-    normalized === "whatsapp"
+    normalized === "whatsapp" ||
+    normalized === "dispatch_severity_notification"
   );
 }
 
@@ -69,6 +70,7 @@ function isOutboundDeclared(
 ): boolean {
   return declared.some((entry) => {
     if (typeof entry === "string") {
+      if (entry === "*") return false;
       return (
         entry === target ||
         entry === type ||
@@ -76,9 +78,8 @@ function isOutboundDeclared(
       );
     }
     if (entry.type !== type) return false;
-    return (
-      entry.target === "*" || (target !== undefined && entry.target === target)
-    );
+    if (entry.target === "*") return false;
+    return target !== undefined && entry.target === target;
   });
 }
 
@@ -124,6 +125,17 @@ export function validateDataPlan(
         ),
       );
     }
+    manifest.outboundActions.forEach((entry, i) => {
+      const target = typeof entry === "string" ? entry : entry.target;
+      if (target === "*") {
+        issues.push({
+          file: "pack.json",
+          path: `outboundActions.${i}`,
+          message:
+            'wildcard "*" is not allowed in outboundActions — declare explicit targets',
+        });
+      }
+    });
   }
   const personaIds = new Set<string>();
   const personaRole = new Map<string, string>();

@@ -656,9 +656,6 @@ async function applySolutionPack(
 
       if (!dryRun && tracking.refusedEdits.length === 0) {
         await runConfigSqlInTx(tx, pack, tenantId);
-      }
-
-      if (!dryRun) {
         await tx
           .insert(tenantPackVersions)
           .values({
@@ -775,7 +772,7 @@ async function applySolutionPack(
     };
   }
 
-  if (!dryRun) {
+  if (!dryRun && tracking.refusedEdits.length === 0) {
     try {
       await recordPlatformAdminAction({
         actorSub,
@@ -809,6 +806,18 @@ async function applySolutionPack(
         refusedEdits: tracking.refusedEdits.length,
       },
       "solution pack applied",
+    );
+  } else if (!dryRun && tracking.refusedEdits.length > 0) {
+    logger.warn(
+      {
+        tenantId,
+        pack: pack.manifest.id,
+        version: pack.manifest.version,
+        mode: "solution",
+        plannedChanges: tracking.plannedChanges.length,
+        refusedEdits: tracking.refusedEdits.length,
+      },
+      "solution pack apply had refused tenant edits — applied_version not advanced and pack.applied audit not written",
     );
   }
 

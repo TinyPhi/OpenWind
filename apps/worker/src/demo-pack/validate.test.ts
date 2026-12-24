@@ -365,11 +365,54 @@ describe("lintPackFiles", () => {
       ),
     ).toBe(true);
 
+    const wildcardRejected = lintPackFiles(
+      [{ path: "config/001.sql", text: sql }],
+      [],
+      {
+        mode: "solution",
+        outboundActions: [{ type: "webhook", target: "*" }],
+      },
+    );
+    expect(
+      wildcardRejected.some((i) =>
+        i.message.includes('undeclared outbound action "webhook"'),
+      ),
+    ).toBe(true);
+
     const allowed = lintPackFiles([{ path: "config/001.sql", text: sql }], [], {
       mode: "solution",
-      outboundActions: [{ type: "webhook", target: "*" }],
+      outboundActions: [
+        { type: "webhook", target: "https://hooks.example.test/x" },
+      ],
     });
     expect(allowed).toEqual([]);
+  });
+
+  it("flags undeclared dispatch_severity_notification in solution pack SQL", () => {
+    const sql = `INSERT INTO automation_rules (name, actions) VALUES ('sev', '[{"type":"dispatch_severity_notification","config":{"target":"oncall"}}]'::jsonb);`;
+    const jsonbSql = `INSERT INTO automation_rules (name, actions) VALUES ('sev', jsonb_build_array(jsonb_build_object('type', 'dispatch_severity_notification', 'config', jsonb_build_object())));`;
+
+    expect(
+      lintPackFiles([{ path: "config/001.sql", text: sql }], [], {
+        mode: "solution",
+        outboundActions: [],
+      }).some((i) =>
+        i.message.includes(
+          'undeclared outbound action "dispatch_severity_notification"',
+        ),
+      ),
+    ).toBe(true);
+
+    expect(
+      lintPackFiles([{ path: "config/001.sql", text: jsonbSql }], [], {
+        mode: "solution",
+        outboundActions: [],
+      }).some((i) =>
+        i.message.includes(
+          'undeclared outbound action "dispatch_severity_notification"',
+        ),
+      ),
+    ).toBe(true);
   });
 });
 
@@ -585,5 +628,82 @@ describe("solution pack mode", () => {
       'outbound action "webhook" (https://blocked.example.test/a) is not declared in manifest.outboundActions',
       'outbound action "http.post" (https://blocked.example.test/b) is not declared in manifest.outboundActions',
     ]);
+  });
+
+  it("rejects undeclared dispatch_severity_notification in solution mode", () => {
+    const solManifest = PackManifestSchema.parse({
+      id: "sol-sev",
+      version: 1,
+      title: "Solution Severity",
+      vertical: "test",
+      mode: "solution",
+      outboundActions: [],
+    });
+    const out = validateDataPlan(
+      solManifest,
+      planOf({
+        automationRules: [
+          {
+            name: "Escalate",
+            trigger: "workflow.transitioned",
+            triggerConfig: {},
+            actions: [
+              {
+                type: "dispatch_severity_notification",
+                config: { instanceId: "abc" },
+              },
+            ],
+          },
+        ],
+      }),
+    ).map((i) => i.message);
+
+    expect(out).toEqual([
+      'outbound action "dispatch_severity_notification" is not declared in manifest.outboundActions',
+    ]);
+  });
+
+  it('rejects wildcard "*" in outboundActions and does not authorize arbitrary targets', () => {
+    const solManifest = PackManifestSchema.parse({
+      id: "sol-wildcard",
+      version: 1,
+      title: "Solution Wildcard",
+      vertical: "test",
+      mode: "solution",
+      outboundActions: [{ type: "webhook", target: "*" }],
+    });
+    const out = validateDataPlan(
+      solManifest,
+      planOf({
+        automationRules: [
+          {
+            name: "Hook",
+            trigger: "workflow.transitioned",
+            triggerConfig: {},
+            actions: [
+              {
+                type: "webhook",
+                config: { url: "https://any.example.test/hook" },
+              },
+            ],
+          },
+        ],
+      }),
+    );
+
+    expect(
+      out.some(
+        (i) =>
+          i.path === "outboundActions.0" &&
+          i.message.includes('wildcard "*" is not allowed'),
+      ),
+    ).toBe(true);
+    expect(
+      out.some((i) =>
+        i.message.includes(
+          'outbound action "webhook" (https://any.example.test/hook) is not declared in manifest.outboundActions',
+        ),
+      ),
+    ).toBe(true);
   });
 });
