@@ -34,6 +34,8 @@ vi.mock("@platform/auth", () => ({
   hashApiKey: (key: string) => `sha256:${key}`,
   hashApiKeyArgon2: (key: string) => mockHashApiKeyArgon2(key),
   API_KEY_DEFAULT_TTL_DAYS: 365,
+  API_KEY_SERVICE_TTL_DAYS: 365,
+  API_KEY_PARTNER_TTL_DAYS: 90,
   API_KEY_ROTATION_OVERLAP_HOURS: 24,
 }));
 

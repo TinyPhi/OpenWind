@@ -9,6 +9,8 @@ import {
   hashApiKey,
   hashApiKeyArgon2,
   API_KEY_DEFAULT_TTL_DAYS,
+  API_KEY_SERVICE_TTL_DAYS,
+  API_KEY_PARTNER_TTL_DAYS,
   detectScopesFormat,
   unknownTicketActionScopes,
   assertExternalIssuerEgressAllowed,
@@ -77,10 +79,9 @@ const CreateApiKeySchema = z.object({
     .optional(),
 });
 
-const THREE_MONTHS_MS = 90 * 24 * 60 * 60 * 1000;
-// Service keys use a 365-day year in milliseconds (not calendar 12 months),
-// matching rotate.ts and emergency-rotate.ts.
-const TWELVE_MONTHS_MS = 365 * 24 * 60 * 60 * 1000;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const THREE_MONTHS_MS = API_KEY_PARTNER_TTL_DAYS * MS_PER_DAY;
+const TWELVE_MONTHS_MS = API_KEY_SERVICE_TTL_DAYS * MS_PER_DAY;
 
 export const createApiKeyHandler = factory.createHandlers(
   requireAuth(),

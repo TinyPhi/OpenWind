@@ -6,6 +6,8 @@ import {
   hashApiKey,
   hashApiKeyArgon2,
   API_KEY_DEFAULT_TTL_DAYS,
+  API_KEY_SERVICE_TTL_DAYS,
+  API_KEY_PARTNER_TTL_DAYS,
   API_KEY_ROTATION_OVERLAP_HOURS,
 } from "@platform/auth";
 import { withTenantContext, apiKeys, registeredServices } from "@platform/db";
@@ -134,8 +136,9 @@ export const rotateApiKeyHandler = factory.createHandlers(
       // (erasure / processing record if not a role mailbox), and per-service
       // rate limiting are planned for PR 2/3.
       const isServiceKey = original.keyKind === "service";
-      const THREE_MONTHS_MS = 90 * 24 * 60 * 60 * 1000;
-      const TWELVE_MONTHS_MS = 365 * 24 * 60 * 60 * 1000;
+      const MS_PER_DAY = 24 * 60 * 60 * 1000;
+      const THREE_MONTHS_MS = API_KEY_PARTNER_TTL_DAYS * MS_PER_DAY;
+      const TWELVE_MONTHS_MS = API_KEY_SERVICE_TTL_DAYS * MS_PER_DAY;
       const expiresAt = isServiceKey
         ? new Date(Date.now() + TWELVE_MONTHS_MS)
         : original.scopesFormat === "action"

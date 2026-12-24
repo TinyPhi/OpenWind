@@ -49,6 +49,8 @@ vi.mock("@platform/auth", async () => {
     hashApiKey: (key: string) => `sha256:${key}`,
     hashApiKeyArgon2: async (key: string) => `argon2id:${key}`,
     API_KEY_DEFAULT_TTL_DAYS: 365,
+    API_KEY_SERVICE_TTL_DAYS: 365,
+    API_KEY_PARTNER_TTL_DAYS: 90,
     detectScopesFormat: actual.detectScopesFormat,
     unknownTicketActionScopes: actual.unknownTicketActionScopes,
     assertExternalIssuerEgressAllowed: (...args: unknown[]) =>
@@ -1073,6 +1075,71 @@ describe("POST /api-keys — service keys (#1473 PR 1)", () => {
     expect(res.status).toBe(409);
     const json = await res.json();
     expect(json.error).toBe("SOURCE_SLUG_IN_USE");
+  });
+
+  it("returns 409 SERVICE_NAME_IN_USE when inline serviceName collides", async () => {
+    mockRegisteredServiceInsertError.error = {
+      code: "23505",
+      constraint_name: "registered_services_tenant_name_active_unique",
+    };
+    const res = await makeApp().request("/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: body({
+        keyKind: "service",
+        serviceName: "Duplicate Bot",
+        serviceContactEmail: "ops@example.com",
+        scopes: ["entity:ticket:read"],
+      }),
+    });
+    expect(res.status).toBe(409);
+    const json = await res.json();
+    expect(json.error).toBe("SERVICE_NAME_IN_USE");
+  });
+
+  it("returns 422 when sourceSlug is paired with serviceId or used on a partner key", async () => {
+    const resWithServiceId = await makeApp().request("/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: body({
+        keyKind: "service",
+        serviceId: SERVICE_ID,
+        sourceSlug: "billing-sync",
+        scopes: ["entity:ticket:read"],
+      }),
+    });
+    expect(resWithServiceId.status).toBe(422);
+
+    const resPartner = await makeApp().request("/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: body({
+        keyKind: "partner",
+        sourceSlug: "billing-sync",
+        applicationName: "Acme",
+        applicationContactEmail: "ops@acme.example",
+        oidcClientId: "acme-client",
+        scopes: ["entity:ticket:read"],
+      }),
+    });
+    expect(resPartner.status).toBe(422);
+  });
+
+  it("returns 400 when sourceSlug fails format validation", async () => {
+    for (const badSlug of ["Bad_Slug", "", "a".repeat(65)]) {
+      const res = await makeApp().request("/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: body({
+          keyKind: "service",
+          serviceName: "Bad Slug Bot",
+          serviceContactEmail: "ops@example.com",
+          sourceSlug: badSlug,
+          scopes: ["entity:ticket:read"],
+        }),
+      });
+      expect(res.status).toBe(400);
+    }
   });
 
   it("returns 422 when a service key requests a delete scope", async () => {

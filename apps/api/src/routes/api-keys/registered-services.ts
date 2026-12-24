@@ -55,7 +55,8 @@ export const listRegisteredServicesHandler = factory.createHandlers(
         })
         .from(registeredServices)
         .where(eq(registeredServices.tenantId, tenantId))
-        .orderBy(desc(registeredServices.createdAt)),
+        .orderBy(desc(registeredServices.createdAt))
+        .limit(200),
     );
     return c.json({ data: rows });
   },
@@ -241,6 +242,7 @@ export const transferRegisteredServiceSlugHandler = factory.createHandlers(
             eq(registeredServices.tenantId, tenantId),
           ),
         )
+        .for("update")
         .limit(1);
       if (!source) return { error: "not_found" as const };
 
@@ -258,6 +260,7 @@ export const transferRegisteredServiceSlugHandler = factory.createHandlers(
             eq(registeredServices.tenantId, tenantId),
           ),
         )
+        .for("update")
         .limit(1);
       if (!target) return { error: "not_found" as const };
 
@@ -296,24 +299,37 @@ export const transferRegisteredServiceSlugHandler = factory.createHandlers(
           status: registeredServices.status,
         });
 
-      const [updatedTarget] = await tx
-        .update(registeredServices)
-        .set({
-          sourceSlug: slug,
-          updatedAt: now,
-        })
-        .where(
-          and(
-            eq(registeredServices.id, target.id),
-            eq(registeredServices.tenantId, tenantId),
-          ),
-        )
-        .returning({
-          id: registeredServices.id,
-          name: registeredServices.name,
-          sourceSlug: registeredServices.sourceSlug,
-          status: registeredServices.status,
-        });
+      let updatedTarget;
+      try {
+        [updatedTarget] = await tx
+          .update(registeredServices)
+          .set({
+            sourceSlug: slug,
+            updatedAt: now,
+          })
+          .where(
+            and(
+              eq(registeredServices.id, target.id),
+              eq(registeredServices.tenantId, tenantId),
+            ),
+          )
+          .returning({
+            id: registeredServices.id,
+            name: registeredServices.name,
+            sourceSlug: registeredServices.sourceSlug,
+            status: registeredServices.status,
+          });
+      } catch (err) {
+        if (
+          isUniqueViolation(
+            err,
+            "registered_services_tenant_source_slug_unique",
+          )
+        ) {
+          return { error: "target_has_slug" as const };
+        }
+        throw err;
+      }
 
       await writeAuditEntry(tx, {
         tenantId,

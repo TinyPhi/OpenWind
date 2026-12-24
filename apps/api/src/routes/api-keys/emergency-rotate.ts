@@ -6,6 +6,8 @@ import {
   hashApiKey,
   hashApiKeyArgon2,
   API_KEY_DEFAULT_TTL_DAYS,
+  API_KEY_SERVICE_TTL_DAYS,
+  API_KEY_PARTNER_TTL_DAYS,
 } from "@platform/auth";
 import { withTenantContext, apiKeys, registeredServices } from "@platform/db";
 import { writeAuditEntry } from "@platform/audit";
@@ -13,8 +15,9 @@ import { and, eq, gt, isNull, or } from "drizzle-orm";
 import { factory } from "./factory.js";
 import { scopeCeilingError } from "./scope-ceiling.js";
 
-const THREE_MONTHS_MS = 90 * 24 * 60 * 60 * 1000;
-const TWELVE_MONTHS_MS = 365 * 24 * 60 * 60 * 1000;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const THREE_MONTHS_MS = API_KEY_PARTNER_TTL_DAYS * MS_PER_DAY;
+const TWELVE_MONTHS_MS = API_KEY_SERVICE_TTL_DAYS * MS_PER_DAY;
 
 // ADR-012 Phase A spec R5: a distinct action from Rotate, not a variant of
 // it — Rotate's whole point is a 24h dual-valid grace window (rotate.ts);

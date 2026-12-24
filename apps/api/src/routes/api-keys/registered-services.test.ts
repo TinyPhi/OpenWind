@@ -35,6 +35,8 @@ vi.mock("@platform/audit", () => ({
 const mockSelectQueue: Array<unknown[]> = [];
 const mockUpdateRows: Array<unknown> = [];
 let mockUpdateError: unknown = null;
+let mockUpdateErrorOnCall = 1;
+let mockUpdateCallCount = 0;
 
 vi.mock("@platform/db", () => {
   const tx = {
@@ -42,7 +44,12 @@ vi.mock("@platform/db", () => {
       from: () => ({
         where: () => {
           const result = {
-            orderBy: async () => mockSelectQueue.shift() ?? [],
+            orderBy: () => ({
+              limit: async () => mockSelectQueue.shift() ?? [],
+            }),
+            for: () => ({
+              limit: async () => mockSelectQueue.shift() ?? [],
+            }),
             limit: async () => mockSelectQueue.shift() ?? [],
           };
           return result;
@@ -53,7 +60,11 @@ vi.mock("@platform/db", () => {
       set: (patch: Record<string, unknown>) => ({
         where: () => ({
           returning: async () => {
-            if (mockUpdateError) {
+            mockUpdateCallCount += 1;
+            if (
+              mockUpdateError &&
+              mockUpdateCallCount >= mockUpdateErrorOnCall
+            ) {
               const err = mockUpdateError;
               mockUpdateError = null;
               throw err;
@@ -118,6 +129,8 @@ describe("registered-services routes (#1473 PR 2 / #1508)", () => {
     mockSelectQueue.length = 0;
     mockUpdateRows.length = 0;
     mockUpdateError = null;
+    mockUpdateErrorOnCall = 1;
+    mockUpdateCallCount = 0;
     mockWriteAuditEntry.mockClear();
   });
 
@@ -320,5 +333,105 @@ describe("registered-services routes (#1473 PR 2 / #1508)", () => {
     expect(res.status).toBe(422);
     const json = await res.json();
     expect(json.error).toBe("SERVICE_DISABLED");
+  });
+
+  it("returns 409 SERVICE_NAME_IN_USE when renaming collides with an active service", async () => {
+    mockSelectQueue.push([
+      {
+        id: SVC_A,
+        name: "Old Name",
+        sourceSlug: null,
+        contactEmail: "ops@example.com",
+        status: "active",
+      },
+    ]);
+    mockUpdateError = {
+      code: "23505",
+      constraint_name: "registered_services_tenant_name_active_unique",
+    };
+    const res = await makeApp().request(`/services/${SVC_A}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Taken Name" }),
+    });
+    expect(res.status).toBe(409);
+    const json = await res.json();
+    expect(json.error).toBe("SERVICE_NAME_IN_USE");
+  });
+
+  it("returns 422 SOURCE_SLUG_MISSING when source service has no sourceSlug", async () => {
+    mockSelectQueue.push(
+      [{ id: SVC_A, name: "No Slug", sourceSlug: null, status: "active" }],
+      [{ id: SVC_B, name: "Target", sourceSlug: null, status: "active" }],
+    );
+    const res = await makeApp().request(`/services/${SVC_A}/transfer-slug`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetServiceId: SVC_B }),
+    });
+    expect(res.status).toBe(422);
+    const json = await res.json();
+    expect(json.error).toBe("SOURCE_SLUG_MISSING");
+  });
+
+  it("returns 404 when transfer-slug target is missing or cross-tenant", async () => {
+    mockSelectQueue.push(
+      [
+        {
+          id: SVC_A,
+          name: "Old",
+          sourceSlug: "assetflow",
+          status: "active",
+        },
+      ],
+      [],
+    );
+    const res = await makeApp().request(`/services/${SVC_A}/transfer-slug`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetServiceId: SVC_B }),
+    });
+    expect(res.status).toBe(404);
+    expect(mockWriteAuditEntry).not.toHaveBeenCalled();
+  });
+
+  it("maps concurrent unique violation on transfer-slug to 409 SOURCE_SLUG_IN_USE", async () => {
+    mockSelectQueue.push(
+      [
+        {
+          id: SVC_A,
+          name: "Old",
+          sourceSlug: "assetflow",
+          status: "active",
+        },
+      ],
+      [
+        {
+          id: SVC_B,
+          name: "New",
+          sourceSlug: null,
+          status: "active",
+        },
+      ],
+    );
+    mockUpdateRows.push({
+      id: SVC_A,
+      name: "Old",
+      sourceSlug: null,
+      status: "disabled",
+    });
+    mockUpdateError = {
+      code: "23505",
+      constraint_name: "registered_services_tenant_source_slug_unique",
+    };
+    mockUpdateErrorOnCall = 2;
+    const res = await makeApp().request(`/services/${SVC_A}/transfer-slug`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetServiceId: SVC_B }),
+    });
+    expect(res.status).toBe(409);
+    const json = await res.json();
+    expect(json.error).toBe("SOURCE_SLUG_IN_USE");
   });
 });

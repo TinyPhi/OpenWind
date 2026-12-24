@@ -355,4 +355,13 @@ describe("resolveRecipients", () => {
       },
     );
   });
+
+  it("excludes service:* recipients from notifications (#1473 / D3)", async () => {
+    const result = await resolveRecipients("t-1", "entity.assigned", {
+      instanceId: "inst-1",
+      assigneeId: "service:svc-1",
+      assignedBy: "u-admin",
+    });
+    expect(result.recipients).toEqual([]);
+  });
 });
