@@ -126,6 +126,7 @@ vi.mock("@platform/db", () => {
 import { executeThirdPartyTransitionHandler } from "./transitions.js";
 import { createThirdPartyTicketHandler } from "./tickets.js";
 import { createThirdPartyCommentHandler } from "./comments.js";
+import { createThirdPartyChildHandler } from "./children.js";
 
 const TICKET_ID = "11111111-1111-4111-8111-111111111111";
 const WORKFLOW_ID = "22222222-2222-4222-8222-222222222222";
@@ -134,6 +135,7 @@ const TRANSITION_ID = "33333333-3333-4333-8333-333333333333";
 function makeApp() {
   const app = new Hono();
   app.post("/tickets", ...createThirdPartyTicketHandler);
+  app.post("/tickets/:id/children", ...createThirdPartyChildHandler);
   app.post("/tickets/:id/transitions", ...executeThirdPartyTransitionHandler);
   app.post("/tickets/:id/comments", ...createThirdPartyCommentHandler);
   return app;
@@ -168,6 +170,24 @@ describe("third-party routes — service caller behavior (#1473 PR 2 / #1508)", 
         assignedTo: "u-1",
         dueDate: "2027-01-01T00:00:00.000Z",
         remark: "Created by service",
+      }),
+    });
+    expect(res.status).toBe(400);
+    const json = await res.json();
+    expect(json.error).toBe("IDEMPOTENCY_KEY_REQUIRED");
+    expect(mockResolveOrigin).not.toHaveBeenCalled();
+  });
+
+  it("requires Idempotency-Key header for service caller on sub-ticket create (400, ADR-012 S8)", async () => {
+    const res = await makeApp().request(`/tickets/${TICKET_ID}/children`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        entityTypeId: WORKFLOW_ID,
+        fields: {},
+        assignedTo: "u-1",
+        dueDate: "2027-01-01T00:00:00.000Z",
+        remark: "Sub-ticket created by service",
       }),
     });
     expect(res.status).toBe(400);

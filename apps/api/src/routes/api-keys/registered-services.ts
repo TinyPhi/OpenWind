@@ -227,89 +227,78 @@ export const transferRegisteredServiceSlugHandler = factory.createHandlers(
       );
     }
 
-    const result = await withTenantContext(tenantId, async (tx) => {
-      const [source] = await tx
-        .select({
-          id: registeredServices.id,
-          name: registeredServices.name,
-          sourceSlug: registeredServices.sourceSlug,
-          status: registeredServices.status,
-        })
-        .from(registeredServices)
-        .where(
-          and(
-            eq(registeredServices.id, sourceId),
-            eq(registeredServices.tenantId, tenantId),
-          ),
-        )
-        .for("update")
-        .limit(1);
-      if (!source) return { error: "not_found" as const };
+    const [firstId, secondId] =
+      sourceId < targetServiceId
+        ? [sourceId, targetServiceId]
+        : [targetServiceId, sourceId];
 
-      const [target] = await tx
-        .select({
-          id: registeredServices.id,
-          name: registeredServices.name,
-          sourceSlug: registeredServices.sourceSlug,
-          status: registeredServices.status,
-        })
-        .from(registeredServices)
-        .where(
-          and(
-            eq(registeredServices.id, targetServiceId),
-            eq(registeredServices.tenantId, tenantId),
-          ),
-        )
-        .for("update")
-        .limit(1);
-      if (!target) return { error: "not_found" as const };
+    let result;
+    try {
+      result = await withTenantContext(tenantId, async (tx) => {
+        // Lock both rows in deterministic id order so concurrent A->B and B->A
+        // transfers can never deadlock.
+        const [first] = await tx
+          .select({
+            id: registeredServices.id,
+            name: registeredServices.name,
+            sourceSlug: registeredServices.sourceSlug,
+            status: registeredServices.status,
+          })
+          .from(registeredServices)
+          .where(
+            and(
+              eq(registeredServices.id, firstId),
+              eq(registeredServices.tenantId, tenantId),
+            ),
+          )
+          .for("update")
+          .limit(1);
+        const [second] = await tx
+          .select({
+            id: registeredServices.id,
+            name: registeredServices.name,
+            sourceSlug: registeredServices.sourceSlug,
+            status: registeredServices.status,
+          })
+          .from(registeredServices)
+          .where(
+            and(
+              eq(registeredServices.id, secondId),
+              eq(registeredServices.tenantId, tenantId),
+            ),
+          )
+          .for("update")
+          .limit(1);
 
-      if (!source.sourceSlug) {
-        return { error: "source_slug_missing" as const };
-      }
-      if (target.sourceSlug) {
-        return { error: "target_has_slug" as const };
-      }
-      if (target.status !== "active") {
-        return { error: "target_disabled" as const };
-      }
+        const source = firstId === sourceId ? first : second;
+        const target = firstId === sourceId ? second : first;
+        if (!source || !target) return { error: "not_found" as const };
 
-      const now = new Date();
-      const slug = source.sourceSlug;
+        if (!source.sourceSlug) {
+          return { error: "source_slug_missing" as const };
+        }
+        if (target.sourceSlug) {
+          return { error: "target_has_slug" as const };
+        }
+        if (target.status !== "active") {
+          return { error: "target_disabled" as const };
+        }
 
-      // Clear source first so the unique index on (tenant_id, source_slug)
-      // never sees both rows holding the same slug simultaneously.
-      const [updatedSource] = await tx
-        .update(registeredServices)
-        .set({
-          sourceSlug: null,
-          status: "disabled",
-          updatedAt: now,
-        })
-        .where(
-          and(
-            eq(registeredServices.id, source.id),
-            eq(registeredServices.tenantId, tenantId),
-          ),
-        )
-        .returning({
-          id: registeredServices.id,
-          name: registeredServices.name,
-          sourceSlug: registeredServices.sourceSlug,
-          status: registeredServices.status,
-        });
+        const now = new Date();
+        const slug = source.sourceSlug;
 
-      let updatedTarget;
-      try {
-        [updatedTarget] = await tx
+        // Clear source first so the unique index on (tenant_id, source_slug)
+        // never sees both rows holding the same slug simultaneously.
+        const [updatedSource] = await tx
           .update(registeredServices)
           .set({
-            sourceSlug: slug,
+            sourceSlug: null,
+            status: "disabled",
             updatedAt: now,
           })
           .where(
             and(
-              eq(registeredServices.id, target.id),
+              eq(registeredServices.id, source.id),
               eq(registeredServices.tenantId, tenantId),
             ),
           )
@@ -319,43 +308,83 @@ export const transferRegisteredServiceSlugHandler = factory.createHandlers(
             sourceSlug: registeredServices.sourceSlug,
             status: registeredServices.status,
           });
-      } catch (err) {
-        if (
-          isUniqueViolation(
-            err,
-            "registered_services_tenant_source_slug_unique",
-          )
-        ) {
-          return { error: "target_has_slug" as const };
+
+        let updatedTarget;
+        try {
+          [updatedTarget] = await tx
+            .update(registeredServices)
+            .set({
+              sourceSlug: slug,
+              updatedAt: now,
+            })
+            .where(
+              and(
+                eq(registeredServices.id, target.id),
+                eq(registeredServices.tenantId, tenantId),
+              ),
+            )
+            .returning({
+              id: registeredServices.id,
+              name: registeredServices.name,
+              sourceSlug: registeredServices.sourceSlug,
+              status: registeredServices.status,
+            });
+        } catch (err) {
+          if (
+            isUniqueViolation(
+              err,
+              "registered_services_tenant_source_slug_unique",
+            )
+          ) {
+            return { error: "target_has_slug" as const };
+          }
+          throw err;
         }
-        throw err;
+
+        await writeAuditEntry(tx, {
+          tenantId,
+          actorId: userId,
+          actorType: "user",
+          resourceType: "registered_service",
+          resourceId: source.id,
+          action: "updated",
+          beforeSnapshot: { sourceSlug: slug, status: source.status },
+          afterSnapshot: { sourceSlug: null, status: "disabled" },
+          metadata: { transferredSlugTo: target.id },
+        });
+        await writeAuditEntry(tx, {
+          tenantId,
+          actorId: userId,
+          actorType: "user",
+          resourceType: "registered_service",
+          resourceId: target.id,
+          action: "updated",
+          beforeSnapshot: { sourceSlug: null, status: target.status },
+          afterSnapshot: { sourceSlug: slug, status: target.status },
+          metadata: { transferredSlugFrom: source.id },
+        });
+
+        return {
+          source: updatedSource,
+          target: updatedTarget,
+          sourceSlug: slug,
+        };
+      });
+    } catch (err) {
+      const code =
+        (err as { code?: string; cause?: { code?: string } } | null)?.code ??
+        (err as { cause?: { code?: string } } | null)?.cause?.code;
+      if (code === "40P01") {
+        return c.json(
+          {
+            error: "TRANSFER_CONFLICT",
+            message: "Concurrent slug transfer detected; please retry",
+          },
+          409,
+        );
       }
-
-      await writeAuditEntry(tx, {
-        tenantId,
-        actorId: userId,
-        actorType: "user",
-        resourceType: "registered_service",
-        resourceId: source.id,
-        action: "updated",
-        beforeSnapshot: { sourceSlug: slug, status: source.status },
-        afterSnapshot: { sourceSlug: null, status: "disabled" },
-        metadata: { transferredSlugTo: target.id },
-      });
-      await writeAuditEntry(tx, {
-        tenantId,
-        actorId: userId,
-        actorType: "user",
-        resourceType: "registered_service",
-        resourceId: target.id,
-        action: "updated",
-        beforeSnapshot: { sourceSlug: null, status: target.status },
-        afterSnapshot: { sourceSlug: slug, status: target.status },
-        metadata: { transferredSlugFrom: source.id },
-      });
-
-      return { source: updatedSource, target: updatedTarget, sourceSlug: slug };
-    });
+      throw err;
+    }
 
     if ("error" in result) {
       if (result.error === "source_slug_missing") {

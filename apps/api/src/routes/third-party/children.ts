@@ -75,6 +75,18 @@ export const createThirdPartyChildHandler = factory.createHandlers(
     const applicationActorId = applicationActorIdFromUserId(authUserId);
     const idempotencyKey = c.req.header("Idempotency-Key");
 
+    // ADR-012 Amendment 1 S8: Idempotency-Key is mandatory on service sub-ticket
+    // create as well as top-level ticket create.
+    if (isService === true && !idempotencyKey?.trim()) {
+      return c.json(
+        {
+          error: "IDEMPOTENCY_KEY_REQUIRED",
+          message: "Idempotency-Key header is required for service keys",
+        },
+        400,
+      );
+    }
+
     const fieldsCheck = validateFieldsPayload(input.fields);
     if (!fieldsCheck.ok) {
       return c.json(

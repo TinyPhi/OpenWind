@@ -434,4 +434,30 @@ describe("registered-services routes (#1473 PR 2 / #1508)", () => {
     const json = await res.json();
     expect(json.error).toBe("SOURCE_SLUG_IN_USE");
   });
+
+  it("returns 409 TRANSFER_CONFLICT on Postgres deadlock (40P01)", async () => {
+    const deadlock = Object.assign(new Error("deadlock detected"), {
+      code: "40P01",
+    });
+    mockSelectQueue.push(
+      [{ id: SVC_A, name: "Old", sourceSlug: "assetflow", status: "active" }],
+      [{ id: SVC_B, name: "New", sourceSlug: null, status: "active" }],
+    );
+    mockUpdateRows.push({
+      id: SVC_A,
+      name: "Old",
+      sourceSlug: null,
+      status: "disabled",
+    });
+    mockUpdateError = deadlock;
+    mockUpdateErrorOnCall = 2;
+    const res = await makeApp().request(`/services/${SVC_A}/transfer-slug`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetServiceId: SVC_B }),
+    });
+    expect(res.status).toBe(409);
+    const json = await res.json();
+    expect(json.error).toBe("TRANSFER_CONFLICT");
+  });
 });

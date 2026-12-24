@@ -3,7 +3,7 @@
 ### Added
 
 - **Service key minting enabled (without `entity:ticket:transition`):** `POST /api-keys` now mints `keyKind: "service"` keys with a 365-day (`TWELVE_MONTHS_MS`) expiry for an existing active `serviceId` or inline registration (`serviceName`, `serviceContactEmail`, optional `sourceSlug`). Inline registrations write a `registered_service` `created` audit entry.
-- **Registered services admin routes (disable-only):** Added `GET /api-keys/services`, `PATCH /api-keys/services/:id` (rename, contact email, disable; no `DELETE` route per `#1508` / D3), and `POST /api-keys/services/:id/transfer-slug` (atomic audited transfer that disables the source service, clears its `source_slug`, and assigns it to the active successor). All mutations refuse `apikey:` callers with `403`.
+- **Registered services admin routes (disable-only):** Added `GET /api-keys/services`, `PATCH /api-keys/services/:id` (rename, contact email, disable; no `DELETE` route per `#1508` / D3), and `POST /api-keys/services/:id/transfer-slug` (atomic transfer locked in deterministic `id` order that disables the source service, clears its `source_slug`, and assigns it to the active successor; maps `40P01` deadlocks to `409 TRANSFER_CONFLICT`). All mutations refuse `apikey:` callers with `403`. Note: `source_slug` is set **inline at mint plus transfer only** — a service registered without a slug cannot be assigned one later until contract T3 adds assign/release, because transfer requires a source that holds one.
 
 ### Changed
 
