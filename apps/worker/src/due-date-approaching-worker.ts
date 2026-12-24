@@ -1,5 +1,5 @@
 /**
- * Due Date Approaching Worker — ui-feature-checklist-and-rules.md §2.8.
+ * Due Date Approaching Worker — docs/specs/due-date.md R7.
  *
  * BullMQ worker that fires DUE_DATE_APPROACHING_LEAD_MS (2 days) before a
  * ticket's due date. Mirrors due-date-worker.ts's TOCTOU guard (re-checks the

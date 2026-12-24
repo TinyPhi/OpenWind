@@ -206,7 +206,9 @@ export function buildEntityDueDateScheduledPayload(
 // written, so due-date-scheduler.ts never enqueues a stale fire time. Callers
 // must run this inside the same transaction as the entity_instances write
 // that changed due_date, mirroring the assignedTo outbox pattern above.
-async function rescheduleDueDate(
+// Exported for the paths that write a due date outside this file: a sub-ticket on
+// create (child-relations.ts) and a restore (archive.ts).
+export async function rescheduleDueDate(
   db: DbOrTx,
   tenantId: string,
   instanceId: string,

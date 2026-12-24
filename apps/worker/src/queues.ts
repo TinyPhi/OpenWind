@@ -118,7 +118,7 @@ export const dueDateQueue = new Queue("due-date", {
   },
 });
 
-// ui-feature-checklist-and-rules.md §2.8 — "due date approaching" (2 days
+// docs/specs/due-date.md R7 — "due date approaching" (2 days
 // prior) warning. A sibling of dueDateQueue, not a merge into it: it fires at
 // a different offset (dueDate - 2 days, not dueDate itself) and feeds a
 // different outbox event type, but shares due-date-scheduler.ts's polling
