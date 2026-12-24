@@ -100,6 +100,16 @@ save). Until outcomes exist, that means no terminal transition can be marked. A 
 the work items it created, all of which carry a source block, so this rule and the version check
 cover the same work items. It does not apply to a person acting through a partner key.
 
+**Order:** S5's six verbs are unchanged, but a service key cannot hold a usable `transition` before
+`servicePermitted` exists. Until that build (the spec's T20) merges, mint and rotate refuse
+`entity:ticket:transition` on a service key (422 `SERVICE_VERB_NOT_YET_AVAILABLE`), and the
+third-party transitions route refuses a service caller (403). The same change lifts both.
+
+**Residual, accepted by the reviewer 2026-12-24:** before outcomes exist, an admin could flag a
+non-terminal step that is really an approval. It is off by default, per transition and audited. When
+transition-outcomes lands, every flagged transition is reviewed, and one given a deciding outcome loses
+the flag.
+
 ### Decision C3: a team may stand in for a person on create (Q-3)
 
 Through this contract, a create may name a `team` in place of `assignedTo`. A named person who does
@@ -168,10 +178,10 @@ never writes a domain field in a source.
 ### Consequences
 
 - **Build work, none started:** the source columns and constraint; `source_slug` on
-  `registered_services`, with transfer and release; `servicePermitted` on transitions; the
+  `registered_services`, with transfer and release; `servicePermitted` on transitions and the service-key `transition` gate until it lands; the
   outbound personal-data register; the create, update and transition payload changes; the decision snapshot; the error
   codes `SOURCE_REF_OPEN`, `SOURCE_CHANGED`, `SOURCE_REVISION_CONFLICT`,
-  `SOURCE_VERSION_REQUIRED`, `SOURCE_NOT_REGISTERED`, `SOURCE_SLUG_TAKEN` and `CONTRACT_VERSION_UNSUPPORTED` in the error handler; the subscription registration for a service;
+  `SOURCE_VERSION_REQUIRED`, `SOURCE_NOT_REGISTERED`, `SOURCE_SLUG_TAKEN`, `SERVICE_VERB_NOT_YET_AVAILABLE` and `CONTRACT_VERSION_UNSUPPORTED` in the error handler; the subscription registration for a service;
   the write-back field check in the connector runtime. The phase plan is the spec's §T.
 - **Depends on:** #1473 (Amendment 1's service key), #1237 (ADR-010 Decision 3) for events, the
   transition-outcomes spec for C2, #368 for any named write-back connector.

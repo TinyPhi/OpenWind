@@ -141,12 +141,21 @@ Segregation of duties: the side that asked is not the side that decides.
 
 A service reaches only the work items it created (ADR-012 S5), and every one of them has a source block
 (R1), so "a service's work items" and "source-linked work items it can reach" are the same set. A
-person acting through a partner key is a person, and this rule does not apply to them. The flag ships
-in Phase 1 with the first service transition (T20), so a service is never able to transition freely.
+person acting through a partner key is a person, and this rule does not apply to them.
 
-Residual risk, accepted: an admin can mark a non-terminal transition that is in fact an approval as
-service-permitted before transition-outcomes lands. The flag is off by default, is set per transition
-and audited, and once outcomes exist a deciding transition can no longer carry it.
+**The order is enforced, not promised.** #1489 (#1473 PR 1) refuses to mint any service key (501).
+When #1473 turns minting on, `entity:ticket:transition` stays refused for a service key at mint and
+rotate (422 `SERVICE_VERB_NOT_YET_AVAILABLE`), and the third-party transitions route refuses a
+service caller (403 `TRANSITION_FORBIDDEN`), until T20 is merged. T20 lifts both in the same change
+that adds the flag. A source update needs `transition` (Q-4), so it waits on T20 too. A service
+therefore never holds a usable `transition` verb without the D9 check.
+
+Residual risk, **accepted by the reviewer on 2026-12-24** for now: an admin can mark a non-terminal
+transition that is in fact an approval as service-permitted before transition-outcomes lands. The flag
+is off by default, is set per transition and audited, and once outcomes exist a deciding transition can
+no longer carry it. **When transition-outcomes lands, every transition already flagged
+service-permitted is reviewed:** the release lists each one per tenant for its admins, and a flagged
+transition that is then given a deciding outcome loses the flag.
 
 ## §I Interfaces
 
@@ -443,6 +452,11 @@ declared outcome, or a deciding transition, returns 422 naming the transition.
 service-permitted.
 ✓ A person's transition, including one through a partner key, is unaffected by the flag.
 ✓ Setting the flag is in the workflow's audit history.
+✓ Before T20 is merged, minting or rotating a service key with `entity:ticket:transition` returns 422
+`SERVICE_VERB_NOT_YET_AVAILABLE`, and a service caller on the third-party transitions route gets 403.
+✓ When transition-outcomes lands, each tenant's admins get the list of transitions flagged
+service-permitted. A flagged transition given a deciding outcome loses the flag, and that change is
+audited.
 
 R8, R10 and R16 of the first draft moved to the split-out specs (§G).
 
@@ -515,25 +529,25 @@ moved with their features to the split-out specs.
 
 ## §T Tasks
 
-| id  | task                                                                                                                                                                         | phase | status      | depends                     |
-| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ----------- | --------------------------- |
-| T1  | Reviewer decisions recorded 2026-12-24; reviewer re-reviews the second-review fixes; a human places ADR-012 Amendment 2 as Proposed and accepts it                           | 0     | in progress | —                           |
-| T2  | `/spec-review` on this spec; fix blockers; status → review                                                                                                                   | 0     | done        | —                           |
-| T3  | Source block on create and read; `source_slug` on `registered_services` (#1489), slug transfer and release; contract version check; duplicate open ref 409 (R1, R2, R11, V3) | 1     | todo        | T1, #1473                   |
-| T4  | Copied-field list on the workflow, read-only in OpenWind, size caps, redaction (R3, V2)                                                                                      | 1     | todo        | T3                          |
-| T5  | Source update by id and by key, revision ordering, counted ignored updates, revision reset, timeline entry (R5, V10)                                                         | 1     | todo        | T3                          |
-| T6  | Isolation tests for every new row and route (R15)                                                                                                                            | 1     | todo        | T3–T5                       |
-| T7  | Event emission with per-item sequence over an event subscription (Q-10); envelope and contract tests; held events and their erasure (R4, R9, R14, V5)                        | 2     | todo        | T3, T21, #1237              |
-| T8  | Decision version and snapshot with redaction and erasure, `SOURCE_CHANGED` on the single and bulk routes and the transition modal, post-decision flag and event (R6, R7, V4) | 2     | todo        | T5, T7, transition-outcomes |
-| T10 | Email → org directory matching on verified email; unmatched-people list and resolution; register entry (R12, V7)                                                             | 2     | todo        | T3, T21                     |
-| T20 | `servicePermitted` on transitions, off by default; the 422 save check; 403 for a service (R17, V6). Lands before any service transition is allowed                           | 1     | todo        | T3                          |
-| T21 | Outbound personal-data register per tenant, readable and exportable by its admin; §6.1 processing category (R12)                                                             | 2     | todo        | T1                          |
-| T13 | Connection health screen, status changes, admin notice, note on work items (R14)                                                                                             | 3     | todo        | T7, T10                     |
-| T14 | Generic inbound webhook connection with source slug and field mapping, acting as a service (R13)                                                                             | 4     | todo        | T3–T5, T13                  |
-| T15 | Inbound email: design and `/security-review` before any spec text. A free-text reply never counts as an approval; an approval goes through a signed confirm link             | 5     | todo        | T14                         |
-| T16 | Sheet or CSV import                                                                                                                                                          | 6     | todo        | T14                         |
-| T17 | `docs/third-party-api-design.md`: the contract, its versions, the events; partner reference kept in step                                                                     | each  | todo        | T3                          |
-| T19 | Write-back contract for connectors: the fields, the output check, failure handling (R4)                                                                                      | 4     | todo        | T7, #368                    |
+| id  | task                                                                                                                                                                                                                                                                                                                            | phase | status      | depends                     |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ----------- | --------------------------- |
+| T1  | Reviewer decisions recorded 2026-12-24; reviewer re-reviews the second-review fixes; a human places ADR-012 Amendment 2 as Proposed and accepts it                                                                                                                                                                              | 0     | in progress | —                           |
+| T2  | `/spec-review` on this spec; fix blockers; status → review                                                                                                                                                                                                                                                                      | 0     | done        | —                           |
+| T3  | Source block on create and read; slug transfer and release; contract version check; duplicate open ref 409 (R1, R2, R11, V3). Where `source_slug` is added is **not yet decided**: in #1489's migration 0187 before it merges, if #1489's author agrees, or otherwise in T3's own migration. T3 records which once it is agreed | 1     | todo        | T1, #1473                   |
+| T4  | Copied-field list on the workflow, read-only in OpenWind, size caps, redaction (R3, V2)                                                                                                                                                                                                                                         | 1     | todo        | T3                          |
+| T5  | Source update by id and by key, revision ordering, counted ignored updates, revision reset, timeline entry (R5, V10)                                                                                                                                                                                                            | 1     | todo        | T3, T20                     |
+| T6  | Isolation tests for every new row and route (R15)                                                                                                                                                                                                                                                                               | 1     | todo        | T3–T5                       |
+| T7  | Event emission with per-item sequence over an event subscription (Q-10); envelope and contract tests; held events and their erasure (R4, R9, R14, V5)                                                                                                                                                                           | 2     | todo        | T3, T21, #1237              |
+| T8  | Decision version and snapshot with redaction and erasure, `SOURCE_CHANGED` on the single and bulk routes and the transition modal, post-decision flag and event (R6, R7, V4)                                                                                                                                                    | 2     | todo        | T5, T7, transition-outcomes |
+| T10 | Email → org directory matching on verified email; unmatched-people list and resolution; register entry (R12, V7)                                                                                                                                                                                                                | 2     | todo        | T3, T21                     |
+| T20 | `servicePermitted` on transitions, off by default; the 422 save check; 403 for a service (R17, V6). Lifts the service-key `transition` gate that #1473 keeps until this merges (D9)                                                                                                                                             | 1     | todo        | #1473                       |
+| T21 | Outbound personal-data register per tenant, readable and exportable by its admin; §6.1 processing category (R12)                                                                                                                                                                                                                | 2     | todo        | T1                          |
+| T13 | Connection health screen, status changes, admin notice, note on work items (R14)                                                                                                                                                                                                                                                | 3     | todo        | T7, T10                     |
+| T14 | Generic inbound webhook connection with source slug and field mapping, acting as a service (R13)                                                                                                                                                                                                                                | 4     | todo        | T3–T5, T13                  |
+| T15 | Inbound email: design and `/security-review` before any spec text. A free-text reply never counts as an approval; an approval goes through a signed confirm link                                                                                                                                                                | 5     | todo        | T14                         |
+| T16 | Sheet or CSV import                                                                                                                                                                                                                                                                                                             | 6     | todo        | T14                         |
+| T17 | `docs/third-party-api-design.md`: the contract, its versions, the events; partner reference kept in step                                                                                                                                                                                                                        | each  | todo        | T3                          |
+| T19 | Write-back contract for connectors: the fields, the output check, failure handling (R4)                                                                                                                                                                                                                                         | 4     | todo        | T7, #368                    |
 
 T9, T11, T12 and T18 moved to the split-out specs. Task ids are kept so earlier references still
 resolve.

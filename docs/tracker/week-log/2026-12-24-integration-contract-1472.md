@@ -110,3 +110,13 @@ the thing. This spec is the one contract both sides meet at.
 - **Q-3 condition:** mandatory-ticket-fields R6 gains the planned team-in-place-of-assignee check.
 - **Q-6 condition:** no record of processing exists in the product (client-onboarding §6.1 is a manual template), so
   an outbound personal-data register (T21) comes before T7 and T10.
+
+### Review round 4 (abmish: "nearly there" at 4a773fcd)
+
+- **1, ordering:** #1473 keeps `entity:ticket:transition` refused for service keys when minting is turned on: 422 at
+  mint and rotate, and 403 on the transitions route. That lasts until T20 merges, and T20 lifts it in the same change.
+  T20 now depends on #1473, not T3, and T5 depends on T20, because a source update needs `transition`.
+- **2, `source_slug` on #1489:** not decided yet. T3 says so. The column goes into #1489's migration 0187 if its author
+  agrees before it merges, and otherwise into T3's own migration.
+- **3, reviewer decision:** the D9 residual is accepted for now. D9 and C2 now say that flagged transitions are
+  reviewed when transition-outcomes lands, with a new R17 check.
