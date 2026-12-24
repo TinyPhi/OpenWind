@@ -33,3 +33,5 @@ The final review of PR #1484 left four small spec points. This closes #1506.
   `performedBy` stay as pseudonymised names in the audit trail. R2 records the uploader, which the rule needs. The
   R3 checks, T4 and Q-2 (the retention trade-off, for the human-written ADR-002 amendment) match.
 - **S-10:** R13 says the 5-minute limit is fixed in code, not a setting.
+- **Self-review S-1:** an R3 check says the admin flag is the flagged person's data too, so erasing them
+  removes the flag with the content, and the tombstone does not name who was flagged.

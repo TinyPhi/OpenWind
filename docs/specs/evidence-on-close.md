@@ -68,6 +68,8 @@ removed item keeps a tombstone: the file's hash, when it was accepted, the trans
 ✓ Erasing the person who accepted an evidence item removes its content and keeps a tombstone.
 ✓ Erasing a person an admin flagged on an evidence item removes that item's content, even on a work
 item where the person has no other role, and keeps a tombstone.
+✓ The flag links the person to the item, so it is their data too: erasing the flagged person removes the
+flag with the content, and the tombstone does not name who was flagged.
 ✓ Erasing the assignee of a work item, or the `performedBy` of its closing transition, leaves evidence
 they neither uploaded nor accepted unchanged; their references in the audit trail are pseudonymised.
 ✓ Erasing a person with none of these roles on a work item leaves its evidence unchanged.
