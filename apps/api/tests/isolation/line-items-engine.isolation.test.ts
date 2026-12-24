@@ -2,7 +2,7 @@
  * Issue #1259 slice 2b (ADR-026): the engine's create, update, get and list paths for a line-items
  * field, against a real Postgres.
  *
- * The field type cannot be created through the engine yet (LINE_ITEMS_FIELD_ENABLED is off until every
+ * The field type cannot be created through the engine for a tenant without the capability (the tenant capability is off until every
  * read surface is shaped), so the field row is inserted directly, as module seed SQL would.
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";

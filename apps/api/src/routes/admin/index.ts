@@ -34,6 +34,7 @@ import {
   deleteTenantHandlers,
   updateTenantRateLimitHandlers,
   updateTenantRetentionHandlers,
+  updateTenantCapabilitiesHandlers,
 } from "./tenants.js";
 
 const router = new Hono<{ Variables: { auth: AuthContext } }>();
@@ -68,6 +69,7 @@ router.patch("/tenants/:id/suspend", ...suspendTenantHandlers);
 router.patch("/tenants/:id/reactivate", ...reactivateTenantHandlers);
 router.patch("/tenants/:id/rate-limit", ...updateTenantRateLimitHandlers);
 router.patch("/tenants/:id/retention", ...updateTenantRetentionHandlers);
+router.patch("/tenants/:id/capabilities", ...updateTenantCapabilitiesHandlers);
 router.delete("/tenants/:id", ...deleteTenantHandlers);
 
 export { router as adminRouter };

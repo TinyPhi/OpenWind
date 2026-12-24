@@ -81,6 +81,10 @@ vi.mock("@platform/db", () => ({
     isActive: "is_active",
   },
   teams: { id: "id", tenantId: "tenant_id", deletedAt: "deleted_at" },
+  tenantSettings: {
+    tenantId: "tenant_id",
+    lineItemsEnabled: "line_items_enabled",
+  },
 }));
 
 vi.mock("drizzle-orm", () => ({
@@ -1259,6 +1263,76 @@ describe("addEntityField", () => {
       addEntityField(dbMock as never, TENANT_ID, "nonexistent", fieldInput),
     ).rejects.toBeInstanceOf(EntityError);
     expect(dbMock.insert).not.toHaveBeenCalled();
+  });
+
+  describe("line-items capability (ADR-030 Decision 7)", () => {
+    const lineItemsInput = {
+      ...fieldInput,
+      name: "parts",
+      label: "Parts",
+      fieldType: "line_items" as const,
+      config: {
+        columns: [{ key: "qty", label: "Qty", type: "number", decimals: 0 }],
+        totals: [],
+      },
+    };
+
+    it("refuses a line-items field for a tenant whose capability is off, and writes nothing", async () => {
+      dbMock.select.mockReturnValue(makeQueryBuilder(() => []));
+
+      await expect(
+        addEntityField(
+          dbMock as never,
+          TENANT_ID,
+          ENTITY_TYPE_ID,
+          lineItemsInput,
+        ),
+      ).rejects.toMatchObject({
+        fields: [{ field: "fieldType", code: "NOT_AVAILABLE" }],
+      });
+      expect(dbMock.insert).not.toHaveBeenCalled();
+    });
+
+    it("refuses it for a tenant whose settings row says off", async () => {
+      dbMock.select.mockReturnValue(
+        makeQueryBuilder(() => [{ enabled: false }]),
+      );
+
+      await expect(
+        addEntityField(
+          dbMock as never,
+          TENANT_ID,
+          ENTITY_TYPE_ID,
+          lineItemsInput,
+        ),
+      ).rejects.toMatchObject({
+        fields: [{ code: "NOT_AVAILABLE" }],
+      });
+    });
+
+    it("goes on to the entity type for a tenant whose capability is on", async () => {
+      dbMock.select
+        .mockReturnValueOnce(makeQueryBuilder(() => [{ enabled: true }]))
+        .mockReturnValue(makeQueryBuilder(() => []));
+
+      await expect(
+        addEntityField(
+          dbMock as never,
+          TENANT_ID,
+          "nonexistent",
+          lineItemsInput,
+        ),
+      ).rejects.toBeInstanceOf(EntityError);
+    });
+
+    it("does not read the capability for any other field type", async () => {
+      dbMock.select.mockReturnValue(makeQueryBuilder(() => []));
+
+      await expect(
+        addEntityField(dbMock as never, TENANT_ID, "nonexistent", fieldInput),
+      ).rejects.toBeInstanceOf(EntityError);
+      expect(dbMock.select).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("throws EntityError when the entity type forbids custom fields", async () => {

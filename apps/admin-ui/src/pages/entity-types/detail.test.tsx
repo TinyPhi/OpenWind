@@ -96,7 +96,7 @@ describe("EntityTypeDetail — protected fields", () => {
     expect(options).toContain("lookup");
   });
 
-  it("does not offer the line_items type while the builder flag is off (docs/specs/line-items-field.md T8)", async () => {
+  it("does not offer the line_items type to a tenant that has not been given the capability (docs/specs/line-items-field.md T8)", async () => {
     render(
       <MemoryRouter initialEntries={["/entity-types/et-1"]}>
         <Routes>

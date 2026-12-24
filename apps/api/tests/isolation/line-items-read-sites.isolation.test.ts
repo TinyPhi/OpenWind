@@ -2,7 +2,7 @@
  * #1259 slice 3 (ADR-026): places that select records themselves and return their fields must not return
  * a line-items table's rows or the revision key. Real Postgres.
  *
- * The field type cannot be created through the engine yet (LINE_ITEMS_FIELD_ENABLED is off), so the field
+ * The field type cannot be created through the engine for a tenant without the capability (the tenant capability is off by default), so the field
  * row is inserted directly, as module seed SQL would.
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";

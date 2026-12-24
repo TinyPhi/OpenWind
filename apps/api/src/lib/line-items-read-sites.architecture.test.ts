@@ -7,13 +7,14 @@
  * itself would return the whole table, or the revision key, as it is stored: past the 4 KB bound and
  * outside the privacy rules (spec R15).
  *
- * So the type stays switched off (`LINE_ITEMS_FIELD_ENABLED`) until each site below has been looked at
- * and given one of two answers:
+ * So platform staff may switch the capability on for a tenant (`tenant_settings.line_items_enabled`) only
+ * when each site below has been looked at and given one of two answers:
  *   - "audited": it never returns the table to a caller (it counts, deletes, scrubs or reads one key);
  *   - "todo":    not yet reviewed. Shape it through the engine, or add an exemption with a reason.
  *
  * This test fails when a new site appears (it must be classified), when a listed file no longer reads
- * the column (the list must stay true), and when the type is switched on with any "todo" left.
+ * the column (the list must stay true), and when any "todo" is left: the capability can be switched on
+ * for any tenant, so no site may be unreviewed.
  */
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -25,29 +26,6 @@ const REPO_ROOT = join(__dirname, "..", "..", "..", "..");
 function repoPath(file: string): string {
   return relative(REPO_ROOT, file).split(sep).join("/");
 }
-
-/**
- * The gate, read from the source text and not imported: importing `@platform/entity-engine` needs every
- * package it depends on to be built, and this guard also runs on commits where nothing is (a docs-only
- * change), where the import failed and turned main red.
- */
-export function readGate(): boolean {
-  const source = readFileSync(
-    join(REPO_ROOT, "packages/entity-engine/src/line-items-wiring.ts"),
-    "utf8",
-  );
-  const m =
-    /export const LINE_ITEMS_FIELD_ENABLED\s*:\s*boolean\s*=\s*(true|false)\s*;/.exec(
-      source,
-    );
-  if (m === null) {
-    throw new Error(
-      "could not read LINE_ITEMS_FIELD_ENABLED from line-items-wiring.ts",
-    );
-  }
-  return m[1] === "true";
-}
-const LINE_ITEMS_FIELD_ENABLED = readGate();
 
 type Verdict = "audited" | "todo";
 
@@ -216,17 +194,14 @@ describe("places that read a record's fields outside the engine (#1259)", () => 
     expect(Object.keys(SITES).filter((f) => !found.includes(f))).toEqual([]);
   });
 
-  it("keeps the line-items type switched off while any site is unreviewed", () => {
+  it("leaves no site unreviewed, because any tenant can be given the line-items capability", () => {
     const todo = Object.entries(SITES)
       .filter(([, verdict]) => verdict === "todo")
       .map(([file]) => file);
-    if (LINE_ITEMS_FIELD_ENABLED) {
-      expect(
-        todo,
-        "LINE_ITEMS_FIELD_ENABLED is on with sites still unreviewed",
-      ).toEqual([]);
-    }
-    expect(typeof LINE_ITEMS_FIELD_ENABLED).toBe("boolean");
+    expect(
+      todo,
+      "A site that reads entity_instances.fields is unreviewed, and platform staff can switch the line-items capability on for a tenant. Shape it through the engine or mark it audited before merging.",
+    ).toEqual([]);
   });
 });
 

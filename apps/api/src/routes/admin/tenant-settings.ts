@@ -66,6 +66,7 @@ export const getTenantSettingsHandler = factory.createHandlers(
         const [row] = await tx
           .select({
             defaultTimezone: tenantSettings.defaultTimezone,
+            lineItemsEnabled: tenantSettings.lineItemsEnabled,
           })
           .from(tenantSettings)
           .where(eq(tenantSettings.tenantId, tenantId))
@@ -73,6 +74,8 @@ export const getTenantSettingsHandler = factory.createHandlers(
 
         return {
           defaultTimezone: row?.defaultTimezone ?? null,
+          // Read-only here: only platform staff change a capability (PATCH /admin/tenants/:id/capabilities).
+          capabilities: { lineItems: row?.lineItemsEnabled ?? false },
         };
       });
 

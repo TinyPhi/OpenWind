@@ -18,7 +18,7 @@ import {
 } from "@platform/ui";
 import { fetchWithAuth, API_URL } from "../../lib/api.js";
 import { isRenderableIcon } from "../../lib/icon.js";
-import { LINE_ITEMS_BUILDER_ENABLED } from "../../lib/line-items-builder-flag.js";
+import { useLineItemsCapability } from "../../lib/use-line-items-capability.js";
 import {
   emptyLineItemsForm,
   lineItemsFormFromField,
@@ -85,11 +85,6 @@ const FIELD_TYPES = [
 ] as const;
 
 type FieldTypeVal = (typeof FIELD_TYPES)[number] | "line_items";
-
-// The line-items type is offered only once the engine accepts it (`LINE_ITEMS_BUILDER_ENABLED`).
-const OFFERED_FIELD_TYPES: readonly FieldTypeVal[] = LINE_ITEMS_BUILDER_ENABLED
-  ? [...FIELD_TYPES, "line_items"]
-  : FIELD_TYPES;
 
 type EnumRow = { label: string };
 
@@ -199,6 +194,11 @@ function EnumOptionsList({
 }
 
 export function EntityTypeDetail(): React.ReactElement {
+  // The line-items type is offered only for a tenant platform staff have switched it on for.
+  const lineItemsEnabled = useLineItemsCapability();
+  const offeredFieldTypes: readonly FieldTypeVal[] = lineItemsEnabled
+    ? [...FIELD_TYPES, "line_items"]
+    : FIELD_TYPES;
   const { t } = useTranslation();
   const { id } = useParams<{ id: string }>();
   const {
@@ -352,8 +352,9 @@ export function EntityTypeDetail(): React.ReactElement {
   async function handleSaveField(e: React.FormEvent): Promise<void> {
     e.preventDefault();
     if (!id || !editingField) return;
-    const isLineItems =
-      LINE_ITEMS_BUILDER_ENABLED && editingField.fieldType === "line_items";
+    // The capability gates creating a field, not editing one that exists: it can read as off while loading,
+    // after a failed read, or after platform staff switch it off, and the table must still be editable.
+    const isLineItems = editingField.fieldType === "line_items";
     const lineItems = isLineItems ? lineItemsRequest(editLineItems) : null;
     if (lineItems && !lineItems.ok) {
       setEditLineItems(lineItems.form);
@@ -802,7 +803,7 @@ export function EntityTypeDetail(): React.ReactElement {
                       }))
                     }
                   >
-                    {OFFERED_FIELD_TYPES.map((ft) => (
+                    {offeredFieldTypes.map((ft) => (
                       <option key={ft} value={ft}>
                         {ft}
                       </option>
@@ -841,17 +842,16 @@ export function EntityTypeDetail(): React.ReactElement {
                   />
                 </div>
               )}
-              {LINE_ITEMS_BUILDER_ENABLED &&
-                fieldForm.fieldType === "line_items" && (
-                  <div className="form-group">
-                    <LineItemsFieldSection
-                      form={addLineItems}
-                      onChange={setAddLineItems}
-                      disabled={savingField}
-                      idPrefix="add-line-items"
-                    />
-                  </div>
-                )}
+              {lineItemsEnabled && fieldForm.fieldType === "line_items" && (
+                <div className="form-group">
+                  <LineItemsFieldSection
+                    form={addLineItems}
+                    onChange={setAddLineItems}
+                    disabled={savingField}
+                    idPrefix="add-line-items"
+                  />
+                </div>
+              )}
               <div style={{ display: "flex", gap: "24px" }}>
                 <label className="form-checkbox">
                   <input
@@ -988,17 +988,16 @@ export function EntityTypeDetail(): React.ReactElement {
                 </div>
               )}
 
-              {LINE_ITEMS_BUILDER_ENABLED &&
-                editingField?.fieldType === "line_items" && (
-                  <div className="form-group">
-                    <LineItemsFieldSection
-                      form={editLineItems}
-                      onChange={setEditLineItems}
-                      disabled={savingEdit}
-                      idPrefix="edit-line-items"
-                    />
-                  </div>
-                )}
+              {editingField?.fieldType === "line_items" && (
+                <div className="form-group">
+                  <LineItemsFieldSection
+                    form={editLineItems}
+                    onChange={setEditLineItems}
+                    disabled={savingEdit}
+                    idPrefix="edit-line-items"
+                  />
+                </div>
+              )}
 
               <label className="form-checkbox">
                 <input
