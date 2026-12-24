@@ -30,3 +30,18 @@ would fail CI at random. `it.todo` is the deterministic pin the reviewer also of
   on `main`.
 - Pack isolation tests (lifecycle, tenant-pack-versions, demo-pack-apply): 44 pass, 1 todo; the lifecycle file
   passes twice in a row.
+
+### Security review (#1527, and #1513's owner check)
+
+No critical, high or medium findings: moving the owner check opens no write path, Zitadel failures still
+refuse, and the scanner changes can only make the scanned body longer. Fixed from the low findings:
+
+- **Lint, from the #1511 review:** pack config SQL may no longer call session-level advisory locks
+  (`pg_advisory_lock*`, `pg_try_advisory_lock*`), which outlive the rollback on a pooled connection, or
+  `pg_sleep*`. `pg_advisory_xact_lock` is still allowed.
+- **Lint:** an identifier may hold any letter, so `üe'...'` is no longer misread as an `E'...'` string; and
+  `'type', E'webhook'` (or `N'...'`) is caught like `'type', 'webhook'`.
+- **Backfilled audit entry:** records `ownerUserId` and `backfilledBy` (who repaired it, not who first applied).
+
+Not fixed here: `readUserRoles` does not check the Zitadel user's state, so a deactivated user who still
+holds the `admin` grant passes the owner check (from #1513, low). The fix is in `packages/auth`.

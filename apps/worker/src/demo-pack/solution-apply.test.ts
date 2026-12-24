@@ -330,7 +330,12 @@ describe("solution pack apply", () => {
     expect(mockReadUserRoles).not.toHaveBeenCalled();
     expect(mockRecordPlatformAdminAction).toHaveBeenCalledWith(
       expect.objectContaining({
-        metadata: expect.objectContaining({ version: 1, backfilled: true }),
+        metadata: expect.objectContaining({
+          version: 1,
+          ownerUserId: OWNER_ID,
+          backfilled: true,
+          backfilledBy: ACTOR_SUB,
+        }),
       }),
     );
 

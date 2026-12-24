@@ -46,6 +46,8 @@ const FORBIDDEN_SQL = new RegExp(
     // a procedural block, in any of its forms: DO $$ ..., DO 'text', DO LANGUAGE plpgsql ...
     String.raw`\bdo\s+(?:language\b|\$|')`,
     String.raw`\b(?:pg_read_file|pg_ls_dir|lo_import|lo_export|dblink\w*)\b`,
+    // a session-level advisory lock outlives the rollback on a pooled connection; pg_sleep holds locks
+    String.raw`\b(?:pg_(?:try_)?advisory_lock\w*|pg_sleep\w*)\b`,
     // transaction control: the post-run guard cannot undo a COMMIT, so it is refused here
     String.raw`\b(?:commit|rollback|abort|savepoint)\b`,
     String.raw`\b(?:start\s+transaction|prepare\s+transaction|begin\s+(?:work|transaction|isolation|read))\b`,
@@ -74,13 +76,15 @@ const SQL_OUTBOUND_TYPE = new RegExp(
   "gi",
 );
 const SQL_JSONB_BUILD_OBJECT = /\bjsonb_build_object\s*\(/gi;
+// An E'' or N'' prefix is still a string literal, so `'type', E'webhook'` is the same pair.
 const SQL_JSONB_TYPE_PAIR = new RegExp(
-  String.raw`'type'\s*,\s*'${OUTBOUND_TYPE_PATTERN}'`,
+  String.raw`[EN]?'type'\s*,\s*[EN]?'${OUTBOUND_TYPE_PATTERN}'`,
   "gi",
 );
 
 const DOLLAR_QUOTE_TAG = /\$([A-Za-z_][A-Za-z0-9_]*)?\$/y;
-const IDENTIFIER_CHAR = /[A-Za-z0-9_$]/;
+// Postgres identifiers may hold any letter, so `üe'...'` is an identifier then a plain string.
+const IDENTIFIER_CHAR = /[\p{L}\p{N}_$]/u;
 
 /**
  * Returns the index just past the string literal or comment starting at `i`, or `i` itself

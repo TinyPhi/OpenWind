@@ -480,6 +480,7 @@ async function ensurePlatformAuditRecorded(
   packId: string,
   version: number,
   actorSub: string,
+  ownerUserId: string,
 ): Promise<void> {
   const existingAudit = await withPlatformAdminContext((tx) =>
     tx
@@ -504,7 +505,10 @@ async function ensurePlatformAuditRecorded(
         packId,
         version,
         mode: "solution",
+        ownerUserId,
         backfilled: true,
+        // Who repaired the entry, not who first applied the version.
+        backfilledBy: actorSub,
       },
     });
   }
@@ -624,6 +628,7 @@ async function applySolutionPack(
         pack.manifest.id,
         pack.manifest.version,
         actorSub,
+        ownerUserId,
       );
     }
     return {
@@ -868,6 +873,7 @@ async function applySolutionPack(
         pack.manifest.id,
         pack.manifest.version,
         actorSub,
+        ownerUserId,
       );
     }
     return {
