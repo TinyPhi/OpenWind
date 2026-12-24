@@ -27,6 +27,9 @@ const UpdateRegisteredServiceSchema = z
     { message: "At least one of name, contactEmail, or status is required" },
   );
 
+// A malformed id would reach Postgres as a uuid cast and fail with 22P02 (a 500).
+const ServiceIdParamSchema = z.object({ id: z.guid() });
+
 const TransferSlugSchema = z.object({
   targetServiceId: z.string().uuid(),
 });
@@ -78,9 +81,10 @@ export const updateRegisteredServiceHandler = factory.createHandlers(
   requireAuth(),
   requireRole("admin"),
   requireIntrospection(),
+  zValidator("param", ServiceIdParamSchema),
   zValidator("json", UpdateRegisteredServiceSchema),
   async (c) => {
-    const id = c.req.param("id") ?? "";
+    const { id } = c.req.valid("param");
     const { tenantId, userId } = c.get("auth");
     if (refuseApiKeyCaller(userId)) {
       return c.json(
@@ -214,9 +218,10 @@ export const transferRegisteredServiceSlugHandler = factory.createHandlers(
   requireAuth(),
   requireRole("admin"),
   requireIntrospection(),
+  zValidator("param", ServiceIdParamSchema),
   zValidator("json", TransferSlugSchema),
   async (c) => {
-    const sourceId = c.req.param("id") ?? "";
+    const { id: sourceId } = c.req.valid("param");
     const { tenantId, userId } = c.get("auth");
     if (refuseApiKeyCaller(userId)) {
       return c.json(

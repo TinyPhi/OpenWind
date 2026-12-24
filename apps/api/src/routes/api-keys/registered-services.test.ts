@@ -216,6 +216,45 @@ describe("registered-services routes (#1473 PR 2 / #1508)", () => {
     expect(mockWriteAuditEntry).not.toHaveBeenCalled();
   });
 
+  // #1532: a malformed :id used to reach Postgres as a uuid cast and fail with 22P02 (a 500).
+  it.each(["not-a-uuid", "1", "11111111-1111-4111-8111-11111111111z"])(
+    "refuses PATCH /services/%s with 400 before any database query",
+    async (badId) => {
+      mockSelectQueue.push([{ id: SVC_A, status: "active" }]);
+      const res = await makeApp().request(`/services/${badId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "disabled" }),
+      });
+      expect(res.status).toBe(400);
+      const json = await res.json();
+      expect(json.error).toBe("VALIDATION_ERROR");
+      expect(json.fields[0].field).toBe("id");
+      expect(mockSelectQueue).toHaveLength(1);
+      expect(mockUpdateCallCount).toBe(0);
+      expect(mockWriteAuditEntry).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["not-a-uuid", "1", "11111111-1111-4111-8111-11111111111z"])(
+    "refuses POST /services/%s/transfer-slug with 400 before any database query",
+    async (badId) => {
+      mockSelectQueue.push([{ id: SVC_A, status: "active" }]);
+      const res = await makeApp().request(`/services/${badId}/transfer-slug`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ targetServiceId: SVC_B }),
+      });
+      expect(res.status).toBe(400);
+      const json = await res.json();
+      expect(json.error).toBe("VALIDATION_ERROR");
+      expect(json.fields[0].field).toBe("id");
+      expect(mockSelectQueue).toHaveLength(1);
+      expect(mockUpdateCallCount).toBe(0);
+      expect(mockWriteAuditEntry).not.toHaveBeenCalled();
+    },
+  );
+
   it("atomically transfers source_slug, disables source, and audits both rows", async () => {
     mockSelectQueue.push(
       [
