@@ -139,6 +139,7 @@ vi.mock("@platform/db", () => {
     "files",
     "viewConfigs",
     "apiKeys",
+    "registeredServices",
     "tenantUsers",
     "connectorCredentials",
     "installedPlugins",

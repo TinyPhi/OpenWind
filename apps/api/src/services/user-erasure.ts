@@ -9,6 +9,7 @@ import {
   ticketAlerts,
   accessRequests,
   apiKeys,
+  registeredServices,
   entityInstances,
   entityInstanceTags,
   workflows,
@@ -52,6 +53,7 @@ export const USER_REFERENCE_COLUMNS_HANDLED: readonly string[] = [
   "access_requests.resolved_by",
   "api_keys.created_by",
   "api_keys.revoked_by",
+  "registered_services.created_by",
   "entity_instances.created_by",
   "entity_instances.assigned_to",
   "entity_instances.origin_performer_user_id",
@@ -315,6 +317,17 @@ export async function eraseUserFromTenant(
     .set({ revokedBy: REDACTED })
     .where(
       and(eq(apiKeys.tenantId, tenantId), eq(apiKeys.revokedBy, targetUserId)),
+    );
+  // Bookkeeping only (who registered the machine/service caller, #1473);
+  // nulled, the row itself belongs to the organisation.
+  await tx
+    .update(registeredServices)
+    .set({ createdBy: null })
+    .where(
+      and(
+        eq(registeredServices.tenantId, tenantId),
+        eq(registeredServices.createdBy, targetUserId),
+      ),
     );
 
   await tx

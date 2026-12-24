@@ -41,6 +41,7 @@ import {
   onCallSchedules,
   orgDirectorySyncRuns,
   orgEmployees,
+  registeredServices,
   savedViews,
   scheduleRules,
   services,
@@ -204,6 +205,15 @@ function buildSectionList(): readonly SectionSpec[] {
         "revokedBy",
       ],
       userColumns: [{ key: "createdBy" }, { key: "revokedBy" }],
+      orderBy: "id",
+    },
+    {
+      // Org-owned machine/service caller registry (#1473); records which user
+      // registered the service. Omits contactEmail (ops contact, not the user's).
+      name: "registeredServices",
+      table: registeredServices,
+      keys: ["id", "name", "status", "createdBy", "createdAt", "updatedAt"],
+      userColumns: [{ key: "createdBy" }],
       orderBy: "id",
     },
     {
