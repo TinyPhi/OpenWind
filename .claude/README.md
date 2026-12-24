@@ -33,18 +33,45 @@ the default, not a hard wall (see "guardrails, not barricades" above):
 ```
  PLAN ─────────► CODE ─────────► REVIEW ─────────► DOCS ─────────► SHIP
  freeze+approve   all edits +     one /review at    docs/** or an   typecheck+lint+test+
- acceptance       tests first     the end (+        explicit skip   test:isolation, marker,
+ acceptance       tests first     the end (+        explicit skip   test:isolation,
  criteria         (no mid-review) /security-review) reason          commit, structured PR
       │                │                │                │                │
   plan.json       EDIT GATE        REVIEW GATE      (checked at      COMMIT GATE
   (approved)      needs approved   needs plan+code+  commit time)    needs review.json +
                   plan.json        tests → review.json               docs-updated.json (both
-                                                                       matching diff) + marker
+                                                                       matching diff)
 ```
 
 The discipline lives **inside the existing skills** — `/spec-tasks` (or the `openwind-loop` pick
 step) freezes the plan, `/review` + `/security-review` produce the review, `write-docs-marker.sh`
 confirms docs kept pace, the loop's commit procedure ships. No new skill to learn.
+
+### Docs-only fast path
+
+A commit whose whole diff is Markdown under `changelog.d/`, `docs/tracker/week-log/` or the general docs
+needs no plan-lock, review, docs marker or `approve-ship`: `commit-gate.sh` lets it through. Specs
+(`docs/specs/`), ADRs (`docs/decisions/`), the rest of `docs/tracker/` and `docs/reviews/` keep the full gate, and
+so do images. CI and the PR review are the gate for prose, and prettier, `pnpm check-adr-references` and
+`pnpm pr:preflight` still apply. The fast path is refused unless the whole command is a bare `git commit`
+(optionally after `cd <dir> &&` or with `-C <dir>`) with plain or quoted words after it: a chained command,
+`sh -c`, `eval`, `-c alias.…`, a `$(…)` message or a redirect sends it to the full gate, because anything more
+could change what lands after the check runs. It is also refused when the commit amends (any spelling of
+`--amend`, quoted or abbreviated), runs during a merge, adds a symlink or an executable, or when the index differs
+from the working tree (code staged earlier cannot ride along). So write a docs commit message with `-m "…"` or
+`-F file`, not a command substitution. It does not cover `.claude/`, `.github/`, `CLAUDE.md`, scripts, code or
+config. It is not a bypass and writes nothing to `bypass.log`.
+
+**What the hook is for.** It is a guardrail against an agent's accidents, not a security boundary. A command built
+to get around it is out of scope: CI, code-owner review and the PR review are the gate for that. A later change to
+a hook is judged against the same bar.
+
+**Trial.** The fast path is on trial. Review it on 2027-01-24: compare the commit-gate entries in
+`.claude/state/bypass.log` and the friction notes in the week-log with the month before, and keep the fast path only
+if the bypasses fell.
+
+The fast path trusts the path rule, not the content: a docs-only commit that edits an ADR is still stopped by
+`protected-paths` on the edit, and CODEOWNERS plus the PR review cover what the hook cannot see. A merge commit
+that only resolves a docs conflict still takes the full gate (#1488).
 
 ### Docs stay in sync, commit by commit
 
@@ -66,8 +93,8 @@ faked is the **human review on the pull request**, which branch protection requi
 the real gate.
 
 Both keypresses can be graduated to standing trust by the owner: `OPENWIND_PLAN_AUTOPASS=1` skips
-`approve-plan` and `OPENWIND_AUTOPASS=1` skips `approve-ship`. The plan-lock, review, docs marker
-and ship marker are all still required, so neither is logged as a bypass.
+`approve-plan` and `OPENWIND_AUTOPASS=1` skips `approve-ship`. The plan-lock, review and docs marker
+are all still required, so neither is logged as a bypass.
 
 1. **Approve the freeze** (start) — the agent drafts `plan.json`; you type `approve-plan` in chat to
    unlock source edits. The agent's `write-plan.sh approve` is refused (it must ask you).
@@ -76,22 +103,21 @@ and ship marker are all still required, so neither is logged as a bypass.
 
 ## Hooks
 
-| Hook                   | Event / matcher           | What it does                                                                                                                                                          | Block?      | Bypass (logged)                                        |
-| ---------------------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | ------------------------------------------------------ |
-| `edit-gate.sh`         | PreToolUse `Write\|Edit`  | no edits to `apps/`·`packages/`·`modules/` without an **approved** `plan.json`                                                                                        | hard        | `OPENWIND_GATE=off`                                    |
-| `commit-gate.sh`       | PreToolUse `Bash`         | no `git commit` without a fresh marker, a review matching the diff, a docs marker matching the diff, **and** the human `approve-ship`                                 | hard        | `SHIP_BYPASS=1`                                        |
-| `push-gate.sh`         | PreToolUse `Bash`         | no `git push` while an unpushed commit message fails commitlint (`scripts/pr-preflight.sh --quick`); a command that commits and pushes together is blocked too        | hard        | `SHIP_BYPASS=1`                                        |
-| `ship-cleanup.sh`      | PostToolUse `Bash`        | deletes the marker + docs marker + done-sentinel after a commit (one-shot)                                                                                            | —           | —                                                      |
-| `destructive-guard.sh` | PreToolUse `Bash`         | blocks `rm -rf` on risky paths, `DROP`/`TRUNCATE TABLE`, `--no-verify`, `push --force`                                                                                | default     | subshell/wrapper (like all hooks)                      |
-| `protected-paths.sh`   | PreToolUse `Write\|Edit`  | blocks edits on `main`/`develop` (the edited file's own worktree branch), `modules/*.ts`, ADRs, `.github/workflows/*`, `.env*`; files outside the repo are ungoverned | hard        | `OPENWIND_OFFLIMITS=ack`, `OPENWIND_ALLOW_MODULE_TS=1` |
-| `verify-stop.sh`       | Stop                      | only when a `claimed-done` sentinel exists: blocks a _false_ "done" if the pipeline did not finish (cheap check; does **not** re-run typecheck)                       | conditional | clear the sentinel                                     |
-| `session-start.sh`     | SessionStart              | injects the rules into context each session                                                                                                                           | —           | —                                                      |
-| `write-plan.sh`        | helper                    | drafts `plan.json` (Plan stage); approval is human-only via `approve-plan`                                                                                            | —           | —                                                      |
-| `write-review.sh`      | helper                    | writes `review.json` after `/review` (enforces plan+diff+tests)                                                                                                       | —           | —                                                      |
-| `write-docs-marker.sh` | helper                    | writes `docs-updated.json` (Docs stage) — `--touched` records doc files in the diff, `--skip "<reason>"` justifies none                                               | —           | —                                                      |
-| `write-ship-marker.sh` | helper                    | writes `ship-ready.json` right before commit                                                                                                                          | —           | —                                                      |
-| `post-edit.sh`         | PostToolUse `Write\|Edit` | ESLint (`--max-warnings=0`) on the edited `.ts`/`.tsx`, exit 2 on a finding; reminder to add isolation tests after a new migration `.sql`                             | feedback    | —                                                      |
-| `precompact-state.sh`  | PreCompact                | prints the branch's plan-lock approval and unmet acceptance criteria into the compaction summary so gate state survives compaction                                    | —           | —                                                      |
+| Hook                   | Event / matcher           | What it does                                                                                                                                                              | Block?      | Bypass (logged)                                        |
+| ---------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | ------------------------------------------------------ |
+| `edit-gate.sh`         | PreToolUse `Write\|Edit`  | no edits to `apps/`·`packages/`·`modules/` without an **approved** `plan.json`                                                                                            | hard        | `OPENWIND_GATE=off`                                    |
+| `commit-gate.sh`       | PreToolUse `Bash`         | no `git commit` without everything staged, a review matching the diff, a docs marker matching the diff, **and** the human `approve-ship`; a docs-only diff is let through | hard        | `SHIP_BYPASS=1`                                        |
+| `push-gate.sh`         | PreToolUse `Bash`         | no `git push` while an unpushed commit message fails commitlint (`scripts/pr-preflight.sh --quick`); a command that commits and pushes together is blocked too            | hard        | `SHIP_BYPASS=1`                                        |
+| `ship-cleanup.sh`      | PostToolUse `Bash`        | deletes the review + docs marker + pass-approval + done-sentinel after a commit (one-shot)                                                                                | —           | —                                                      |
+| `destructive-guard.sh` | PreToolUse `Bash`         | blocks `rm -rf` on risky paths, `DROP`/`TRUNCATE TABLE`, `--no-verify`, `push --force`                                                                                    | default     | subshell/wrapper (like all hooks)                      |
+| `protected-paths.sh`   | PreToolUse `Write\|Edit`  | blocks edits on `main`/`develop` (the edited file's own worktree branch), `modules/*.ts`, ADRs, `.github/workflows/*`, `.env*`; files outside the repo are ungoverned     | hard        | `OPENWIND_OFFLIMITS=ack`, `OPENWIND_ALLOW_MODULE_TS=1` |
+| `verify-stop.sh`       | Stop                      | only when a `claimed-done` sentinel exists: blocks a _false_ "done" if the pipeline did not finish (cheap check; does **not** re-run typecheck)                           | conditional | clear the sentinel                                     |
+| `session-start.sh`     | SessionStart              | injects the rules into context each session                                                                                                                               | —           | —                                                      |
+| `write-plan.sh`        | helper                    | drafts `plan.json` (Plan stage); approval is human-only via `approve-plan`                                                                                                | —           | —                                                      |
+| `write-review.sh`      | helper                    | writes `review.json` after `/review` (enforces plan+diff+tests)                                                                                                           | —           | —                                                      |
+| `write-docs-marker.sh` | helper                    | writes `docs-updated.json` (Docs stage) — `--touched` records doc files in the diff, `--skip "<reason>"` justifies none                                                   | —           | —                                                      |
+| `post-edit.sh`         | PostToolUse `Write\|Edit` | ESLint (`--max-warnings=0`) on the edited `.ts`/`.tsx`, exit 2 on a finding; reminder to add isolation tests after a new migration `.sql`                                 | feedback    | —                                                      |
+| `precompact-state.sh`  | PreCompact                | prints the branch's plan-lock approval and unmet acceptance criteria into the compaction summary so gate state survives compaction                                        | —           | —                                                      |
 
 Plus `approval-gate.sh` (UserPromptSubmit) — the human-only approval path (`approve-plan` /
 `approve-ship`) — and `mark-done.sh` — the helper the agent runs to assert completion (writes the
@@ -133,7 +159,7 @@ Trust notes, because each of these runs with your permissions:
 ## State (`.claude/state/`, gitignored)
 
 Keyed by branch, never committed: `plan/<branch-slug>.json`, `review/<branch-slug>.json`,
-`docs-updated/<branch-slug>.json`, `ship-ready/<branch-slug>.json`, `pass-approved/<branch-slug>.json`,
+`docs-updated/<branch-slug>.json`, `pass-approved/<branch-slug>.json`,
 `claimed-done/<branch-slug>` (plus a shared `bypass.log`). Because `plan/` is gitignored, the
 commit step copies its acceptance criteria into the **PR body** so human reviewers see the frozen
 contract.
@@ -173,12 +199,12 @@ matches nothing approves nothing.
 
 **State files are still not locked.** `.claude/state/` has no file locking. Two concurrent
 sessions on the _same_ branch in the _same_ worktree share that branch's `plan/`, `review/`,
-`ship-ready/`, and `pass-approved/` files. The failure modes are conservative (one session's stale
-marker blocks the other) — use separate worktrees per concurrent branch (see git-conventions.md)
+and `pass-approved/` files. The failure modes are conservative (one session's stale
+review blocks the other) — use separate worktrees per concurrent branch (see git-conventions.md)
 to avoid this entirely, which the fixes above now make load-bearing rather than best-effort.
 
-**`pass-approved/<branch>.json` is not snapshotted by the marker.** The commit-gate checks
-pass-approval at commit time, independently of when the marker was written. If that file is
-cleared between marker-write and commit (e.g., `ship-cleanup.sh` fires on an unrelated failed
+**`pass-approved/<branch>.json` is not snapshotted by the review.** The commit-gate checks
+pass-approval at commit time, independently of when the review was written. If that file is
+cleared between review-write and commit (e.g., `ship-cleanup.sh` fires on an unrelated failed
 commit), the human needs to type `approve-ship` again. The conservative failure mode is correct —
 this note is here so it doesn't surprise you.

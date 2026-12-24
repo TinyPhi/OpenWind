@@ -119,12 +119,10 @@ skill to learn):
 5. **Present the pass to the human; they type `approve-ship` in chat** to approve it — the agent
    must not self-approve. The commit gate stays blocked until that approval matches the diff. Required
    on every commit until the owner sets `OPENWIND_AUTOPASS=1`.
-6. Stage explicitly (never `git add -A`). Add a new dated file under
+6. Stage every change you made, by path (the commit gate needs a fully staged tree; `git status` must show nothing unstaged). Add a new dated file under
    `docs/tracker/week-log/` (see its README — never edit `week-log/archive/week-log.md`, it's frozen history)
    and update your track's own row in `roadmap-tracker.md`.
-7. `.claude/hooks/write-ship-marker.sh` — **write the marker LAST**, after the exit condition and
-   review have finished, so its 60-min window covers only stage→commit, not the (possibly slow)
-   test run. Then `git commit` (Conventional Commits, lowercase subject). Use a **valid scope from
+7. Stage everything, write the review and docs markers after the exit condition has passed, then `git commit` (Conventional Commits, lowercase subject). Use a **valid scope from
    the project's commitlint config** (e.g. `dx` for tooling) — `claude` is not allowed and CI will reject it.
 8. Push, open a structured PR (paste the plan-lock acceptance criteria into the PR body).
 9. **Monitor CI to green — this is part of raising the PR, not optional.** Poll the PR checks until

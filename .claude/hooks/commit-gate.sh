@@ -1,10 +1,18 @@
 #!/usr/bin/env bash
 # commit-gate.sh — PreToolUse(Bash)
 # Hard-blocks `git commit` unless ALL of these are fresh for this branch:
-#   - ship-ready.json    (staged_tree_sha matches `git diff --staged`, age <= 60m)
+#   - everything is staged (`git diff HEAD` equals `git diff --staged`), so the review covers exactly what lands
 #   - review.json        (diff_sha matches `git diff HEAD` — review covers the committed code)
 #   - docs-updated.json  (diff_sha matches `git diff HEAD` — docs kept in sync, or an explicit skip reason)
-# Realises the "Ship stage needs a passing Review + Docs + marker". Exit 2 = block.
+#   - the human's `approve-ship` for this diff, unless OPENWIND_AUTOPASS=1
+# Exit 2 = block.
+#
+# Docs-only fast path: a commit whose whole diff is Markdown under changelog.d/, docs/tracker/week-log/ or the
+# general docs (not docs/specs/, docs/decisions/, docs/tracker/ or docs/reviews/) needs none of the above. CI and the
+# PR review are the gate for prose. The command must be a bare `git commit` (see BARE_COMMIT below), and the path is
+# refused when the commit amends, adds a symlink or an executable, when the index differs from the working tree, or
+# when anything else is touched, so it cannot be used to carry code through. It does not apply to .claude/, .github/,
+# CLAUDE.md or any code or config. This hook is a guardrail against an agent's accidents (see .claude/README.md).
 #
 # Worktree-aware: this hook is spawned with cwd == the main checkout regardless of what
 # the actual Bash command targets (the harness resets the session shell's cwd after every
@@ -45,16 +53,36 @@ if (process.env.SHIP_BYPASS === "1" || /(?:^|[;&|]|\s)SHIP_BYPASS=1\s+(?:[A-Za-z
 function sha(gitArgs) {
   return ctx.sha256(ctx.shBuf("git " + gitArgs, repo));
 }
+// Docs-only fast path (see the header). The gate runs BEFORE the command, so anything the same command
+// does to the index is invisible here: refuse the fast path when it could change what gets committed.
+// The command must be a commit and nothing else. Anything more in the same command (a second git command,
+// sh -c or eval, an alias, a command substitution, a redirect) could change what is committed after this
+// check runs, and quoted spans are exactly where such a thing hides. So the fast path takes only
+// [cd <dir> &&] git [-C <dir>] commit followed by plain or quoted words: inside double quotes no dollar
+// sign, backtick or backslash; no control operator, redirect, newline or environment assignment outside them.
+const ARG = /(?:"[^"$`\\]*"|\x27[^\x27]*\x27|[^\s;&|<>(){}`$\\"\x27]+)/.source;
+const SP = "[ \\t]+";
+const BARE_COMMIT = new RegExp("^(?:cd" + SP + ARG + SP + "&&" + SP + ")?git(?:" + SP + "-C" + SP + ARG + ")?" + SP + "commit(?:" + SP + ARG + ")*[ \\t]*$");
+// Prose the owner has put on the fast path. Specs, ADRs, the tracker and review findings keep the full gate.
+const FAST_PATH_DOC = /^(?:changelog\.d\/.+\.md|docs\/tracker\/week-log\/.+\.md|docs\/(?!specs\/|decisions\/|tracker\/|reviews\/).+\.md)$/i;
+function docsOnlyCommit() {
+  if (!BARE_COMMIT.test(cmd.trim())) return false;
+  // Git takes any unambiguous prefix of --amend, and a quoted spelling is not seen once quotes are stripped, so look at the raw text.
+  if (/--am/.test(cmd)) return false;
+  const mergeHead = ctx.sh("git rev-parse --git-path MERGE_HEAD", repo);
+  if (mergeHead && fs.existsSync(require("path").resolve(repo, mergeHead))) return false;
+  // What lands is the index, what the checks below read is the working tree: they must be the same, so
+  // code staged earlier cannot ride along behind a doc edit.
+  if (sha("diff HEAD") !== sha("diff --staged")) return false;
+  // A symlink, a submodule or an executable named like a doc is not prose.
+  if (ctx.sh("git diff HEAD --raw --no-renames", repo).split("\n").some((l) => /^:(?:120000|160000|100755) |^:\d{6} (?:120000|160000|100755) /.test(l))) return false;
+  const files = ctx.sh("git diff HEAD --name-only --no-renames", repo).split("\n").filter(Boolean);
+  if (files.length === 0 || !files.every((f) => FAST_PATH_DOC.test(f))) return false;
+  return true;
+}
+if (docsOnlyCommit()) process.exit(0);
 const branch = ctx.branchOf(repo);
 const fails = [];
-// Marker
-const marker = ctx.readJSON(ctx.statePath(repo, "ship-ready", branch));
-if (!marker) fails.push("no ship marker (run the commit procedure: it writes the marker right before commit)");
-else {
-  const ageMin = (Date.now() - Date.parse(marker.timestamp_iso || 0)) / 60000;
-  if (!(ageMin <= 60)) fails.push("ship marker is " + Math.round(ageMin) + " min old (>60); re-run the commit procedure");
-  else if (marker.staged_tree_sha !== sha("diff --staged")) fails.push("staged tree changed since the marker was written; re-stage and re-run the commit procedure");
-}
 // Everything must be staged: the reviewed tree (diff HEAD) must equal the committed tree
 // (diff --staged), so the review covers exactly what lands. Blocks partial/forgotten staging.
 if (sha("diff HEAD") !== sha("diff --staged")) fails.push("unstaged changes present - stage or stash them so the review covers exactly what is committed");
@@ -81,7 +109,8 @@ if (process.env.OPENWIND_AUTOPASS !== "1") {
 if (fails.length === 0) process.exit(0);
 process.stderr.write(
   "COMMIT GATE - blocked git commit on " + branch + " (repo: " + repo + ")\n- " + fails.join("\n- ") + "\n" +
-  "Complete the pipeline: finish all edits -> /review (writes review.json) -> write-docs-marker.sh -> write-ship-marker.sh -> commit.\n" +
+  "Complete the pipeline: finish all edits -> stage every change -> /review, then write-review.sh -> write-docs-marker.sh -> commit.\n" +
+  "A diff of only Markdown under changelog.d/, the week-log or general docs needs none of this (see .claude/README.md).\n" +
   "Bootstrap/hotfix bypass (logged): SHIP_BYPASS=1 git commit ...\n"
 );
 process.exit(2);

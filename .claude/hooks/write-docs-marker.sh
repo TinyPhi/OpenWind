@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # write-docs-marker.sh — helper for the DOCS stage, run after /review and before
-# write-ship-marker.sh. Confirms relevant docs were updated alongside this diff, or
+# the commit. Confirms relevant docs were updated alongside this diff, or
 # records an explicit justification for why none were needed. Realises "docs stay in
 # sync with code, commit by commit" as part of the Plan -> Code -> Review -> Docs -> Ship
 # pipeline. Binds to `git diff HEAD` like review.json does.

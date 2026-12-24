@@ -6,6 +6,10 @@
 # assertions are skipped locally when the working tree has uncommitted changes — they
 # always run in CI's clean checkout. No network. Side effects (a temp file + .claude/state)
 # are cleaned up on exit (existing .claude/state is saved and restored).
+# Running it on a machine with other worktrees: a plan-lock or review pending in another worktree makes
+# the bare "approve-plan" and "approve-ship" prompts ambiguous. On one such machine three tests (the dod_met
+# default, the approve-plan stamp and edit-gate after approval) failed on the unmodified branch too, most
+# likely for that reason. If they fail locally, rerun in a clean clone; CI's clean checkout is the reference run.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)" || exit 1
 # Hermetic: an owner's graduated-trust and bypass switches (in the shell or in settings.local.json), and a
@@ -16,6 +20,7 @@ H=.claude/hooks
 PASS=0
 FAIL=0
 TMP=.claude/_hooktest_tmp.ts
+DOCTMP=docs/_hooktest_tmp.md
 
 # State is keyed by branch (.claude/state/<kind>/<branch-slug>.json) — resolve this
 # checkout's slug once so every path below points at the file the hooks actually use.
@@ -23,7 +28,6 @@ BRANCH="$(git rev-parse --abbrev-ref HEAD)"
 SLUG="$(node -e 'console.log(require(require("path").resolve(process.argv[1],"lib/context.js")).slug(process.argv[2]))' "$H" "$BRANCH")"
 PLAN_JSON=".claude/state/plan/$SLUG.json"
 REVIEW_JSON=".claude/state/review/$SLUG.json"
-SHIP_READY_JSON=".claude/state/ship-ready/$SLUG.json"
 PASS_APPROVED_JSON=".claude/state/pass-approved/$SLUG.json"
 CLAIMED_DONE=".claude/state/claimed-done/$SLUG"
 
@@ -41,8 +45,8 @@ if [ -d .claude/state ]; then
 fi
 
 cleanup() {
-  git reset -q -- "$TMP" 2>/dev/null || true
-  rm -f "$TMP"
+  git reset -q -- "$TMP" "$DOCTMP" 2>/dev/null || true
+  rm -f "$TMP" "$DOCTMP"
   rm -rf .claude/state
   if [ -n "${_STATE_BACKUP:-}" ] && [ -d "$_STATE_BACKUP" ]; then
     mkdir -p .claude/state
@@ -156,21 +160,25 @@ echo "verify-stop (sentinel-gated):"
 ck 0 "no claimed-done sentinel -> allows stop" "$(hook verify-stop.sh '{"hook_event_name":"Stop"}')"
 
 echo "ship-cleanup (clean up only when commit landed):"
-mkdir -p "$(dirname "$SHIP_READY_JSON")" "$(dirname "$CLAIMED_DONE")"
+mkdir -p "$(dirname "$REVIEW_JSON")" "$(dirname "$CLAIMED_DONE")"
 HEAD=$(git rev-parse HEAD)
-printf '{"branch":"%s","head_sha":"%s","staged_tree_sha":"z","timestamp_iso":"2026-01-01T00:00:00Z"}' "$BRANCH" "$HEAD" >"$SHIP_READY_JSON"
+printf '{"branch":"%s","head_sha":"%s","diff_sha":"z"}' "$BRANCH" "$HEAD" >"$REVIEW_JSON"
 printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git commit -m x"}}' | "$H/ship-cleanup.sh" >/dev/null 2>&1
-[ -f "$SHIP_READY_JSON" ]
-ck 0 "keeps marker when HEAD unchanged (commit failed)" $?
-printf '{"branch":"%s","head_sha":"deadbeef","staged_tree_sha":"z","timestamp_iso":"2026-01-01T00:00:00Z"}' "$BRANCH" >"$SHIP_READY_JSON"
+[ -f "$REVIEW_JSON" ]
+ck 0 "keeps review when HEAD unchanged (commit failed)" $?
+printf '{"branch":"%s","head_sha":"deadbeef","diff_sha":"z"}' "$BRANCH" >"$REVIEW_JSON"
 printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git commit -m x"}}' | "$H/ship-cleanup.sh" >/dev/null 2>&1
-[ -f "$SHIP_READY_JSON" ]
-ck 1 "deletes marker when HEAD advanced (commit landed)" $?
-rm -f "$SHIP_READY_JSON"
+[ -f "$REVIEW_JSON" ]
+ck 1 "deletes review when HEAD advanced (commit landed)" $?
+printf '{"branch":"%s","diff_sha":"z"}' "$BRANCH" >"$REVIEW_JSON"
+printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git commit -m x"}}' | "$H/ship-cleanup.sh" >/dev/null 2>&1
+[ -f "$REVIEW_JSON" ]
+ck 0 "keeps review that records no HEAD (nothing proves the commit landed)" $?
+rm -f "$REVIEW_JSON"
 : >"$CLAIMED_DONE"
 printf '%s' '{"tool_name":"Bash","tool_input":{"command":"SHIP_BYPASS=1 git commit -m x"}}' | "$H/ship-cleanup.sh" >/dev/null 2>&1
 [ -f "$CLAIMED_DONE" ]
-ck 0 "keeps claimed-done when no marker (bypass path)" $?
+ck 0 "keeps claimed-done when no review (bypass and docs-only paths)" $?
 
 echo "commit-gate B2 / write-review dod_met (with a controlled diff):"
 printf 'export const _t = 1;\n' >"$TMP"
@@ -237,11 +245,11 @@ else
   echo "  skip  two-pending approve-plan (could not create a test worktree in this environment)"
 fi
 
-echo "approve-ship guard (no marker = no pass-approved written):"
-rm -f "$SHIP_READY_JSON" "$PASS_APPROVED_JSON"
+echo "approve-ship guard (no review = no pass-approved written):"
+rm -f "$REVIEW_JSON" "$PASS_APPROVED_JSON"
 printf '%s' '{"prompt":"how does approve-ship work?"}' | "$H/approval-gate.sh" >/dev/null 2>&1
 [ -f "$PASS_APPROVED_JSON" ]
-ck 1 "approve-ship keyword in question does NOT write pass-approved without a marker" $?
+ck 1 "approve-ship keyword in question does NOT write pass-approved without a review" $?
 
 echo "human pass-approval + full gate chain:"
 printf 'export const _h = 1;\n' >"$TMP"
@@ -249,7 +257,6 @@ git add "$TMP"
 printf '%s' '{"dod_met":true}' | "$H/write-review.sh" - --allow-no-tests >/dev/null 2>&1
 docsmarker_out=$("$H/write-docs-marker.sh" --skip "hook test fixture, no doc surface" 2>&1); docsmarker_rc=$?
 [ "$docsmarker_rc" != "0" ] && printf 'write-docs-marker.sh exit=%s: %s\n' "$docsmarker_rc" "$docsmarker_out" >&2
-"$H/write-ship-marker.sh" >/dev/null 2>&1
 no_pass=$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git commit -m x"}}' | "$H/commit-gate.sh" 2>&1)
 printf '%s' "$no_pass" | grep -q "no human pass-approval"
 ck 0 "commit blocked without human pass-approval" $?
@@ -259,7 +266,7 @@ if [ -n "$OTHER" ]; then
   echo "  skip  full-chain ALLOW assertions (working tree has uncommitted changes; these always run in CI's clean checkout — see header note)"
 else
   with_pass_out=$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git commit -m x"}}' | "$H/commit-gate.sh" 2>&1); with_pass=$?
-  ck 0 "full gate chain ALLOWS commit (plan+review+dod+marker+pass-approval, fully staged)" "$with_pass"
+  ck 0 "full gate chain ALLOWS commit (plan+review+dod+docs marker+pass-approval, fully staged)" "$with_pass"
   [ "$with_pass" != "0" ] && printf '%s\n' "$with_pass_out" >&2
   rm -f "$PASS_APPROVED_JSON"
   autopass_out=$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git commit -m x"}}' | OPENWIND_AUTOPASS=1 "$H/commit-gate.sh" 2>&1); autopass=$?
@@ -375,6 +382,95 @@ guardrails() {
 ck 0 "colocated route unit test is not treated as a new route" "$(guardrails apps/api/src/routes/foo/bar.test.ts)"
 # Paired with its unit test so only the isolation check can fail here.
 ck 1 "new route file without an isolation test still fails" "$(guardrails apps/api/src/routes/foo/bar.ts apps/api/src/routes/foo/bar.test.ts)"
+
+echo "docs-only fast path (a diff of only week-log, changelog.d/ or general docs Markdown):"
+rm -rf .claude/state
+git reset -q -- "$TMP" 2>/dev/null || true
+rm -f "$TMP"
+gc() { printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "$1" | "$H/commit-gate.sh" >/dev/null 2>&1; echo $?; }
+printf '# t\n' >"$DOCTMP"
+git add "$DOCTMP"
+printf 'export const _d = 1;\n' >"$TMP"
+git add "$TMP"
+ck 2 "docs plus a code file is blocked" "$(gc 'git commit -m x')"
+git reset -q -- "$TMP"
+rm -f "$TMP"
+ck 2 "docs-only is blocked when the same command stages more (git add && git commit)" "$(gc 'git add apps/x.ts && git commit -m x')"
+ck 2 "docs-only is blocked on --amend" "$(gc 'git commit --amend --no-edit')"
+git reset -q -- "$DOCTMP"
+rm -f "$DOCTMP"
+printf '# t\n' >.claude/_hooktest_tmp.md
+git add .claude/_hooktest_tmp.md
+ck 2 ".claude/ Markdown is not on the fast path" "$(gc 'git commit -m x')"
+git reset -q -- .claude/_hooktest_tmp.md
+rm -f .claude/_hooktest_tmp.md
+ln -s ../.claude/hooks/commit-gate.sh "$DOCTMP"
+git add "$DOCTMP"
+ck 2 "a symlink named like a doc is not on the fast path" "$(gc 'git commit -m x')"
+git reset -q -- "$DOCTMP"
+rm -f "$DOCTMP"
+printf '# t\n' >"$DOCTMP"
+git add "$DOCTMP"
+ck 2 "docs-only is blocked when the command swaps the index (GIT_INDEX_FILE)" "$(gc 'GIT_INDEX_FILE=/tmp/i git commit -m x')"
+ck 2 "docs-only is blocked when a quoted shell stages more (sh -c)" "$(gc "sh -c 'git add apps/x.ts'; git commit -m x")"
+ck 2 "docs-only is blocked when eval stages more" "$(gc "eval 'git add apps/x.ts'; git commit -m x")"
+ck 2 "docs-only is blocked when an alias is defined for the commit" "$(gc 'git -c alias.ci=add commit -m x')"
+ck 2 "docs-only is blocked when a command is chained after the commit" "$(gc 'git commit -m x && git push')"
+printf 'export const _d = 1;\n' >"$TMP"
+git add "$TMP"
+rm -f "$TMP"
+ck 2 "docs-only is blocked when staged code is absent from the working tree" "$(gc 'git commit -m x')"
+git reset -q -- "$TMP"
+printf 'x' >docs/_hooktest_img.png
+git add docs/_hooktest_img.png
+ck 2 "an image is not on the fast path" "$(gc 'git commit -m x')"
+git reset -q -- docs/_hooktest_img.png
+rm -f docs/_hooktest_img.png
+# A quoted or commented heredoc marker must not hide a real commit: both stay blocked, as on main.
+M3A=$(printf '{"tool_name":"Bash","tool_input":{"command":"echo \\"<<X\\"\\ngit commit -m y\\nX"}}' | "$H/commit-gate.sh" >/dev/null 2>&1; echo $?)
+ck 2 "a quoted heredoc marker does not hide a commit" "$M3A"
+M3B=$(printf '{"tool_name":"Bash","tool_input":{"command":"true # <<X\\ngit commit -m y\\nX"}}' | "$H/commit-gate.sh" >/dev/null 2>&1; echo $?)
+ck 2 "a commented heredoc marker does not hide a commit" "$M3B"
+# The allow-case runs in a clean throwaway worktree with this checkout's hooks, so a dirty working tree
+# here cannot skip it.
+FP_WT="$(mktemp -d)/ow-hooktest-fastpath"
+if git worktree add -q --detach "$FP_WT" HEAD >/dev/null 2>&1; then
+  ORIG="$PWD"
+  fp() { (cd "$FP_WT" && CLAUDE_PROJECT_DIR="$ORIG" bash "$ORIG/$H/commit-gate.sh" >/dev/null 2>&1 <<<"$1"; echo $?); }
+  printf '# t\n' >"$FP_WT/docs/_hooktest_tmp.md"
+  git -C "$FP_WT" add docs/_hooktest_tmp.md
+  ck 0 "docs-only diff commits with no plan, review or marker" "$(fp '{"tool_name":"Bash","tool_input":{"command":"git commit -m x"}}')"
+  ck 0 "docs-only diff commits through a leading cd" "$(fp '{"tool_name":"Bash","tool_input":{"command":"cd . && git commit -m x"}}')"
+  ck 2 "a second command on the next line leaves the fast path" "$(fp '{"tool_name":"Bash","tool_input":{"command":"git commit -m x\ngit push"}}')"
+  ck 2 "a message with a command substitution leaves the fast path" "$(fp '{"tool_name":"Bash","tool_input":{"command":"git commit -m \"$(cat f)\""}}')"
+  ck 2 "an abbreviated --amend leaves the fast path" "$(fp '{"tool_name":"Bash","tool_input":{"command":"git commit --amen -m x"}}')"
+  ck 2 "a quoted --amend leaves the fast path" "$(fp '{"tool_name":"Bash","tool_input":{"command":"git commit \u0027--amend\u0027 -m x"}}')"
+  ck 2 "a plain --amend leaves the fast path" "$(fp '{"tool_name":"Bash","tool_input":{"command":"git commit --amend -m x"}}')"
+  git -C "$FP_WT" reset -q -- docs/_hooktest_tmp.md
+  rm -f "$FP_WT/docs/_hooktest_tmp.md"
+  # Which docs are on the fast path: the week-log, changelog fragments and general docs. Specs, ADRs, the
+  # tracker and review findings keep the full gate. One staged file per case.
+  mkdir -p "$FP_WT/changelog.d" "$FP_WT/docs/tracker/week-log" "$FP_WT/docs/specs" "$FP_WT/docs/decisions" "$FP_WT/docs/reviews"
+  for p in changelog.d/_hooktest_tmp.md docs/tracker/week-log/_hooktest_tmp.md docs/runbooks/_hooktest_tmp.md \
+    docs/specs/_hooktest_tmp.md docs/decisions/_hooktest_tmp.md docs/tracker/_hooktest_tmp.md docs/reviews/_hooktest_tmp.md; do
+    mkdir -p "$FP_WT/$(dirname "$p")"
+    printf '# t\n' >"$FP_WT/$p"
+    git -C "$FP_WT" add "$p"
+    case "$p" in
+      changelog.d/* | docs/tracker/week-log/* | docs/runbooks/*) want=0 ;;
+      *) want=2 ;;
+    esac
+    ck "$want" "path rule: $p ($([ "$want" = 0 ] && echo fast path || echo full gate))" "$(fp '{"tool_name":"Bash","tool_input":{"command":"git commit -m x"}}')"
+    git -C "$FP_WT" reset -q -- "$p"
+    rm -f "$FP_WT/$p"
+  done
+  git worktree remove --force "$FP_WT" >/dev/null 2>&1
+else
+  echo "  skip  fast-path ALLOW assertions (could not create a test worktree in this environment)"
+fi
+rmdir "$(dirname "$FP_WT")" 2>/dev/null
+git reset -q -- "$DOCTMP"
+rm -f "$DOCTMP"
 
 echo ""
 echo "RESULT: $PASS passed, $FAIL failed"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ship-cleanup.sh — PostToolUse(Bash)
-# One-shot: after a `git commit` runs, delete the ship marker so it can never be
-# reused for a second commit. Also clears the claimed-done sentinel (pipeline finished).
+# One-shot: after a `git commit` runs, delete the review, docs marker and human pass-approval so none
+# can be reused for a second commit. Also clears the claimed-done sentinel (pipeline finished).
 # Worktree-aware: resolves the same target repo/branch commit-gate used for this command
 # (see .claude/hooks/lib/context.js) so cleanup lands on the right worktree's state files.
 REPO="$(git rev-parse --show-toplevel 2>/dev/null || echo "${CLAUDE_PROJECT_DIR:-$PWD}")"
@@ -24,15 +24,15 @@ if (!gitSub(noStr, "commit")) process.exit(0);
 const targetDir = ctx.targetDirFromCommand(cmd, fallbackRepo);
 const repo = targetDir ? ctx.repoRootFromAnchor(targetDir, fallbackRepo) : fallbackRepo;
 const branch = ctx.branchOf(repo);
-// Clean up only when the commit verifiably landed: a marker exists AND HEAD advanced past the
-// HEAD it recorded. If there is no marker (e.g. the SHIP_BYPASS path writes none) or HEAD is
-// unchanged (commit rejected by husky), do NOT delete claimed-done — leave it for verify-stop,
+// Clean up only when the commit verifiably landed: a review exists AND HEAD advanced past the
+// HEAD it recorded (a review with no recorded HEAD proves nothing, so it does not count). If there is no review (the SHIP_BYPASS path and the docs-only fast path write none)
+// or HEAD is unchanged (commit rejected by husky), do NOT delete claimed-done — leave it for verify-stop,
 // which inspects the working tree and will block a false "done".
-const marker = ctx.readJSON(ctx.statePath(repo, "ship-ready", branch));
+const review = ctx.readJSON(ctx.statePath(repo, "review", branch));
 const head = ctx.sh("git rev-parse HEAD", repo);
-const committed = marker && marker.head_sha && head && head !== marker.head_sha;
+const committed = !!(review && head && review.head_sha && head !== review.head_sha);
 if (committed) {
-  try { fs.unlinkSync(ctx.statePath(repo, "ship-ready", branch)); } catch (e) {}
+  try { fs.unlinkSync(ctx.statePath(repo, "review", branch)); } catch (e) {}
   try { fs.unlinkSync(ctx.statePath(repo, "pass-approved", branch)); } catch (e) {}
   try { fs.unlinkSync(ctx.statePath(repo, "docs-updated", branch)); } catch (e) {}
   try { fs.unlinkSync(ctx.stateDir(repo, "claimed-done") + "/" + ctx.slug(branch)); } catch (e) {}
