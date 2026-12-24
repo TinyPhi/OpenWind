@@ -38,6 +38,7 @@ interface Args {
   packId: string;
   tenantId?: string | undefined;
   ownerUserId?: string | undefined;
+  actorSub?: string | undefined;
   dryRun: boolean;
   personas: Record<string, string>;
   wipe: boolean;
@@ -50,7 +51,7 @@ function usage(): never {
       "usage:",
       "  demo:validate <pack-id>",
       "  demo:apply <pack-id> --tenant <uuid> [--persona <id>=<userId> ...] [--wipe] [--grant-roles]",
-      "  demo:apply <pack-id> --tenant <uuid> --owner <userId> [--dry-run]   (solution mode)",
+      "  demo:apply <pack-id> --tenant <uuid> --owner <userId> --actor <sub/email> [--dry-run]   (solution mode)",
       "  demo:verify <pack-id> --tenant <uuid>",
     ].join("\n"),
   );
@@ -76,6 +77,7 @@ function parseArgs(argv: string[]): Args {
     const flag = rest[i];
     if (flag === "--tenant") args.tenantId = rest[++i];
     else if (flag === "--owner") args.ownerUserId = rest[++i];
+    else if (flag === "--actor") args.actorSub = rest[++i];
     else if (flag === "--dry-run") args.dryRun = true;
     else if (flag === "--persona") {
       const pair = rest[++i] ?? "";
@@ -163,6 +165,9 @@ function printResult(result: ApplyResult): void {
       out("Declared outbound actions:");
       for (const a of result.outboundActions) out(`  ${a}`);
     }
+    if (result.dryRun) {
+      out("Note: config/*.sql changes are not previewed in dry-run mode.");
+    }
     return;
   }
   out(
@@ -225,6 +230,9 @@ async function main(): Promise<void> {
     if (!args.ownerUserId) {
       throw new PackApplyError(["solution packs require --owner <userId>"]);
     }
+    if (!args.actorSub) {
+      throw new PackApplyError(["solution packs require --actor <sub/email>"]);
+    }
   }
 
   await assertApplicableTenant(
@@ -239,6 +247,7 @@ async function main(): Promise<void> {
     ...(args.ownerUserId !== undefined
       ? { ownerUserId: args.ownerUserId }
       : {}),
+    ...(args.actorSub !== undefined ? { actorSub: args.actorSub } : {}),
     dryRun: args.dryRun,
   });
   const grants = args.grantRoles ? await grantRoles(tenantId, result) : null;

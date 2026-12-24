@@ -8,6 +8,7 @@ import {
 
 const TENANT_ID = "11111111-1111-4111-8111-111111111111";
 const OWNER_ID = "owner-user-1";
+const ACTOR_SUB = "pa-99";
 
 // Track all mock DB state across calls.
 const mockState = {
@@ -52,6 +53,7 @@ const mockState = {
 const mockRecordPlatformAdminAction = vi.fn().mockResolvedValue(undefined);
 const mockWriteAuditEntry = vi.fn().mockResolvedValue(undefined);
 const mockExecuteRawInTenantContext = vi.fn().mockResolvedValue(undefined);
+const mockLoggerError = vi.fn();
 
 const TABLE_NAMES = {
   tenants: "tenants",
@@ -159,7 +161,11 @@ vi.mock("@platform/audit", () => ({
 }));
 
 vi.mock("@platform/logger", () => ({
-  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+  logger: {
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: (...args: unknown[]) => mockLoggerError(...args),
+  },
 }));
 
 vi.mock("@platform/config", () => ({
@@ -260,16 +266,26 @@ describe("solution pack apply", () => {
     );
   });
 
-  it("builds a NOT is_sandbox guard SQL for solution mode", () => {
+  it("builds a NOT is_sandbox guard SQL for solution mode and validates UUID", () => {
     const sql = realTenantGuardSql(TENANT_ID);
     expect(sql).toContain("NOT is_sandbox");
     expect(sql).toContain(TENANT_ID);
+    expect(() => realTenantGuardSql("not-a-uuid")).toThrow();
   });
 
   it("refuses solution apply when ownerUserId is missing", async () => {
     await expect(
-      applyPack(solutionPack(1), { tenantId: TENANT_ID }),
+      applyPack(solutionPack(1), { tenantId: TENANT_ID, actorSub: ACTOR_SUB }),
     ).rejects.toThrow("--owner");
+  });
+
+  it("refuses solution apply when actorSub is missing", async () => {
+    await expect(
+      applyPack(solutionPack(1), {
+        tenantId: TENANT_ID,
+        ownerUserId: OWNER_ID,
+      }),
+    ).rejects.toThrow("--actor");
   });
 
   it("treats re-applying the same version as a no-op", async () => {
@@ -277,6 +293,7 @@ describe("solution pack apply", () => {
     const result = await applyPack(solutionPack(1), {
       tenantId: TENANT_ID,
       ownerUserId: OWNER_ID,
+      actorSub: ACTOR_SUB,
     });
     expect(result.skipped).toBe(true);
     expect(mockState.insertedTables).toEqual([]);
@@ -289,9 +306,13 @@ describe("solution pack apply", () => {
     const result = await applyPack(solutionPack(1), {
       tenantId: TENANT_ID,
       ownerUserId: OWNER_ID,
+      actorSub: ACTOR_SUB,
       dryRun: true,
     });
     expect(result.dryRun).toBe(true);
+    expect(result.notes).toEqual([
+      "config/*.sql changes are not previewed in dry-run mode.",
+    ]);
     expect(result.plannedChanges).toEqual([
       { kind: "automation_rule", name: "Auto Hook", action: "add" },
     ]);
@@ -307,7 +328,7 @@ describe("solution pack apply", () => {
     const result = await applyPack(solutionPack(1), {
       tenantId: TENANT_ID,
       ownerUserId: OWNER_ID,
-      actorSub: "pa-99",
+      actorSub: ACTOR_SUB,
     });
     expect(result.skipped).toBe(false);
     expect(mockState.insertedTables).toContain(TABLE_NAMES.automationRules);
@@ -317,16 +338,18 @@ describe("solution pack apply", () => {
       expect.anything(),
       expect.objectContaining({
         tenantId: TENANT_ID,
+        actorId: ACTOR_SUB,
         action: "pack.applied",
         metadata: expect.objectContaining({
           packId: "acme-sol",
           version: 1,
           mode: "solution",
+          operatorActorSub: ACTOR_SUB,
         }),
       }),
     );
     expect(mockRecordPlatformAdminAction).toHaveBeenCalledWith({
-      actorSub: "pa-99",
+      actorSub: ACTOR_SUB,
       action: "pack.applied",
       targetTenantId: TENANT_ID,
       metadata: { packId: "acme-sol", version: 1, mode: "solution" },
@@ -370,6 +393,7 @@ describe("solution pack apply", () => {
     const okUpgrade = await applyPack(solutionPack(2, v2Actions), {
       tenantId: TENANT_ID,
       ownerUserId: OWNER_ID,
+      actorSub: ACTOR_SUB,
     });
     expect(okUpgrade.plannedChanges).toEqual([
       { kind: "automation_rule", name: "Auto Hook", action: "update" },
@@ -396,6 +420,7 @@ describe("solution pack apply", () => {
     const refused = await applyPack(solutionPack(2, v2Actions), {
       tenantId: TENANT_ID,
       ownerUserId: OWNER_ID,
+      actorSub: ACTOR_SUB,
       now,
     });
     expect(refused.refusedEdits).toHaveLength(1);
@@ -418,18 +443,96 @@ describe("solution pack apply", () => {
       applyPack(solutionPack(1), {
         tenantId: TENANT_ID,
         ownerUserId: OWNER_ID,
+        actorSub: ACTOR_SUB,
       }),
     ).rejects.toBeInstanceOf(PackApplyError);
     await expect(
       applyPack(solutionPack(1), {
         tenantId: TENANT_ID,
         ownerUserId: OWNER_ID,
+        actorSub: ACTOR_SUB,
       }),
     ).rejects.toThrow("cannot downgrade");
     expect(mockState.insertedTables).toEqual([]);
     expect(mockState.updatedTables).toEqual([]);
     expect(mockWriteAuditEntry).not.toHaveBeenCalled();
     expect(mockRecordPlatformAdminAction).not.toHaveBeenCalled();
+  });
+
+  it("does not run config SQL on downgrade or tenant-edited row; runs it inside tx on clean apply", async () => {
+    const packWithSql = (version: number) => {
+      const p = solutionPack(version);
+      p.configSql = [
+        {
+          file: "001_test.sql",
+          sql: "INSERT INTO some_config (tenant_id) VALUES ('{TENANT_ID}');",
+        },
+      ];
+      return p;
+    };
+
+    // 1. Downgrade: config SQL must not execute.
+    mockState.packVersionRow = { appliedVersion: 2, rowHashes: {} };
+    await expect(
+      applyPack(packWithSql(1), {
+        tenantId: TENANT_ID,
+        ownerUserId: OWNER_ID,
+        actorSub: ACTOR_SUB,
+      }),
+    ).rejects.toThrow("cannot downgrade");
+    expect(mockExecuteRawInTenantContext).not.toHaveBeenCalled();
+    expect(mockState.executeCalls).toEqual([]);
+
+    // 2. Tenant-edited row: config SQL must not execute.
+    const originalActions = [
+      { type: "webhook", config: { url: "https://ok.test" } },
+    ];
+    const hashV1 = automationRuleContentHash({
+      isEnabled: true,
+      triggerType: "workflow.transitioned",
+      triggerConfig: { to: "closed" },
+      conditions: null,
+      actions: originalActions,
+      priority: 1,
+    });
+    mockState.packVersionRow = {
+      appliedVersion: 1,
+      rowHashes: { "automation_rule:Auto Hook": hashV1 },
+    };
+    mockState.automationRows = [
+      {
+        id: "rule-1",
+        name: "Auto Hook",
+        isEnabled: true,
+        triggerType: "workflow.transitioned",
+        triggerConfig: { to: "closed" },
+        conditions: null,
+        actions: originalActions,
+        priority: 99,
+      },
+    ];
+    const refused = await applyPack(packWithSql(2), {
+      tenantId: TENANT_ID,
+      ownerUserId: OWNER_ID,
+      actorSub: ACTOR_SUB,
+    });
+    expect(refused.refusedEdits).toHaveLength(1);
+    expect(mockExecuteRawInTenantContext).not.toHaveBeenCalled();
+    // Only the advisory lock execute call ran inside tx; no config SQL executed.
+    expect(mockState.executeCalls).toHaveLength(1);
+
+    // 3. Clean apply: config SQL executes inside the guarded tx (not via executeRawInTenantContext).
+    mockState.packVersionRow = null;
+    mockState.automationRows = [];
+    mockState.executeCalls = [];
+    await applyPack(packWithSql(1), {
+      tenantId: TENANT_ID,
+      ownerUserId: OWNER_ID,
+      actorSub: ACTOR_SUB,
+    });
+    expect(mockExecuteRawInTenantContext).not.toHaveBeenCalled();
+    // Advisory lock + 1 config SQL statement.
+    expect(mockState.executeCalls).toHaveLength(2);
   });
 
   it("refuses schedule_rules overwrite on same-second 1-field edit", async () => {
@@ -492,6 +595,7 @@ describe("solution pack apply", () => {
     const result = await applyPack(pack, {
       tenantId: TENANT_ID,
       ownerUserId: OWNER_ID,
+      actorSub: ACTOR_SUB,
       now,
     });
     expect(result.refusedEdits).toHaveLength(1);
@@ -521,6 +625,7 @@ describe("solution pack apply", () => {
     const result = await applyPack(solutionPack(2), {
       tenantId: TENANT_ID,
       ownerUserId: OWNER_ID,
+      actorSub: ACTOR_SUB,
     });
     expect(result.refusedEdits).toEqual([
       {
@@ -530,5 +635,35 @@ describe("solution pack apply", () => {
       },
     ]);
     expect(mockState.updatedTables).toEqual([]);
+  });
+
+  it("logs logger.error when persisting last_error after a failed apply", async () => {
+    const pack = solutionPack(1);
+    pack.plan.automationRules = [];
+    pack.plan.scheduleRules = [
+      {
+        name: "Missing Type Rule",
+        cron: "0 9 * * *",
+        timezone: "UTC",
+        type: "DoesNotExist",
+        catchUp: false,
+        template: { title: "Check", due_days: 1, remark: "Scheduled" },
+      },
+    ];
+    await expect(
+      applyPack(pack, {
+        tenantId: TENANT_ID,
+        ownerUserId: OWNER_ID,
+        actorSub: ACTOR_SUB,
+      }),
+    ).rejects.toThrow("is missing or has no workflow");
+    expect(mockLoggerError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tenantId: TENANT_ID,
+        packId: "acme-sol",
+        version: 1,
+      }),
+      "solution pack apply failed",
+    );
   });
 });

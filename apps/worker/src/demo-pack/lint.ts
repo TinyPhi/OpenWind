@@ -69,6 +69,8 @@ function escapeRegExp(s: string): string {
 const SQL_OUTBOUND_URL = /https?:\/\/[^\s'"`,;)]+/gi;
 const SQL_OUTBOUND_TYPE =
   /"type"\s*:\s*"(webhook|connector(?:[._-][a-z0-9_-]+)?|http(?:[._-][a-z0-9_-]+)?|slack|email|notify|sms|whatsapp)"/gi;
+// Review aid only, not a hard security guarantee: SQL can construct JSON dynamically
+// (e.g., concatenation, jsonb_set, variables), so this regex catches common literal patterns only.
 const SQL_JSONB_OUTBOUND_TYPE =
   /\bjsonb_build_object\s*\([^)]{0,500}'type'\s*,\s*'(webhook|connector(?:[._-][a-z0-9_-]+)?|http(?:[._-][a-z0-9_-]+)?|slack|email|notify|sms|whatsapp)'/gi;
 

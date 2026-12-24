@@ -17,6 +17,7 @@
  * tab still shows the seed-time events; DEMO.md covers that.
  */
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { z } from "zod";
 import { writeAuditEntry } from "@platform/audit";
 import {
   db,
@@ -69,7 +70,7 @@ export interface ApplyOptions {
   ownerUserId?: string;
   /** When true, computes planned changes and outbound actions without writing to the database. */
   dryRun?: boolean;
-  /** Platform operator identity recorded in platform_admin_audit_log (defaults to ownerUserId). */
+  /** Required in solution mode: platform operator identity recorded in audit logs. */
   actorSub?: string;
   now?: Date;
 }
@@ -103,6 +104,7 @@ export interface ApplyResult {
   plannedChanges?: PlannedChange[];
   refusedEdits?: RefusedEdit[];
   outboundActions?: string[];
+  notes?: string[];
 }
 
 export async function assertApplicableTenant(
@@ -167,24 +169,50 @@ export function sandboxGuardSql(tenantId: string): string {
  * tenant even if it changed after assertApplicableTenant (ADR-022 Amendment 2).
  */
 export function realTenantGuardSql(tenantId: string): string {
-  return `SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM tenants WHERE id = '${tenantId}'::uuid AND NOT is_sandbox) THEN CAST('tenant is a sandbox' || substr(current_user, 1, 0) AS integer) ELSE 1 END;\n`;
+  const safeTenantId = z.uuid().parse(tenantId);
+  return `SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM tenants WHERE id = '${safeTenantId}'::uuid AND NOT is_sandbox) THEN CAST('tenant is a sandbox' || substr(current_user, 1, 0) AS integer) ELSE 1 END;\n`;
+}
+
+async function runConfigSqlInTx(
+  tx: DbOrTx,
+  pack: LoadedPack,
+  tenantId: string,
+): Promise<void> {
+  const safeTenantId = z.uuid().parse(tenantId);
+  const modeGuard =
+    pack.manifest.mode === "solution"
+      ? realTenantGuardSql(safeTenantId)
+      : sandboxGuardSql(safeTenantId);
+  for (const file of pack.configSql) {
+    // safeTenantId is validated with z.uuid() directly above, so the substitution cannot inject SQL.
+    const processed = file.sql.replaceAll(
+      "'{TENANT_ID}'",
+      `'${safeTenantId}'::uuid`,
+    );
+    if (processed.trim().length > 0) {
+      await tx.execute(
+        sql.raw(modeGuard + processed + tenantGuardSql(safeTenantId)),
+      );
+    }
+  }
 }
 
 async function runConfigSql(pack: LoadedPack, tenantId: string): Promise<void> {
+  const safeTenantId = z.uuid().parse(tenantId);
   const modeGuard =
     pack.manifest.mode === "solution"
-      ? realTenantGuardSql(tenantId)
-      : sandboxGuardSql(tenantId);
+      ? realTenantGuardSql(safeTenantId)
+      : sandboxGuardSql(safeTenantId);
   for (const file of pack.configSql) {
-    // tenantId is a validated UUID (assertApplicableTenant), so the substitution cannot inject SQL.
+    // safeTenantId is validated with z.uuid() directly above, so the substitution cannot inject SQL.
     const processed = file.sql.replaceAll(
       "'{TENANT_ID}'",
-      `'${tenantId}'::uuid`,
+      `'${safeTenantId}'::uuid`,
     );
     if (processed.trim().length > 0) {
       await executeRawInTenantContext(
-        tenantId,
-        modeGuard + processed + tenantGuardSql(tenantId),
+        safeTenantId,
+        modeGuard + processed + tenantGuardSql(safeTenantId),
       );
     }
   }
@@ -441,6 +469,12 @@ async function applySolutionPack(
       "solution packs require an explicit tenant admin --owner <userId>",
     ]);
   }
+  const actorSub = opts.actorSub?.trim();
+  if (!actorSub) {
+    throw new PackApplyError([
+      "solution packs require an explicit platform operator --actor <sub/email>",
+    ]);
+  }
   await assertApplicableTenant(
     tenantId,
     pack.manifest.requiresModules,
@@ -511,11 +545,6 @@ async function applySolutionPack(
       refusedEdits: [],
       outboundActions,
     };
-  }
-
-  // Config SQL runs only on non-dry-run applies (dry-run writes nothing at all).
-  if (!dryRun) {
-    await runConfigSql(pack, tenantId);
   }
 
   const tracking: UpgradeTracking = {
@@ -616,6 +645,10 @@ async function applySolutionPack(
         pack.plan,
       );
 
+      if (!dryRun && tracking.refusedEdits.length === 0) {
+        await runConfigSqlInTx(tx, pack, tenantId);
+      }
+
       if (!dryRun) {
         await tx
           .insert(tenantPackVersions)
@@ -642,7 +675,7 @@ async function applySolutionPack(
 
         await writeAuditEntry(tx, {
           tenantId,
-          actorId: opts.actorSub ?? ownerUserId,
+          actorId: actorSub,
           actorType: "system",
           resourceType: "solution_pack",
           resourceId: tenantId,
@@ -652,6 +685,7 @@ async function applySolutionPack(
             version: pack.manifest.version,
             mode: "solution",
             ownerUserId,
+            operatorActorSub: actorSub,
             plannedChanges: tracking.plannedChanges,
             refusedEdits: tracking.refusedEdits,
             outboundActions,
@@ -668,6 +702,15 @@ async function applySolutionPack(
   } catch (err) {
     if (!dryRun) {
       const lastError = formatLastError(err);
+      logger.error(
+        {
+          err,
+          tenantId,
+          packId: pack.manifest.id,
+          version: pack.manifest.version,
+        },
+        "solution pack apply failed",
+      );
       try {
         await withTenantContext(tenantId, async (tx) => {
           await tx
@@ -726,7 +769,7 @@ async function applySolutionPack(
   if (!dryRun) {
     try {
       await recordPlatformAdminAction({
-        actorSub: opts.actorSub ?? ownerUserId,
+        actorSub,
         action: "pack.applied",
         targetTenantId: tenantId,
         metadata: {
@@ -778,6 +821,11 @@ async function applySolutionPack(
     plannedChanges: tracking.plannedChanges,
     refusedEdits: tracking.refusedEdits,
     outboundActions,
+    ...(dryRun
+      ? {
+          notes: ["config/*.sql changes are not previewed in dry-run mode."],
+        }
+      : {}),
   };
 }
 
