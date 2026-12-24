@@ -10,6 +10,8 @@ const TEST_TENANT_ID = "00000000-0000-0000-0000-000000000088";
 let currentTenantId = TEST_TENANT_ID;
 
 vi.mock("@platform/auth", () => ({
+  API_KEY_PARTNER_TTL_DAYS: 90,
+  API_KEY_SERVICE_TTL_DAYS: 365,
   requireAuth:
     () =>
     async (

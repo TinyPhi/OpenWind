@@ -137,8 +137,9 @@ beforeAll(async () => {
       tenantId: TENANT_A,
       workflowId: workflowAId,
       name: "open",
+      label: "Open",
       isTerminal: false,
-      orderIndex: 0,
+      sortOrder: 0,
     });
 
     const owned = await createEntity(tx, TENANT_A, {
