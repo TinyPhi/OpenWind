@@ -19,6 +19,7 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { writeAuditEntry } from "@platform/audit";
+import { readUserRoles } from "@platform/auth";
 import {
   db,
   entityFields,
@@ -46,9 +47,12 @@ import {
   applyScheduleRules,
   applyTeamsAndServices,
   PackApplyError,
+  trackOrphanedRows,
   type ConfigApplyContext,
+  type OrphanedRow,
   type PlannedChange,
   type RefusedEdit,
+  type SkippedRow,
   type UpgradeTracking,
 } from "./apply-config.js";
 import { expandEntities, type ExpandedEntity } from "./expand.js";
@@ -105,6 +109,10 @@ export interface ApplyResult {
   automationRules: number;
   plannedChanges?: PlannedChange[];
   refusedEdits?: RefusedEdit[];
+  /** Managed rows the tenant archived or deleted, left as they are. */
+  skippedRows?: SkippedRow[];
+  /** Managed rows this version no longer declares, left unchanged and still managed. */
+  orphanedRows?: OrphanedRow[];
   outboundActions?: string[];
   notes?: string[];
 }
@@ -501,6 +509,43 @@ async function ensurePlatformAuditRecorded(
   }
 }
 
+const TENANT_ADMIN_ROLE = "admin";
+
+/**
+ * The owner becomes the administrator of the workflows and rules the pack creates (ADR-022
+ * Amendment 2, Decision 4), so it must hold the tenant admin role. Roles live in Zitadel, not in
+ * tenant_users. Anything short of a complete role list that shows the role refuses the apply.
+ */
+async function assertOwnerIsTenantAdmin(
+  tenantId: string,
+  ownerUserId: string,
+): Promise<void> {
+  // A platform operator command, like assertApplicableTenant: the tenant is addressed by id.
+  const [tenant] = await db
+    .select({ zitadelOrgId: tenants.zitadelOrgId })
+    .from(tenants)
+    .where(eq(tenants.id, tenantId))
+    .limit(1);
+  if (!tenant?.zitadelOrgId) {
+    throw new PackApplyError([
+      `tenant ${tenantId} has no Zitadel organisation, so --owner cannot be checked for the admin role`,
+    ]);
+  }
+  const roles = await readUserRoles(tenant.zitadelOrgId);
+  if (!roles.complete) {
+    throw new PackApplyError([
+      `could not read the tenant's roles from Zitadel, so --owner "${ownerUserId}" cannot be checked for the admin role; try again`,
+    ]);
+  }
+  if (
+    !(roles.rolesByUserId.get(ownerUserId) ?? []).includes(TENANT_ADMIN_ROLE)
+  ) {
+    throw new PackApplyError([
+      `owner "${ownerUserId}" is not an admin of tenant ${tenantId}`,
+    ]);
+  }
+}
+
 async function applySolutionPack(
   pack: LoadedPack,
   opts: ApplyOptions,
@@ -559,6 +604,9 @@ async function applySolutionPack(
     return existingVersion ?? null;
   });
 
+  // Outside the precheck transaction: it calls Zitadel.
+  await assertOwnerIsTenantAdmin(tenantId, ownerUserId);
+
   const outboundActions =
     pack.manifest.outboundActions.map(outboundActionLabel);
 
@@ -606,6 +654,8 @@ async function applySolutionPack(
     dryRun,
     plannedChanges: [],
     refusedEdits: [],
+    skippedRows: [],
+    orphanedRows: [],
     nextHashes: {},
   };
   const typeNames = [...new Set(pack.plan.scheduleRules.map((r) => r.type))];
@@ -698,6 +748,7 @@ async function applySolutionPack(
         ctx,
         pack.plan,
       );
+      trackOrphanedRows(tracking, pack.plan);
 
       if (!dryRun && tracking.refusedEdits.length > 0) {
         throw new PackApplyError([
@@ -748,6 +799,8 @@ async function applySolutionPack(
             operatorActorSub: actorSub,
             plannedChanges: tracking.plannedChanges,
             refusedEdits: tracking.refusedEdits,
+            skippedRows: tracking.skippedRows,
+            orphanedRows: tracking.orphanedRows,
             outboundActions,
           },
         });
@@ -890,6 +943,8 @@ async function applySolutionPack(
     automationRules: txResult.automationRules,
     plannedChanges: tracking.plannedChanges,
     refusedEdits: tracking.refusedEdits,
+    skippedRows: tracking.skippedRows,
+    orphanedRows: tracking.orphanedRows,
     outboundActions,
     ...(dryRun
       ? {
