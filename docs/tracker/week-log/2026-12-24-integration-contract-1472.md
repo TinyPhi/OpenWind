@@ -120,3 +120,15 @@ the thing. This spec is the one contract both sides meet at.
   agrees before it merges, and otherwise into T3's own migration.
 - **3, reviewer decision:** the D9 residual is accepted for now. D9 and C2 now say that flagged transitions are
   reviewed when transition-outcomes lands, with a new R17 check.
+
+### Review round 5 (abmish: slug transfer against access)
+
+- **Chosen: access resolves through the slug (abmish's option 2), not a `created_by` rewrite.** For a service caller,
+  "what it created" means the work items whose own `source_system` equals its slug. That is one check on the row, used
+  by every third-party route and the service branch of `hasEntityAccess`. `created_by` keeps the true creator (S2).
+- For a service actor, `actor_is_creator` and `actor_not_creator` use the same rule, so a successor counts as the
+  creator for separation of duties. A person's access and guards are unchanged.
+- Work items closed before the transfer are read-only to the successor (403 `SOURCE_TRANSFERRED_READ_ONLY`). The old
+  service is disabled and loses its slug: 401, and 404 if it is re-enabled.
+- R2 gains a check for each of these. The draft's "Amends" line names S2 and S5 for transfer.
+- T3 records that `source_slug` comes from #1489 (agreed 2026-12-24; the hand-off is in a comment on #1489).

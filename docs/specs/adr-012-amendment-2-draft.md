@@ -32,8 +32,9 @@ spec: [integration-contract](integration-contract.md) (#1472, PR #1484)
 built. Every build phase gets `/security-review`.
 
 **Amends:** Decision 9 (idempotency) with a second deduplication rule, the create payload of the
-ticket API (Phases B and E), and Amendment 1 S5 (what a service reaches) for its own event
-subscription. It depends on ADR-010 Decision 3 (event subscriptions) and ADR-009 (connector
+ticket API (Phases B and E), and Amendment 1 **S2 and S5 for a slug transfer**: the creator stamp
+stays the creating service, and what a service reaches is decided by the work item's source slug (C1).
+It also amends S5 for a service's own event subscription (C7). It depends on ADR-010 Decision 3 (event subscriptions) and ADR-009 (connector
 runtime), and does not change either. Evidence on close, trust levels, stale-work check-ins, the SLA
 warning point and transition outcomes are separate specs and are not decided here.
 
@@ -67,9 +68,17 @@ item, not fields each workflow declares, so that at most one **open**, not delet
 acts as a registered service and uses its slug. A partner key acting with a person cannot send a
 source block (422 `SOURCE_NOT_REGISTERED`). So one caller cannot claim another's records, block them
 with a 409 or learn their ids. A slug stays with its service while the service exists, disabled or not.
-It moves only by an audited admin **transfer** to a successor service, which then reaches the old
-service's work items in place of it (S5's "what it created" follows the slug). A deleted service's
-slug stays reserved until it is transferred, or released once none of its work items is open.
+It moves only by an audited admin **transfer** to a successor service. A deleted service's slug stays
+reserved until it is transferred, or released once none of its work items is open.
+
+A transfer never rewrites `created_by` (S2 keeps the true creator). For a service caller, S5's "what it
+created" becomes "the work items whose `source_system` equals the caller's slug". This is one check on
+the row, used by every third-party route and by the service branch of `hasEntityAccess`, and it agrees
+with the creator test until a transfer. When the actor is a service, `actor_is_creator` and
+`actor_not_creator` resolve the same way, so a successor counts as the creator for separation of
+duties. A person's access and guards are unchanged. Work items that closed before the transfer are
+read-only to the successor (403 `SOURCE_TRANSFERRED_READ_ONLY` on a transition or source update); open
+ones are its own, under C2.
 
 A second create by the same caller for an open pair returns 409 `SOURCE_REF_OPEN` with the existing
 id. The pair may be reused once the work item is terminal or deleted. Whether a state is terminal is
@@ -178,10 +187,10 @@ never writes a domain field in a source.
 ### Consequences
 
 - **Build work, none started:** the source columns and constraint; `source_slug` on
-  `registered_services`, with transfer and release; `servicePermitted` on transitions and the service-key `transition` gate until it lands; the
+  `registered_services` (#1489), with transfer and release; slug-based service access and actor guards; `servicePermitted` on transitions and the service-key `transition` gate until it lands; the
   outbound personal-data register; the create, update and transition payload changes; the decision snapshot; the error
   codes `SOURCE_REF_OPEN`, `SOURCE_CHANGED`, `SOURCE_REVISION_CONFLICT`,
-  `SOURCE_VERSION_REQUIRED`, `SOURCE_NOT_REGISTERED`, `SOURCE_SLUG_TAKEN`, `SERVICE_VERB_NOT_YET_AVAILABLE` and `CONTRACT_VERSION_UNSUPPORTED` in the error handler; the subscription registration for a service;
+  `SOURCE_VERSION_REQUIRED`, `SOURCE_NOT_REGISTERED`, `SOURCE_SLUG_TAKEN`, `SOURCE_TRANSFERRED_READ_ONLY`, `SERVICE_VERB_NOT_YET_AVAILABLE` and `CONTRACT_VERSION_UNSUPPORTED` in the error handler; the subscription registration for a service;
   the write-back field check in the connector runtime. The phase plan is the spec's §T.
 - **Depends on:** #1473 (Amendment 1's service key), #1237 (ADR-010 Decision 3) for events, the
   transition-outcomes spec for C2, #368 for any named write-back connector.
