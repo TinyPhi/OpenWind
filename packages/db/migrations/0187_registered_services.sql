@@ -1,5 +1,5 @@
 -- ============================================================
--- Migration: 0185_registered_services
+-- Migration: 0187_registered_services
 -- #1473 -- Service API keys (PR 1 of 3): registered_services table and api_keys.key_kind / service_id
 -- ============================================================
 --
@@ -13,6 +13,7 @@
 -- DROP POLICY IF EXISTS "tenant_read" ON "registered_services";
 -- ALTER TABLE "registered_services" NO FORCE ROW LEVEL SECURITY;
 -- ALTER TABLE "registered_services" DISABLE ROW LEVEL SECURITY;
+-- DROP INDEX IF EXISTS "registered_services_tenant_source_slug_unique";
 -- DROP INDEX IF EXISTS "registered_services_tenant_name_active_unique";
 -- DROP INDEX IF EXISTS "registered_services_tenant_idx";
 -- ALTER TABLE "registered_services" DROP CONSTRAINT IF EXISTS "registered_services_tenant_id_id_unique";
@@ -33,6 +34,7 @@ CREATE TABLE "registered_services" (
   "id"            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   "tenant_id"     uuid NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
   "name"          text NOT NULL,
+  "source_slug"   text,
   "contact_email" text NOT NULL,
   "status"        text NOT NULL DEFAULT 'active',
   "created_by"    text,
@@ -40,6 +42,8 @@ CREATE TABLE "registered_services" (
   "updated_at"    timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT "registered_services_name_length"
     CHECK (char_length(btrim("name")) > 0 AND char_length("name") <= 200),
+  CONSTRAINT "registered_services_source_slug_format"
+    CHECK ("source_slug" IS NULL OR "source_slug" ~ '^[a-z0-9-]{1,64}$'),
   CONSTRAINT "registered_services_contact_email_length"
     CHECK (char_length(btrim("contact_email")) > 0 AND char_length("contact_email") <= 320),
   CONSTRAINT "registered_services_status_check"
@@ -54,6 +58,13 @@ CREATE INDEX "registered_services_tenant_idx"
 CREATE UNIQUE INDEX "registered_services_tenant_name_active_unique"
   ON "registered_services" ("tenant_id", lower(btrim("name")))
   WHERE "status" = 'active';
+
+-- One source slug per tenant, for the integration contract (#1472): a work item's
+-- source system is the creating service's slug. Not filtered by status, so a
+-- disabled service keeps its slug reserved; only an admin transfer moves it.
+CREATE UNIQUE INDEX "registered_services_tenant_source_slug_unique"
+  ON "registered_services" ("tenant_id", "source_slug")
+  WHERE "source_slug" IS NOT NULL;
 
 ALTER TABLE "registered_services" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "registered_services" FORCE ROW LEVEL SECURITY;

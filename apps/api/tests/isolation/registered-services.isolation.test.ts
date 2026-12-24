@@ -1,5 +1,5 @@
 /**
- * Tenant isolation for registered_services (#1473 PR 1, migration 0185).
+ * Tenant isolation for registered_services (#1473 PR 1, migration 0187).
  *
  * - RLS is enabled and forced; app_user under one tenant's context cannot read,
  *   insert, update, or delete another tenant's row.
@@ -171,6 +171,106 @@ describe("registered_services — name uniqueness index", () => {
       .returning({ id: t.id });
     expect(second).toBeDefined();
     expect(second?.id).not.toBe(first?.id);
+  });
+});
+
+describe("registered_services — source slug", () => {
+  it("allows the same source_slug in Tenant A and Tenant B", async () => {
+    const [a] = await db
+      .insert(t)
+      .values({
+        tenantId: TENANT_A,
+        name: "Slug Service A",
+        sourceSlug: "assetflow",
+        contactEmail: "slug-a@example.com",
+        status: "active",
+      })
+      .returning({ id: t.id });
+    const [b] = await db
+      .insert(t)
+      .values({
+        tenantId: TENANT_B,
+        name: "Slug Service B",
+        sourceSlug: "assetflow",
+        contactEmail: "slug-b@example.com",
+        status: "active",
+      })
+      .returning({ id: t.id });
+    expect(a?.id).toBeTruthy();
+    expect(b?.id).toBeTruthy();
+  });
+
+  it("rejects a second active service in the same tenant with the same source_slug", async () => {
+    await expect(
+      db.insert(t).values({
+        tenantId: TENANT_A,
+        name: "Slug Collision Active",
+        sourceSlug: "assetflow",
+        contactEmail: "slug-dup@example.com",
+        status: "active",
+      }),
+    ).rejects.toBeTruthy();
+  });
+
+  it("keeps source_slug reserved after the holder is disabled", async () => {
+    const [holder] = await db
+      .insert(t)
+      .values({
+        tenantId: TENANT_A,
+        name: "Reserved Slug Holder",
+        sourceSlug: "reserved-slug",
+        contactEmail: "reserved@example.com",
+        status: "active",
+      })
+      .returning({ id: t.id });
+    expect(holder).toBeDefined();
+    await db.update(t).set({ status: "disabled" }).where(eq(t.id, holder!.id));
+    await expect(
+      db.insert(t).values({
+        tenantId: TENANT_A,
+        name: "Reserved Slug Replacement",
+        sourceSlug: "reserved-slug",
+        contactEmail: "reserved-new@example.com",
+        status: "active",
+      }),
+    ).rejects.toBeTruthy();
+  });
+
+  it("rejects malformed source_slug values via CHECK constraint", async () => {
+    for (const badSlug of ["Bad_Slug", "", "a".repeat(65)]) {
+      await expect(
+        db.insert(t).values({
+          tenantId: TENANT_A,
+          name: `Bad Slug ${badSlug.length}`,
+          sourceSlug: badSlug,
+          contactEmail: "bad-slug@example.com",
+          status: "active",
+        }),
+      ).rejects.toBeTruthy();
+    }
+  });
+
+  it("allows multiple services with NULL source_slug in the same tenant", async () => {
+    const rows = await db
+      .insert(t)
+      .values([
+        {
+          tenantId: TENANT_A,
+          name: "Null Slug One",
+          sourceSlug: null,
+          contactEmail: "null-slug-1@example.com",
+          status: "active",
+        },
+        {
+          tenantId: TENANT_A,
+          name: "Null Slug Two",
+          sourceSlug: null,
+          contactEmail: "null-slug-2@example.com",
+          status: "active",
+        },
+      ])
+      .returning({ id: t.id });
+    expect(rows).toHaveLength(2);
   });
 });
 
