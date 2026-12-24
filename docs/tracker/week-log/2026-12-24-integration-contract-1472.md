@@ -46,3 +46,22 @@ the thing. This spec is the one contract both sides meet at.
   decisions C1 to C10, in `docs/specs/adr-012-amendment-2-draft.md`. ADR files are protected from agent edits, so the
   draft says how to place it: append it to ADR-012, update its header and the ADR index, and add pointer notes under
   ADR-010 Decision 3 and ADR-002 Amendment 1. A human places and accepts it; T3 starts after that.
+
+### Review round 1 (PR #1484)
+
+- **M-1:** a source update addressed without our id uses (`workflowId`, `sourceSystem`, `externalRef`). It goes to the
+  open work item, else the latest closed one, else 404.
+- **M-2:** the email-match signal to a service is accepted on purpose and documented: no synchronous error, and the
+  service is in one tenant, admin-installed and rate-limited.
+- **M-3:** evidence is immutable to users and services, but erasure and purge remove its content and leave a tombstone.
+- **G-1:** a source update needs `transition`, not `comment`. This changes the Q-4 answer.
+- **G-2:** a `sourceUpdatedAt` more than 5 minutes ahead is refused.
+- **G-3:** C1 names a `closed_at` column for the one-open-item index.
+- **G-4:** `summary` is capped at 4000 characters a value and 16 KB in all.
+- **S-1 to S-6:**
+  - S-1: a link hash covers only the URL string.
+  - S-2: only verified emails match.
+  - S-3: automation and SLA decisions read the current version.
+  - S-4: held events are kept 7 days.
+  - S-5: the `sourceUrl` host is shown beside the link.
+  - S-6: the invariants are renumbered in order.

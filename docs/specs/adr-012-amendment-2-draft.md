@@ -62,7 +62,10 @@ A work item may carry a source block: `source_system`, `external_ref`, `source_u
 each workflow declares, so that at most one **open** work item per (tenant, workflow,
 `source_system`, `external_ref`) can be a database constraint. A second create for an open pair
 returns 409 `SOURCE_REF_OPEN` with the existing id. The pair may be reused once the work item is
-terminal. This changes the entity-engine data model, so the build follows the migration rules (RLS,
+terminal. Whether a state is terminal is workflow configuration in another table, and a partial
+unique index cannot refer to one, so the work item gets its own `closed_at`, empty while open, set and
+cleared by every transition (including bulk, automation and state-override ones). The index is
+partial on `closed_at IS NULL`. This changes the entity-engine data model, so the build follows the migration rules (RLS,
 an explicit tenant filter, an analytics annotation, isolation tests).
 
 ### Decision C2: a decision names the version it was made on, and is refused if it moved (Q-2)
@@ -76,15 +79,22 @@ version.
 
 Through this contract, a create may name a `team` in place of `assignedTo`. A named person who does
 not match one org-directory person by email falls back to the team if one is named; otherwise the
-work item is created unassigned and listed for an admin. It is never refused, keeping the existing
-rule that the caller learns of a miss only asynchronously. `docs/specs/mandatory-ticket-fields.md`
+work item is created unassigned and listed for an admin. It is never refused, so a create cannot be
+used as a fast, scriptable lookup (the existing rule in `post-system-comment.ts`). Only an email the
+identity provider marks verified matches. The assignment events do tell the calling service whether
+its email matched; that is accepted, because the service lives in one tenant, an admin installed it,
+its rate limits bound the pace, and every miss is listed for the admin. `docs/specs/mandatory-ticket-fields.md`
 is amended to match.
 
-### Decision C4: a source update uses the `comment` verb and may name the source pair (Q-4)
+### Decision C4: a source update needs the `transition` verb and may name the source key (Q-4)
 
 The six verbs of Decision 3 stay six (Amendment 1 S5). Updating a work item's source block requires
-`comment`. A product may address the work item by (`source_system`, `external_ref`) in place of its
-id, resolved only among the work items that caller created; anything else is the standard 404.
+`transition`, because it rewrites the copied fields and version an approver decides on; a key that
+may only read and comment cannot. A product may address the work item by (`workflowId`,
+`source_system`, `external_ref`) in place of its id, among the work items that caller created. That
+resolves to the open work item, else the most recently closed one, else the standard 404. A
+`source_updated_at` more than 5 minutes ahead of server time is refused, so one bad clock cannot
+freeze the copy, and `summary` is capped (4000 characters a value, 16 KB in all).
 
 ### Decision C5: an assignee's email leaves the tenant only to an admin-installed endpoint (Q-6)
 
@@ -93,11 +103,16 @@ or connector that a tenant administrator installed. The tenant's record of proce
 has been delivered cannot be recalled by erasure, so the erasure runbook notes that the source system
 holds a copy.
 
-### Decision C6: OpenWind never fetches link evidence (Q-7)
+### Decision C6: OpenWind never fetches link evidence, and erasure leaves a tombstone (Q-7)
 
-Evidence given as a link is kept as the URL and its SHA-256. OpenWind makes no request to it. A
-transition's evidence rule may require a file copy with the link, which goes through the existing
-upload, scan and storage path.
+Evidence given as a link is kept as the URL and the SHA-256 of the URL string, which proves only that
+the string did not change. OpenWind makes no request to it. A transition's evidence rule may require
+a file copy with the link, which goes through the existing upload, scan and storage path.
+
+Accepted evidence is immutable to users and services. User erasure and tenant purge (ADR-015) remove
+content that holds the erased person's data and keep a tombstone: the hash, who accepted it, when,
+the transition and the erasure date. This is the rule for the copies OpenWind holds; C5 covers the
+copies already delivered.
 
 ### Decision C7: the contract has its own version (Q-9)
 
@@ -131,8 +146,8 @@ OpenWind never writes a domain field in a source.
 ### Consequences
 
 - **Build work, none started:** the source columns and constraint; the create, update and transition
-  payload changes; `SOURCE_REF_OPEN`, `SOURCE_CHANGED`, `SOURCE_VERSION_CONFLICT` and
-  `CONTRACT_VERSION_UNSUPPORTED` in the error handler; the SLA warning point; the subscription
+  payload changes; `SOURCE_REF_OPEN`, `SOURCE_CHANGED`, `SOURCE_VERSION_CONFLICT`,
+  `SOURCE_TIMESTAMP_IN_FUTURE` and `CONTRACT_VERSION_UNSUPPORTED` in the error handler; the SLA warning point; the subscription
   registration for a service; the write-back field check in the connector runtime. The phase plan is
   the spec's §T.
 - **Depends on:** #1473 (Amendment 1's service key), #1237 (ADR-010 Decision 3) for events, #368 for

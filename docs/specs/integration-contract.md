@@ -112,15 +112,15 @@ ADR-009. Everything below is `contractVersion: 1`.
 
 ### Work item source block (new on create; returned on read)
 
-| field             | type             | required | rule                                                                                       |
-| ----------------- | ---------------- | -------- | ------------------------------------------------------------------------------------------ |
-| `contractVersion` | integer          | yes      | a version OpenWind supports, or 422 `CONTRACT_VERSION_UNSUPPORTED`                         |
-| `sourceSystem`    | string ≤ 64      | yes      | lower-case slug, `[a-z0-9-]`; names the product, such as `assetflow` or `hubspot`          |
-| `externalRef`     | string ≤ 256     | yes      | the record's id in the product; opaque to OpenWind                                         |
-| `sourceUrl`       | https URL ≤ 2048 | no       | the deep link back to the record; shown as a link and never fetched by OpenWind            |
-| `sourceVersion`   | string ≤ 128     | yes      | opaque; equality is all OpenWind compares                                                  |
-| `sourceUpdatedAt` | ISO 8601         | yes      | when the product last changed the record; orders updates (R5)                              |
-| `summary`         | object           | no       | copied fields; only keys on the workflow's declared list are accepted, others are 422 (R3) |
+| field             | type             | required | rule                                                                                                                                                          |
+| ----------------- | ---------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `contractVersion` | integer          | yes      | a version OpenWind supports, or 422 `CONTRACT_VERSION_UNSUPPORTED`                                                                                            |
+| `sourceSystem`    | string ≤ 64      | yes      | lower-case slug, `[a-z0-9-]`; names the product, such as `assetflow` or `hubspot`                                                                             |
+| `externalRef`     | string ≤ 256     | yes      | the record's id in the product; opaque to OpenWind                                                                                                            |
+| `sourceUrl`       | https URL ≤ 2048 | no       | the deep link back to the record; shown as a link with its host beside it, and never fetched by OpenWind                                                      |
+| `sourceVersion`   | string ≤ 128     | yes      | opaque; equality is all OpenWind compares                                                                                                                     |
+| `sourceUpdatedAt` | ISO 8601         | yes      | when the product last changed the record; orders updates (R5); at most 5 minutes ahead of server time                                                         |
+| `summary`         | object           | no       | copied fields; only keys on the workflow's declared list are accepted, others are 422 (R3); each value ≤ 4000 characters serialised, the whole object ≤ 16 KB |
 
 The create call is today's `POST /api/v1/tickets` (`workflowId`, `title`, `assignedTo`, `dueDate`,
 `remark`, `fields`, `attachmentIds`) plus a `source` object with the fields above.
@@ -130,8 +130,17 @@ The create call is today's `POST /api/v1/tickets` (`workflowId`, `title`, `assig
 `PUT /api/v1/tickets/{id}/source` with `contractVersion`, `sourceVersion`, `sourceUpdatedAt`,
 `summary`, and optionally `performedBy: { email }` (who did the change in the source) and
 `sourceDone: true` (the source considers the work on its record done; it feeds the trust level, R16,
-and never moves the work item's state). `sourceSystem` and `externalRef` never change. Requires the `transition` or `comment` verb
-(Q-4). Also reachable by `(sourceSystem, externalRef)` so a product need not store our id (Q-4).
+and never moves the work item's state). `sourceSystem` and `externalRef` never change. Requires the
+`transition` verb (Q-4): a source update rewrites what an approver decides on, so only a key trusted to
+move work may send one.
+
+It is also reachable as `PUT /api/v1/workflows/{workflowId}/sources/{sourceSystem}/{externalRef}`, so
+a product need not store our id. The key is (`workflowId`, `sourceSystem`, `externalRef`), among the
+work items the caller created, and resolves to:
+
+1. the one **open** work item for that key, if there is one;
+2. otherwise the most recently closed one (so `sourceDone` can still raise its trust level, R16);
+3. otherwise nothing: 404, identical to a missing work item.
 
 ### Outbound event envelope
 
@@ -197,7 +206,8 @@ Nothing else. Where these land in the tool is the named connector's definition.
 
 Every accepted item also records **who accepted it** (the person or service that made the transition),
 **when**, and on which transition. A link alone is a pointer that can break or change; a transition
-can require a copy with it (the evidence rule below).
+can require a copy with it (the evidence rule below). The hash of a link is of the **URL string**: it
+proves the string did not change, not what the page said. Only an attached copy captures the page.
 
 ### Declared on the workflow (configuration)
 
@@ -254,6 +264,15 @@ work item's timeline, attributed to the service.
 ✓ An update with the same `sourceUpdatedAt` but a different `sourceVersion` returns 409
 `SOURCE_VERSION_CONFLICT` and changes nothing.
 ✓ An update for a work item the caller did not create returns 404, identical to a missing one.
+✓ Addressed by its key, an update reaches the open work item of that workflow, not one of the same
+pair in another workflow and not an older closed one.
+✓ Addressed by its key with no open work item, it reaches the most recently closed one; with none at
+all, it returns 404.
+✓ A `sourceUpdatedAt` more than 5 minutes ahead of server time returns 422
+`SOURCE_TIMESTAMP_IN_FUTURE` and changes nothing, so one bad clock cannot freeze the copy.
+✓ A `summary` value over 4000 characters, or a `summary` over 16 KB, returns 422 naming the field.
+✓ A source update sent with a key that has `comment` but not `transition` returns 403 as any scope
+denial does.
 
 R6: An approval names the version it was made on.
 ✓ A transition whose outcome is `approved` (or `rejected`) records the work item's `sourceVersion` at
@@ -261,7 +280,9 @@ that moment in the transition's audit entry, and the outbound `work_item.transit
 `decidedOnVersion`.
 ✓ A deciding transition carries the `sourceVersion` the approver was shown. If it no longer equals
 the work item's, the transition is refused with 409 `SOURCE_CHANGED` and nothing is recorded (Q-2).
-✓ A deciding transition without that version returns 422.
+✓ A deciding transition without that version returns 422 when a person or a service makes it.
+✓ A deciding transition made by an automation or the SLA path reads the work item's current
+`sourceVersion` when it runs, records it, and is never refused for `SOURCE_CHANGED`.
 
 R7: A copied field that changes after a decision is flagged.
 ✓ A source update after an `approved` or `rejected` transition sets a visible "source changed after
@@ -279,8 +300,11 @@ no request to the URL.
 ✓ A transition whose rule requires a copy with a link, given a link without one, returns 422.
 ✓ Each accepted item returns who accepted it, when, and the transition, and the same appears in the
 transition's audit entry.
-✓ Evidence accepted on a transition cannot be edited or removed afterwards through any API (it is
-part of the decision's audit).
+✓ Evidence accepted on a transition cannot be edited or removed by a user or a service through any
+API (it is part of the decision's audit).
+✓ A user erasure or tenant purge (ADR-015) removes evidence content that holds the erased person's
+data, and keeps a tombstone: the hash, who accepted it, when, the transition, and "erased on
+<date>". The decision's audit still shows that evidence was accepted.
 
 R9: Outbound events carry a per-work-item sequence.
 ✓ For one work item, the `sequence` of successive events strictly increases, including across
@@ -312,7 +336,9 @@ contract test that adds both).
 `docs/third-party-api-design.md`.
 
 R12: People named by email go through the org directory; misses are shown, never dropped.
-✓ An assignee email that matches one active org directory person assigns the work item to them.
+✓ An assignee email that matches one active org directory person, on an email the identity provider
+marks verified, assigns the work item to them. An unverified email counts as unmatched. (The org
+directory does not hold the verified flag today; the build adds it from the identity provider.)
 ✓ An email with no match, or more than one, still creates the work item, unassigned (or on the
 named team, Q-3), and adds a row to an "unmatched people" list an admin of that tenant can see:
 email, source, work item, first seen.
@@ -322,8 +348,11 @@ email, source, work item, first seen.
 plus an unmatched-people row. The audit entry's actor is the service in both cases.
 ✓ A `performedBy` person never gains access to the work item, and never counts as the actor for a
 segregation-of-duties condition.
-✓ The caller learns of the miss only through the `matched: false` in the event, never through a
-synchronous error (keeps the existing no-oracle rule in `post-system-comment.ts`).
+✓ A miss never produces a synchronous error, so a create cannot be used as a fast, scriptable lookup
+(the existing rule in `post-system-comment.ts`).
+✓ The assignment events do tell the calling service whether an email it sent matched. This is
+accepted, not blocked: the service key lives in one tenant, an admin installed it, its rate limits
+bound how fast it can try emails, and every miss is listed for the admin.
 
 R13: A tool that cannot call our API can send work items by inbound webhook.
 ✓ An admin installs a generic inbound connection for a source system: a signing secret, a field
@@ -345,8 +374,9 @@ of status.
 ✓ A connection whose service key expires within 14 days shows as degraded, naming the expiry date.
 ✓ A work item from a failing connection carries a visible "source connection failing" note in its
 list row and detail page.
-✓ Disabling a connection (the ADR-009 kill switch pattern) shows as disabled, stops deliveries, and keeps the
-events to deliver when it is enabled again.
+✓ Disabling a connection (the ADR-009 kill switch pattern) shows as disabled and stops deliveries.
+Events raised while it is disabled are kept for 7 days and delivered when it is enabled again; older
+ones are dropped, counted on the connection's health, and the receiver can re-read the work items.
 
 R15: Tenant isolation holds everywhere.
 ✓ Tenant A's service key, webhook installation or admin cannot read, update or see the health,
@@ -370,35 +400,40 @@ level.
   event delivery to a subscription's own URL and status-and-notes write-back to a connector's allowed
   hosts. It never writes a domain field in the source.
 - V2: A copied field is written only by its source. No UI, internal route or automation writes it.
-- V3: At most one open work item per (tenant, workflow, `sourceSystem`, `externalRef`).
+- V3: At most one open work item per (tenant, workflow, `sourceSystem`, `externalRef`); "open" is
+  the work item's own `closed_at` being empty, kept by every transition.
 - V4: Every recorded `approved` or `rejected` decision names the `sourceVersion` it was made on.
 - V5: Per work item, outbound `sequence` never repeats for a new event and never decreases.
-- V6: Accepted evidence is immutable and carries its hash, who accepted it and when.
+- V6: Accepted evidence is immutable to users and services and carries its hash, who accepted it and
+  when. Only erasure and purge remove its content, and they leave a tombstone.
 - V7: An unmatched person is always a visible row; no inbound name is dropped.
-- V10: A trust level is never lowered, and `verified` comes only from the source system.
 - V8: Nothing in this contract exists for one product only. A rule only one product needs belongs in
   that product.
 - V9: A service never gains access it did not create (ADR-012 S5), and a mention in its text resolves
   to nothing (S6). Nothing in this contract widens either.
+- V10: A trust level is never lowered, and `verified` comes only from the source system.
 
 ## §STRIDE Abuse cases
 
-| threat                 | abuse case                                                                    | blocked by                                                                                       |
-| ---------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| spoofing               | an attacker posts to the inbound webhook as a product                         | HMAC per installation; one 401 for every failure (R13)                                           |
-| spoofing               | a service names another tenant's `workflowId` or work item                    | tenant from the key row; 404 (R15)                                                               |
-| tampering              | a product rewrites history by sending an old version                          | ordering on `sourceUpdatedAt`; old updates not applied (R5)                                      |
-| tampering              | a write-back is used to change a domain field in the source tool              | write-back output limited to the §I fields; egress allow-list (R4)                               |
-| tampering              | a user edits a copied field to steer an approval                              | copied fields read-only in OpenWind (R3, V2)                                                     |
-| tampering              | the record changes between review and decision                                | `SOURCE_CHANGED` refusal and the post-decision flag (R6, R7)                                     |
-| spoofing               | a source names someone else in `performedBy` to blame them or pass a guard    | recorded as reported by the source; the actor stays the service; no access or guard effect (R12) |
-| repudiation            | a product denies it changed a record after approval                           | `decidedOnVersion` and the update in the timeline, attributed (R5, R6)                           |
-| information disclosure | the 409 on a duplicate source ref reveals another tenant's or workflow's item | scoped to the caller's own tenant and workflow (R2)                                              |
-| information disclosure | an email lookup used as an "is this person here" oracle                       | no synchronous error on a miss (R12)                                                             |
-| information disclosure | a sensitive copied field leaves in an event                                   | ADR-009 redaction of `pii`/`financial` (R3)                                                      |
-| denial of service      | a product floods creates or updates                                           | ADR-012 per-key and per-tenant rate limits; the gateway's IP flood guard                         |
-| elevation of privilege | a service uses a mention or assignment to reach other tickets                 | ADR-012 S5 and S6 unchanged (V9)                                                                 |
-| elevation of privilege | an evidence link is used to make OpenWind call an internal host               | OpenWind never fetches a link (R8)                                                               |
+| threat                 | abuse case                                                                    | blocked by                                                                                                                                                                                                |
+| ---------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| spoofing               | an attacker posts to the inbound webhook as a product                         | HMAC per installation; one 401 for every failure (R13)                                                                                                                                                    |
+| spoofing               | a service names another tenant's `workflowId` or work item                    | tenant from the key row; 404 (R15)                                                                                                                                                                        |
+| tampering              | a product rewrites history by sending an old version                          | ordering on `sourceUpdatedAt`; old updates not applied (R5)                                                                                                                                               |
+| tampering              | a key with only `comment` rewrites the copied fields an approver decides on   | a source update needs `transition` (R5)                                                                                                                                                                   |
+| denial of service      | a future `sourceUpdatedAt` freezes the copy                                   | refused beyond 5 minutes ahead (R5)                                                                                                                                                                       |
+| spoofing               | a compromised product hides a phishing link behind `sourceUrl`                | the host shown beside the link (§I)                                                                                                                                                                       |
+| tampering              | a write-back is used to change a domain field in the source tool              | write-back output limited to the §I fields; egress allow-list (R4)                                                                                                                                        |
+| tampering              | a user edits a copied field to steer an approval                              | copied fields read-only in OpenWind (R3, V2)                                                                                                                                                              |
+| tampering              | the record changes between review and decision                                | `SOURCE_CHANGED` refusal and the post-decision flag (R6, R7)                                                                                                                                              |
+| spoofing               | a source names someone else in `performedBy` to blame them or pass a guard    | recorded as reported by the source; the actor stays the service; no access or guard effect (R12)                                                                                                          |
+| repudiation            | a product denies it changed a record after approval                           | `decidedOnVersion` and the update in the timeline, attributed (R5, R6)                                                                                                                                    |
+| information disclosure | the 409 on a duplicate source ref reveals another tenant's or workflow's item | scoped to the caller's own tenant and workflow (R2)                                                                                                                                                       |
+| information disclosure | an email lookup used as an "is this person here" oracle                       | **accepted**: no synchronous error, so no fast lookup; the event does show a match to a service already inside the tenant, installed by its admin and rate-limited; misses are listed for the admin (R12) |
+| information disclosure | a sensitive copied field leaves in an event                                   | ADR-009 redaction of `pii`/`financial` (R3)                                                                                                                                                               |
+| denial of service      | a product floods creates or updates                                           | ADR-012 per-key and per-tenant rate limits; the gateway's IP flood guard                                                                                                                                  |
+| elevation of privilege | a service uses a mention or assignment to reach other tickets                 | ADR-012 S5 and S6 unchanged (V9)                                                                                                                                                                          |
+| elevation of privilege | an evidence link is used to make OpenWind call an internal host               | OpenWind never fetches a link (R8)                                                                                                                                                                        |
 
 ## Questions (answered 2026-12-24)
 
@@ -413,7 +448,7 @@ then they are not settled. Q-5 and Q-12 are this spec's own defaults.
 | Q-1  | Where does the source block live: platform columns on every work item, or entity fields each workflow declares (the vendor-approval pattern)?                                                                                                                                        | Platform columns. V3 needs a unique constraint, and per-workflow fields cannot carry one. This changes the entity-engine contract, so it likely needs an ADR amendment                                                                                                               |
 | Q-2  | If the source changes while an approver is looking, refuse the decision (R6 as written) or record it with a flag?                                                                                                                                                                    | Refuse, so a decision is always on the version shown. The approver reloads and decides again                                                                                                                                                                                         |
 | Q-3  | `assignedTo` is mandatory on create today. May a product name a team instead (on-call resolution), and if a person does not match, does the work item go to the team?                                                                                                                | Allow `team` in place of `assignedTo`; on a miss, use the team if one is named, otherwise leave it unassigned and list it (R12). Needs an amendment to `mandatory-ticket-fields`                                                                                                     |
-| Q-4  | Which verb does a source update need, and may it be addressed by (`sourceSystem`, `externalRef`)?                                                                                                                                                                                    | A seventh verb is not allowed by ADR-012 S5, so reuse `comment`. Allow addressing by the pair, scoped to what the service created                                                                                                                                                    |
+| Q-4  | Which verb does a source update need, and may it be addressed by (`sourceSystem`, `externalRef`)?                                                                                                                                                                                    | Changed in review (2026-12-24): require `transition`, not `comment`, because a source update rewrites what an approver decides on; no seventh verb (ADR-012 S5). Address by (`workflowId`, `sourceSystem`, `externalRef`): the open work item, else the latest closed one, else 404  |
 | Q-5  | The default update interval and check-in wait per state.                                                                                                                                                                                                                             | Interval: half the state's SLA, or 2 working days where there is no SLA. Check-in wait: 1 working day                                                                                                                                                                                |
 | Q-6  | Does an outbound event carry the assignee's email? It is personal data leaving the tenant.                                                                                                                                                                                           | Yes, but only to a connection the tenant admin installed, and listed in the data-processing record; never the internal user id                                                                                                                                                       |
 | Q-7  | For link evidence, should OpenWind itself fetch a snapshot of the page, where it can?                                                                                                                                                                                                | No. Keep the URL and its hash, and let the rule require a copy the person attaches. A fetch adds an SSRF surface and stores content OpenWind did not choose to accept. This is narrower than a snapshot taken by OpenWind, on purpose                                                |
