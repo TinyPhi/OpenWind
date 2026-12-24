@@ -25,7 +25,10 @@ import { stripInternalFields } from "../../lib/strip-internal-fields.js";
 import { withIdempotency, isIdempotencyStatus } from "../../lib/idempotency.js";
 import { applicationActorIdFromUserId } from "../../lib/application-actor-id.js";
 import { resolveOriginOidcClientId } from "../../lib/resolve-origin-oidc-client-id.js";
-import { resolveOrgMemberUserId } from "../../lib/resolve-org-member.js";
+import {
+  isMachineActorId,
+  resolveOrgMemberUserId,
+} from "../../lib/resolve-org-member.js";
 import { postSystemComment } from "../../lib/post-system-comment.js";
 import { postRemarkComment } from "../../lib/post-remark-comment.js";
 import { writeAuditEntry } from "@platform/audit";
@@ -266,7 +269,11 @@ export const createThirdPartyTicketHandler = factory.createHandlers(
         { tenantId },
         "third-party ticket create: assignedTo resolution skipped -- orgId absent from auth context",
       );
-      resolvedAssignedTo = input.assignedTo;
+      if (isMachineActorId(input.assignedTo)) {
+        assignedToUnresolved = true;
+      } else {
+        resolvedAssignedTo = input.assignedTo;
+      }
     } else {
       const assignedToResolution = await resolveOrgMemberUserId(
         orgId,

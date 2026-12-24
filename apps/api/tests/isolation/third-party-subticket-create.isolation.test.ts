@@ -489,4 +489,57 @@ describe("POST /api/v1/tickets/:id/children", () => {
         ?.mentionedUserIds,
     ).toEqual([CREATOR]);
   });
+
+  // #1473: a service is never an assignee, on either lookup path (see the
+  // matching tests in third-party-ticket-create.isolation.test.ts).
+  it.each([
+    ["with an org mapping", "org-eee"],
+    ["without an org mapping", undefined],
+  ] as const)(
+    "creates the sub-ticket unassigned when assignedTo names a service, %s (#1473)",
+    async (_label, orgId) => {
+      const app = makeApp(apiKeyAuth({ orgId }), actingAs(CREATOR));
+      const res = await postChild(
+        app,
+        creatorTicketId,
+        { title: "service assignee" },
+        { assignedTo: "service:22222222-2222-4222-8222-222222222222" },
+      );
+      expect(res.status).toBe(201);
+      const { data } = (await res.json()) as {
+        data: { assignedTo: string | null };
+      };
+      expect(data.assignedTo).toBeNull();
+    },
+  );
+
+  it("creates the sub-ticket unassigned for an apikey: assignee without an org mapping (#1473)", async () => {
+    const app = makeApp(apiKeyAuth({ orgId: undefined }), actingAs(CREATOR));
+    const res = await postChild(
+      app,
+      creatorTicketId,
+      { title: "key assignee" },
+      { assignedTo: "APIKEY:44444444-4444-4444-4444-444444444444" },
+    );
+    expect(res.status).toBe(201);
+    const { data } = (await res.json()) as {
+      data: { assignedTo: string | null };
+    };
+    expect(data.assignedTo).toBeNull();
+  });
+
+  it("still stores a person's assignedTo verbatim on a sub-ticket without an org mapping", async () => {
+    const app = makeApp(apiKeyAuth({ orgId: undefined }), actingAs(CREATOR));
+    const res = await postChild(
+      app,
+      creatorTicketId,
+      { title: "plain assignee" },
+      { assignedTo: "plain-person-id" },
+    );
+    expect(res.status).toBe(201);
+    const { data } = (await res.json()) as {
+      data: { assignedTo: string | null };
+    };
+    expect(data.assignedTo).toBe("plain-person-id");
+  });
 });
