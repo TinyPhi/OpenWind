@@ -24,3 +24,12 @@ The final review of PR #1484 left four small spec points. This closes #1506.
 ### Good to know
 
 - The R3 rule still needs an ADR-002 amendment (evidence-on-close Q-2), written by a human. #1505 tracks it.
+
+### After review (abmish, PR #1522)
+
+- **G-6 narrowed, by the owner's decision.** The first rule erased all evidence on any work item where the person
+  was the assignee, `performedBy` or acceptor, which would wipe business records under a retention duty. R3 now
+  erases only items the person uploaded or gave, or accepted, plus admin-flagged items; the assignee and
+  `performedBy` stay as pseudonymised names in the audit trail. R2 records the uploader, which the rule needs. The
+  R3 checks, T4 and Q-2 (the retention trade-off, for the human-written ADR-002 amendment) match.
+- **S-10:** R13 says the 5-minute limit is fixed in code, not a setting.

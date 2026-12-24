@@ -466,7 +466,8 @@ converted to epoch milliseconds (D5). A mapping that sends an etag or hash to `s
 refused when it is saved. A payload with no usable revision is recorded as a failed delivery on the
 connection's health.
 ✓ A payload whose timestamp-derived revision is more than 5 minutes ahead of server time is refused,
-changes nothing, and is recorded as a failed delivery on the connection's health (D5). An integer
+changes nothing, and is recorded as a failed delivery on the connection's health (D5). The 5 minutes
+is a fixed limit in code, not a setting: no admin, tenant or environment variable changes it. An integer
 revision field is not checked against the clock.
 ✓ A signed payload creates or updates a work item exactly as R1–R5 would, attributed to that
 service.
