@@ -504,6 +504,7 @@ async function ensurePlatformAuditRecorded(
         packId,
         version,
         mode: "solution",
+        backfilled: true,
       },
     });
   }

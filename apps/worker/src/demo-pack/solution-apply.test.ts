@@ -348,6 +348,7 @@ describe("solution pack apply", () => {
           packId: "acme-sol",
           version: 1,
           mode: "solution",
+          backfilled: true,
         }),
       }),
     );
