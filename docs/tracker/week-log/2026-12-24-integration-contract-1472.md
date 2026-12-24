@@ -1,0 +1,40 @@
+## 2026-12-24 — The integration contract between a product and OpenWind, specified (#1472)
+
+**Session type:** Docs (spec)
+**Issue:** #1472
+**Branch:** `docs/PLAT-1472-integration-contract`
+
+The owner decided on 2026-12-24 where OpenWind stops: it runs the process and holds the work item, and a product holds
+the thing. This spec is the one contract both sides meet at.
+
+### Done
+
+- `docs/specs/integration-contract.md` (status `draft`): the source block on a work item (`sourceSystem`,
+  `externalRef`, `sourceUrl`, `sourceVersion`, `sourceUpdatedAt`, declared copied fields), at most one open work item
+  per source record, a decision that names the version it was made on, evidence kept with its hash, outbound events
+  ordered by a per-work-item sequence, a stale flag, a contract version, people matched by email through the org
+  directory with misses listed for an admin, an inbound webhook for tools that cannot call the API, and connection
+  health. Write-back of status and notes into a tool that will never subscribe (through a connector, never a domain
+  field); evidence that records who accepted it and when, with a file copy a rule can require alongside a link; a
+  check-in and escalation to the manager when work goes stale; a trust level on every close (self-reported,
+  evidenced, verified); and the person a source says performed a change, matched by email but never the actor.
+  Sixteen requirements, each with what a test observes; ten invariants; a STRIDE table; a six-phase plan.
+- Row in `docs/specs/README.md`; note on the 3A row of `docs/tracker/roadmap-tracker.md`.
+
+### Good to know
+
+- **Outbound events ride on #1237.** ADR-010 Decision 3 already decides how a caller subscribes to events
+  (`event_subscriptions`), and it is not built. The spec uses it rather than a connector installation or the
+  automation `webhook` action, so #1237 needs its sign-off before Phase 2.
+- **There is no SLA warning event today**, only `workflow.sla_breached`. The spec asks for a warning point in the
+  workflow engine, usable by any workflow (Q-8).
+- **Twelve owner questions are open** (Q-1 to Q-12). Q-7 is deliberately narrower than a page snapshot: OpenWind never
+  fetches a link, and a rule can require the person to attach a copy. Q-12 asks whether trust levels ship with
+  evidence on close. Q-1 (source block as platform columns, so the one-open-item rule can
+  be a constraint) and Q-3 (a team instead of a person on create) change existing contracts and may need ADR
+  amendments, which humans write.
+- Nothing in the spec is specific to AssetFlow (invariant V8).
+
+### Verification
+
+- Docs only: `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm test:isolation` N/A. Prettier run on the changed files.
