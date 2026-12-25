@@ -10,6 +10,8 @@
  * entity-types, entities, workflows, automation-rules).
  */
 
+import { ALL_AUDIT_ACTOR_TYPES } from "@platform/audit";
+
 export const openApiSpec = {
   openapi: "3.1.0",
   info: {
@@ -98,7 +100,7 @@ export const openApiSpec = {
           id: { type: "string", format: "uuid" },
           tenantId: { type: "string", format: "uuid" },
           actorId: { type: "string" },
-          actorType: { type: "string", enum: ["user", "api_key", "system"] },
+          actorType: { type: "string", enum: ALL_AUDIT_ACTOR_TYPES },
           resourceType: { type: "string" },
           resourceId: { type: "string", format: "uuid" },
           action: {
@@ -267,7 +269,7 @@ export const openApiSpec = {
           {
             name: "actorType",
             in: "query",
-            schema: { type: "string", enum: ["user", "api_key", "system"] },
+            schema: { type: "string", enum: ALL_AUDIT_ACTOR_TYPES },
           },
           { name: "resourceType", in: "query", schema: { type: "string" } },
           {
