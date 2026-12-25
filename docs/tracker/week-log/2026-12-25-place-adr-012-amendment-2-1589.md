@@ -29,6 +29,12 @@ rest.
 - **Tracker:** the 3A row names the placement and the child issues.
 - **Issues:** the pending work of #1505 is filed as #1589 to #1613, each linked to #1505.
 
+- **abmish's review of `f834bb21`:** Consequences now lists setting `source_slug` as built (minting a key with a
+  new inline service sets it, #1524); setting it on an existing service, and releasing it, are not started.
+- **C2 lines from transition-outcomes (#1615):** the owner's Q-1 and Q-7 decisions are added to C2 with a dated
+  note, since they were taken the day Amendment 2 was accepted. On a source-linked item an unlabelled transition
+  into a terminal state is deciding (unless labelled `completed` or `cancelled`), and no transition into a
+  terminal state is ever service-permitted. The contract's D9, R6, R17, V6 and STRIDE row match.
 - **Accepted (#1590):** the owner accepted Amendment 2 as written the same day (approval is acceptance; decision
   comment on #1590). ADR-012's status line and header, the ADR-010 note and the two index cells say accepted, and
   the Owner decisions log has a 2026-12-25 row. The contract's T1 is done, and its Q-13 row and Questions preamble

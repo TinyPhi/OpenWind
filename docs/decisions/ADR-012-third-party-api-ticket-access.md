@@ -420,7 +420,9 @@ explicit tenant filter, an analytics annotation, isolation tests).
 ### Decision C2: a decision keeps what it was made on, and a service never decides (Q-2, Q-13)
 
 **The version check** applies only to work items with a source block, and only to deciding
-transitions (outcome `approved` or `rejected`, as the transition-outcomes spec defines them). Other
+transitions (outcome `approved` or `rejected`, as the transition-outcomes spec defines them). On such
+a work item, a transition into a terminal state with no declared outcome is also deciding; a workflow
+opts one out by labelling it `completed` or `cancelled`. Other
 transitions and ordinary work items are unchanged. A deciding transition made by a person carries
 the `source_version` they were shown, on the internal transition route, the bulk state route (per
 item) and the admin-ui transition modal. If it no longer equals the work item's, the transition is
@@ -433,8 +435,8 @@ never refused.
 
 **Who may transition:** a service (actor `service:<id>`) may make only transitions its workflow marks
 `servicePermitted`, false by default; any other returns 403 `TRANSITION_FORBIDDEN`. A deciding
-transition, or a transition into a terminal state with no declared outcome, cannot be marked (422 on
-save). Until outcomes exist, that means no terminal transition can be marked. The flag applies to
+transition, or any transition into a terminal state whatever its outcome, cannot be marked (422 on
+save). The flag applies to
 every transition a service makes, with or without a source block on the work item; the version check
 applies only where there is one. It does not apply to a person acting through a partner key.
 
@@ -451,6 +453,12 @@ transition into a terminal state at run time (403 `TRANSITION_FORBIDDEN`, reason
 non-terminal step that is really an approval. It is off by default, per transition and audited. When
 transition-outcomes lands, every flagged transition is reviewed, and one given a deciding outcome loses
 the flag.
+
+> **Note (2026-12-25).** Two lines of C2 follow the owner's decisions on the transition-outcomes spec
+> (#1615), taken the same day Amendment 2 was accepted and added before #1614 merged. Q-1: on a
+> source-linked work item, an unlabelled transition into a terminal state is deciding, unless labelled
+> `completed` or `cancelled`. Q-7: no transition into a terminal state is ever service-permitted,
+> whatever its outcome, which is the rule the engine already applies at run time.
 
 ### Decision C3: a team may stand in for a person on create (Q-3)
 
@@ -519,10 +527,11 @@ never writes a domain field in a source.
 
 ### Consequences
 
-- **Build work done:** `source_slug` on `registered_services` (#1489, schema only); the slug transfer
-  route (#1524); `servicePermitted` on transitions, which replaced the service-key `transition` gate
+- **Build work done:** `source_slug` on `registered_services` (#1489), set when a service key is minted
+  with a new inline service (`POST /api-keys`, #1524); the slug transfer route (#1524); `servicePermitted` on transitions, which replaced the service-key `transition` gate
   (T20, #1567).
-- **Build work not started:** the source columns and constraint; setting and releasing `source_slug`;
+- **Build work not started:** the source columns and constraint; setting `source_slug` on an existing
+  service, and releasing it;
   slug-based service access and actor guards; the outbound personal-data register; the create, update and transition payload changes; the decision snapshot; the error
   codes `SOURCE_REF_OPEN`, `SOURCE_CHANGED`, `SOURCE_REVISION_CONFLICT`,
   `SOURCE_VERSION_REQUIRED`, `SOURCE_NOT_REGISTERED`, `SOURCE_SLUG_TAKEN`, `SOURCE_TRANSFERRED_READ_ONLY` and `CONTRACT_VERSION_UNSUPPORTED` in the error handler; the subscription registration for a service;

@@ -175,8 +175,7 @@ can see. A work item from an unhealthy connection says so wherever it is shown (
 transition has a `servicePermitted` flag, **false by default**. A service (actor `service:<id>`) may make
 a transition only where the flag is true. Any other transition returns 403 `TRANSITION_FORBIDDEN`. A
 workflow cannot mark as service-permitted a deciding transition, or any transition into a terminal
-state that declares no outcome: saving one returns 422. Until transition-outcomes lands, no transition
-declares an outcome, so no transition into a terminal state can be service-permitted at all.
+state whatever its outcome: saving one returns 422 (owner, 2026-12-25, transition-outcomes Q-7).
 Segregation of duties: the side that asked is not the side that decides.
 
 This rule covers **every** transition a service makes, whether or not the work item has a source block,
@@ -385,8 +384,10 @@ denial does.
 
 R6: On a source-linked work item, a decision keeps what it was made on.
 Applies only to work items with a source block, and only to deciding transitions as
-[transition-outcomes](transition-outcomes.md) defines them. An ordinary work item's transitions are
-unchanged. Who may make the transition at all is R17.
+[transition-outcomes](transition-outcomes.md) defines them. On a source-linked work item, a transition
+into a terminal state with no declared outcome is also deciding; a workflow opts one out by labelling it
+`completed` or `cancelled` (owner, 2026-12-25, transition-outcomes Q-1). An ordinary work item's
+transitions are unchanged. Who may make the transition at all is R17.
 ✓ A deciding transition records the work item's `sourceVersion` and `sourceRevision` and a snapshot of
 its `summary`, stored as its own row keyed by work item and transition and linked from the audit
 entry. The work item shows that snapshot next to the decision, and a later source update does not
@@ -509,10 +510,10 @@ R17: A service makes only service-permitted transitions, and never a decision.
 ✓ A transition saved without `servicePermitted` reads back as false.
 ✓ A service making a transition whose flag is false returns 403 `TRANSITION_FORBIDDEN`, and nothing
 is recorded.
-✓ Saving a workflow that marks as service-permitted a transition into a terminal state with no
-declared outcome, or a deciding transition, returns 422 naming the transition.
-✓ Before transition-outcomes lands, no transition into a terminal state can be marked
-service-permitted.
+✓ Saving a workflow that marks as service-permitted a transition into a terminal state, whatever its
+outcome, or a deciding transition, returns 422 naming the transition.
+✓ No transition into a terminal state can be marked service-permitted, before or after
+transition-outcomes lands.
 ✓ A person's transition, including one through a partner key, is unaffected by the flag.
 ✓ Setting the flag is in the workflow's audit history.
 ✓ Before T20 is merged, minting or rotating a service key with `entity:ticket:transition` returns 422
@@ -536,7 +537,7 @@ R8, R10 and R16 of the first draft moved to the split-out specs (§G).
   the copied fields it was made on, and nothing changes them afterwards.
 - V5: Per work item, outbound `sequence` never repeats for a new event and never decreases.
 - V6: A service makes only transitions its workflow marks service-permitted. No deciding transition,
-  and no transition into a terminal state without a declared outcome, is ever service-permitted.
+  and no transition into a terminal state whatever its outcome, is ever service-permitted.
 - V7: An unmatched person is always a visible row; no inbound name is dropped.
 - V8: Nothing in this contract exists for one product only. A rule only one product needs belongs in
   that product.
@@ -555,7 +556,7 @@ R8, R10 and R16 of the first draft moved to the split-out specs (§G).
 | spoofing               | a source names someone else in `performedBy` to blame them or pass a guard    | recorded as reported by the source; the actor stays the service; no access or guard effect (R12)                                                                                                          |
 | tampering              | a product rewrites history by sending an old version                          | ordering on `sourceRevision`; old updates not applied, and counted (R5)                                                                                                                                   |
 | tampering              | a key with only `comment` rewrites the copied fields an approver decides on   | a source update needs `transition` (R5)                                                                                                                                                                   |
-| tampering              | a source approves its own request                                             | only service-permitted transitions, off by default, and never a deciding or unlabelled terminal one (D9, R17)                                                                                             |
+| tampering              | a source approves its own request                                             | only service-permitted transitions, off by default, and never a deciding or terminal one (D9, R17)                                                                                                        |
 | tampering              | a write-back is used to change a domain field in the source tool              | write-back output limited to the §I fields; egress allow-list (R4)                                                                                                                                        |
 | tampering              | a user edits a copied field to steer an approval                              | copied fields read-only in OpenWind (R3, V2)                                                                                                                                                              |
 | tampering              | the record changes between review and decision                                | `SOURCE_CHANGED` refusal and the post-decision flag (R6, R7)                                                                                                                                              |
