@@ -189,17 +189,18 @@ export const notifyWhatsAppSummaryQueue = new Queue("notify-whatsapp-summary", {
 // the right target — this queue's config is deliberately NOT the same as the
 // one above.
 //
-// Worst-case cumulative delay across `attempts` exponential-backoff retries,
-// sum(delay * 2^i) for i in 0..attempts-1 = delay * (2^attempts - 1):
+// Total wait before a delivery is given up. The last attempt has no wait after
+// it, so 12 attempts have 11 waits, sum(delay * 2^i) for i in 0..attempts-2 =
+// delay * (2^(attempts-1) - 1) (#1626):
 //   45_000ms * (2^11 - 1) = 45_000 * 2047 = 92,115,000ms ≈ 25.6 hours
-// 11 attempts / 45s base delay lands just under the ~27h reference point
+// 12 attempts / 45s base delay lands just under the ~27h reference point
 // (Svix's own default schedule totals ~27.5h across 8 retries with
 // non-uniform steps; a plain exponential series with these two numbers is
 // the closest clean match BullMQ's uniform exponential backoff can express).
 export const connectorOutboundQueue = new Queue("connector-outbound", {
   connection,
   defaultJobOptions: {
-    attempts: 11,
+    attempts: 12,
     backoff: { type: "exponential", delay: 45_000 },
   },
 });
