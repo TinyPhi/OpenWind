@@ -153,9 +153,9 @@ workflow definition and field types, so it serves every template with no module 
 - **Q1: where the admin "Override state" control sits once buttons are visible.** Owner: the project owner. Closed in the
   first UI pull request; the spec recommends a secondary menu, unchanged.
 - **Q2: retiring `GET /entities/:id/transitions`.** Owner: the project owner. Trigger: no client reads it.
-- **Q3: whether production may skip virus scanning.** Owner: the project owner. Trigger: the first production
-  deployment; it decides what `unscanned` means there, and the same answer settles evidence-on-close Q-8, which
-  accepts `unscanned` on the same condition.
+- **Q3: whether production may skip virus scanning.** Answered (owner, 2026-12-25): no. The configuration refuses to
+  start in production with scanning skipped (`SKIP_AV_SCAN`, `packages/config/src/env.ts`), so `unscanned` never
+  occurs there and never fills a required file field. The same answer settles evidence-on-close Q-8.
 
 ## Not covered
 

@@ -3,7 +3,7 @@
 **Status:** Accepted  
 **Date:** 2025-05  
 **Deciders:** Engineering lead, Platform architect  
-**Related to:** —  
+**Related to:** ADR-002 (workflow engine), ADR-004 (config-first modules), ADR-026 (line items), ADR-028 (no workflow versioning in v1)  
 **Supersedes:** —  
 **Superseded by:** —
 **Amended by:** Amendment 1 (2026-12-08), at the end of this document
@@ -602,13 +602,13 @@ These questions were surfaced during architecture review and have not yet been r
 
 **Status:** Resolved
 
-**Resolved (2026-12-08): ADR-028 Decision 2 (Accepted): a field's type does not change after creation.** Earlier notes follow. Target phase: 2. Still open (confirmed 2026-08-24) — and not yet even reachable: `UpdateEntityFieldInput` (`packages/entity-engine/src/entity-fields.ts`) has no `fieldType` property, and `updateEntityField` never writes one. There is no code path that changes a field's type post-creation at all. The migration/backfill policy still needs deciding before that mutation is ever added — the question presupposes a feature that doesn't exist yet. **Recommended (2026-09-28), pending acceptance:** no action until someone actually proposes changing a field's type post-creation; track as "blocked on feature request," not an engineering task.
+**Resolved (2026-12-08): ADR-028 Decision 2 (Accepted): a field's type does not change after creation.** Earlier notes follow. Target phase: 2. Still open (confirmed 2026-08-24) — and not yet even reachable: `UpdateEntityFieldInput` (`packages/entity-engine/src/entity-fields.ts`) has no `fieldType` property, and `updateEntityField` never writes one. There is no code path that changes a field's type post-creation at all. The migration/backfill policy still needs deciding before that mutation is ever added — the question presupposes a feature that doesn't exist yet. **Recommended (2026-09-28):** no action until someone actually proposes changing a field's type post-creation; track as "blocked on feature request," not an engineering task.
 
 ### EV-02: Should `deleteEntityField` check for references from automation rules, formulas, or workflow transition conditions before deleting?
 
 **Status:** Resolved
 
-**Resolved (2026-12-08): ADR-028 Decision 2 (Accepted): deleting a field that a rule, formula or condition references is refused.** Implementation is tracked in #1247. Earlier notes follow. Target phase: 2. Still open (confirmed 2026-08-24): `deleteEntityField` does an unconditional delete with only an `isSystem` guard — no check against automation rule configs, formula expressions, or workflow transition conditions. The engine's only "reference" concept (`ref-validator.ts`) validates instance-data references across tenants, unrelated to field-definition deletion. No reference-check exists anywhere. 2026-09-28 review: confirmed unchanged; a real data-integrity gap (deleting a field silently breaks automation rules/formulas referencing it). **Recommended (2026-09-28), pending acceptance:** add a reference-scan helper in `packages/entity-engine` (scan automation `trigger_config`/formula expressions/transition conditions for the field key) and reject deletion with a typed `FIELD_IN_USE` error; ship with a test. Reasonably small, config-first-compatible engine change.
+**Resolved (2026-12-08): ADR-028 Decision 2 (Accepted): deleting a field that a rule, formula or condition references is refused.** Implementation is tracked in #1247. Earlier notes follow. Target phase: 2. Still open (confirmed 2026-08-24): `deleteEntityField` does an unconditional delete with only an `isSystem` guard — no check against automation rule configs, formula expressions, or workflow transition conditions. The engine's only "reference" concept (`ref-validator.ts`) validates instance-data references across tenants, unrelated to field-definition deletion. No reference-check exists anywhere. 2026-09-28 review: confirmed unchanged; a real data-integrity gap (deleting a field silently breaks automation rules/formulas referencing it). **Recommended (2026-09-28):** add a reference-scan helper in `packages/entity-engine` (scan automation `trigger_config`/formula expressions/transition conditions for the field key) and reject deletion with a typed `FIELD_IN_USE` error; ship with a test. Reasonably small, config-first-compatible engine change.
 
 **Built (2026-12-23 note):** #1247 is closed and `FIELD_IN_USE` exists in `packages/entity-engine/src/errors.ts`.
 
@@ -616,21 +616,25 @@ These questions were surfaced during architecture review and have not yet been r
 
 **Status:** Answered by Amendment 1 (2026-12-08)
 
-Target phase: 2. Still open (confirmed 2026-08-24): `formula-evaluator.ts`'s `evaluateFormula` returns `null` both when `isolated-vm` isn't installed and when the isolate throws/times out — the catch block just logs and returns `null`, with no accompanying status field. `applyFormulaFields` writes that `null` straight into the result with no evaluation-status metadata anywhere in the API response shape. Unchanged since the ADR was written. **Recommended (2026-09-28), pending acceptance:** add an `evaluationStatus: 'ok' | 'error' | 'timeout'` sibling field in the API response shape (Zod-schema-derived per `code-style.md`) rather than overloading `null`; small, low-risk addition.
+Target phase: 2. Still open (confirmed 2026-08-24): `formula-evaluator.ts`'s `evaluateFormula` returns `null` both when `isolated-vm` isn't installed and when the isolate throws/times out — the catch block just logs and returns `null`, with no accompanying status field. `applyFormulaFields` writes that `null` straight into the result with no evaluation-status metadata anywhere in the API response shape. Unchanged since the ADR was written. **Recommended (2026-09-28):** add an `evaluationStatus: 'ok' | 'error' | 'timeout'` sibling field in the API response shape (Zod-schema-derived per `code-style.md`) rather than overloading `null`; small, low-risk addition.
 
 ### EV-04: Is there a cap on field count per entity type (`MAX_FIELD_COUNT`)?
 
-**Status:** Still open
+**Status:** Resolved (owner decision 2026-12-25): no cap in v1
 
-Target phase: 2. Still open (confirmed 2026-08-24): `MAX_FIELD_COUNT` is only the naming-convention example in `code-style.md` — grepping the actual codebase for it (or `maxFieldCount`/`max_field_count`) returns nothing. No cap, no benchmark at any field-count tier. Needs both a policy decision (should there be a cap) and real measurement. **Recommended (2026-09-28), pending acceptance:** defer a hard cap until a concrete performance complaint exists (consistent with ADR-009/010's deferred rate ceilings); if closed now, close as "no cap, revisit on perf signal," not silently.
+Target phase: 2. Still open (confirmed 2026-08-24): `MAX_FIELD_COUNT` is only the naming-convention example in `code-style.md` — grepping the actual codebase for it (or `maxFieldCount`/`max_field_count`) returns nothing. No cap, no benchmark at any field-count tier. Needs both a policy decision (should there be a cap) and real measurement. **Recommended (2026-09-28):** defer a hard cap until a concrete performance complaint exists (consistent with ADR-009/010's deferred rate ceilings); if closed now, close as "no cap, revisit on perf signal," not silently.
+
+**Owner decision (2026-12-25, in conversation; linked from the index):** the recommendation is accepted. There is no cap on fields per entity type in v1 (checked: no such constant or check in the code). Revisit on a measured performance signal, or when an entity type reaches a size the owner names.
 
 ### EV-05: Should cross-field validators be data-driven / no-code registrable rather than an in-memory `Map`?
 
-**Status:** Still open
+**Status:** Open. Trigger: a module needs a cross-field rule the condition evaluator cannot express, or Phase 3's no-code builder work is picked up
 
-Target phase: 3. Still open (confirmed 2026-08-24): `crossFieldValidators` (`packages/entity-engine/src/engine.ts`) is still an in-memory `Map` populated by module/engine code at startup — data-driven, no-code registration doesn't exist. No admin-ui builder or DB-backed rule table was found. Unchanged since the ADR, still an explicit no-code gap. **Recommended (2026-09-28), pending acceptance:** scope as its own `/spec` when Phase 3's no-code builder work is picked up, not ad hoc.
+Target phase: 3. Still open (confirmed 2026-08-24): `crossFieldValidators` (`packages/entity-engine/src/engine.ts`) is still an in-memory `Map` populated by module/engine code at startup — data-driven, no-code registration doesn't exist. No admin-ui builder or DB-backed rule table was found. Unchanged since the ADR, still an explicit no-code gap. **Recommended (2026-09-28):** scope as its own `/spec` when Phase 3's no-code builder work is picked up, not ad hoc.
 
-**Status update (2026-12-08):** EV-01 and EV-02 are resolved by ADR-028 Decision 2, accepted by the owner (a field's type does not change; deleting a referenced field is refused; the refusal itself is tracked in #1247). EV-03 is answered by Amendment 1 (the evaluator returns a value, an empty result or an error). EV-04 and EV-05 are unchanged.
+**Owner decision (2026-12-25, in conversation; linked from the index):** the recommendation is accepted. The question stays open with the trigger above; ADR-004 already forbids module-side validators.
+
+**Status update (2026-12-08):** EV-01 and EV-02 are resolved by ADR-028 Decision 2, accepted by the owner (a field's type does not change; deleting a referenced field is refused; the refusal itself is tracked in #1247). EV-03 is answered by Amendment 1 (the evaluator returns a value, an empty result or an error). EV-04 and EV-05 were decided on 2026-12-25 (see their blocks).
 
 ---
 

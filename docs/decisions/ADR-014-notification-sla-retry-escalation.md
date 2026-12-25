@@ -132,7 +132,7 @@ code rather than assuming:
 
 **Status:** Open. Trigger: in-app poller latency is instrumented and real data exists
 
-No load-test data yet — proposed as a starting point, not derived from measurement. The only genuinely open item; resolving it needs real poller-latency data, not a design decision. Review 2026-09-28: no load-test/production latency data found; no in-app poller latency instrumentation located in `apps/worker`. **Recommended (2026-09-28), pending acceptance:** instrument poller latency (Implementation status step 4) before touching the target number — this is a measurement gap, not a design disagreement. Owner: whoever next works in `apps/worker/src/notification-*.ts`.
+No load-test data yet — proposed as a starting point, not derived from measurement. The only genuinely open item; resolving it needs real poller-latency data, not a design decision. Review 2026-09-28: no load-test/production latency data found; no in-app poller latency instrumentation located in `apps/worker`. **Recommended (2026-09-28):** instrument poller latency (Implementation status step 4) before touching the target number — this is a measurement gap, not a design disagreement. Owner: whoever next works in `apps/worker/src/notification-*.ts`.
 
 **Owner decision (2026-12-23, in conversation; linked from the index):** the recommendation is accepted: instrument first, then revisit the 5s figure.
 

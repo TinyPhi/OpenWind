@@ -9,6 +9,7 @@ Tier 1 of this ADR uses that mechanism with the scopes re-shape ADR-008 Decision
 not unchanged; Tier 2's principal-type work is deferred, see Deferred Decisions), ADR-009
 (connector runtime — this ADR's webhook-subscription model, Decision #3, reuses its outbound
 delivery infrastructure rather than building a third pipeline).  
+**Amended by:** ADR-012 Amendment 2 (2026-12-25), noted at Decision 3  
 **Supersedes:** —  
 **Superseded by:** —
 
@@ -248,7 +249,7 @@ re-asking whenever Tier 2's trigger fires, not answering now.)_
 
 **Status:** Open (accepted default). Trigger: ADR-013 tier assignment is wired and real per-tenant traffic is observable
 
-**Proposed default, not yet confirmed:** monitoring-and-react, no proactive cap for v1. Consistent with ADR-009's own precedent for deferring its fail-closed rate-limit tier — no live traffic on any of the three outbound mechanisms yet to size a limit against. Revisit if real usage approaches a level worth capping. As of 2026-08-24: the concrete near-term gate is ADR-012/Phase C (issues #467–#470) — still pre-launch, no real partner traffic exists yet, so the original "no live traffic to size against" premise still holds unchanged. 2026-09-28 review: proposed default still unconfirmed; still no live traffic on any outbound mechanism to size a cap against. **Recommended (2026-09-28), pending acceptance:** keep as monitoring-and-react for v1; revisit only once ADR-013's tier-assignment work (Decision #4) is wired up and real per-tenant traffic is observable.
+**Proposed default, not yet confirmed:** monitoring-and-react, no proactive cap for v1. Consistent with ADR-009's own precedent for deferring its fail-closed rate-limit tier — no live traffic on any of the three outbound mechanisms yet to size a limit against. Revisit if real usage approaches a level worth capping. As of 2026-08-24: the concrete near-term gate is ADR-012/Phase C (issues #467–#470) — still pre-launch, no real partner traffic exists yet, so the original "no live traffic to size against" premise still holds unchanged. 2026-09-28 review: proposed default still unconfirmed; still no live traffic on any outbound mechanism to size a cap against. **Recommended (2026-09-28):** keep as monitoring-and-react for v1; revisit only once ADR-013's tier-assignment work (Decision #4) is wired up and real per-tenant traffic is observable.
 
 **Owner decision (2026-12-23, in conversation; linked from the index):** the recommendation is accepted: monitoring-and-react, no proactive cap for v1.
 

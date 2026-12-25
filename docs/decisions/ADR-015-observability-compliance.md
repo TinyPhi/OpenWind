@@ -263,10 +263,4 @@ None open.
 
 ## Implementation status
 
-_Historical (noted 2026-12-08): this list was written when the ADR was accepted. Items are not re-verified here. Current delivery state is in `docs/tracker/roadmap-tracker.md` and `docs/tracker/week-log/`._
-
-1. Once accepted, update issue #19's Constraints section to drop the stale SRI cross-reference
-   (Decision #4) and link this ADR.
-2. Follow the Stage 0–4 sequence in Decision #6, each stage through the normal
-   Plan → Code → Review → Docs → Ship guardrail flow (`agent-behaviour.md`), starting with a
-   `/spec` for Stage 0.
+Removed 2026-12-25. This list was written when the ADR was accepted and was never re-verified; it carried a "Historical" banner since 2026-12-08. Delivery state is in [roadmap-tracker.md](../tracker/roadmap-tracker.md) and `docs/tracker/week-log/`. The removed text is in the git history of this file.
