@@ -92,10 +92,13 @@ export type CreateChildRelationInput = {
    * ADR-012 Phase C, spec R10 — dual-identity attribution for a third-party
    * sub-ticket creation, mirroring createEntity's actorType/actingPersonId
    * (packages/entity-engine/src/engine.ts). Undefined preserves the
-   * pre-existing human-UI behavior (triggeredBy "user").
+   * pre-existing human-UI behavior (triggeredBy "user"). "service" is a
+   * service key's call (#1473), with no acting person.
    */
-  actorType?: "user" | "api_key" | "system" | undefined;
+  actorType?: "user" | "api_key" | "service" | "system" | undefined;
   actingPersonId?: string | undefined;
+  /** Extra keys for the create event's metadata, e.g. a service key's apiKeyId (#1473). */
+  auditMetadata?: Record<string, unknown> | undefined;
   /**
    * ADR-012 Phase C, spec R9 — an optional caller-supplied cap on the
    * parent's ancestor depth, stricter than the workflow's own general

@@ -231,11 +231,14 @@ export const createThirdPartyCommentHandler = factory.createHandlers(
               triggeredBy: "api_key",
               actorId: actingPersonId,
               comment: null,
+              // Same actor as the audit row below: a service key's comment
+              // names the service, with the key id and no acting person (#1473).
               metadata: {
                 type: "comment",
                 text,
-                actorType: "api_key",
-                actingPersonId,
+                ...(isService === true
+                  ? { actorType: "service", apiKeyId: applicationActorId }
+                  : { actorType: "api_key", actingPersonId }),
               },
               // All three origin fields or none (workflow_events_origin_all_or_nothing).
               // A service key has no OIDC client, so its comment is untagged (#1473).

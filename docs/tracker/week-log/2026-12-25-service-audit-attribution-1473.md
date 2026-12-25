@@ -59,3 +59,15 @@
   second key of the same service and checks a filter on the first key leaves its rows out.
 - S-2 was already covered (`audit-actor.test.ts` passes a spoofed `apiKeyId`). S-1: isolation runs in CI only here
   (Windows, no WSL2 stack).
+
+## Second review follow-up (abmish, PR 1555)
+
+- Sub-ticket create event: `children.ts` passes the `thirdPartyAuditActor` fields to `createChildRelation`, which now
+  takes `actorType: "service"` (mapped to `triggered_by = 'api'`) and `auditMetadata` (merged under the event's own
+  keys). The comment event records `actorType: "service"` and `apiKeyId` for a service. The service-origin isolation
+  suite checks both events against their `admin_audit_log` row.
+- Migration 0190: `admin_audit_log_tenant_api_key_idx` on `(tenant_id, metadata ->> 'apiKeyId')`, so the key filter's
+  OR can use two indexes. `lock_timeout` and a Locking note as 0188; a planner-only isolation test.
+- No change for the OIDC client question: a person-backed key with no client returns 401 before any create in all three
+  routes. No change for older service rows: before this PR they were stored with the key id in `actor_id`, which the
+  filter still matches, and nothing on `main` wrote `actor_type = 'service'`.

@@ -5,16 +5,21 @@
  * comment that set origin_mechanism without a client id used to fail with 500.
  * Real Postgres, RLS and app_user enforced; auth and the service identity are
  * set by a stub middleware, as in the other third-party isolation suites.
+ *
+ * The same suite checks that the comment's and the sub-ticket's workflow event
+ * name the same actor as their admin_audit_log row: the service, the key id in
+ * metadata, and no acting person (PR 1555 review).
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { Hono } from "hono";
 import type { Context, Next } from "hono";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   db,
   tenants,
   entityInstances,
   workflowEvents,
+  adminAuditLog,
   withTenantContext,
 } from "@platform/db";
 import { createEntityType } from "@platform/entity-engine";
@@ -59,6 +64,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  await db.delete(adminAuditLog).where(eq(adminAuditLog.tenantId, TENANT));
   await db.delete(tenants).where(inArray(tenants.id, [TENANT]));
 });
 
@@ -113,6 +119,34 @@ async function originOf(instanceId: string): Promise<unknown> {
 
 const UNTAGGED = { mechanism: null, clientId: null, performer: null };
 
+async function auditRow(action: string): Promise<unknown> {
+  const rows = await withTenantContext(TENANT, (tx) =>
+    tx
+      .select({
+        actorType: adminAuditLog.actorType,
+        actorId: adminAuditLog.actorId,
+        actingPersonId: adminAuditLog.actingPersonId,
+        apiKeyId: sql<string | null>`${adminAuditLog.metadata} ->> 'apiKeyId'`,
+      })
+      .from(adminAuditLog)
+      .where(
+        and(
+          eq(adminAuditLog.tenantId, TENANT),
+          eq(adminAuditLog.action, action),
+        ),
+      ),
+  );
+  expect(rows).toHaveLength(1);
+  return rows[0];
+}
+
+const SERVICE_AUDIT = {
+  actorType: "service",
+  actorId: SERVICE_ACTOR,
+  actingPersonId: null,
+  apiKeyId: KEY_ID,
+};
+
 describe("records created by a service key carry no origin tag (#1473)", () => {
   let ticketId: string;
 
@@ -155,6 +189,7 @@ describe("records created by a service key carry no origin tag (#1473)", () => {
           mechanism: workflowEvents.originMechanism,
           clientId: workflowEvents.originOidcClientId,
           performer: workflowEvents.originPerformerUserId,
+          metadata: workflowEvents.metadata,
         })
         .from(workflowEvents)
         .where(
@@ -164,7 +199,11 @@ describe("records created by a service key carry no origin tag (#1473)", () => {
           ),
         ),
     );
-    expect(event).toEqual(UNTAGGED);
+    const { metadata, ...origin } = event ?? {};
+    expect(origin).toEqual(UNTAGGED);
+    expect(metadata).toMatchObject({ actorType: "service", apiKeyId: KEY_ID });
+    expect(metadata).not.toHaveProperty("actingPersonId");
+    expect(await auditRow("comment.created")).toEqual(SERVICE_AUDIT);
   });
 
   it("creates a sub-ticket with all three origin columns null", async () => {
@@ -187,5 +226,29 @@ describe("records created by a service key carry no origin tag (#1473)", () => {
     expect(res.status).toBe(201);
     const childId = ((await res.json()) as { data: { id: string } }).data.id;
     expect(await originOf(childId)).toEqual(UNTAGGED);
+
+    const [created] = await withTenantContext(TENANT, (tx) =>
+      tx
+        .select({
+          triggeredBy: workflowEvents.triggeredBy,
+          actorId: workflowEvents.actorId,
+          metadata: workflowEvents.metadata,
+        })
+        .from(workflowEvents)
+        .where(
+          and(
+            eq(workflowEvents.tenantId, TENANT),
+            eq(workflowEvents.instanceId, childId),
+            isNull(workflowEvents.fromState),
+          ),
+        ),
+    );
+    expect(created).toMatchObject({
+      triggeredBy: "api",
+      actorId: SERVICE_ACTOR,
+      metadata: { type: "create", actorType: "service", apiKeyId: KEY_ID },
+    });
+    expect(created?.metadata).not.toHaveProperty("actingPersonId");
+    expect(await auditRow("child.created")).toEqual(SERVICE_AUDIT);
   });
 });

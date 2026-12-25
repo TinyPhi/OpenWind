@@ -390,6 +390,15 @@ describe("third-party audit attribution for a service key (#1473)", () => {
       ...SERVICE_ACTOR_FIELDS,
       metadata: { parentId: TICKET_ID, apiKeyId: KEY_ID },
     });
+    // The engine's create event names the same actor as the audit row.
+    const childInput = engine.createChildRelation.mock.lastCall?.[2] as
+      | Record<string, unknown>
+      | undefined;
+    expect(childInput).toMatchObject({
+      actorType: "service",
+      auditMetadata: { apiKeyId: KEY_ID },
+    });
+    expect(childInput?.["actingPersonId"]).toBeUndefined();
 
     access.allowed = false;
     dbResults.queue.push([ticketInstance]);

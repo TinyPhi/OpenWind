@@ -234,6 +234,11 @@ export const createThirdPartyChildHandler = factory.createHandlers(
       },
       async () => {
         try {
+          // The create event names the same actor as the audit row below (#1473).
+          const childActor = thirdPartyAuditActor(applicationActorId, {
+            userId: actingPersonId,
+            isService,
+          });
           const result = await withTenantContext(tenantId, async (tx) => {
             const created = await createChildRelation(tx, tenantId, {
               parentId,
@@ -243,8 +248,9 @@ export const createThirdPartyChildHandler = factory.createHandlers(
               dueDate: input.dueDate,
               remark: input.remark,
               createdBy: actingPersonId,
-              actorType: "api_key",
-              actingPersonId,
+              actorType: childActor.actorType,
+              actingPersonId: childActor.actingPersonId,
+              auditMetadata: childActor.metadata,
               maxAncestorDepth: 1,
               // All three origin fields or none (entity_instances_origin_all_or_nothing).
               // A service key has no OIDC client, so a service-created record is untagged (#1473).
