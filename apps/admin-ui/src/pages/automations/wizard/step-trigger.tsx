@@ -77,6 +77,16 @@ const getTriggerOptions = (): Array<{
       defaultValue: "When a record is assigned to a user",
     }),
   },
+  {
+    type: "entity.due_date_overdue",
+    label: i18next.t("automations.triggerDueDateOverdue", {
+      defaultValue: "Overdue",
+    }),
+    description: i18next.t("automations.triggerDueDateOverdueDesc", {
+      defaultValue:
+        "When a record passes its due date. Fires once, at the due time; if the due date is changed first, it fires at the new date instead",
+    }),
+  },
 ];
 
 export function StepTrigger({ data, onChange }: Props): React.ReactElement {
@@ -127,7 +137,8 @@ export function StepTrigger({ data, onChange }: Props): React.ReactElement {
     if (
       trigType === "field.changed" ||
       trigType === "entity.created" ||
-      trigType === "entity.assigned"
+      trigType === "entity.assigned" ||
+      trigType === "entity.due_date_overdue"
     ) {
       setLoadingEntityTypes(true);
       fetchWithAuth(`${API_URL}/entity-types`)
@@ -330,7 +341,8 @@ export function StepTrigger({ data, onChange }: Props): React.ReactElement {
 
       {(data.triggerType === "field.changed" ||
         data.triggerType === "entity.created" ||
-        data.triggerType === "entity.assigned") && (
+        data.triggerType === "entity.assigned" ||
+        data.triggerType === "entity.due_date_overdue") && (
         <div style={{ display: "flex", gap: "16px", flexWrap: "wrap" }}>
           <div className="form-group" style={{ flex: 1, minWidth: "200px" }}>
             <label className="form-label">

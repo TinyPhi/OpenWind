@@ -73,3 +73,33 @@ describe("StepTrigger — 'any field' warning (#767)", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 });
+
+describe("StepTrigger — the overdue trigger (#1507)", () => {
+  it("offers 'Overdue' and says it fires once, at the due time", async () => {
+    mockApi();
+    render(<StepTrigger data={EMPTY_WIZARD} onChange={vi.fn()} />);
+
+    expect(await screen.findByText("Overdue")).toBeTruthy();
+    expect(
+      screen.getByText(
+        /Fires once, at the due time; if the due date is changed first/,
+      ),
+    ).toBeTruthy();
+  });
+
+  it("asks which entity type once 'Overdue' is picked, and lists them", async () => {
+    mockApi();
+    render(
+      <StepTrigger
+        data={{
+          ...EMPTY_WIZARD,
+          triggerType: "entity.due_date_overdue",
+          triggerConfig: {},
+        }}
+        onChange={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText("Tickets")).toBeTruthy();
+  });
+});

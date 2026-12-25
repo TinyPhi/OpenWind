@@ -14,7 +14,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 let capturedProcessor:
   | ((job: {
-      data: { notificationId: string; tenantId: string };
+      data: { notificationId: string; tenantId: string; serviceId?: string };
     }) => Promise<void>)
   | undefined;
 let capturedFailedHandler:
@@ -51,6 +51,11 @@ vi.mock("bullmq", () => ({
 let claimedRows: Array<{ title: string; body: string; link: string | null }>;
 let recipientRows: Array<{ userId: string }>;
 let failedNotificationRows: Array<{ type: string }>;
+let serviceRows: Array<{
+  name: string;
+  contactEmail: string;
+  status: string;
+}> = [];
 
 const mockReturning = vi.fn(() => Promise.resolve(claimedRows));
 const mockUpdateWhere = vi.fn(() => ({ returning: mockReturning }));
@@ -58,7 +63,15 @@ const mockSet = vi.fn(() => ({ where: mockUpdateWhere }));
 const mockUpdate = vi.fn(() => ({ set: mockSet }));
 
 const mockSelectWhere = vi.fn(() => Promise.resolve(recipientRows));
-const mockFrom = vi.fn(() => ({ where: mockSelectWhere }));
+const mockServiceWhere = vi.fn((_cond: unknown) =>
+  Promise.resolve(serviceRows),
+);
+const mockFrom = vi.fn((table?: { __table?: string }) => ({
+  where:
+    table?.__table === "registered_services"
+      ? mockServiceWhere
+      : mockSelectWhere,
+}));
 const mockSelect = vi.fn(() => ({ from: mockFrom }));
 
 const mockInsertValues = vi.fn().mockResolvedValue(undefined);
@@ -84,6 +97,14 @@ vi.mock("@platform/db", () => ({
     tenantId: "tenantId",
   },
   outboxEvents: {},
+  registeredServices: {
+    __table: "registered_services",
+    id: "rs.id",
+    tenantId: "rs.tenantId",
+    name: "rs.name",
+    contactEmail: "rs.contactEmail",
+    status: "rs.status",
+  },
   isTenantActive: vi.fn().mockResolvedValue(true),
 }));
 
@@ -110,7 +131,8 @@ vi.mock("@platform/logger", () => ({
 
 vi.mock("./queues.js", () => ({ connection: {} }));
 
-const { maskEmail } = await import("./notification-outbound-worker.js");
+const { maskEmail, addServiceContact, contactNotice } =
+  await import("./notification-outbound-worker.js");
 const { getUserById } = await import("@platform/auth");
 const { logger } = await import("@platform/logger");
 
@@ -346,5 +368,262 @@ describe("maskEmail", () => {
     [null, null],
   ])("%j -> %j", (input, expected) => {
     expect(maskEmail(input)).toBe(expected);
+  });
+});
+
+describe("service key expiry notice: the service contact (#1473, Q-A2)", () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+  const sent = (): Array<Array<{ userId: string; email: string | null }>> =>
+    fetchMock.mock.calls.map(
+      (call) =>
+        (
+          JSON.parse((call[1] as { body: string }).body) as {
+            recipients: Array<{ userId: string; email: string | null }>;
+          }
+        ).recipients,
+    );
+  const creator = { userId: "u-creator", email: "creator@example.com" };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+    vi.stubGlobal("fetch", fetchMock);
+    claimedRows = [{ title: "API key expiring", body: "B", link: "/api-keys" }];
+    recipientRows = [{ userId: "u-creator" }];
+    vi.mocked(getUserById).mockResolvedValue({
+      userId: "u-creator",
+      email: "creator@example.com",
+      displayName: "C",
+      loginName: "c",
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("e-mails the creator, then the active service's contact on its own, looked up within the tenant", async () => {
+    serviceRows = [
+      {
+        name: "Billing sync",
+        contactEmail: "ops-team@example.com",
+        status: "active",
+      },
+    ];
+
+    await capturedProcessor?.({
+      data: {
+        notificationId: "n-svc",
+        tenantId: "t-1",
+        serviceId: "svc-1",
+        expiresAt: "2031-03-20T12:00:00.000Z",
+      },
+    });
+
+    expect(sent()).toEqual([
+      [creator],
+      [{ userId: "service:svc-1", email: "ops-team@example.com" }],
+    ]);
+    const bodies = fetchMock.mock.calls.map(
+      (call) =>
+        JSON.parse((call[1] as { body: string }).body) as {
+          title: string;
+          body: string;
+          link: string | null;
+        },
+    );
+    // The people keep the notice as written; the contact gets its own wording and no admin-UI link.
+    expect(bodies[0]).toMatchObject({
+      body: "B",
+      link: "https://openwind.example.com/api-keys",
+    });
+    expect(bodies[1]).toEqual(
+      expect.objectContaining({
+        title: "API key expiring",
+        link: null,
+        body: 'The API key used by the service "Billing sync" expires on 2031-03-20 (UTC). Ask your OpenWind administrator to rotate it before then so the service keeps working.',
+      }),
+    );
+    expect(mockServiceWhere).toHaveBeenCalledWith({
+      op: "and",
+      args: [
+        { col: "rs.tenantId", val: "t-1", op: "eq" },
+        { col: "rs.id", val: "svc-1", op: "eq" },
+      ],
+    });
+  });
+
+  it("keeps the creator's e-mail sent when the contact's dispatch is rejected", async () => {
+    serviceRows = [
+      {
+        name: "Billing sync",
+        contactEmail: "ops-team@example.com",
+        status: "active",
+      },
+    ];
+    fetchMock
+      .mockResolvedValueOnce({ ok: true, status: 200 })
+      .mockResolvedValueOnce({ ok: false, status: 422 });
+
+    await expect(
+      capturedProcessor?.({
+        data: { notificationId: "n-rej", tenantId: "t-1", serviceId: "svc-1" },
+      }),
+    ).resolves.toBeUndefined();
+
+    expect(sent()).toEqual([
+      [creator],
+      [{ userId: "service:svc-1", email: "ops-team@example.com" }],
+    ]);
+    expect(mockSet).toHaveBeenCalledWith({ outboundStatus: "sent" });
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({ notificationId: "n-rej", serviceId: "svc-1" }),
+      expect.stringContaining("service contact e-mail failed"),
+    );
+  });
+
+  it("masks the contact's address in the error it logs", async () => {
+    serviceRows = [
+      {
+        name: "Billing sync",
+        contactEmail: "ops-team@example.com",
+        status: "active",
+      },
+    ];
+    fetchMock
+      .mockResolvedValueOnce({ ok: true, status: 200 })
+      .mockRejectedValueOnce(new Error("rejected ops-team@example.com"));
+
+    await capturedProcessor?.({
+      data: { notificationId: "n-mask", tenantId: "t-1", serviceId: "svc-1" },
+    });
+
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({ error: "rejected o***@example.com" }),
+      expect.stringContaining("service contact e-mail failed"),
+    );
+    expect(JSON.stringify(vi.mocked(logger.error).mock.calls)).not.toContain(
+      "ops-team@example.com",
+    );
+  });
+
+  it("keeps the creator's e-mail sent when the contact lookup fails", async () => {
+    mockServiceWhere.mockRejectedValueOnce(new Error("db down"));
+
+    await expect(
+      capturedProcessor?.({
+        data: { notificationId: "n-db", tenantId: "t-1", serviceId: "svc-1" },
+      }),
+    ).resolves.toBeUndefined();
+
+    expect(sent()).toEqual([[creator]]);
+    expect(mockSet).toHaveBeenCalledWith({ outboundStatus: "sent" });
+  });
+
+  it("sends once when the contact is the creator's own address, whatever its case", async () => {
+    serviceRows = [
+      {
+        name: "Billing sync",
+        contactEmail: " Creator@Example.com ",
+        status: "active",
+      },
+    ];
+
+    await capturedProcessor?.({
+      data: { notificationId: "n-dup", tenantId: "t-1", serviceId: "svc-1" },
+    });
+
+    expect(sent()).toEqual([[creator]]);
+  });
+
+  it("leaves the contact out while the service is disabled, and still tells the creator", async () => {
+    serviceRows = [
+      {
+        name: "Billing sync",
+        contactEmail: "ops-team@example.com",
+        status: "disabled",
+      },
+    ];
+
+    await capturedProcessor?.({
+      data: { notificationId: "n-off", tenantId: "t-1", serviceId: "svc-1" },
+    });
+
+    expect(sent()).toEqual([[creator]]);
+  });
+
+  it("leaves the contact out when the service is not found in the tenant", async () => {
+    serviceRows = [];
+
+    await capturedProcessor?.({
+      data: { notificationId: "n-gone", tenantId: "t-1", serviceId: "svc-x" },
+    });
+
+    expect(sent()).toEqual([[creator]]);
+  });
+
+  it("does not look up a service for a person key's notice", async () => {
+    await capturedProcessor?.({
+      data: { notificationId: "n-person", tenantId: "t-1" },
+    });
+
+    expect(mockServiceWhere).not.toHaveBeenCalled();
+    expect(sent()).toEqual([[creator]]);
+  });
+});
+
+describe("contactNotice", () => {
+  it("names the service and the date, with angle brackets removed", () => {
+    expect(contactNotice("<b>Sync</b>", "2031-03-20T12:00:00.000Z")).toEqual({
+      title: "API key expiring",
+      body: 'The API key used by the service "bSync/b" expires on 2031-03-20 (UTC). Ask your OpenWind administrator to rotate it before then so the service keeps working.',
+    });
+  });
+
+  it("says soon when the job has no usable date", () => {
+    expect(contactNotice("Sync", undefined).body).toContain("expires soon.");
+    expect(contactNotice("Sync", "not-a-date").body).toContain("expires soon.");
+  });
+});
+
+describe("addServiceContact", () => {
+  const admins = [
+    { userId: "a1", email: "a1@example.com" },
+    { userId: "a2", email: null },
+  ];
+
+  it("adds the contact after the people, once", () => {
+    expect(
+      addServiceContact(admins, "s1", {
+        contactEmail: "team@example.com",
+        status: "active",
+      }),
+    ).toEqual([...admins, { userId: "service:s1", email: "team@example.com" }]);
+  });
+
+  it("skips an address an admin already has", () => {
+    expect(
+      addServiceContact(admins, "s1", {
+        contactEmail: "A1@example.com",
+        status: "active",
+      }),
+    ).toEqual(admins);
+  });
+
+  it("skips a contact that is not an e-mail address, such as an erased one", () => {
+    for (const contactEmail of ["[REDACTED]", "  ", "not-an-address"]) {
+      expect(
+        addServiceContact(admins, "s1", { contactEmail, status: "active" }),
+      ).toEqual(admins);
+    }
+  });
+
+  it("does not change the list it was given", () => {
+    const input = [...admins];
+    addServiceContact(input, "s1", {
+      contactEmail: "team@example.com",
+      status: "active",
+    });
+    expect(input).toEqual(admins);
   });
 });

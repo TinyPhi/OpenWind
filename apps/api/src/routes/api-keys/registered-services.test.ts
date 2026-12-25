@@ -51,6 +51,9 @@ vi.mock("@platform/db", () => {
               limit: async () => mockSelectQueue.shift() ?? [],
             }),
             limit: async () => mockSelectQueue.shift() ?? [],
+            // Lets a query be awaited straight after where() (the key count).
+            then: (resolve: (rows: unknown[]) => unknown) =>
+              resolve(mockSelectQueue.shift() ?? []),
           };
           return result;
         },
@@ -88,6 +91,15 @@ vi.mock("@platform/db", () => {
       createdBy: "created_by",
       createdAt: "created_at",
       updatedAt: "updated_at",
+    },
+    apiKeys: {
+      tenantId: "tenant_id",
+      serviceId: "service_id",
+      id: "id",
+      name: "name",
+      lastUsedAt: "last_used_at",
+      revokedAt: "revoked_at",
+      expiresAt: "expires_at",
     },
     withTenantContext: (_tenantId: string, fn: (txArg: unknown) => unknown) =>
       fn(tx),
@@ -203,6 +215,116 @@ describe("registered-services routes (#1473 PR 2 / #1508)", () => {
         afterSnapshot: expect.objectContaining({ status: "disabled" }),
       }),
     );
+  });
+
+  describe("re-enabling a disabled service (G-3, #1473)", () => {
+    const disabledRow = {
+      id: SVC_A,
+      name: "AssetFlow",
+      sourceSlug: "assetflow",
+      contactEmail: "ops@example.com",
+      status: "disabled",
+    };
+
+    function patch(body: Record<string, unknown>) {
+      return makeApp().request(`/services/${SVC_A}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    }
+
+    it("returns 409 with the live key count and changes nothing without confirmation", async () => {
+      const liveKeys = [
+        {
+          id: "33333333-3333-4333-8333-333333333333",
+          name: "assetflow-prod",
+          lastUsedAt: "2026-12-20T10:00:00.000Z",
+        },
+        {
+          id: "44444444-4444-4444-8444-444444444444",
+          name: "assetflow-spare",
+          lastUsedAt: null,
+        },
+      ];
+      mockSelectQueue.push([disabledRow], [{ count: 2 }], liveKeys);
+      mockUpdateRows.push({ ...disabledRow, status: "active" });
+      const res = await patch({ status: "active" });
+      expect(res.status).toBe(409);
+      const json = await res.json();
+      expect(json.error).toBe("REACTIVATION_CONFIRMATION_REQUIRED");
+      expect(json.keyCount).toBe(2);
+      expect(json.keys).toEqual(liveKeys);
+      expect(mockUpdateCallCount).toBe(0);
+      expect(mockWriteAuditEntry).not.toHaveBeenCalled();
+    });
+
+    it("returns 409 when confirmReactivateKeys is false", async () => {
+      mockSelectQueue.push([disabledRow], [{ count: 1 }], []);
+      const res = await patch({
+        status: "active",
+        confirmReactivateKeys: false,
+      });
+      expect(res.status).toBe(409);
+      expect(mockUpdateCallCount).toBe(0);
+    });
+
+    it("re-enables with confirmation and reports and audits the key count", async () => {
+      mockSelectQueue.push([disabledRow], [{ count: 3 }]);
+      mockUpdateRows.push({ ...disabledRow, status: "active" });
+      const res = await patch({
+        status: "active",
+        confirmReactivateKeys: true,
+      });
+      expect(res.status).toBe(200);
+      const json = await res.json();
+      expect(json.data.status).toBe("active");
+      expect(json.data.reactivatedKeyCount).toBe(3);
+      expect(mockWriteAuditEntry).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          resourceId: SVC_A,
+          beforeSnapshot: expect.objectContaining({ status: "disabled" }),
+          afterSnapshot: expect.objectContaining({ status: "active" }),
+          metadata: { reactivatedKeyCount: 3 },
+        }),
+      );
+    });
+
+    it("re-enables without confirmation when the service has no live keys", async () => {
+      mockSelectQueue.push([disabledRow], [{ count: 0 }]);
+      mockUpdateRows.push({ ...disabledRow, status: "active" });
+      const res = await patch({ status: "active" });
+      expect(res.status).toBe(200);
+      const json = await res.json();
+      expect(json.data.reactivatedKeyCount).toBe(0);
+    });
+
+    it("needs no confirmation for active -> active or a rename of a disabled service", async () => {
+      mockSelectQueue.push([{ ...disabledRow, status: "active" }]);
+      mockUpdateRows.push({ ...disabledRow, status: "active" });
+      const res1 = await patch({ status: "active" });
+      expect(res1.status).toBe(200);
+      expect((await res1.json()).data.reactivatedKeyCount).toBeUndefined();
+
+      mockSelectQueue.push([disabledRow]);
+      mockUpdateRows.push({ ...disabledRow, name: "AssetFlow 2" });
+      const res2 = await patch({ name: "AssetFlow 2" });
+      expect(res2.status).toBe(200);
+      const json2 = await res2.json();
+      expect(json2.data.status).toBe("disabled");
+      expect(json2.data.reactivatedKeyCount).toBeUndefined();
+    });
+
+    it("returns 404 for a cross-tenant id even with confirmation", async () => {
+      mockSelectQueue.push([]);
+      const res = await patch({
+        status: "active",
+        confirmReactivateKeys: true,
+      });
+      expect(res.status).toBe(404);
+      expect(mockUpdateCallCount).toBe(0);
+    });
   });
 
   it("returns 404 when updating a missing or cross-tenant service", async () => {

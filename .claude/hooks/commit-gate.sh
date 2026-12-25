@@ -11,7 +11,8 @@
 # general docs (not docs/specs/, docs/decisions/, docs/tracker/ or docs/reviews/) needs none of the above. CI and the
 # PR review are the gate for prose. The command must be a bare `git commit` (see BARE_COMMIT below), and the path is
 # refused when the commit amends, adds a symlink or an executable, when the index differs from the working tree, or
-# when anything else is touched, so it cannot be used to carry code through. It does not apply to .claude/, .github/,
+# when anything else is touched, so it cannot be used to carry code through. A merge commit is judged the same
+# way: only when everything it brings in or resolves is on the list. It does not apply to .claude/, .github/,
 # CLAUDE.md or any code or config. This hook is a guardrail against an agent's accidents (see .claude/README.md).
 #
 # Worktree-aware: this hook is spawned with cwd == the main checkout regardless of what
@@ -71,8 +72,9 @@ function docsOnlyCommit() {
   if (!BARE_COMMIT.test(cmd.trim())) return false;
   // Git takes any unambiguous prefix of --amend, and a quoted spelling is not seen once quotes are stripped, so look at the raw text.
   if (/--am/.test(cmd)) return false;
-  const mergeHead = ctx.sh("git rev-parse --git-path MERGE_HEAD", repo);
-  if (mergeHead && fs.existsSync(require("path").resolve(repo, mergeHead))) return false;
+  // A merge is judged like any other commit, by `git diff HEAD`. During a merge that diff holds everything the
+  // merge brings in from the other parent as well as what was resolved, so one file from main that is not on the
+  // list below sends the merge to the full gate (#1488).
   // What lands is the index, what the checks below read is the working tree: they must be the same, so
   // code staged earlier cannot ride along behind a doc edit.
   if (sha("diff HEAD") !== sha("diff --staged")) return false;

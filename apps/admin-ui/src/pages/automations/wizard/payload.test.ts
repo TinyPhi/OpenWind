@@ -211,9 +211,24 @@ describe("toApiTrigger (#684)", () => {
       triggerConfig: { entityTypeId: "et-1" },
     });
   });
+
+  it("saves 'Overdue' as the overdue event, scoped to the entity type (#1507)", () => {
+    expect(
+      toApiTrigger("entity.due_date_overdue", { entityTypeId: "et-1" }),
+    ).toEqual({
+      triggerType: "entity.due_date_overdue",
+      triggerConfig: { entityTypeId: "et-1" },
+    });
+  });
 });
 
 describe("fromApiTrigger (#684)", () => {
+  it("opens a stored overdue rule as 'Overdue' (#1507)", () => {
+    expect(fromApiTrigger("entity.due_date_overdue", {})).toBe(
+      "entity.due_date_overdue",
+    );
+  });
+
   it("opens a transition narrowed only by toState as 'State entered'", () => {
     expect(
       fromApiTrigger("workflow.transitioned", { toState: "approved" }),
