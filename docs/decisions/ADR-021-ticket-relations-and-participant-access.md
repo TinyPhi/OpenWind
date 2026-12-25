@@ -211,7 +211,7 @@ never reads `entity_relations`. So `blocks` is advisory by absence, and ADR-006 
 - **A child assignee cannot read the parent** unless separately granted, so design §7.5 "ancestor
   read" is not delivered. This matches the Jira behaviour the design doc criticised (§3.1).
 - **Relation-route and mention-grant validation was fixed under GHSA-xgxf-m4r9-xm4v** (OQ-9).
-  Mitigation: the outcome is recorded here when it closes.
+  Mitigation: fixed; see OQ-9.
 - **JSONB ACL filtering** (`engine.ts:1428-1450`, `fields->'__accessUsers' ? userId`) has no
   expression index yet. The in-code comment already names the mitigation.
 

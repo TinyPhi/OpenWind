@@ -52,6 +52,10 @@ An engine or module-layer addition is allowed only if it **serves every template
 code** and **replaces something done by hand**. The engine and module layer must shrink or stay flat as verticals
 are added. A capability that only one vertical can use belongs in that vertical's domain product.
 
+**This is the one bar.** Decision 3, test 6, and the return path in Decision 4 apply it and add no lower threshold. A
+need from a second pack or a customer reopens the question, and the addition is built only if it then meets this
+decision.
+
 ### Decision 3 — six tests for a module
 
 A module stays in the public catalogue only if all six hold. The first four are ADR-020's criteria; the last two
@@ -62,7 +66,7 @@ are new.
 3. It is expressible in the three engines, with no engine change specific to one tenant.
 4. It works when the record comes from an external system.
 5. **New.** If the module were removed, the domain product would still hold the system of record.
-6. **New.** No engine feature exists only for this module, unless a second pack plausibly needs it.
+6. **New.** No engine feature exists only for this module: each one it needs meets Decision 2.
 
 The tests are conjunctive, as ADR-020's boundary rule says. A module that fails one is domain-deep and follows
 ADR-020 Decision 4.
@@ -76,7 +80,8 @@ These are not built, and the amendments that proposed them are withdrawn (done i
 - file metadata (inspection spec P1 and T19). OpenWind keeps only the hash, who accepted and when
   (`docs/specs/evidence-on-close.md`), never the file.
 
-Each returns as a new amendment only if a customer with no source system, or a second pack, needs it.
+Each can return as a new amendment when a customer with no source system, or a second pack, needs it, and it is
+built only if it then meets Decision 2.
 
 ### Decision 5 — what is built either way
 

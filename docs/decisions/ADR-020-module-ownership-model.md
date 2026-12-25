@@ -123,7 +123,8 @@ confirm every row at acceptance (OQ-1, OQ-2).
 
 **Boundary rule (proposed).** The four coordination-native criteria are conjunctive, so a module
 that fails any one of them is treated as domain-deep for ownership purposes. It is then maintained
-on demand, not owned outright. Applying the criteria to each seed:
+on demand, not owned outright. ADR-031 Decision 3 adds two further tests for the public
+catalogue. Applying the criteria to each seed:
 
 - `reimbursements` meets 1–3. One thin `Expense Claim` type with six fields and no master data.
   Its workflow hands the record across roles: `user` submits, only `admin` approves, rejects

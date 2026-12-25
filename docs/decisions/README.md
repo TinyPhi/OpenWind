@@ -7,7 +7,7 @@ status and what amends it. Update it, including the routing table below, in the 
 ## Rules
 
 - **Claim the number first.** Before drafting, comment on the tracking issue with the number you are
-  taking, then open the pull request. The next free number is **033**. (031 and 032 are claimed on #1571 and #1456.) (025 was claimed twice in
+  taking, then open the pull request. The next free number is **033**. (031 and 032 are claimed on #1571 and #1456. 025 was claimed twice in
   December 2026; this rule is why.)
 - **One status vocabulary:** `Proposed` (under review), `Accepted`, `Superseded by ADR-NNN`. "Draft"
   is a pull-request state, not an ADR status.
