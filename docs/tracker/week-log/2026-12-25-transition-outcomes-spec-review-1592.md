@@ -31,6 +31,12 @@
 - Drafted ADR-002 Amendment 4 (`docs/specs/adr-002-amendment-4-draft.md`) with steps for a human to place it,
   and a row for it in `docs/specs/README.md`.
 
+## Review round 2 (abmish, 2026-12-26)
+
+- Corrected the notice recipients in R6, Q-8 and Amendment 4 D3 to match the expiry worker: the key's creator, and
+  the tenant's current admins only when the creator is no longer an admin. The Q-8 decision is unchanged.
+- R6's cleared-flag list is for tenant admins. Q-1's residual still waits for abmish's acceptance.
+
 ## Not done
 
 - A human places ADR-002 Amendment 4 and adds the matching lines to ADR-012 Amendment 2 C2 and the contract's

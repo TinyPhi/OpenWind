@@ -73,7 +73,9 @@ the workflow's transitions between the same two states is deciding.
 
 No transition into a terminal state is ever service-permitted, whatever its outcome, and no deciding
 transition is either. A save that sets a deciding outcome on a flagged transition clears the flag, is
-audited, and notifies the tenant's admins (the API key expiry notice's recipients); a save that sets a
+audited, and notifies the API key expiry notice's recipients for each service key that holds
+`transition` (the key's creator, and the tenant's current admins only when the creator is no longer an
+admin); a save that sets a
 deciding outcome and the flag together is refused with 422. Each tenant's admins can list the transitions
 flagged service-permitted, and those cleared, with when and by whom.
 
