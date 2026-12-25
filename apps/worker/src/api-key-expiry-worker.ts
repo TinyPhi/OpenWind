@@ -16,6 +16,10 @@
  * expiry to the end of the overlap window), never extended, so one marker column is enough: it only
  * ever has to move towards a tighter threshold.
  *
+ * A service key (#1473, Q-A2) has no person behind it, so its registered service's contact_email is
+ * e-mailed too. The in-app notice still goes to the people above; the outbound job carries the key's
+ * serviceId, and the outbound worker reads the contact when it sends (see addServiceContact there).
+ *
  * Skipped on purpose: revoked and already expired keys, a key whose replacement is live (the rotate
  * route already told its owner), and a key with no recorded creator (minted before migration 0053).
  */
@@ -87,7 +91,32 @@ export type Candidate = {
   createdBy: string;
   expiresAt: Date;
   expiryNoticeDays: number | null;
+  /** Set for a service key: the outbound e-mail also goes to the service's contact_email. */
+  serviceId?: string | null;
 };
+
+/** The outbound job for a notice. A person key's job is exactly what it was before #1473. */
+export function outboundJobData(
+  notificationId: string,
+  tenantId: string,
+  serviceId: string | null | undefined,
+  expiresAt?: Date,
+): {
+  notificationId: string;
+  tenantId: string;
+  serviceId?: string;
+  expiresAt?: string;
+} {
+  if (!serviceId) return { notificationId, tenantId };
+  return expiresAt
+    ? {
+        notificationId,
+        tenantId,
+        serviceId,
+        expiresAt: expiresAt.toISOString(),
+      }
+    : { notificationId, tenantId, serviceId };
+}
 
 /**
  * Who should hear about this key. The creator, if they are still an admin of the tenant; otherwise
@@ -133,6 +162,7 @@ async function sendNoticesForTenant(
         createdBy: apiKeys.createdBy,
         expiresAt: apiKeys.expiresAt,
         expiryNoticeDays: apiKeys.expiryNoticeDays,
+        serviceId: apiKeys.serviceId,
       })
       .from(apiKeys)
       .where(
@@ -172,6 +202,7 @@ async function sendNoticesForTenant(
       createdBy: row.createdBy,
       expiresAt: row.expiresAt,
       expiryNoticeDays: row.expiryNoticeDays,
+      serviceId: row.serviceId,
     };
     const days = pickNoticeDays(
       candidate.expiresAt,
@@ -267,8 +298,10 @@ export async function sendOneNotice(
     await notifyOutboundQueue
       .add(
         "dispatch",
-        { notificationId: created.id, tenantId },
-        { jobId: created.id },
+        outboundJobData(created.id, tenantId, key.serviceId, key.expiresAt),
+        {
+          jobId: created.id,
+        },
       )
       .catch((err: unknown) => {
         logger.error(
@@ -283,6 +316,7 @@ export async function sendOneNotice(
       keyRowId: key.id,
       thresholdDays: days,
       recipients: recipients.length,
+      serviceKey: Boolean(key.serviceId),
     },
     "api-key-expiry: notice sent",
   );

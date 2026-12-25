@@ -19,6 +19,7 @@ import {
   apiKeys,
   notifications,
   notificationRecipients,
+  registeredServices,
 } from "@platform/db";
 
 const { mockAdd, mockAdmins } = vi.hoisted(() => ({
@@ -37,6 +38,13 @@ vi.mock("@platform/auth", async (importOriginal) => ({
 
 vi.mock("../../src/queues.js", () => ({
   notifyOutboundQueue: { add: mockAdd },
+  connection: {},
+}));
+// The outbound worker is imported only for its contact lookup; its BullMQ worker is never started.
+vi.mock("@platform/telemetry", () => ({
+  Worker: class {
+    on(): void {}
+  },
 }));
 vi.mock("@platform/redis", () => ({
   getRedis: () => ({ publish: () => Promise.resolve(1) }),
@@ -45,6 +53,8 @@ vi.mock("@platform/redis", () => ({
 
 const { expiryTick, sendOneNotice } =
   await import("../../src/api-key-expiry-worker.js");
+const { readServiceContact } =
+  await import("../../src/notification-outbound-worker.js");
 
 const TENANT = "aaaaaaaa-1254-4000-a000-0000000000c1";
 const OTHER_TENANT = "bbbbbbbb-1254-4000-b000-0000000000c2";
@@ -64,6 +74,7 @@ async function seedKey(opts: {
   expiresInDays: number | null;
   revoked?: boolean;
   rotatedFrom?: string;
+  serviceId?: string;
 }): Promise<string> {
   const [row] = await db
     .insert(apiKeys)
@@ -75,6 +86,8 @@ async function seedKey(opts: {
       expiresAt: opts.expiresInDays === null ? null : at(opts.expiresInDays),
       revokedAt: opts.revoked ? NOW : null,
       rotatedFrom: opts.rotatedFrom ?? null,
+      keyKind: opts.serviceId ? "service" : "partner",
+      serviceId: opts.serviceId ?? null,
     })
     .returning({ id: apiKeys.id });
   return row!.id;
@@ -120,6 +133,9 @@ async function clean(): Promise<void> {
     .delete(apiKeys)
     .where(and(inArray(apiKeys.tenantId, all), eq(apiKeys.name, "successor")));
   await db.delete(apiKeys).where(inArray(apiKeys.tenantId, all));
+  await db
+    .delete(registeredServices)
+    .where(inArray(registeredServices.tenantId, all));
 }
 
 beforeAll(async () => {
@@ -424,6 +440,64 @@ describe("api key expiry notices (#1254)", () => {
 
       expect(mockAdmins).toHaveBeenCalledTimes(1);
       expect(await noticesFor(TENANT)).toHaveLength(3);
+    });
+  });
+
+  describe("a service key's contact (#1473, Q-A2)", () => {
+    it("tells the creator in-app and hands the service id to the e-mail job", async () => {
+      const [service] = await db
+        .insert(registeredServices)
+        .values({
+          tenantId: TENANT,
+          name: "Billing sync",
+          contactEmail: "billing-ops@example.com",
+          createdBy: "u-owner",
+        })
+        .returning({ id: registeredServices.id });
+      await seedKey({
+        name: "svc-key",
+        expiresInDays: 10,
+        serviceId: service!.id,
+      });
+
+      await expiryTick(NOW);
+
+      expect((await noticesFor(TENANT)).map((r) => r.userId)).toEqual([
+        "u-owner",
+      ]);
+      expect(mockAdd).toHaveBeenCalledTimes(1);
+      expect(mockAdd.mock.calls[0]?.[1]).toMatchObject({
+        tenantId: TENANT,
+        serviceId: service!.id,
+      });
+    });
+
+    it("reads a service's contact only within its own tenant", async () => {
+      const [service] = await db
+        .insert(registeredServices)
+        .values({
+          tenantId: OTHER_TENANT,
+          name: "Other tenant's service",
+          contactEmail: "other-ops@example.com",
+          createdBy: "u-other",
+        })
+        .returning({ id: registeredServices.id });
+
+      expect(await readServiceContact(OTHER_TENANT, service!.id)).toEqual({
+        name: "Other tenant's service",
+        contactEmail: "other-ops@example.com",
+        status: "active",
+      });
+      expect(await readServiceContact(TENANT, service!.id)).toBeUndefined();
+    });
+
+    it("leaves a person key's e-mail job without a service id", async () => {
+      await seedKey({ name: "person-key", expiresInDays: 10 });
+
+      await expiryTick(NOW);
+
+      expect(mockAdd).toHaveBeenCalledTimes(1);
+      expect(mockAdd.mock.calls[0]?.[1]).not.toHaveProperty("serviceId");
     });
   });
 });
