@@ -234,7 +234,7 @@ Some isolation tests run `FLUSHDB` on `REDIS_URL`, so both suites refuse a `REDI
 `localhost`, `127.0.0.1` or `[::1]` (#1466). If a Redis on another machine really is disposable, set
 `ALLOW_REMOTE_TEST_REDIS=1` in the same shell. A run that includes a test under `tests/` also checks at the
 start that Redis answers `PING`, and stops with `no Redis at <url>; start one or unset
-REDIS_URL` if it does not. A run filtered to files under `src/` skips that check. `pnpm test:isolation` still checks first that
+REDIS_URL` if it does not. Over `rediss://` it only checks that the port accepts a connection. A run filtered to files under `src/` skips that check. `pnpm test:isolation` still checks first that
 the dev stack's `postgres` and `redis` services are running.
 
 **Advisory-lock integration test.** `packages/db/src/advisory-lock.integration.test.ts` is opt-in.

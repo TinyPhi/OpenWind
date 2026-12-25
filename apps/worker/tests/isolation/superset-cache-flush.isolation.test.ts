@@ -6,8 +6,15 @@ import { describe, it, expect, beforeEach, afterAll } from "vitest";
 import Redis from "ioredis";
 import { env } from "@platform/config";
 import { flushSupersetCache } from "../../src/superset-cache-flush.js";
+import { testRedisUrl } from "../../../../scripts/lib/test-redis";
 
-const base = new URL(env.REDIS_URL);
+// This file runs FLUSHDB, so it checks the host itself too, in case another config runs it (#1569).
+const base = new URL(
+  testRedisUrl({
+    REDIS_URL: env.REDIS_URL,
+    ALLOW_REMOTE_TEST_REDIS: process.env["ALLOW_REMOTE_TEST_REDIS"],
+  }),
+);
 function client(db: number): Redis {
   const url = new URL(base.toString());
   url.pathname = `/${db}`;
