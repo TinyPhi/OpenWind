@@ -10,13 +10,20 @@
   URL approved by an admin), the envelope and per-work-item sequence, signing with secret rotation, the retry tail and attempt
   record, held events, erasure and purge, egress checks, rate limits and isolation tests.
 - Checked the code it rests on (2026-12-25): signing is over `deliveryId.timestamp.body` (`outbound-envelope.ts`), not ADR-010's
-  `timestamp + body`; connector outbound retries 11 times over about 25.6 h; there are two SSRF guards; the outbox poller has one
+  `timestamp + body`; connector outbound makes 11 attempts over about 12.8 h (its queue comment says 25.6 h, #1626); there are two SSRF guards; the outbox poller has one
   consumer today; the automation `webhook` action has no signature, retry or attempt record.
 - Ran `/spec-review` and fixed its three blockers: a fan-out failure could lose an event silently, the register-entry rule did
   not match the task plan, and two requirements said how instead of what.
 - ADR-010 OQ-5: the owner decided on 2026-12-25 to keep the 2026-12-23 answer (no combined cap) and close OQ-5. Recorded in the
   spec's Q-1 and on #1598. The two ADR-010 edits (OQ-5 closed, a signing note) are drafted in `adr-010-edits-draft.md` for a human.
 
+- PR #1618 review (2026-12-25): a service adding `work_item.assigned` now needs admin approval again; the outbox fan-out has
+  its own marker column; the sequence write cost is stated and timed; the C7 link and the order with #1614 are explained;
+  Q-8 asks whether `read` is the right scope for registering (owner question).
+- Owner answers (PrabhuVijit, 2026-12-25): Q-2 to Q-7 as recommended, recorded in the spec; status `approved`, as a spec only.
+- abmish's review (2026-12-25): `subject_user_ids` is text[]; a service cannot delete an admin-disabled subscription; erasure
+  covers every listed personal-data field, including #1616's evidence values; R8 asks for 12 attempts (about 25.6 h).
+
 ## Not done
 
-- Owner sign-off of the spec and answers to Q-1 to Q-7. The #1237 build stays parked until a human signs off 3A work.
+- Q-8 (the scope for registering) is open. Building #1237 is not signed off. The #1237 build stays parked until a human signs off 3A work.
