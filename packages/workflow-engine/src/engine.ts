@@ -474,6 +474,19 @@ export async function executeTransition(
     });
   }
 
+  // 4b. Guard: a service actor (`service:<id>`, ADR-012 Amendment 1) makes only the transitions its
+  // workflow marks service-permitted (integration contract D9, V6). Read from the actor id itself,
+  // so a caller that forgets to pass a flag cannot let a service through.
+  if (
+    request.actorId?.startsWith("service:") === true &&
+    !transition.servicePermitted
+  ) {
+    throw new WorkflowError("TRANSITION_FORBIDDEN", {
+      transitionId: transition.id,
+      reason: "SERVICE_NOT_PERMITTED",
+    });
+  }
+
   // 5. Guard: conditions (including the segregation-of-duties rules, evaluated against the
   // actor context loaded under this transaction's row lock)
   const fields = instance.fields as Record<string, unknown>;
@@ -687,6 +700,7 @@ export async function getAvailableTransitions(
       conditions: t.conditions as TransitionConditionTree | null,
       requiresComment: t.requiresComment,
       requiresFields: t.requiresFields,
+      servicePermitted: t.servicePermitted,
       sortOrder: t.sortOrder,
     }));
 }

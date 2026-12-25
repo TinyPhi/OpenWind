@@ -48,6 +48,7 @@ export interface WorkflowTransition {
   conditions: TransitionConditionTree | null;
   requiresComment: boolean;
   requiresFields: string[];
+  servicePermitted: boolean;
   sortOrder: number;
 }
 
@@ -242,6 +243,7 @@ export type CreateWorkflowTransitionInput = {
   conditions?: TransitionConditionTree | null | undefined;
   requiresComment?: boolean | undefined;
   requiresFields?: string[] | undefined;
+  servicePermitted?: boolean | undefined;
 };
 
 export type UpdateWorkflowTransitionInput = {
@@ -250,6 +252,7 @@ export type UpdateWorkflowTransitionInput = {
   conditions?: TransitionConditionTree | null | undefined;
   requiresComment?: boolean | undefined;
   requiresFields?: string[] | undefined;
+  servicePermitted?: boolean | undefined;
 };
 
 // Domain event written to outbox on successful transition

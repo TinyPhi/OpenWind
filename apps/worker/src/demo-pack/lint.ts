@@ -56,6 +56,12 @@ const FORBIDDEN_SQL = new RegExp(
   "gi",
 );
 
+// Integration contract T20 (D9, V6): whether a service may make a transition is set only through the
+// workflow API, which refuses it on a transition into a final step and audits every change. A pack's
+// SQL never names the column. Pack SQL is trusted operator code (see above), so this guards against
+// a mistake, not an attacker.
+const SERVICE_PERMITTED_SQL = /\bservice_permitted\b/gi;
+
 export function parseDenylist(text: string): string[] {
   return text
     .split(/\r?\n/)
@@ -251,6 +257,15 @@ export function lintPackFiles(
           file: file.path,
           path: `line ${line}`,
           message: `"${match[0].replace(/\s+/g, " ").trim()}" is not allowed in pack config SQL — only insert, update and delete of the tenant's own rows`,
+        });
+      }
+      for (const match of file.text.matchAll(SERVICE_PERMITTED_SQL)) {
+        const line = file.text.slice(0, match.index).split("\n").length;
+        issues.push({
+          file: file.path,
+          path: `line ${line}`,
+          message:
+            "service_permitted is not allowed in pack config SQL — whether a service may make a transition is set by a workflow admin through the API",
         });
       }
       if (isSolution) {

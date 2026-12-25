@@ -236,6 +236,9 @@ export type AuditAction =
   | "workflow.sla_hours_updated"
   | "workflow.transition_added"
   | "workflow.transition_removed"
+  // Integration contract R17: `servicePermitted` set or cleared on an existing transition.
+  // Migration 0190 extends the DB CHECK constraint in the same commit.
+  | "workflow.transition_service_permitted_updated"
   | "entity_field.added"
   | "entity_field.updated"
   | "entity_field.removed"

@@ -30,6 +30,7 @@ export const deleteTransitionHandler = factory.createHandlers(
             label: workflowTransitions.label,
             requiresComment: workflowTransitions.requiresComment,
             requiresFields: workflowTransitions.requiresFields,
+            servicePermitted: workflowTransitions.servicePermitted,
             fromState: workflowTransitions.fromState,
             toState: workflowTransitions.toState,
             allowedRoles: workflowTransitions.allowedRoles,

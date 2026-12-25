@@ -1331,6 +1331,13 @@
       "when": 1795824000000,
       "tag": "0189_audit_log_actor_type_service",
       "breakpoints": false
+    },
+    {
+      "idx": 190,
+      "version": "7",
+      "when": 1795910400000,
+      "tag": "0190_workflow_transitions_service_permitted",
+      "breakpoints": false
     }
   ]
 }

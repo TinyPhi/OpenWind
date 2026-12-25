@@ -104,6 +104,9 @@ export const workflowTransitions = pgTable(
     conditions: jsonb("conditions"),
     requiresComment: boolean("requires_comment").default(false).notNull(),
     requiresFields: text("requires_fields").array().default([]).notNull(),
+    /** Integration contract D9: a service actor may make only a transition marked true.
+     * Never true on a transition into a terminal state (V6). */
+    servicePermitted: boolean("service_permitted").default(false).notNull(),
     /** Monotonically increasing per-row insertion order (global sequence) — lets the
      * Actions tab list transitions in creation order instead of by (random) id. */
     sortOrder: integer("sort_order").generatedAlwaysAsIdentity().notNull(),

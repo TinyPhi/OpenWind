@@ -135,6 +135,7 @@ const ALL_AUDIT_ACTIONS_EXHAUSTIVE: Record<AuditAction, true> = {
   "workflow.sla_hours_updated": true,
   "workflow.transition_added": true,
   "workflow.transition_removed": true,
+  "workflow.transition_service_permitted_updated": true,
   "entity_field.added": true,
   "entity_field.updated": true,
   "entity_field.removed": true,
