@@ -514,6 +514,40 @@ describe("POST /api-keys — third-party (action-scoped) keys (ADR-012 Phase A)"
     expect(res.status).toBe(422);
   });
 
+  // #1562: `service:` is the origin client id a service key's records carry,
+  // so a partner key must never be minted with it.
+  it.each([
+    "service:22222222-2222-4222-8222-222222222222",
+    "SERVICE:22222222-2222-4222-8222-222222222222",
+    "  service:anything",
+    "service:",
+  ])(
+    "returns 422 and writes nothing for the reserved oidcClientId %j",
+    async (oidcClientId) => {
+      const res = await makeApp().request("/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: thirdPartyBody({ oidcClientId }),
+      });
+      expect(res.status).toBe(422);
+      const json = await res.json();
+      expect(json.error).toBe("VALIDATION_ERROR");
+      expect(json.message).toContain("service:");
+      expect(mockInsertValues).not.toHaveBeenCalled();
+    },
+  );
+
+  it("still accepts an oidcClientId that only contains service: later on", async () => {
+    const res = await makeApp().request("/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: thirdPartyBody({ oidcClientId: "acme-service:sync" }),
+    });
+    expect(res.status).toBe(201);
+    const insertArg = mockInsertValues.mock.calls[0][0];
+    expect(insertArg.oidcClientId).toBe("acme-service:sync");
+  });
+
   it("returns 400 for a malformed applicationContactEmail", async () => {
     const res = await makeApp().request("/", {
       method: "POST",
