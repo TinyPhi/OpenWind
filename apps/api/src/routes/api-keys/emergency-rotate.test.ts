@@ -458,7 +458,7 @@ describe("POST /api-keys/:id/emergency-rotate — #1473 service keys & apikey: r
   it("refuses emergency rotating a service key with entity:ticket:transition (422 SERVICE_VERB_NOT_YET_AVAILABLE, #1508)", async () => {
     mockTargetRows = [
       {
-        id: "target-svc-transition",
+        id: "10000000-0000-4000-8000-000000000009",
         name: "svc-key",
         scopes: ["entity:ticket:read", "entity:ticket:transition"],
         scopesFormat: "action",
@@ -471,7 +471,7 @@ describe("POST /api-keys/:id/emergency-rotate — #1473 service keys & apikey: r
       },
     ];
     const res = await makeApp().request(
-      "/target-svc-transition/emergency-rotate",
+      "/10000000-0000-4000-8000-000000000009/emergency-rotate",
       { method: "POST" },
     );
     expect(res.status).toBe(422);
