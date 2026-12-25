@@ -16,7 +16,10 @@ import { writeAuditEntry } from "@platform/audit";
 import { logger } from "@platform/logger";
 import { applicationActorIdFromUserId } from "../../lib/application-actor-id.js";
 import { resolveOriginOidcClientId } from "../../lib/resolve-origin-oidc-client-id.js";
-import { resolveOrgMemberUserId } from "../../lib/resolve-org-member.js";
+import {
+  isMachineActorId,
+  resolveOrgMemberUserId,
+} from "../../lib/resolve-org-member.js";
 import { postSystemComment } from "../../lib/post-system-comment.js";
 import { postRemarkComment } from "../../lib/post-remark-comment.js";
 import { redactEntityFieldsForThirdParty } from "../../lib/redact-entity-fields.js";
@@ -70,10 +73,22 @@ export const createThirdPartyChildHandler = factory.createHandlers(
   async (c) => {
     const parentId = c.req.param("id") ?? "";
     const { tenantId, orgId, userId: authUserId } = c.get("auth");
-    const { userId: actingPersonId } = c.get("actingPerson");
+    const { userId: actingPersonId, isService } = c.get("actingPerson");
     const input = c.req.valid("json");
     const applicationActorId = applicationActorIdFromUserId(authUserId);
     const idempotencyKey = c.req.header("Idempotency-Key");
+
+    // ADR-012 Amendment 1 S8: Idempotency-Key is mandatory on service sub-ticket
+    // create as well as top-level ticket create.
+    if (isService === true && !idempotencyKey?.trim()) {
+      return c.json(
+        {
+          error: "IDEMPOTENCY_KEY_REQUIRED",
+          message: "Idempotency-Key header is required for service keys",
+        },
+        400,
+      );
+    }
 
     const fieldsCheck = validateFieldsPayload(input.fields);
     if (!fieldsCheck.ok) {
@@ -90,11 +105,11 @@ export const createThirdPartyChildHandler = factory.createHandlers(
     // docs/specs/third-party-api-origin-tagging.md R4/§V -- sub-tickets follow
     // the exact same tagging rules as top-level tickets (see tickets.ts's
     // identical check for the full rationale).
-    const originOidcClientId = await resolveOriginOidcClientId(
-      tenantId,
-      applicationActorId,
-    );
-    if (!originOidcClientId) {
+    const originOidcClientId =
+      isService === true
+        ? null
+        : await resolveOriginOidcClientId(tenantId, applicationActorId);
+    if (isService !== true && !originOidcClientId) {
       return c.json({ error: "UNAUTHORIZED", message: "Invalid API key" }, 401);
     }
 
@@ -183,7 +198,11 @@ export const createThirdPartyChildHandler = factory.createHandlers(
         { tenantId },
         "third-party sub-ticket create: assignedTo resolution skipped -- orgId absent from auth context",
       );
-      resolvedAssignedTo = input.assignedTo;
+      if (isMachineActorId(input.assignedTo)) {
+        assignedToUnresolved = true;
+      } else {
+        resolvedAssignedTo = input.assignedTo;
+      }
     } else {
       const assignedToResolution = await resolveOrgMemberUserId(
         orgId,
@@ -226,7 +245,7 @@ export const createThirdPartyChildHandler = factory.createHandlers(
               actingPersonId,
               maxAncestorDepth: 1,
               originMechanism: "api",
-              originOidcClientId,
+              originOidcClientId: originOidcClientId ?? undefined,
               originPerformerUserId: actingPersonId,
             });
             await writeAuditEntry(tx, {

@@ -21,16 +21,27 @@ updated: 2026-08-31
 - **Service keys (`key_kind = 'service'`, #1473)**: machine/service callers linked to a
   tenant-scoped `registered_services` row authenticate with their API key _without_
   `X-Acting-Person-Token` (sending one is rejected with `401`). Service keys allow only the
-  six ticket verbs (no delete), carry no `oidcClientId` / `externalIssuer` / `externalOrgId`,
-  use a 365-day year in milliseconds (`TWELVE_MONTHS_MS = 365 * 24 * 60 * 60 * 1000`, not
-  calendar 12 months; partner keys stay 90 days), resolve caller identity `service:<id>`,
-  and skip the per-`(key, person)` rate-limit tier while keeping per-tenant and per-key limits
-  (a per-service rate limit should be considered in PR 2). Minting is currently gated with
-  `501 SERVICE_KEYS_NOT_YET_AVAILABLE` until caller identity (PR 2) and audit
-  `actor_type='service'` (PR 3) land; API keys (`apikey:` callers) are refused from minting or
-  rotating API keys (`403 FORBIDDEN`). `contactEmail` is personal data if not a role mailbox
-  and will be covered in user erasure / processing records in PR 3. A disable-service route
-  (kill switch) and inline `registered_services` audit entry are planned for PR 2/3.
+  ticket action verbs (no delete), carry no `oidcClientId` / `externalIssuer` / `externalOrgId`,
+  use a 365-day lifetime (`API_KEY_SERVICE_TTL_DAYS` in `@platform/auth`; partner keys use
+  `API_KEY_PARTNER_TTL_DAYS = 90`), resolve caller identity `service:<id>`, skip the
+  per-`(key, person)` rate-limit tier while keeping per-tenant and per-key limits, and never
+  receive notifications (`notification-recipients.ts` excludes `service:*`).
+  - **Minting & `transition` gate (PR 2, #1508)**: `POST /api-keys` mints service keys for an
+    existing active `serviceId` or inline registration (`serviceName`, `serviceContactEmail`,
+    optional `sourceSlug`, writing a `registered_service` `created` audit entry). Until
+    contract T20 adds `servicePermitted` on workflow transitions, `entity:ticket:transition`
+    is refused with `422 SERVICE_VERB_NOT_YET_AVAILABLE` on `create`, `rotate`, and
+    `emergency-rotate`, and with `403 TRANSITION_FORBIDDEN` on `POST /api/v1/tickets/:id/transitions`.
+  - **Third-party caller behavior**: `POST /api/v1/tickets` requires `Idempotency-Key` for
+    service callers (`400 IDEMPOTENCY_KEY_REQUIRED`, ADR-012 S8); `POST /api/v1/tickets/:id/comments`
+    skips mention resolution/auto-grant for service callers (S6).
+  - **Registered services admin routes (disable-only, #1508 / D3)**: `GET /api-keys/services`
+    (capped at 200 rows), `PATCH /api-keys/services/:id` (rename, contact email, disable; no
+    `DELETE` route so slugs stay reserved), and `POST /api-keys/services/:id/transfer-slug`
+    (atomic row-locked transfer disabling the source, clearing its `source_slug`, and assigning
+    it to the active successor). All mutations refuse `apikey:` callers with `403 FORBIDDEN`.
+  - **PR 3 remaining**: audit `actor_type = 'service'`, expiry notice, and runbook documenting
+    `contactEmail` as a role or group mailbox (ADR-012 Amendment 1 S7).
 - **Scopes**: each route requires one `entity:ticket:<verb>` scope, enforced by
   `requireTicketScope(verb)` (`apps/api/src/routes/third-party/require-ticket-scope.ts`), which
   also does rate-limit checks and misuse-alert recording (ADR-013).

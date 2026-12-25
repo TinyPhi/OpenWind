@@ -25,7 +25,10 @@ import { stripInternalFields } from "../../lib/strip-internal-fields.js";
 import { withIdempotency, isIdempotencyStatus } from "../../lib/idempotency.js";
 import { applicationActorIdFromUserId } from "../../lib/application-actor-id.js";
 import { resolveOriginOidcClientId } from "../../lib/resolve-origin-oidc-client-id.js";
-import { resolveOrgMemberUserId } from "../../lib/resolve-org-member.js";
+import {
+  isMachineActorId,
+  resolveOrgMemberUserId,
+} from "../../lib/resolve-org-member.js";
 import { postSystemComment } from "../../lib/post-system-comment.js";
 import { postRemarkComment } from "../../lib/post-remark-comment.js";
 import { writeAuditEntry } from "@platform/audit";
@@ -199,10 +202,21 @@ export const createThirdPartyTicketHandler = factory.createHandlers(
   zValidator("json", CreateThirdPartyTicketSchema),
   async (c) => {
     const { tenantId, orgId, userId: authUserId } = c.get("auth");
-    const { userId: actingPersonId } = c.get("actingPerson");
+    const { userId: actingPersonId, isService } = c.get("actingPerson");
     const input = c.req.valid("json");
     const applicationActorId = applicationActorIdFromUserId(authUserId);
     const idempotencyKey = c.req.header("Idempotency-Key");
+
+    // ADR-012 Amendment 1 S8: Idempotency-Key is mandatory on service create.
+    if (isService === true && !idempotencyKey?.trim()) {
+      return c.json(
+        {
+          error: "IDEMPOTENCY_KEY_REQUIRED",
+          message: "Idempotency-Key header is required for service keys",
+        },
+        400,
+      );
+    }
 
     const fieldsCheck = validateFieldsPayload(input.fields);
     if (!fieldsCheck.ok) {
@@ -222,11 +236,11 @@ export const createThirdPartyTicketHandler = factory.createHandlers(
     // ran), so a null here means it was revoked/deleted in the moment
     // between auth and this line -- treat as unauthorized, not a 500, since
     // the caller's credential is what actually became invalid.
-    const originOidcClientId = await resolveOriginOidcClientId(
-      tenantId,
-      applicationActorId,
-    );
-    if (!originOidcClientId) {
+    const originOidcClientId =
+      isService === true
+        ? null
+        : await resolveOriginOidcClientId(tenantId, applicationActorId);
+    if (isService !== true && !originOidcClientId) {
       return c.json({ error: "UNAUTHORIZED", message: "Invalid API key" }, 401);
     }
 
@@ -266,7 +280,11 @@ export const createThirdPartyTicketHandler = factory.createHandlers(
         { tenantId },
         "third-party ticket create: assignedTo resolution skipped -- orgId absent from auth context",
       );
-      resolvedAssignedTo = input.assignedTo;
+      if (isMachineActorId(input.assignedTo)) {
+        assignedToUnresolved = true;
+      } else {
+        resolvedAssignedTo = input.assignedTo;
+      }
     } else {
       const assignedToResolution = await resolveOrgMemberUserId(
         orgId,
@@ -317,7 +335,7 @@ export const createThirdPartyTicketHandler = factory.createHandlers(
               actorType: "api_key",
               actingPersonId,
               originMechanism: "api",
-              originOidcClientId,
+              originOidcClientId: originOidcClientId ?? undefined,
               originPerformerUserId: actingPersonId,
               // docs/specs/ticket-severity-and-tags.md R1 — the third-party
               // API always creates at Medium, unconditionally; no request

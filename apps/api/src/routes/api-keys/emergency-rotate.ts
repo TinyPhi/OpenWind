@@ -6,15 +6,20 @@ import {
   hashApiKey,
   hashApiKeyArgon2,
   API_KEY_DEFAULT_TTL_DAYS,
+  API_KEY_SERVICE_TTL_DAYS,
+  API_KEY_PARTNER_TTL_DAYS,
 } from "@platform/auth";
 import { withTenantContext, apiKeys, registeredServices } from "@platform/db";
 import { writeAuditEntry } from "@platform/audit";
 import { and, eq, gt, isNull, or } from "drizzle-orm";
+import { zValidator } from "../../lib/validator.js";
 import { factory } from "./factory.js";
+import { ApiKeyIdParamSchema } from "./id-param.js";
 import { scopeCeilingError } from "./scope-ceiling.js";
 
-const THREE_MONTHS_MS = 90 * 24 * 60 * 60 * 1000;
-const TWELVE_MONTHS_MS = 365 * 24 * 60 * 60 * 1000;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const THREE_MONTHS_MS = API_KEY_PARTNER_TTL_DAYS * MS_PER_DAY;
+const TWELVE_MONTHS_MS = API_KEY_SERVICE_TTL_DAYS * MS_PER_DAY;
 
 // ADR-012 Phase A spec R5: a distinct action from Rotate, not a variant of
 // it — Rotate's whole point is a 24h dual-valid grace window (rotate.ts);
@@ -26,8 +31,9 @@ export const emergencyRotateApiKeyHandler = factory.createHandlers(
   requireAuth(),
   requireRole("admin"),
   requireIntrospection(),
+  zValidator("param", ApiKeyIdParamSchema),
   async (c) => {
-    const id = c.req.param("id") ?? "";
+    const { id } = c.req.valid("param");
     const { tenantId, roles, userId } = c.get("auth");
 
     // M-2 (#1473): API keys must never rotate API keys — a role-format admin
@@ -77,6 +83,11 @@ export const emergencyRotateApiKeyHandler = factory.createHandlers(
       if (!target) return { error: "not_found" as const };
 
       if (target.keyKind === "service") {
+        // #1508 / #1484 D9: refuse emergency-rotating a service key with
+        // transition scope until contract T20 adds servicePermitted.
+        if (target.scopes.includes("entity:ticket:transition")) {
+          return { error: "transition_verb_unavailable" as const };
+        }
         if (!target.serviceId) {
           return { error: "service_not_found" as const };
         }
@@ -251,6 +262,16 @@ export const emergencyRotateApiKeyHandler = factory.createHandlers(
           {
             error: "SERVICE_DISABLED",
             message: "Cannot rotate a key for a disabled service",
+          },
+          422,
+        );
+      }
+      if (result.error === "transition_verb_unavailable") {
+        return c.json(
+          {
+            error: "SERVICE_VERB_NOT_YET_AVAILABLE",
+            message:
+              "entity:ticket:transition is not yet available on service keys until workflow transitions support servicePermitted.",
           },
           422,
         );

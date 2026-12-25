@@ -49,6 +49,8 @@ vi.mock("@platform/auth", async () => {
     hashApiKey: (key: string) => `sha256:${key}`,
     hashApiKeyArgon2: async (key: string) => `argon2id:${key}`,
     API_KEY_DEFAULT_TTL_DAYS: 365,
+    API_KEY_SERVICE_TTL_DAYS: 365,
+    API_KEY_PARTNER_TTL_DAYS: 90,
     detectScopesFormat: actual.detectScopesFormat,
     unknownTicketActionScopes: actual.unknownTicketActionScopes,
     assertExternalIssuerEgressAllowed: (...args: unknown[]) =>
@@ -940,7 +942,9 @@ describe("POST /api-keys — service keys (#1473 PR 1)", () => {
     expect(mockWriteAuditEntry).not.toHaveBeenCalled();
   });
 
-  it("returns 501 SERVICE_KEYS_NOT_YET_AVAILABLE for valid serviceId requests without inserting any row (M-3)", async () => {
+  it("mints a service key for an existing active serviceId with 365-day expiry and no partner fields", async () => {
+    mockServiceLookupRows.rows = [{ id: SERVICE_ID, status: "active" }];
+    const before = Date.now();
     const res = await makeApp().request("/", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -951,20 +955,43 @@ describe("POST /api-keys — service keys (#1473 PR 1)", () => {
           "entity:ticket:create",
           "entity:ticket:read",
           "entity:ticket:comment",
-          "entity:ticket:transition",
           "entity:ticket:subticket",
           "entity:ticket:attach",
         ],
       }),
     });
-    expect(res.status).toBe(501);
+    const after = Date.now();
+    expect(res.status).toBe(201);
     const json = await res.json();
-    expect(json.error).toBe("SERVICE_KEYS_NOT_YET_AVAILABLE");
-    expect(mockInsertValues).not.toHaveBeenCalled();
-    expect(mockWriteAuditEntry).not.toHaveBeenCalled();
+    expect(json.data.key).toMatch(/^sk_live_/);
+    const insertArg = mockInsertValues.mock.calls[0]?.[0] as Record<
+      string,
+      unknown
+    >;
+    expect(insertArg.keyKind).toBe("service");
+    expect(insertArg.serviceId).toBe(SERVICE_ID);
+    expect(insertArg.scopesFormat).toBe("action");
+    expect(insertArg.oidcClientId).toBeUndefined();
+    expect(insertArg.externalIssuer).toBeUndefined();
+    expect(insertArg.externalOrgId).toBeUndefined();
+    const expiresAt = insertArg.expiresAt as Date;
+    const yearMs = 365 * 24 * 60 * 60 * 1000;
+    expect(expiresAt.getTime()).toBeGreaterThanOrEqual(before + yearMs - 1000);
+    expect(expiresAt.getTime()).toBeLessThanOrEqual(after + yearMs + 1000);
+    expect(mockWriteAuditEntry).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        resourceType: "api_key",
+        action: "created",
+        afterSnapshot: expect.objectContaining({
+          keyKind: "service",
+          serviceId: SERVICE_ID,
+        }),
+      }),
+    );
   });
 
-  it("returns 501 SERVICE_KEYS_NOT_YET_AVAILABLE for valid inline serviceName + serviceContactEmail requests without inserting any row (M-3)", async () => {
+  it("registers a new service inline with optional sourceSlug and audits both rows", async () => {
     const res = await makeApp().request("/", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -972,14 +999,154 @@ describe("POST /api-keys — service keys (#1473 PR 1)", () => {
         keyKind: "service",
         serviceName: "Billing Sync Bot",
         serviceContactEmail: "ops@example.com",
+        sourceSlug: "billing-sync",
         scopes: ["entity:ticket:read"],
       }),
     });
-    expect(res.status).toBe(501);
+    expect(res.status).toBe(201);
+    expect(mockInsertValues).toHaveBeenCalledTimes(2);
+    const serviceArg = mockInsertValues.mock.calls[0]?.[0] as Record<
+      string,
+      unknown
+    >;
+    expect(serviceArg.name).toBe("Billing Sync Bot");
+    expect(serviceArg.sourceSlug).toBe("billing-sync");
+    expect(serviceArg.contactEmail).toBe("ops@example.com");
+    expect(mockWriteAuditEntry).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        resourceType: "registered_service",
+        resourceId: "svc-created-1",
+        action: "created",
+      }),
+    );
+  });
+
+  it("returns 422 SERVICE_VERB_NOT_YET_AVAILABLE when a service key requests entity:ticket:transition (#1508)", async () => {
+    const res = await makeApp().request("/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: body({
+        keyKind: "service",
+        serviceId: SERVICE_ID,
+        scopes: ["entity:ticket:read", "entity:ticket:transition"],
+      }),
+    });
+    expect(res.status).toBe(422);
     const json = await res.json();
-    expect(json.error).toBe("SERVICE_KEYS_NOT_YET_AVAILABLE");
+    expect(json.error).toBe("SERVICE_VERB_NOT_YET_AVAILABLE");
     expect(mockInsertValues).not.toHaveBeenCalled();
     expect(mockWriteAuditEntry).not.toHaveBeenCalled();
+  });
+
+  it("returns 422 SERVICE_DISABLED when minting a key for a disabled service", async () => {
+    mockServiceLookupRows.rows = [{ id: SERVICE_ID, status: "disabled" }];
+    const res = await makeApp().request("/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: body({
+        keyKind: "service",
+        serviceId: SERVICE_ID,
+        scopes: ["entity:ticket:read"],
+      }),
+    });
+    expect(res.status).toBe(422);
+    const json = await res.json();
+    expect(json.error).toBe("SERVICE_DISABLED");
+    expect(mockInsertValues).not.toHaveBeenCalled();
+  });
+
+  it("returns 409 SOURCE_SLUG_IN_USE when inline sourceSlug collides", async () => {
+    mockRegisteredServiceInsertError.error = {
+      code: "23505",
+      constraint_name: "registered_services_tenant_source_slug_unique",
+    };
+    const res = await makeApp().request("/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: body({
+        keyKind: "service",
+        serviceName: "Collision Bot",
+        serviceContactEmail: "ops@example.com",
+        sourceSlug: "taken-slug",
+        scopes: ["entity:ticket:read"],
+      }),
+    });
+    expect(res.status).toBe(409);
+    const json = await res.json();
+    expect(json.error).toBe("SOURCE_SLUG_IN_USE");
+  });
+
+  it("returns 409 SERVICE_NAME_IN_USE when inline serviceName collides", async () => {
+    mockRegisteredServiceInsertError.error = {
+      code: "23505",
+      constraint_name: "registered_services_tenant_name_active_unique",
+    };
+    const res = await makeApp().request("/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: body({
+        keyKind: "service",
+        serviceName: "Duplicate Bot",
+        serviceContactEmail: "ops@example.com",
+        scopes: ["entity:ticket:read"],
+      }),
+    });
+    expect(res.status).toBe(409);
+    const json = await res.json();
+    expect(json.error).toBe("SERVICE_NAME_IN_USE");
+  });
+
+  it("returns 422 when sourceSlug is paired with serviceId or used on a partner key", async () => {
+    const resWithServiceId = await makeApp().request("/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: body({
+        keyKind: "service",
+        serviceId: SERVICE_ID,
+        sourceSlug: "billing-sync",
+        scopes: ["entity:ticket:read"],
+      }),
+    });
+    expect(resWithServiceId.status).toBe(422);
+
+    const resPartner = await makeApp().request("/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: body({
+        keyKind: "partner",
+        sourceSlug: "billing-sync",
+        applicationName: "Acme",
+        applicationContactEmail: "ops@acme.example",
+        oidcClientId: "acme-client",
+        scopes: ["entity:ticket:read"],
+      }),
+    });
+    expect(resPartner.status).toBe(422);
+  });
+
+  it("returns 400 when sourceSlug fails format validation", async () => {
+    for (const badSlug of [
+      "Bad_Slug",
+      "",
+      "-leading",
+      "trailing-",
+      "double--dash",
+      "a".repeat(65),
+    ]) {
+      const res = await makeApp().request("/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: body({
+          keyKind: "service",
+          serviceName: "Bad Slug Bot",
+          serviceContactEmail: "ops@example.com",
+          sourceSlug: badSlug,
+          scopes: ["entity:ticket:read"],
+        }),
+      });
+      expect(res.status).toBe(400);
+    }
   });
 
   it("returns 422 when a service key requests a delete scope", async () => {

@@ -360,6 +360,8 @@ interface SolutionTxResult {
   scheduleRules: number;
   automationRules: number;
   configPreview?: ConfigSqlPreview[];
+  // On the in-lock no-op: the owner stored on the applied version, for the audit backfill.
+  appliedBy?: string | null;
 }
 
 /** Thrown inside a dry-run transaction so it rolls back; carries the result out. */
@@ -639,6 +641,8 @@ async function ensurePlatformAuditRecorded(
   packId: string,
   version: number,
   actorSub: string,
+  // The owner stored on the applied version, never the --owner of the run that repairs the entry.
+  appliedOwner: string | null,
 ): Promise<void> {
   const existingAudit = await withPlatformAdminContext((tx) =>
     tx
@@ -663,7 +667,10 @@ async function ensurePlatformAuditRecorded(
         packId,
         version,
         mode: "solution",
+        ownerUserId: appliedOwner,
         backfilled: true,
+        // Who repaired the entry, not who first applied the version.
+        backfilledBy: actorSub,
       },
     });
   }
@@ -768,6 +775,7 @@ async function applySolutionPack(
       .select({
         appliedVersion: tenantPackVersions.appliedVersion,
         rowHashes: tenantPackVersions.rowHashes,
+        appliedBy: tenantPackVersions.appliedBy,
       })
       .from(tenantPackVersions)
       .where(
@@ -779,9 +787,6 @@ async function applySolutionPack(
       .limit(1);
     return existingVersion ?? null;
   });
-
-  // Outside the precheck transaction: it calls Zitadel.
-  await assertOwnerIsTenantAdmin(tenantId, ownerUserId);
 
   const outboundActions =
     pack.manifest.outboundActions.map(outboundActionLabel);
@@ -802,6 +807,7 @@ async function applySolutionPack(
         pack.manifest.id,
         pack.manifest.version,
         actorSub,
+        precheck.appliedBy,
       );
     }
     return {
@@ -824,6 +830,10 @@ async function applySolutionPack(
       outboundActions,
     };
   }
+
+  // Outside the precheck transaction: it calls Zitadel. After the no-op return, so a re-apply of the
+  // applied version, and the audit backfill it runs, still work when Zitadel is unreachable.
+  await assertOwnerIsTenantAdmin(tenantId, ownerUserId);
 
   const tracking: UpgradeTracking = {
     previousHashes: precheck?.rowHashes ?? {},
@@ -849,6 +859,7 @@ async function applySolutionPack(
         .select({
           appliedVersion: tenantPackVersions.appliedVersion,
           rowHashes: tenantPackVersions.rowHashes,
+          appliedBy: tenantPackVersions.appliedBy,
         })
         .from(tenantPackVersions)
         .where(
@@ -866,7 +877,12 @@ async function applySolutionPack(
           ]);
         }
         if (pack.manifest.version === currentVersion.appliedVersion) {
-          return { skipped: true, scheduleRules: 0, automationRules: 0 };
+          return {
+            skipped: true,
+            scheduleRules: 0,
+            automationRules: 0,
+            appliedBy: currentVersion.appliedBy,
+          };
         }
         tracking.previousHashes = currentVersion.rowHashes;
       }
@@ -1067,6 +1083,7 @@ async function applySolutionPack(
         pack.manifest.id,
         pack.manifest.version,
         actorSub,
+        txResult.appliedBy ?? null,
       );
     }
     return {

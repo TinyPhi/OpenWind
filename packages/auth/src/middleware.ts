@@ -1332,6 +1332,12 @@ export function hashApiKeyArgon2(rawKey: string): Promise<string> {
 // on, so it carries none of that migration risk.
 export const API_KEY_DEFAULT_TTL_DAYS = 365;
 
+// #1473 / ADR-012 Amendment 1: single source of truth for service (365-day
+// year) and partner (90-day) API key lifetimes, reused across create, rotate,
+// and emergency-rotate.
+export const API_KEY_SERVICE_TTL_DAYS = 365;
+export const API_KEY_PARTNER_TTL_DAYS = 90;
+
 // ADR-008 Decision #3's rotation flow: after minting a replacement, the
 // original key's expiresAt is pulled forward to this overlap window instead
 // of being revoked immediately, so in-flight callers using the original key

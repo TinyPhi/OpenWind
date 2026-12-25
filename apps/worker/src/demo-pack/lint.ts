@@ -46,6 +46,8 @@ const FORBIDDEN_SQL = new RegExp(
     // a procedural block, in any of its forms: DO $$ ..., DO 'text', DO LANGUAGE plpgsql ...
     String.raw`\bdo\s+(?:language\b|\$|')`,
     String.raw`\b(?:pg_read_file|pg_ls_dir|lo_import|lo_export|dblink\w*)\b`,
+    // a session-level advisory lock outlives the rollback on a pooled connection; pg_sleep holds locks
+    String.raw`\b(?:pg_(?:try_)?advisory_lock\w*|pg_sleep\w*)\b`,
     // transaction control: the post-run guard cannot undo a COMMIT, so it is refused here
     String.raw`\b(?:commit|rollback|abort|savepoint)\b`,
     String.raw`\b(?:start\s+transaction|prepare\s+transaction|begin\s+(?:work|transaction|isolation|read))\b`,
@@ -74,34 +76,58 @@ const SQL_OUTBOUND_TYPE = new RegExp(
   "gi",
 );
 const SQL_JSONB_BUILD_OBJECT = /\bjsonb_build_object\s*\(/gi;
+// An E'' or N'' prefix is still a string literal, so `'type', E'webhook'` is the same pair.
 const SQL_JSONB_TYPE_PAIR = new RegExp(
-  String.raw`'type'\s*,\s*'${OUTBOUND_TYPE_PATTERN}'`,
+  String.raw`[EN]?'type'\s*,\s*[EN]?'${OUTBOUND_TYPE_PATTERN}'`,
   "gi",
 );
 
 const DOLLAR_QUOTE_TAG = /\$([A-Za-z_][A-Za-z0-9_]*)?\$/y;
-const IDENTIFIER_CHAR = /[A-Za-z0-9_$]/;
+// Postgres identifiers may hold any letter, so `üe'...'` is an identifier then a plain string.
+const IDENTIFIER_CHAR = /[\p{L}\p{N}_$]/u;
 
 /**
  * Returns the index just past the string literal or comment starting at `i`, or `i` itself
  * when none starts there. Parentheses inside these never count toward call depth.
  */
+/**
+ * Returns the index just past a quoted run whose body starts at `j`, closed by `quote`; a doubled
+ * `quote` is an escaped one, and with `backslashEscapes` (an `E'...'` string) so is `\` + any char.
+ */
+function skipQuoted(
+  text: string,
+  j: number,
+  quote: string,
+  backslashEscapes: boolean,
+): number {
+  while (j < text.length) {
+    if (backslashEscapes && text[j] === "\\") {
+      j += 2;
+      continue;
+    }
+    if (text[j] === quote) {
+      if (text[j + 1] === quote) {
+        j += 2;
+        continue;
+      }
+      return j + 1;
+    }
+    j++;
+  }
+  return text.length;
+}
+
 function skipSqlLiteralOrComment(text: string, i: number): number {
   const ch = text[i];
-  if (ch === "'") {
-    let j = i + 1;
-    while (j < text.length) {
-      if (text[j] === "'") {
-        if (text[j + 1] === "'") {
-          j += 2;
-          continue;
-        }
-        return j + 1;
-      }
-      j++;
-    }
-    return text.length;
+  if (ch === "'") return skipQuoted(text, i + 1, "'", false);
+  if (
+    (ch === "E" || ch === "e") &&
+    text[i + 1] === "'" &&
+    (i === 0 || !IDENTIFIER_CHAR.test(text[i - 1] ?? ""))
+  ) {
+    return skipQuoted(text, i + 2, "'", true);
   }
+  if (ch === '"') return skipQuoted(text, i + 1, '"', false);
   if (ch === "-" && text[i + 1] === "-") {
     const end = text.indexOf("\n", i + 2);
     return end === -1 ? text.length : end + 1;
@@ -135,8 +161,8 @@ function skipSqlLiteralOrComment(text: string, i: number): number {
 
 /**
  * Finds `'type', '<outbound>'` literals inside any `jsonb_build_object(...)` call,
- * tracking balanced parentheses while skipping single-quoted and dollar-quoted strings and
- * line and (nested) block comments, so nested calls like
+ * tracking balanced parentheses while skipping single-quoted, `E'...'` and dollar-quoted strings,
+ * double-quoted identifiers, and line and (nested) block comments, so nested calls like
  * `jsonb_build_object('config', jsonb_build_object('a', 1), 'type', 'webhook')` are still caught.
  * Review aid only, not a hard security guarantee (SQL can build JSON dynamically).
  */

@@ -100,6 +100,46 @@ describe("requireTicketScope — service key rate limiting (#1473 PR 1)", () => 
     expect(mockRecordScopeDenial).toHaveBeenCalledOnce();
   });
 
+  // #1473 test list: the misuse alerts cover a service key. Both triggers
+  // count under the key's application actor id, the same counter a partner
+  // key uses, never under the service id or the acting person.
+  it("counts a service key's scope denial under the key id, so the auth-failure alert covers it", async () => {
+    const app = makeApp(
+      { ...API_KEY_AUTH, roles: ["entity:ticket:create"] },
+      {
+        userId: "service:22222222-2222-4222-8222-222222222222",
+        email: "",
+        displayName: "Billing Sync Bot",
+        orgId: "org-ccc",
+        isService: true,
+      },
+    );
+    const res = await app.request("/tickets");
+    expect(res.status).toBe(403);
+    expect(mockRecordScopeDenial).toHaveBeenCalledWith(
+      "tenant-abc",
+      "11111111-1111-1111-1111-111111111111",
+    );
+    expect(mockRecordRequestVolume).not.toHaveBeenCalled();
+  });
+
+  it("counts a service key's allowed request under the key id, so the volume alert covers it", async () => {
+    const app = makeApp(API_KEY_AUTH, {
+      userId: "service:22222222-2222-4222-8222-222222222222",
+      email: "",
+      displayName: "Billing Sync Bot",
+      orgId: "org-ccc",
+      isService: true,
+    });
+    const res = await app.request("/tickets");
+    expect(res.status).toBe(200);
+    expect(mockRecordRequestVolume).toHaveBeenCalledWith(
+      "tenant-abc",
+      "11111111-1111-1111-1111-111111111111",
+    );
+    expect(mockRecordScopeDenial).not.toHaveBeenCalled();
+  });
+
   it("still enforces per-(key, person) rate limit when a partner IdP sub starts with 'service:'", async () => {
     const app = makeApp(API_KEY_AUTH, {
       userId: "service:spoofed",

@@ -11,6 +11,8 @@ export {
   resolveTenantIdForAuth,
   lookupOrgIdByTenantId,
   API_KEY_DEFAULT_TTL_DAYS,
+  API_KEY_SERVICE_TTL_DAYS,
+  API_KEY_PARTNER_TTL_DAYS,
   API_KEY_ROTATION_OVERLAP_HOURS,
   billingGate,
   resolveTenantPlan,
