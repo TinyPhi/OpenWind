@@ -160,7 +160,9 @@ export const executeThirdPartyTransitionHandler = factory.createHandlers(
             tenantId,
             ...thirdPartyAuditActor(
               applicationActorId,
-              { userId: actingPersonId, isService },
+              // The whole context, so the service flag does not depend on the
+              // destructure above, which #1505 trims (#1473).
+              c.get("actingPerson"),
               { transitionId },
             ),
             resourceType: "ticket",
@@ -230,7 +232,7 @@ export const executeThirdPartyTransitionHandler = factory.createHandlers(
               tenantId,
               ...thirdPartyAuditActor(
                 applicationActorId,
-                { userId: actingPersonId, isService },
+                c.get("actingPerson"),
                 { transitionId, eventId: result.id },
               ),
               resourceType: "ticket",

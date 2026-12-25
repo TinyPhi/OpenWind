@@ -84,3 +84,11 @@
 - S-1: the audit hook's `metadata` doc says it must not carry field values. S-2: the comment event's `triggered_by` is
   `api`, not `api_key`. S-3: the Access Log no longer stores a service's name under its bare id. S-4: migration 0190 is
   the next free number; whoever merges a second migration must renumber and update `_journal.json`.
+
+## Approval follow-up (abmish, review of ec26e3ec)
+
+- PR 1567 (#1505, T20) removes the transitions gate and `isService` from the `actingPerson` destructure in
+  `transitions.ts`, and this PR's two audit calls used that variable. They now read `c.get("actingPerson")`, so
+  `git merge-tree` with PR 1567 leaves no reference to the removed variable.
+- Both PRs add migration 0190, so `_journal.json` conflicts. Whichever merges second renumbers its migration (noted on
+  #1505).
