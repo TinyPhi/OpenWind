@@ -42,6 +42,7 @@ vi.mock("@platform/db", () => {
       id: "id",
       tenantId: "tenant_id",
       applicationName: "application_name",
+      serviceId: "service_id",
     },
     registeredServices: {
       id: "id",
@@ -116,5 +117,59 @@ describe("GET /admin/third-party-access-logs — service actors (S4, #1473 PR 3)
     expect(json.data).toHaveLength(2);
     expect(json.data[0]?.applicationName).toBe("Partner App");
     expect(json.data[1]?.applicationName).toBe("AssetFlow Service");
+  });
+
+  it("reports the key id from metadata as applicationKeyId for a service row (#1473)", async () => {
+    mockQueryAuditLog.mockResolvedValue({
+      entries: [
+        {
+          id: "log-3",
+          createdAt: new Date("2026-12-25T10:00:00.000Z"),
+          actorId: `service:${SVC_ID}`,
+          actorType: "service",
+          actingPersonId: null,
+          resourceType: "tenant",
+          resourceId: "t-1",
+          action: "workflow.listed",
+          metadata: { apiKeyId: KEY_ID },
+        },
+      ],
+      nextCursor: null,
+    });
+    mockSelectResults.push([{ id: SVC_ID, name: "AssetFlow Service" }]);
+
+    const res = await makeApp().request("/third-party-access-logs");
+    const json = (await res.json()) as {
+      data: Array<{ applicationName: string | null; applicationKeyId: string }>;
+    };
+    expect(json.data[0]).toMatchObject({
+      applicationName: "AssetFlow Service",
+      applicationKeyId: KEY_ID,
+    });
+  });
+
+  it("widens a key-id filter to the service those keys belong to (#1473)", async () => {
+    mockQueryAuditLog.mockResolvedValue({ entries: [], nextCursor: null });
+    mockSelectResults.push([{ serviceId: SVC_ID }]);
+
+    const res = await makeApp().request(
+      `/third-party-access-logs?application=${KEY_ID}`,
+    );
+    expect(res.status).toBe(200);
+    expect(mockQueryAuditLog).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ actorId: [KEY_ID, `service:${SVC_ID}`] }),
+    );
+  });
+
+  it("keeps a key-id filter as sent when no key belongs to a service", async () => {
+    mockQueryAuditLog.mockResolvedValue({ entries: [], nextCursor: null });
+    mockSelectResults.push([]);
+
+    await makeApp().request(`/third-party-access-logs?application=${KEY_ID}`);
+    expect(mockQueryAuditLog).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ actorId: [KEY_ID] }),
+    );
   });
 });

@@ -3,6 +3,7 @@ import { requireAuth, requireActingPerson } from "@platform/auth";
 import { withTenantContext, db } from "@platform/db";
 import { listWorkflowsSummary } from "@platform/workflow-engine";
 import { writeAuditEntry } from "@platform/audit";
+import { thirdPartyAuditActor } from "./audit-actor.js";
 import { logger } from "@platform/logger";
 import { zValidator } from "../../lib/validator.js";
 import { factory } from "./factory.js";
@@ -65,9 +66,7 @@ export const listThirdPartyWorkflowsHandler = factory.createHandlers(
       await withTenantContext(tenantId, (tx) =>
         writeAuditEntry(tx, {
           tenantId,
-          actorId: applicationActorId,
-          actorType: "api_key",
-          actingPersonId: c.get("actingPerson").userId,
+          ...thirdPartyAuditActor(applicationActorId, c.get("actingPerson")),
           resourceType: "tenant",
           resourceId: tenantId,
           action: "workflow.listed",

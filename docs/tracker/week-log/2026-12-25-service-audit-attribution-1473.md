@@ -1,0 +1,40 @@
+# GH #1473 — Third-party calls by a service key are audited as the service (follow-up 1)
+
+- **Date:** 2026-12-25
+- **Branch:** `feat/PLAT-1473-service-audit-attribution`
+- **Scope:** the first follow-up under "Follow-ups after PR 3 (#1525)" on #1473 (abmish).
+
+## Changes
+
+- `apps/api/src/routes/third-party/audit-actor.ts`: `thirdPartyAuditActor` gives the actor columns of a third-party
+  audit row. Person-backed key: `api_key`, the key's id, the person as `acting_person_id` (unchanged). Service key:
+  `service`, `service:<id>`, no acting person, the key's id in `metadata.apiKeyId`.
+- Every `admin_audit_log` write in the third-party routes uses it: `workflows.ts`, `workflow-fields.ts`, `tickets.ts`
+  (view, view denied), `list-tickets.ts`, `comments.ts`, `children.ts`, `transitions.ts`, `attachments-download.ts`,
+  `attachments-reference.ts` (which now takes `isService`).
+- The ticket "created" row comes from the entity engine's audit hook. `CreateEntityInput.actorType` and
+  `EntityAuditActorType` accept `"service"`, `workflow_events.triggered_by` maps it to `api` as for `api_key`, and a new
+  optional `auditMetadata` reaches the hook as `metadata` (`apps/api/src/app.ts` passes it to `writeAuditEntry`). For a
+  service-created ticket the create event's `actor_id` and the assignment event's `assignedBy` are now `service:<id>`,
+  as they already were for a service's sub-tickets.
+- `admin/third-party-access-logs.ts`: `applicationKeyId` is `metadata.apiKeyId` on a service row, and an `application`
+  (key id) filter also matches `service:<id>` for the services those keys belong to, so the API key page's panel still
+  lists a service key's calls.
+- Runbook "Auditing service actions" updated; changelog fragment added.
+
+## Tests
+
+- `service-audit-attribution.test.ts`: one test per third-party route asserting the row written for a service caller,
+  and three asserting a person-backed key's rows are unchanged. Transitions: the T20 gate still returns 403 for a
+  service and writes no `api_key` row; the route already passes the service actor for when T20 lifts the gate.
+- `audit-actor.test.ts`, three new cases in `third-party-access-logs.test.ts`.
+- Isolation (CI): `third-party-service-audit-attribution.isolation.test.ts` stores a real row through `GET /workflows`
+  and reads it back through the Access Log (name, key id, key filter, other tenant sees nothing);
+  `third-party-ticket-create.isolation.test.ts` checks the engine's "created" row and `triggered_by = 'api'`.
+
+## Not done here
+
+- `list-tickets.ts` is not mounted in `routes/third-party/index.ts`, so `GET /workflows/:id/tickets` is not served;
+  its audit row is wired anyway. Mounting it is a separate change.
+- The 3A row in `roadmap-tracker.md` is left for the last of the four parallel #1473 follow-up PRs to merge, to avoid
+  four PRs editing the same line.

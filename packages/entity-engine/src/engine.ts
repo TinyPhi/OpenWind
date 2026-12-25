@@ -611,7 +611,7 @@ export async function createEntity(
       // value, so it's mapped to "api" here (matching child-relations.ts's
       // identical mapping for sub-ticket creation).
       triggeredBy:
-        input.actorType === "api_key"
+        input.actorType === "api_key" || input.actorType === "service"
           ? "api"
           : (input.actorType ??
             (input.createdBy !== undefined ? "user" : "system")),
@@ -682,6 +682,7 @@ export async function createEntity(
     actorType:
       input.actorType ?? (input.createdBy !== undefined ? "user" : "system"),
     actingPersonId: input.actingPersonId,
+    metadata: input.auditMetadata,
     resourceType: entityType.name,
     resourceId: row.id,
     action: "created",

@@ -38,7 +38,7 @@ export type EntityAuditAction =
   | "transitioned"
   | "restored";
 
-export type EntityAuditActorType = "user" | "api_key" | "system";
+export type EntityAuditActorType = "user" | "api_key" | "service" | "system";
 
 export type EntityAuditHookParams = {
   /** The same db/tx reference passed to the engine function — reuse to stay in the same transaction. */
@@ -56,6 +56,8 @@ export type EntityAuditHookParams = {
   beforeSnapshot: Record<string, unknown> | null;
   /** Raw (unredacted) field values after mutation, or null for "deleted" actions. */
   afterSnapshot: Record<string, unknown> | null;
+  /** Extra row metadata, e.g. the key id behind a service caller (#1473). */
+  metadata?: Record<string, unknown> | undefined;
   /** Full field list for the entity type — used by the hook for PII redaction. */
   entityFields: ReadonlyArray<{
     name: string;

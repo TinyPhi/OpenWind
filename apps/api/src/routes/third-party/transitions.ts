@@ -12,6 +12,7 @@ import { forwardResponseHeaders } from "./utils.js";
 import { hasTransitionAccess } from "../../lib/transition-access.js";
 import { handleWorkflowError } from "../../lib/handle-workflow-error.js";
 import { writeAuditEntry } from "@platform/audit";
+import { thirdPartyAuditActor } from "./audit-actor.js";
 import { logger } from "@platform/logger";
 import { withIdempotency, isIdempotencyStatus } from "../../lib/idempotency.js";
 import { applicationActorIdFromUserId } from "../../lib/application-actor-id.js";
@@ -157,13 +158,14 @@ export const executeThirdPartyTransitionHandler = factory.createHandlers(
         await withTenantContext(tenantId, (tx) =>
           writeAuditEntry(tx, {
             tenantId,
-            actorId: applicationActorId,
-            actorType: "api_key",
-            actingPersonId,
+            ...thirdPartyAuditActor(
+              applicationActorId,
+              { userId: actingPersonId, isService },
+              { transitionId },
+            ),
             resourceType: "ticket",
             resourceId: instanceId,
             action: "transition.access_denied",
-            metadata: { transitionId },
           }),
         );
       } catch (auditErr) {
@@ -226,13 +228,14 @@ export const executeThirdPartyTransitionHandler = factory.createHandlers(
             const result = await executeTransition(tx, tenantId, request);
             await writeAuditEntry(tx, {
               tenantId,
-              actorId: applicationActorId,
-              actorType: "api_key",
-              actingPersonId,
+              ...thirdPartyAuditActor(
+                applicationActorId,
+                { userId: actingPersonId, isService },
+                { transitionId, eventId: result.id },
+              ),
               resourceType: "ticket",
               resourceId: instanceId,
               action: "transition.executed",
-              metadata: { transitionId, eventId: result.id },
             });
             return result;
           });

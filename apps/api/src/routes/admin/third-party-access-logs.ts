@@ -15,7 +15,7 @@ import {
   classifyOutcome,
   classifyRequestKind,
 } from "@platform/audit";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import { factory } from "./factory.js";
 
 const AccessLogsQuerySchema = z.object({
@@ -49,6 +49,15 @@ const AccessLogsQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });
 
+function serviceRowKeyId(entry: {
+  actorType: string;
+  metadata: Record<string, unknown> | null;
+}): string | undefined {
+  if (entry.actorType !== "service") return undefined;
+  const keyId = entry.metadata?.["apiKeyId"];
+  return typeof keyId === "string" ? keyId : undefined;
+}
+
 export const getThirdPartyAccessLogsHandler = factory.createHandlers(
   requireAuth(),
   requireRole("admin"),
@@ -58,10 +67,32 @@ export const getThirdPartyAccessLogsHandler = factory.createHandlers(
     const q = c.req.valid("query");
 
     const result = await withTenantContext(tenantId, async (tx) => {
+      // A service key's rows carry the service as actor_id (#1473), so a
+      // filter on key ids also matches `service:<id>` for the services those
+      // keys belong to.
+      let actorIdFilter = q.application;
+      if (q.application !== undefined) {
+        const keyServices = await tx
+          .select({ serviceId: apiKeys.serviceId })
+          .from(apiKeys)
+          .where(
+            and(
+              inArray(apiKeys.id, q.application),
+              eq(apiKeys.tenantId, tenantId),
+              isNotNull(apiKeys.serviceId),
+            ),
+          );
+        actorIdFilter = [
+          ...new Set([
+            ...q.application,
+            ...keyServices.map((k) => `service:${k.serviceId ?? ""}`),
+          ]),
+        ];
+      }
       const logResult = await queryAuditLog(tx, {
         tenantId,
         actorType: ["api_key", "service"],
-        actorId: q.application,
+        actorId: actorIdFilter,
         actingPersonId: q.personId,
         // resourceType is only pinned to "ticket" when filtering by a
         // specific ticketId (so that id can't coincidentally match a
@@ -151,7 +182,9 @@ export const getThirdPartyAccessLogsHandler = factory.createHandlers(
       id: entry.id,
       timestamp: entry.createdAt.toISOString(),
       applicationName: result.applicationNames.get(entry.actorId) ?? null,
-      applicationKeyId: entry.actorId,
+      // A service row's actor is the service; the key that made the call
+      // is in metadata.apiKeyId (#1473).
+      applicationKeyId: serviceRowKeyId(entry) ?? entry.actorId,
       actingPersonId: entry.actingPersonId ?? null,
       // null for the Phase F follow-up's non-ticket resource types
       // ('workflow'/'tenant'/'attachment') -- resourceId is still that

@@ -10,6 +10,7 @@ import {
 } from "@platform/db";
 import { logger } from "@platform/logger";
 import { writeAuditEntry } from "@platform/audit";
+import { thirdPartyAuditActor } from "./audit-actor.js";
 import { applicationActorIdFromUserId } from "../../lib/application-actor-id.js";
 import { resolveOriginOidcClientId } from "../../lib/resolve-origin-oidc-client-id.js";
 import { zValidator } from "../../lib/validator.js";
@@ -146,9 +147,10 @@ export const createThirdPartyCommentHandler = factory.createHandlers(
         await withTenantContext(tenantId, (tx) =>
           writeAuditEntry(tx, {
             tenantId,
-            actorId: applicationActorId,
-            actorType: "api_key",
-            actingPersonId,
+            ...thirdPartyAuditActor(applicationActorId, {
+              userId: actingPersonId,
+              isService,
+            }),
             resourceType: "ticket",
             resourceId: id,
             action: "comment.access_denied",
@@ -197,6 +199,7 @@ export const createThirdPartyCommentHandler = factory.createHandlers(
               attachmentIds,
               actingPersonId,
               applicationActorId,
+              isService,
             ),
           );
         } catch (err) {
@@ -242,13 +245,14 @@ export const createThirdPartyCommentHandler = factory.createHandlers(
           if (inserted) {
             await writeAuditEntry(tx, {
               tenantId,
-              actorId: applicationActorId,
-              actorType: "api_key",
-              actingPersonId,
+              ...thirdPartyAuditActor(
+                applicationActorId,
+                { userId: actingPersonId, isService },
+                { eventId: inserted.id },
+              ),
               resourceType: "ticket",
               resourceId: id,
               action: "comment.created",
-              metadata: { eventId: inserted.id },
             });
           }
           return [inserted];

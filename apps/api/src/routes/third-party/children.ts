@@ -13,6 +13,7 @@ import { validateFieldsPayload } from "./validate-fields-payload.js";
 import { notFound } from "./not-found.js";
 import { withIdempotency, isIdempotencyStatus } from "../../lib/idempotency.js";
 import { writeAuditEntry } from "@platform/audit";
+import { thirdPartyAuditActor } from "./audit-actor.js";
 import { logger } from "@platform/logger";
 import { applicationActorIdFromUserId } from "../../lib/application-actor-id.js";
 import { resolveOriginOidcClientId } from "../../lib/resolve-origin-oidc-client-id.js";
@@ -155,9 +156,10 @@ export const createThirdPartyChildHandler = factory.createHandlers(
         await withTenantContext(tenantId, (tx) =>
           writeAuditEntry(tx, {
             tenantId,
-            actorId: applicationActorId,
-            actorType: "api_key",
-            actingPersonId,
+            ...thirdPartyAuditActor(applicationActorId, {
+              userId: actingPersonId,
+              isService,
+            }),
             resourceType: "ticket",
             resourceId: parentId,
             action: "child.access_denied",
@@ -250,13 +252,14 @@ export const createThirdPartyChildHandler = factory.createHandlers(
             });
             await writeAuditEntry(tx, {
               tenantId,
-              actorId: applicationActorId,
-              actorType: "api_key",
-              actingPersonId,
+              ...thirdPartyAuditActor(
+                applicationActorId,
+                { userId: actingPersonId, isService },
+                { parentId },
+              ),
               resourceType: "ticket",
               resourceId: created.instance.id,
               action: "child.created",
-              metadata: { parentId },
             });
             // ADR-012 Phase G, spec R7 -- same redact-then-strip pass the
             // GET routes apply, so a create response is never a second,

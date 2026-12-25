@@ -3,6 +3,7 @@ import type { DbOrTx } from "@platform/db";
 import { attachments, withTenantContext } from "@platform/db";
 import { writeAuditEntry } from "@platform/audit";
 import { logger } from "@platform/logger";
+import { thirdPartyAuditActor } from "./audit-actor.js";
 
 export const MAX_ATTACHMENTS_PER_TICKET = 10;
 
@@ -50,6 +51,7 @@ export async function referenceAttachments(
   attachmentIds: string[],
   actingPersonId: string,
   applicationActorId: string,
+  isService?: boolean,
 ): Promise<void> {
   try {
     await doReferenceAttachments(
@@ -59,6 +61,7 @@ export async function referenceAttachments(
       attachmentIds,
       actingPersonId,
       applicationActorId,
+      isService,
     );
   } catch (err) {
     // Only the 404 (existence-oracle) throws represent an actual access
@@ -73,13 +76,14 @@ export async function referenceAttachments(
         await withTenantContext(tenantId, (auditTx) =>
           writeAuditEntry(auditTx, {
             tenantId,
-            actorId: applicationActorId,
-            actorType: "api_key",
-            actingPersonId,
+            ...thirdPartyAuditActor(
+              applicationActorId,
+              { userId: actingPersonId, isService },
+              { attachmentIds },
+            ),
             resourceType: "ticket",
             resourceId: ticketId,
             action: "attachment.reference_denied",
-            metadata: { attachmentIds },
           }),
         );
       } catch (auditErr) {
@@ -100,6 +104,7 @@ async function doReferenceAttachments(
   attachmentIds: string[],
   actingPersonId: string,
   applicationActorId: string,
+  isService: boolean | undefined,
 ): Promise<void> {
   if (attachmentIds.length === 0) return;
   // Dedup before the length/bind checks -- a client-side duplicate ID must
@@ -202,12 +207,13 @@ async function doReferenceAttachments(
   // outcome from the caller's perspective.
   await writeAuditEntry(tx, {
     tenantId,
-    actorId: applicationActorId,
-    actorType: "api_key",
-    actingPersonId,
+    ...thirdPartyAuditActor(
+      applicationActorId,
+      { userId: actingPersonId, isService },
+      { attachmentIds: uniqueIds },
+    ),
     resourceType: "ticket",
     resourceId: ticketId,
     action: "attachment.referenced",
-    metadata: { attachmentIds: uniqueIds },
   });
 }

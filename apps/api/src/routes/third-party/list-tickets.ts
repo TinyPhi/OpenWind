@@ -23,6 +23,7 @@ import { requireTicketScope } from "./require-ticket-scope.js";
 import { notFound } from "./not-found.js";
 import { stripInternalFields } from "../../lib/strip-internal-fields.js";
 import { writeAuditEntry } from "@platform/audit";
+import { thirdPartyAuditActor } from "./audit-actor.js";
 import { logger } from "@platform/logger";
 import { applicationActorIdFromUserId } from "../../lib/application-actor-id.js";
 
@@ -96,7 +97,7 @@ export const listThirdPartyTicketsHandler = factory.createHandlers(
   async (c) => {
     const workflowId = c.req.param("workflowId") ?? "";
     const { tenantId, userId: authUserId } = c.get("auth");
-    const { userId: actingPersonId } = c.get("actingPerson");
+    const { userId: actingPersonId, isService } = c.get("actingPerson");
     const { state, limit, cursor } = c.req.valid("query");
     const applicationActorId = applicationActorIdFromUserId(authUserId);
 
@@ -200,9 +201,10 @@ export const listThirdPartyTicketsHandler = factory.createHandlers(
         await withTenantContext(tenantId, (tx) =>
           writeAuditEntry(tx, {
             tenantId,
-            actorId: applicationActorId,
-            actorType: "api_key",
-            actingPersonId,
+            ...thirdPartyAuditActor(applicationActorId, {
+              userId: actingPersonId,
+              isService,
+            }),
             resourceType: "workflow",
             resourceId: workflow.id,
             action: "ticket.listed",

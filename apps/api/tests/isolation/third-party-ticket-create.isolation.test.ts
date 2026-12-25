@@ -11,7 +11,7 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { Hono } from "hono";
 import type { Context, Next } from "hono";
-import { eq, and } from "drizzle-orm";
+import { eq, and, isNull } from "drizzle-orm";
 import {
   db,
   tenants,
@@ -83,6 +83,7 @@ beforeAll(async () => {
       actorId: p.actorId,
       actorType: p.actorType,
       actingPersonId: p.actingPersonId,
+      metadata: p.metadata,
       resourceType: p.resourceType,
       resourceId: p.resourceId,
       action: p.action,
@@ -451,6 +452,69 @@ describe("POST /api/v1/tickets", () => {
     // actor_type and acting_person_id above.
     expect(entry?.actorId).toBe("33333333-3333-3333-3333-333333333333");
     expect(entry?.actorId).not.toBe(ACTING_PERSON.userId);
+  });
+
+  // #1473 follow-up 1: a service key has no person behind it, so the
+  // engine's "created" row names the service and keeps the key in metadata.
+  it("records actor_type=service and actor_id=service:<id> for a service key, with the key id in metadata (#1473)", async () => {
+    const serviceActor = "service:44444444-4444-4444-8444-444444444444";
+    const app = makeApp(apiKeyAuth(), {
+      userId: serviceActor,
+      email: "",
+      displayName: "AssetFlow maintenance",
+      orgId: "org-121",
+      isService: true,
+    });
+    const res = await app.request("/", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": `svc-audit-${Date.now()}`,
+      },
+      body: ticketBody(),
+    });
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as { data: { id: string } };
+    createdInstanceIds.push(body.data.id);
+
+    const [entry] = await withTenantContext(TENANT, (tx) =>
+      tx
+        .select({
+          actorType: adminAuditLog.actorType,
+          actorId: adminAuditLog.actorId,
+          actingPersonId: adminAuditLog.actingPersonId,
+          metadata: adminAuditLog.metadata,
+        })
+        .from(adminAuditLog)
+        .where(
+          and(
+            eq(adminAuditLog.resourceId, body.data.id),
+            eq(adminAuditLog.action, "created"),
+          ),
+        )
+        .limit(1),
+    );
+    expect(entry).toEqual({
+      actorType: "service",
+      actorId: serviceActor,
+      actingPersonId: null,
+      metadata: { apiKeyId: API_KEY_ID },
+    });
+
+    const [event] = await withTenantContext(TENANT, (tx) =>
+      tx
+        .select({ triggeredBy: workflowEvents.triggeredBy })
+        .from(workflowEvents)
+        // The create event, not the remark comment's event that follows it.
+        .where(
+          and(
+            eq(workflowEvents.instanceId, body.data.id),
+            isNull(workflowEvents.fromState),
+          ),
+        )
+        .limit(1),
+    );
+    expect(event?.triggeredBy).toBe("api");
   });
 
   it("rejects a key without the entity:ticket:create scope", async () => {
