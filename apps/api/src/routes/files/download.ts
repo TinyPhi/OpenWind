@@ -7,7 +7,10 @@ import { and, eq } from "drizzle-orm";
 import { getFileStream, FileError } from "@platform/files";
 import { factory } from "./factory.js";
 import { hasEntityAccess } from "../../lib/entity-access.js";
-import { emitFileDownloaded } from "../../lib/emit-access-event.js";
+import {
+  emitFileDownloaded,
+  emitFileViewed,
+} from "../../lib/emit-access-event.js";
 
 const FileIdParamSchema = z.object({ id: z.guid() });
 
@@ -82,20 +85,6 @@ export const getDownloadUrlHandler = factory.createHandlers(
         getFileStream(tx, tenantId, fileId),
       );
 
-      // §3.4 — fire-and-forget, best-effort (see emitFileDownloaded); a
-      // history-write failure must never turn a successful download into an
-      // error response. Unbound files (no entityId) have no ticket to log
-      // against, so they're skipped entirely.
-      if (file?.entityId) {
-        void emitFileDownloaded(
-          tenantId,
-          file.entityId,
-          userId,
-          fileId,
-          result.originalName,
-        );
-      }
-
       // Strip characters that can break or inject the Content-Disposition header:
       // \r\n ends the header line and lets an attacker inject arbitrary headers;
       // " closes the quoted filename value early; bidirectional-override Unicode
@@ -111,6 +100,18 @@ export const getDownloadUrlHandler = factory.createHandlers(
       const isSvg =
         result.mimeType === "image/svg+xml" || result.mimeType.includes("svg");
       const dispositionType = inline && !isSvg ? "inline" : "attachment";
+
+      // §3.4 — fire-and-forget, best-effort (see emitFileDownloaded); a
+      // history-write failure must never turn a successful download into an
+      // error response. Unbound files (no entityId) have no ticket to log
+      // against, so they're skipped entirely. A file served inline is a
+      // preview, so its line says "viewed"; anything served as an attachment,
+      // including an inline request for an SVG, is a download (#1580).
+      if (file?.entityId) {
+        const emit =
+          dispositionType === "inline" ? emitFileViewed : emitFileDownloaded;
+        void emit(tenantId, file.entityId, userId, fileId, result.originalName);
+      }
 
       c.header("Content-Type", result.mimeType);
       c.header("Content-Length", String(result.sizeBytes));

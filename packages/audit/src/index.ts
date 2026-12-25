@@ -63,7 +63,14 @@ import {
   type AuditRequestKind,
 } from "./request-kind.js";
 
-export type AuditActorType = "user" | "api_key" | "service" | "system";
+/** Every actor type. The GET /admin/audit filter and the OpenAPI spec read this list too (#1576). */
+export const ALL_AUDIT_ACTOR_TYPES = [
+  "user",
+  "api_key",
+  "service",
+  "system",
+] as const;
+export type AuditActorType = (typeof ALL_AUDIT_ACTOR_TYPES)[number];
 export type AuditAction =
   | "created"
   | "updated"

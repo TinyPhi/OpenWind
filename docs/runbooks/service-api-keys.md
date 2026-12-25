@@ -41,8 +41,10 @@ A service key's records carry `service:<registered service id>` as their origin 
 ```sql
 SELECT tenant_id, id, name, application_name, oidc_client_id, revoked_at, expires_at
 FROM api_keys
-WHERE lower(btrim(oidc_client_id)) LIKE 'service:%';
+WHERE lower(regexp_replace(oidc_client_id, '^[\s\u00a0\ufeff\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+', '')) LIKE 'service:%';
 ```
+
+The pattern removes the same leading characters as the route's `trim()` (tabs, newlines and Unicode spaces as well as spaces), so it finds every value the route would have refused. The route is the only place a partner key's client id is written, so there is no database constraint behind it (decided 2026-12-25, #1579). If another write path is added, such as a bulk import, give it the same check or add a constraint then.
 
 It should return no rows. A row it returns is a partner key whose records read as one of the tenant's services: revoke it with `DELETE /api-keys/:id` and mint a new key with the application's real client id. Don't rotate it: rotate and emergency rotate copy the client id into the replacement. Revoking stops new records, but the records the key already made keep `service:<id>` as their origin client and still show as the service. To tell them apart from the service's own records: on a record a real service made, `origin_performer_user_id` equals `origin_oidc_client_id`; on one the partner key made, the performer is a person's id.
 
