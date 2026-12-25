@@ -134,6 +134,16 @@ ck 0 "quoted subcommand git \"commit\" is a best-effort miss (allowed; quotes = 
 ck 2 "git -c k=v commit still gated" "$(hook commit-gate.sh '{"tool_name":"Bash","tool_input":{"command":"git -c user.name=A commit -m x"}}')"
 ck 0 "grep mentioning \"git commit\" NOT gated" "$(hook commit-gate.sh '{"tool_name":"Bash","tool_input":{"command":"grep -r \"git commit\" docs/"}}')"
 ck 0 "echo mentioning git commit NOT gated" "$(hook commit-gate.sh '{"tool_name":"Bash","tool_input":{"command":"echo \"remember to git commit later\""}}')"
+# A quoted word after -C or -c is an argument, not data to drop: dropping it lets the flag swallow `commit` (#1492).
+ck 2 'git -C "<path with space>" commit gated' "$(hook commit-gate.sh '{"tool_name":"Bash","tool_input":{"command":"git -C \"a b\" commit -m x"}}')"
+ck 2 'git -C "<path>" commit gated (no space in the path)' "$(hook commit-gate.sh '{"tool_name":"Bash","tool_input":{"command":"git -C \".\" commit -m x"}}')"
+ck 2 "git -C '<path with space>' commit gated" "$(hook commit-gate.sh '{"tool_name":"Bash","tool_input":{"command":"git -C '\''a b'\'' commit -m x"}}')"
+ck 2 'git -c "<k=v with space>" commit gated' "$(hook commit-gate.sh '{"tool_name":"Bash","tool_input":{"command":"git -c \"user.name=A B\" commit -m x"}}')"
+ck 0 'grep for git -C "x" commit NOT gated' "$(hook commit-gate.sh '{"tool_name":"Bash","tool_input":{"command":"grep -r \"git -C x commit\" docs/"}}')"
+
+echo "push-gate (a quoted -C path is not a hiding place):"
+ck 2 'commit and push together behind a quoted -C path blocked' "$(hook push-gate.sh '{"tool_name":"Bash","tool_input":{"command":"git -C \"a b\" commit -m x && git -C \"a b\" push"}}')"
+ck 0 "git push inside a quoted string ignored" "$(hook push-gate.sh '{"tool_name":"Bash","tool_input":{"command":"echo \"git push\""}}')"
 
 echo "destructive-guard:"
 ck 2 "rm -rf / blocked" "$(hook destructive-guard.sh '{"tool_name":"Bash","tool_input":{"command":"rm -rf /"}}')"
@@ -204,6 +214,10 @@ printf '{"branch":"%s","head_sha":"deadbeef","diff_sha":"z"}' "$BRANCH" >"$REVIE
 printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git commit -m x"}}' | "$H/ship-cleanup.sh" >/dev/null 2>&1
 [ -f "$REVIEW_JSON" ]
 ck 1 "deletes review when HEAD advanced (commit landed)" $?
+printf '{"branch":"%s","head_sha":"deadbeef","diff_sha":"z"}' "$BRANCH" >"$REVIEW_JSON"
+printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git -C \"a b\" commit -m x"}}' | "$H/ship-cleanup.sh" >/dev/null 2>&1
+[ -f "$REVIEW_JSON" ]
+ck 1 "deletes review when HEAD advanced after a commit behind a quoted -C path" $?
 printf '{"branch":"%s","diff_sha":"z"}' "$BRANCH" >"$REVIEW_JSON"
 printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git commit -m x"}}' | "$H/ship-cleanup.sh" >/dev/null 2>&1
 [ -f "$REVIEW_JSON" ]
@@ -338,7 +352,8 @@ if git worktree add "$WT_DIR" HEAD >/dev/null 2>&1; then
     WT_NODE="$WT_DIR"
     WT_GB="$WT_DIR"
   fi
-  for form in "cd $WT_NODE && git commit -m x" "cd $WT_GB && git commit -m x" "git -C $WT_NODE commit -m x" "git -C $WT_GB commit -m x"; do
+  # The last two quote the -C path, double and single (#1492); the escaped quotes sit inside the JSON string.
+  for form in "cd $WT_NODE && git commit -m x" "cd $WT_GB && git commit -m x" "git -C $WT_NODE commit -m x" "git -C $WT_GB commit -m x" "git -C \\\"$WT_NODE\\\" commit -m x" "git -C '$WT_NODE' commit -m x"; do
     out=$(printf '%s' "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"$form\"}}" | "$H/commit-gate.sh" 2>&1)
     rc=$?
     printf '%s' "$out" | grep -q "$WT_NODE"

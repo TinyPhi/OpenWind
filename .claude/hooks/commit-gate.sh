@@ -39,7 +39,9 @@ function gitSub(c, s) {
 }
 // Strip QUOTED SPANS (their content is data: messages, grep patterns, echo text) before detecting a
 // real subcommand - so `grep "git commit"` / `echo "...git commit..."` are not treated as commits.
-const noStr = cmd.replace(/"[^"]*"/g, " ").replace(/\x27[^\x27]*\x27/g, " ");
+// Each span becomes one placeholder word, not a space: git -C and -c take the next word, so a word that
+// vanished would let them swallow `commit` and hide it (`git -C "a b" commit`, #1492).
+const noStr = cmd.replace(/"[^"]*"/g, "_Q_").replace(/\x27[^\x27]*\x27/g, "_Q_");
 if (!gitSub(noStr, "commit")) process.exit(0);
 if (/--help\b|\s-h\b|--version\b/.test(cmd)) process.exit(0);
 const targetDir = ctx.targetDirFromCommand(cmd, fallbackRepo);
