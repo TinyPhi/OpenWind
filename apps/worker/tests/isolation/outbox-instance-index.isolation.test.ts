@@ -10,9 +10,11 @@
  * other tests had left behind (#1533). Each probe therefore seeds undelivered rows for its own tenant
  * and runs ANALYZE inside one transaction that is rolled back: the planner sees a table where
  * `delivered_at IS NULL` is not selective, and no other session (the cross-tenant outbox poller tests
- * included) ever sees the rows.
+ * included) ever sees the rows. The column statistics roll back with it, but ANALYZE writes the
+ * row and page counts in pg_class in place, so those stay; afterAll runs a plain ANALYZE to put
+ * them back to the table's real size.
  */
-import { describe, it, expect } from "vitest";
+import { afterAll, describe, it, expect } from "vitest";
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { db } from "@platform/db";
@@ -38,7 +40,7 @@ async function planFor(
                jsonb_build_object('instanceId', gen_random_uuid()::text)
         FROM generate_series(1, ${SEEDED_UNDELIVERED_ROWS})
       `);
-      // ANALYZE counts rows this transaction inserted, and its statistics roll back with it.
+      // ANALYZE counts rows this transaction inserted; only its column statistics roll back.
       await tx.execute(sql`ANALYZE outbox_events`);
       await tx.execute(sql`SET LOCAL enable_seqscan = off`);
       const rows = await tx.execute<{ "QUERY PLAN": string }>(
@@ -54,6 +56,10 @@ async function planFor(
 }
 
 describe("outbox_events_instance_idx", () => {
+  afterAll(async () => {
+    await db.execute(sql`ANALYZE outbox_events`);
+  });
+
   const tenantId = randomUUID();
   const instanceId = randomUUID();
   const dueDate = new Date().toISOString();
