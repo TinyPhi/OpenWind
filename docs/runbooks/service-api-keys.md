@@ -33,6 +33,18 @@ All mutating operations require a signed-in tenant admin (`apikey:` callers are 
 - Service keys have a 365-day lifetime (`API_KEY_SERVICE_TTL_DAYS` in `@platform/auth`).
 - The `api-key-expiry-worker` sends expiry notices at 14 days and 3 days before expiration **to the key's creator** (or current tenant admins if the creator is gone), in-app and by e-mail. For a service key it also e-mails `registered_services.contact_email` (Q-A2, `#1473`). The contact is read when the e-mail goes out, gets the e-mail only (no in-app notice), is skipped when it is an address one of those people already receives, and is skipped while the service is `disabled` or when the stored value is not an e-mail address (an erased contact); the creator or admins are still told. The contact's e-mail has its own wording: it names the service and the expiry date, asks the reader to have an OpenWind administrator rotate the key, and has no link, because a role mailbox has no account to open the admin UI with. It is sent separately, after the people's e-mail, and is best-effort: a failed send (for example a temporary error at the mail provider) is logged and **not retried**, because a retry would resend to the people. The 3-day notice is the second chance; if the error log shows `service contact e-mail failed`, tell the contact directly. With outbound e-mail switched off, the contact gets nothing.
 
+### The reserved `service:` client id (#1562)
+
+A service key's records carry `service:<registered service id>` as their origin client id, and the "External · app" tag names any such value from `registered_services`. `POST /api-keys` therefore refuses a partner key whose `oidcClientId` starts with `service:` (any letter case, leading spaces ignored) with `422 VALIDATION_ERROR`. Rotation copies the client id unchanged, so a key minted before this check keeps the prefix. To find one, run this read-only query as a superuser or the migration role:
+
+```sql
+SELECT tenant_id, id, name, application_name, oidc_client_id, revoked_at, expires_at
+FROM api_keys
+WHERE lower(btrim(oidc_client_id)) LIKE 'service:%';
+```
+
+It should return no rows. A row it returns is a partner key whose records read as one of the tenant's services: revoke it with `DELETE /api-keys/:id` and mint a new key with the application's real client id. Don't rotate it: rotate and emergency rotate copy the client id into the replacement. Revoking stops new records, but the records the key already made keep `service:<id>` as their origin client and still show as the service. To tell them apart from the service's own records: on a record a real service made, `origin_performer_user_id` equals `origin_oidc_client_id`; on one the partner key made, the performer is a person's id.
+
 ### Rotating keys
 
 - **Planned rotation:** `POST /api-keys/:id/rotate` — issues a replacement with a new 365-day lifetime and keeps the predecessor valid during the 24-hour overlap window (`API_KEY_ROTATION_OVERLAP_HOURS`).

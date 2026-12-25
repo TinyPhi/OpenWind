@@ -83,6 +83,7 @@ const CreateApiKeySchema = z.object({
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const THREE_MONTHS_MS = API_KEY_PARTNER_TTL_DAYS * MS_PER_DAY;
 const TWELVE_MONTHS_MS = API_KEY_SERVICE_TTL_DAYS * MS_PER_DAY;
+const RESERVED_SERVICE_PREFIX = "service:";
 
 export const createApiKeyHandler = factory.createHandlers(
   requireAuth(),
@@ -120,6 +121,23 @@ export const createApiKeyHandler = factory.createHandlers(
       );
     }
     const isServiceKey = keyKind === "service";
+
+    // #1562: since #1560 a service key's records store `service:<id>` as
+    // their origin client id, and resolve-origin-display names any such
+    // value from registered_services. A partner key minted with that prefix
+    // would pose as one of the tenant's services. Rotation copies the client
+    // id unchanged, so refusing it here closes every path.
+    if (
+      oidcClientId?.trim().toLowerCase().startsWith(RESERVED_SERVICE_PREFIX)
+    ) {
+      return c.json(
+        {
+          error: "VALIDATION_ERROR",
+          message: `oidcClientId must not start with the reserved "${RESERVED_SERVICE_PREFIX}" prefix`,
+        },
+        422,
+      );
+    }
 
     // PR #545 review (PrabhuVijit, MUST FIX) -- stored separately from the
     // raw `externalIssuer` input. A trailing-slash variant
