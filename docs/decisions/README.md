@@ -60,6 +60,7 @@ status and what amends it. Update it, including the routing table below, in the 
 | [029](ADR-029-org-directory.md)                                  | Org directory                              | Accepted (2026-12-21)                 | —                               | Platform      |
 | [030](ADR-030-department-roles-and-module-manifest.md)           | Department roles and module manifest       | Accepted (2026-12-23)                 | —                               | Platform      |
 | [031](ADR-031-where-openwind-stops.md)                           | Where OpenWind stops (the line)            | Accepted (2026-12-25; D7 Proposed)    | —                               | Platform      |
+| [032](ADR-032-identity-provider-adapter.md)                      | Identity provider adapter                  | Accepted (2026-12-25)                 | —                               | Platform      |
 
 ## Read when touching
 
@@ -74,6 +75,7 @@ The routing table `CLAUDE.md` points at. Find the area you are about to change, 
 | Reporting over item lines (projection table)                                                         | ADR-027, ADR-019                                                                     |
 | Editing workflow or entity-type definitions, field deletion, module upgrades                         | ADR-028, ADR-004                                                                     |
 | Anything under `modules/`                                                                            | ADR-004 (config-first), ADR-020, ADR-031 (what a module may be)                      |
+| Identity provider calls, `zitadel-management`, claims mapping (`packages/auth`)                      | ADR-032, ADR-012                                                                     |
 | Module category / auto-provisioning (`tender`, `optional`), the module catalog                       | ADR-005                                                                              |
 | Workflow ownership / access grants (accepted limitation: transition guards ignore `__accessUsers`)   | ADR-006                                                                              |
 | RLS on entity_types/workflows/workflow_states/workflow_transitions, `tenant-purge.ts` state deletion | ADR-007                                                                              |
@@ -137,7 +139,7 @@ Decisions taken by the owner outside the ADR text are recorded here, with where 
 | Module manifest and per-tenant capability settings | ADR-030 Decision 6: no manifest yet. Revisit when the Templates page needs a role list before install, or a second module needs to declare a setting (Q-3).                                                                    |
 | ADR-005 issuing-side tender                        | A `/spec` for the issuing side before anything is built. Working default accepted.                                                                                                                                             |
 | ADR-004 module upgrades                            | Not an ADR item: the upgrade runner, upgrade files and CI guard are not built (#1253 open). The version table exists (#1386).                                                                                                  |
-| Identity provider direction                        | Simpler alternatives to Zitadel are being explored. Any change needs a human-written ADR and touches ADR-001, 019, 022 and 029. No decision yet.                                                                               |
+| Identity provider direction                        | Keep Zitadel and put its calls behind a thin adapter in `packages/auth`: ADR-032 (Accepted). Moving to another provider stays out of scope.                                                                                    |
 | ADR-022 Amendment 1, implementation                | Accepted; the build is tracked by #1261 and has not started.                                                                                                                                                                   |
 | ADR-019 Stage 2 gate                               | Stays off. Criterion 21 needs a production-configured environment whose owner and date are TBD, and the gate owner has set no deadline.                                                                                        |
 
