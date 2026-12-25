@@ -1,6 +1,6 @@
 # ADR-031: Where OpenWind Stops — the Line Between the Process and the Thing
 
-**Status:** Proposed (the owner's approval of the pull request is acceptance). Decision 7 stays Proposed after acceptance, until the owner has taken it to the reviewer.
+**Status:** Accepted (owner, 2026-12-25: approval of the pull request is acceptance), except Decision 7, which stays Proposed until the owner has taken it to the reviewer.
 **Date:** 2026-12-25
 **Deciders:** Project owner
 **Tracking issue:** #1571 (number claimed there)
