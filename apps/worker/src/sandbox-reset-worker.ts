@@ -86,6 +86,7 @@ import {
   dueDateApproachingQueue,
   connection,
 } from "./queues.js";
+import { installedModuleSlugs } from "./installed-modules.js";
 import { seedAllModulesData } from "./sandbox-module-data-seed.js";
 import { applyPack, assertApplicableTenant } from "./demo-pack/apply.js";
 import { grantPersonaRoles } from "./demo-pack/grant-roles.js";
@@ -336,16 +337,14 @@ export async function processSandboxResetJob(job: JobLike): Promise<void> {
         job.data.skipPack || clearPack
           ? undefined
           : (job.data.pack ?? recordedPack ?? undefined);
-      const modulesBefore = Array.isArray(currentConfig["installed_modules"])
-        ? (currentConfig["installed_modules"] as string[])
-        : [];
+      const installedModules = installedModuleSlugs(currentConfig);
       const loadedPack =
         packId === undefined
           ? undefined
           : await loadPackForReset(
               tenantId,
               packId,
-              modulesBefore,
+              installedModules,
               recordedPack,
             );
       auditPack = loadedPack;
@@ -441,9 +440,6 @@ export async function processSandboxResetJob(job: JobLike): Promise<void> {
         );
       }
 
-      const installedModules = Array.isArray(currentConfig["installed_modules"])
-        ? (currentConfig["installed_modules"] as string[])
-        : [];
       // Reseeded records are assigned across the sandbox's people, as at provisioning. The
       // org chart holds their Zitadel ids (user_id is NULL only for the synthetic root).
       const people = await withTenantContext(tenantId, (tx) =>

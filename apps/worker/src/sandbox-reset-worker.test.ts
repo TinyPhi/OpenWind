@@ -506,6 +506,16 @@ describe("processSandboxResetJob with a demo pack (ADR-022 Amendment 1, #1261)",
     expect(mockApplyPack).not.toHaveBeenCalled();
   });
 
+  it("re-applies such a pack when the module list holds only entries that are not slugs (#1547)", async () => {
+    mockSelectLimit.mockResolvedValue(
+      row({ config: { installed_modules: [5, null, "", ["crm"]] } }),
+    );
+
+    await processSandboxResetJob(makeJob(TENANT_ID, { requestedBy: "a-1" }));
+
+    expect(mockApplyPack).toHaveBeenCalled();
+  });
+
   it("fails the reset, with the reason audited and the recorded pack unchanged, when the apply fails", async () => {
     mockApplyPack.mockRejectedValue(new Error("pack apply failed: no state"));
 
@@ -694,6 +704,22 @@ describe("processSandboxResetJob", () => {
     expect(mockSeedAllModulesData).toHaveBeenCalledWith(
       TENANT_ID,
       [],
+      ["u-admin", "u-2"],
+    );
+  });
+
+  it("reseeds only the module slugs in installed_modules (#1547)", async () => {
+    mockSelectLimit.mockResolvedValue([
+      { isSandbox: true, config: { installed_modules: [5, "crm", null, ""] } },
+    ]);
+
+    await processSandboxResetJob(
+      makeJob(TENANT_ID, { requestedBy: "admin-1" }),
+    );
+
+    expect(mockSeedAllModulesData).toHaveBeenCalledWith(
+      TENANT_ID,
+      ["crm"],
       ["u-admin", "u-2"],
     );
   });

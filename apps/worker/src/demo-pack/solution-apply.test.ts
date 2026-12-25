@@ -14,7 +14,7 @@ const ACTOR_SUB = "pa-99";
 const mockState = {
   tenant: {
     isSandbox: false,
-    config: { installed_modules: [] },
+    config: { installed_modules: [] as unknown[] },
     zitadelOrgId: "org-1" as string | null,
   },
   ownerExists: true,
@@ -301,6 +301,18 @@ describe("solution pack apply", () => {
     await expect(assertApplicableTenant(TENANT_ID, [], "demo")).rejects.toThrow(
       "demo packs only apply to sandboxes",
     );
+  });
+
+  it("does not count a nested list entry as an installed module (#1547)", async () => {
+    mockState.tenant.config.installed_modules = [["crm"]];
+    await expect(
+      assertApplicableTenant(TENANT_ID, ["crm"], "solution"),
+    ).rejects.toThrow("required modules not installed: crm");
+
+    mockState.tenant.config.installed_modules = ["crm"];
+    await expect(
+      assertApplicableTenant(TENANT_ID, ["crm"], "solution"),
+    ).resolves.toBeUndefined();
   });
 
   it("builds a NOT is_sandbox guard SQL for solution mode and validates UUID", () => {

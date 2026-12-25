@@ -16,6 +16,16 @@ import {
 import { logger } from "@platform/logger";
 import type { DbOrTx } from "@platform/db";
 
+// Allowlist for module slugs — prevents path traversal via slug param. The worker's
+// installed-modules.ts reads the installed list by the same rule.
+const SLUG_RE = /^[a-z0-9-]+$/;
+
+/** The module slugs in the list, and how many other entries it holds (hand-edited). */
+interface InstalledModules {
+  slugs: string[];
+  dropped: number;
+}
+
 /**
  * The tenant's installed module list, or null if there is no such tenant. Reads
  * only that list: the config also holds every user's WhatsApp consent and number
@@ -25,7 +35,7 @@ async function readInstalledModules(
   conn: DbOrTx,
   tenantId: string,
   forUpdate = false,
-): Promise<string[] | null> {
+): Promise<InstalledModules | null> {
   const query = conn
     .select({ list: sql<unknown>`config -> 'installed_modules'` })
     .from(tenants)
@@ -33,26 +43,29 @@ async function readInstalledModules(
     .limit(1);
   const [row] = forUpdate ? await query.for("update") : await query;
   if (!row) return null;
-  if (!Array.isArray(row.list)) return [];
+  if (!Array.isArray(row.list)) return { slugs: [], dropped: 0 };
   // Only module slugs count. A hand-edited config can hold other values in the
   // list; they are dropped here, and so from the list when it is next written.
   const slugs = row.list.filter(
-    (entry): entry is string => typeof entry === "string",
+    (entry): entry is string =>
+      typeof entry === "string" && SLUG_RE.test(entry),
   );
-  if (slugs.length < row.list.length) {
-    logger.warn(
-      { tenantId, dropped: row.list.length - slugs.length },
-      "installed_modules holds entries that are not text; ignoring them",
+  const dropped = row.list.length - slugs.length;
+  if (dropped > 0) {
+    // Not a warning: this runs on every load of the module list.
+    logger.debug(
+      { tenantId, dropped },
+      "ignoring installed_modules entries that are not module slugs",
     );
   }
-  return slugs;
+  return { slugs, dropped };
 }
 
 /** The same list, read under a row lock so two writers of it take turns. */
 function lockInstalledModules(
   tx: DbOrTx,
   tenantId: string,
-): Promise<string[] | null> {
+): Promise<InstalledModules | null> {
   return readInstalledModules(tx, tenantId, true);
 }
 
@@ -60,13 +73,21 @@ function lockInstalledModules(
  * Writes only `installed_modules`. The config also holds other features' keys,
  * such as each user's WhatsApp consent and number (ADR-025), and writing the
  * whole object back would undo a change made to them since it was read
- * (#1220 review B-1).
+ * (#1220 review B-1). `dropped` is the count from the read: this write is what
+ * removes those entries, so it warns.
  */
 async function writeInstalledModules(
   tx: DbOrTx,
   tenantId: string,
   list: string[],
+  dropped: number,
 ): Promise<void> {
+  if (dropped > 0) {
+    logger.warn(
+      { tenantId, dropped },
+      "removing installed_modules entries that are not module slugs",
+    );
+  }
   await tx
     .update(tenants)
     .set({
@@ -80,9 +101,6 @@ async function writeInstalledModules(
     })
     .where(eq(tenants.id, tenantId));
 }
-
-// Allowlist for module slugs — prevents path traversal via slug param
-const SLUG_RE = /^[a-z0-9-]+$/;
 
 export function getWorkspaceRoot(): string {
   let dir = __dirname;
@@ -107,7 +125,7 @@ export class ModuleService {
     tenantId: string,
     includeHidden: boolean,
   ): Promise<Record<string, unknown>[]> {
-    const installed = (await readInstalledModules(db, tenantId)) ?? [];
+    const installed = (await readInstalledModules(db, tenantId))?.slugs ?? [];
     const allModules = await db.select().from(modules);
 
     // Default view (Templates page, everyone including admin) only shows
@@ -216,13 +234,13 @@ export class ModuleService {
     }
 
     // 1. Check if already installed
-    const installedList = await readInstalledModules(db, tenantId);
+    const installed = await readInstalledModules(db, tenantId);
 
-    if (installedList === null) {
+    if (installed === null) {
       throw new Error(`Tenant not found: ${tenantId}`);
     }
 
-    if (installedList.includes(slug)) {
+    if (installed.slugs.includes(slug)) {
       return; // Already installed
     }
 
@@ -380,7 +398,8 @@ export class ModuleService {
       await writeInstalledModules(
         tx,
         tenantId,
-        current.includes(slug) ? current : [...current, slug],
+        current.slugs.includes(slug) ? current.slugs : [...current.slugs, slug],
+        current.dropped,
       );
       await tx
         .insert(tenantModuleVersions)
@@ -426,20 +445,21 @@ export class ModuleService {
     }
 
     await withTenantContext(tenantId, async (tx) => {
-      const installedList = await lockInstalledModules(tx, tenantId);
+      const installed = await lockInstalledModules(tx, tenantId);
 
-      if (installedList === null) {
+      if (installed === null) {
         throw new Error(`Tenant not found: ${tenantId}`);
       }
 
-      if (!installedList.includes(slug)) {
+      if (!installed.slugs.includes(slug)) {
         return; // Already uninstalled
       }
 
       await writeInstalledModules(
         tx,
         tenantId,
-        installedList.filter((m) => m !== slug),
+        installed.slugs.filter((m) => m !== slug),
+        installed.dropped,
       );
     });
   }
