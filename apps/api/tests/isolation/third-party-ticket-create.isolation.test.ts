@@ -588,9 +588,9 @@ describe("POST /api/v1/tickets", () => {
   });
 
   // #1473 follow-up 1: a service key has no person behind it, so the
-  // (Kept at the end of the describe so it does not collide with PR 1560's
-  // service-key test, which is added after the acting-person test.)
   // engine's "created" row names the service and keeps the key in metadata.
+  // (Kept at the end of the describe, apart from PR 1560's service-key test
+  // after the acting-person test, so the two PRs merge without a conflict.)
   it("records actor_type=service and actor_id=service:<id> for a service key, with the key id in metadata (#1473)", async () => {
     const serviceActor = "service:44444444-4444-4444-8444-444444444444";
     const app = makeApp(apiKeyAuth(), {

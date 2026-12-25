@@ -92,3 +92,5 @@
   `git merge-tree` with PR 1567 leaves no reference to the removed variable.
 - Both PRs add migration 0190, so `_journal.json` conflicts. Whichever merges second renumbers its migration (noted on
   #1505).
+- After PR 1560 merged (and `main` was merged in): the changelog says partner comment events also move to
+  `triggered_by = 'api'` and older rows keep `api_key`, and a test comment no longer splits a sentence.
