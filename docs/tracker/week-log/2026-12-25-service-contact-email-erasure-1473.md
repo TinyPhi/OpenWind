@@ -25,8 +25,9 @@ role or group mailbox, but nothing enforced it, so a person's own address entere
 
 ### Good to know
 
-- Only a member's address is known to erasure. Erasing someone with no `tenant_users` row in the tenant
-  matches nothing.
+- Only a member's current address is known to erasure. Erasing someone with no `tenant_users` row in the
+  tenant matches nothing, and an older address or alias is not caught; the runbook says to check contacts by
+  hand when a request names other addresses (review of #1554). A member with no email is logged at debug.
 - Older audit snapshots of the service (from `PATCH /api-keys/services/:id`) still hold the old contact;
   `admin_audit_log` is append-only and exempt (Art. 17(3)(b)), as for every other audit row.
 - Any sender to `contact_email` (the expiry notice, Q-A2) must skip a value that is not an address, such as

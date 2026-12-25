@@ -36,6 +36,7 @@ import {
 import type { EntityField } from "@platform/entity-engine";
 import { compactTeamPositions } from "@platform/teams";
 import { removeWhatsAppUserEntries } from "@platform/notifications";
+import { logger } from "@platform/logger";
 
 const REDACTED = "[REDACTED]";
 
@@ -339,6 +340,12 @@ export async function eraseUserFromTenant(
   // column is NOT NULL) and returned for the caller to audit, so an admin sets
   // a new contact. Only a member's address is known here.
   const memberEmail = member?.email?.trim() ?? "";
+  if (member !== undefined && memberEmail === "") {
+    logger.debug(
+      { tenantId },
+      "Erased member has no email on record; service contacts not checked",
+    );
+  }
   const redactedServiceContacts =
     memberEmail === ""
       ? []
