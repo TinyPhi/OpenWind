@@ -514,6 +514,40 @@ describe("POST /api-keys — third-party (action-scoped) keys (ADR-012 Phase A)"
     expect(res.status).toBe(422);
   });
 
+  // #1562: `service:` is the origin client id a service key's records carry,
+  // so a partner key must never be minted with it.
+  it.each([
+    "service:22222222-2222-4222-8222-222222222222",
+    "SERVICE:22222222-2222-4222-8222-222222222222",
+    "  service:anything",
+    "service:",
+  ])(
+    "returns 422 and writes nothing for the reserved oidcClientId %j",
+    async (oidcClientId) => {
+      const res = await makeApp().request("/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: thirdPartyBody({ oidcClientId }),
+      });
+      expect(res.status).toBe(422);
+      const json = await res.json();
+      expect(json.error).toBe("VALIDATION_ERROR");
+      expect(json.message).toContain("service:");
+      expect(mockInsertValues).not.toHaveBeenCalled();
+    },
+  );
+
+  it("still accepts an oidcClientId that only contains service: later on", async () => {
+    const res = await makeApp().request("/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: thirdPartyBody({ oidcClientId: "acme-service:sync" }),
+    });
+    expect(res.status).toBe(201);
+    const insertArg = mockInsertValues.mock.calls[0][0];
+    expect(insertArg.oidcClientId).toBe("acme-service:sync");
+  });
+
   it("returns 400 for a malformed applicationContactEmail", async () => {
     const res = await makeApp().request("/", {
       method: "POST",
@@ -1022,7 +1056,8 @@ describe("POST /api-keys — service keys (#1473 PR 1)", () => {
     );
   });
 
-  it("returns 422 SERVICE_VERB_NOT_YET_AVAILABLE when a service key requests entity:ticket:transition (#1508)", async () => {
+  it("mints a service key with entity:ticket:transition now that transitions carry servicePermitted (T20)", async () => {
+    mockServiceLookupRows.rows = [{ id: SERVICE_ID, status: "active" }];
     const res = await makeApp().request("/", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1032,11 +1067,13 @@ describe("POST /api-keys — service keys (#1473 PR 1)", () => {
         scopes: ["entity:ticket:read", "entity:ticket:transition"],
       }),
     });
-    expect(res.status).toBe(422);
-    const json = await res.json();
-    expect(json.error).toBe("SERVICE_VERB_NOT_YET_AVAILABLE");
-    expect(mockInsertValues).not.toHaveBeenCalled();
-    expect(mockWriteAuditEntry).not.toHaveBeenCalled();
+    expect(res.status).toBe(201);
+    const insertArg = mockInsertValues.mock.calls[0]?.[0] as Record<
+      string,
+      unknown
+    >;
+    expect(insertArg.keyKind).toBe("service");
+    expect(insertArg.scopes).toContain("entity:ticket:transition");
   });
 
   it("returns 422 SERVICE_DISABLED when minting a key for a disabled service", async () => {

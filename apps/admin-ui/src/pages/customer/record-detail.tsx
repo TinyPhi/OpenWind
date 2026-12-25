@@ -3645,6 +3645,7 @@ export function CustomerRecordDetail(): React.ReactElement {
       meta?.type === "link_removed" || meta?.type === "reference_removed";
     const isFileDeleted = meta?.type === "file_deleted";
     const isFileDownloaded = meta?.type === "file_downloaded";
+    const isFileViewed = meta?.type === "file_viewed";
     // docs/specs/ticket-severity-and-tags.md R3/R5
     const isSeverityChanged = meta?.type === "severity_changed";
     const isTagAdded = meta?.type === "tag_added";
@@ -3766,7 +3767,7 @@ export function CustomerRecordDetail(): React.ReactElement {
       );
     }
 
-    if (isFileAttached || isFileDeleted || isFileDownloaded) {
+    if (isFileAttached || isFileDeleted || isFileDownloaded || isFileViewed) {
       const actor = resolveActorName(event.actorDisplayName, event.actorId);
       const fileName = String(
         (meta as Record<string, unknown>)["originalName"] ??
@@ -3776,7 +3777,9 @@ export function CustomerRecordDetail(): React.ReactElement {
         ? "recordDetail.feedFileDeleted"
         : isFileDownloaded
           ? "recordDetail.feedFileDownloaded"
-          : "recordDetail.feedFileAttached";
+          : isFileViewed
+            ? "recordDetail.feedFileViewed"
+            : "recordDetail.feedFileAttached";
       return (
         <div key={event.id} className="rcd-feed-event">
           <div className="rcd-feed-event-icon-wrap">
@@ -3804,6 +3807,11 @@ export function CustomerRecordDetail(): React.ReactElement {
                     <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4" />
                     <polyline points="7 10 12 15 17 10" />
                     <line x1="12" y1="15" x2="12" y2="3" />
+                  </>
+                ) : isFileViewed ? (
+                  <>
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                    <circle cx="12" cy="12" r="3" />
                   </>
                 ) : (
                   <>

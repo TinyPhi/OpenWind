@@ -322,6 +322,33 @@ describe("lintPackFiles", () => {
     for (const sql of ok) expect(lint("config/001.sql", sql)).toEqual([]);
   });
 
+  it("refuses pack SQL that names service_permitted, in a statement or a comment (integration contract T20)", () => {
+    const insert = lint(
+      "config/002.sql",
+      "INSERT INTO workflow_transitions (tenant_id, workflow_id, from_state, to_state, service_permitted)\nVALUES ('{TENANT_ID}', '{WORKFLOW_ID}', 'open', 'closed', true);",
+    );
+    expect(insert).toHaveLength(1);
+    expect(insert[0]).toMatch(/service_permitted is not allowed/);
+    expect(
+      lint(
+        "config/002.sql",
+        "UPDATE workflow_transitions SET SERVICE_PERMITTED = true WHERE tenant_id = '{TENANT_ID}';",
+      ),
+    ).toHaveLength(1);
+    expect(
+      lint("config/002.sql", "-- service_permitted stays off\nSELECT 1;"),
+    ).toHaveLength(1);
+  });
+
+  it("accepts pack SQL on workflow transitions that leaves service_permitted to its default", () => {
+    expect(
+      lint(
+        "config/002.sql",
+        "INSERT INTO workflow_transitions (tenant_id, workflow_id, from_state, to_state) VALUES ('{TENANT_ID}', '{WORKFLOW_ID}', 'open', 'closed');",
+      ),
+    ).toEqual([]);
+  });
+
   it("does not apply the SQL statement rules to JSON or markdown", () => {
     expect(lint("DEMO.md", "Do not drop the tables; alter nothing.")).toEqual(
       [],

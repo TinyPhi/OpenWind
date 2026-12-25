@@ -4,9 +4,9 @@
 > approval chain: Draft → IT Security Review → Legal Review → Pending Final Approval →
 > Approved / Rejected. The Cockpit MVP flagship demo (issue #606, tracker #613).
 
-status: implemented (T12 live walk-through risk-accepted, tracked in #691 — see §B)
+status: implemented (T12 live walk-through passed 2026-12-25, #691 — see §B)
 created: 2026-09-27
-updated: 2026-09-27
+updated: 2026-12-25
 
 ---
 
@@ -157,7 +157,7 @@ Legal, Source.
 | T9  | Automation test: enabled rule on transition → notification row                                       | R4         | done            |
 | T10 | `scripts/bootstrap.ts` — 3 roles + 3 demo approver users                                             | R6         | done            |
 | T11 | `scripts/vendor-approval-demo.ts` + fixtures — install, wire notify, create demo vendors via mapping | R7, D2     | done            |
-| T12 | Manual E2E in docker stack: Draft → Approved across 3 role users; screenshot/notes                   | R5, R7     | deferred (#691) |
+| T12 | Manual E2E in docker stack: Draft → Approved across 3 role users; screenshot/notes                   | R5, R7     | done 2026-12-25 |
 | T13 | Module README (setup + runbook); tracker row, week-log; issue checkboxes after merge                 | R6, R9     | done            |
 
 ## §B Bugs / Backprop Log
@@ -194,4 +194,21 @@ Legal, Source.
   - **Covered meanwhile:** the engine-level walk-through, role guards, required fields,
     rejection at every stage and SLA scheduling (integration tests); tenant isolation; and the
     demo script against throwaway tenants.
-  - **To close:** run the #691 checklist and record "T12 PASS" with the date here, or file bugs.
+  - **Closed 2026-12-25:** the #691 checklist was run; see the T12 result below.
+
+- **T12 PASS, 2026-12-25 (#691).** Live walk-through on a fresh stack on `main`, through the admin-ui with real
+  Zitadel logins (`itSecurity`, `legal`, `financeApprover`, `owAdmin`):
+  - **Roles in the JWT:** `it_security`, `legal` and `finance_approver` each reach their user's token.
+  - **Action bar per role and stage:** only the stage's department role gets Approve and Reject. The other roles, and
+    the admin, get a disabled state button at every stage.
+  - **Draft to Approved:** Brightline went Draft → IT Security → Legal → Final Approval → Approved across three
+    different users. Legal's Approve worked once Contract Draft was attached through the edit form.
+  - **Draft to Rejected:** Northwind went Draft → IT Security → Legal → Final Approval, then Finance rejected it.
+    The reject dialog keeps Confirm disabled until a comment is typed, and the comment is stored on the transition.
+  - **SLA:** every entry into a review state wrote a `workflow.sla_scheduled` outbox row (48 h), `ow-worker` delivered
+    it and queued a delayed job, with no job-id errors (#1485, fixed in #1486 and #1495). A job whose record has left
+    the state stays queued by design; the breacher skips it when it fires.
+  - **Not exercised live:** the prior-actor rule with one user trying a second step, a reject at IT Security or Legal,
+    and an SLA breach actually firing after 48 h. The engine tests cover all three.
+  - **Findings:** the transition dialog and the record page do not say what is missing or why an action is absent
+    (#1582, spec in #1583); a preview fetch is logged as a download (#1580).

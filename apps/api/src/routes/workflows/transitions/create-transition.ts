@@ -30,6 +30,7 @@ const CreateTransitionSchema = z.object({
   conditions: TransitionConditionsSchema.nullable().optional(),
   requiresComment: z.boolean().optional(),
   requiresFields: z.array(z.string()).optional(),
+  servicePermitted: z.boolean().optional(),
 });
 
 export const createTransitionHandler = factory.createHandlers(
@@ -75,6 +76,7 @@ export const createTransitionHandler = factory.createHandlers(
             conditions: input.conditions,
             requiresComment: input.requiresComment,
             requiresFields: input.requiresFields,
+            servicePermitted: input.servicePermitted,
           },
         );
         await auditTransitionsAdded(tx, {

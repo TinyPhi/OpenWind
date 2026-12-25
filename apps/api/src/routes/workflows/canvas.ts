@@ -6,8 +6,10 @@ import { workflows, workflowStates, workflowTransitions } from "@platform/db";
 import { and, eq, inArray } from "drizzle-orm";
 import {
   assertStateNotNamedByRule,
+  findServicePermittedTerminal,
   getWorkflow,
   isWorkflowAdmin,
+  throwServicePermittedTerminal,
 } from "@platform/workflow-engine";
 import { logger } from "@platform/logger";
 import { factory } from "./factory.js";
@@ -38,6 +40,7 @@ import {
   auditStateChanges,
   auditTransitionsAdded,
   auditTransitionsRemoved,
+  auditServicePermittedChanges,
   type StateChange,
   type StateDefinition,
 } from "../../lib/audit-definition-edits.js";
@@ -62,6 +65,9 @@ const CanvasTransitionSchema = z.object({
   allowedRoles: z.array(z.string()).default([]),
   requiresComment: z.boolean().default(false),
   requiresFields: z.array(z.string()).default([]),
+  // Optional, not defaulted: a canvas client that does not send it must leave an existing
+  // transition's flag as it is rather than clear it (integration contract D9).
+  servicePermitted: z.boolean().optional(),
 });
 
 export const CanvasSaveSchema = z.object({
@@ -121,6 +127,17 @@ export const canvasSaveHandler = factory.createHandlers(
       let roleCheck: RoleCheckOutcome = { verified: true, warnings: [] };
 
       const updated = await withTenantContext(tenantId, async (tx) => {
+        // Integration contract V6: the same workflow row lock the state and transition routes take,
+        // so a concurrent edit cannot turn a step final under a flagged transition this save keeps.
+        // Taken before the read, so the checks below see the graph this save will change.
+        await tx
+          .select({ id: workflows.id })
+          .from(workflows)
+          .where(
+            and(eq(workflows.id, workflowId), eq(workflows.tenantId, tenantId)),
+          )
+          .for("no key update")
+          .limit(1);
         const current = await getWorkflow(tx, tenantId, workflowId, caller);
 
         const currentStateIds = new Set(current.states.map((s) => s.id));
@@ -255,6 +272,33 @@ export const canvasSaveHandler = factory.createHandlers(
           );
         }
 
+        // Integration contract D9 / V6: checked against the graph as this save leaves it, before
+        // anything is written. An existing state keeps its stored name (names are immutable here).
+        const priorStateById = new Map(current.states.map((s) => [s.id, s]));
+        const terminalAfterSave = new Set(
+          input.states
+            .filter((s) => s.isTerminal)
+            .map((s) => priorStateById.get(s.id)?.name ?? s.name),
+        );
+        const servicePermittedOf = (t: {
+          id: string;
+          servicePermitted?: boolean | undefined;
+        }): boolean =>
+          t.servicePermitted ?? priorById.get(t.id)?.servicePermitted ?? false;
+        const flaggedIntoTerminal = findServicePermittedTerminal(
+          [...newTransitions, ...existingTransitions].map((t) => ({
+            id: t.id.startsWith(NEW_PREFIX) ? null : t.id,
+            fromState: t.fromState,
+            toState: t.toState,
+            label: t.label || null,
+            servicePermitted: servicePermittedOf(t),
+          })),
+          terminalAfterSave,
+        );
+        if (flaggedIntoTerminal.length > 0) {
+          throwServicePermittedTerminal(flaggedIntoTerminal);
+        }
+
         if (deletedTransitionIds.length > 0) {
           await tx
             .delete(workflowTransitions)
@@ -337,6 +381,7 @@ export const canvasSaveHandler = factory.createHandlers(
           label: string | null;
           requiresComment: boolean;
           requiresFields: string[];
+          servicePermitted: boolean;
         }> = [];
         // A transition removed with its conditions removes any segregation-of-duties rule on it,
         // so deletions are audited. Known limit: the canvas never writes `conditions` (it inserts
@@ -359,6 +404,7 @@ export const canvasSaveHandler = factory.createHandlers(
                 conditions: null,
                 requiresComment: t.requiresComment,
                 requiresFields: t.requiresFields,
+                servicePermitted: t.servicePermitted ?? false,
               })),
             )
             .returning({
@@ -369,6 +415,7 @@ export const canvasSaveHandler = factory.createHandlers(
               label: workflowTransitions.label,
               requiresComment: workflowTransitions.requiresComment,
               requiresFields: workflowTransitions.requiresFields,
+              servicePermitted: workflowTransitions.servicePermitted,
             });
           insertedTransitions = inserted;
           for (const t of inserted) {
@@ -397,6 +444,7 @@ export const canvasSaveHandler = factory.createHandlers(
                 allowedRoles: t.allowedRoles,
                 requiresComment: t.requiresComment,
                 requiresFields: t.requiresFields,
+                servicePermitted: servicePermittedOf(t),
               })
               .where(
                 and(
@@ -478,6 +526,16 @@ export const canvasSaveHandler = factory.createHandlers(
         await auditTransitionsAdded(tx, {
           ...definitionActor,
           transitions: insertedTransitions,
+        });
+        await auditServicePermittedChanges(tx, {
+          ...definitionActor,
+          changes: existingTransitions.map((t) => ({
+            transitionId: t.id,
+            fromState: t.fromState,
+            toState: t.toState,
+            before: priorById.get(t.id)?.servicePermitted ?? false,
+            after: servicePermittedOf(t),
+          })),
         });
         await auditTransitionsRemoved(tx, {
           ...definitionActor,
