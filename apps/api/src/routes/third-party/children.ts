@@ -13,6 +13,7 @@ import { validateFieldsPayload } from "./validate-fields-payload.js";
 import { notFound } from "./not-found.js";
 import { withIdempotency, isIdempotencyStatus } from "../../lib/idempotency.js";
 import { writeAuditEntry } from "@platform/audit";
+import { thirdPartyAuditActor } from "./audit-actor.js";
 import { logger } from "@platform/logger";
 import { applicationActorIdFromUserId } from "../../lib/application-actor-id.js";
 import { resolveOriginOidcClientId } from "../../lib/resolve-origin-oidc-client-id.js";
@@ -104,10 +105,11 @@ export const createThirdPartyChildHandler = factory.createHandlers(
 
     // docs/specs/third-party-api-origin-tagging.md R4/§V -- sub-tickets follow
     // the exact same tagging rules as top-level tickets (see tickets.ts's
-    // identical check for the full rationale).
+    // identical check for the full rationale, and for a service's identity
+    // standing in as the client, #1558).
     const originOidcClientId =
       isService === true
-        ? null
+        ? actingPersonId
         : await resolveOriginOidcClientId(tenantId, applicationActorId);
     if (isService !== true && !originOidcClientId) {
       return c.json({ error: "UNAUTHORIZED", message: "Invalid API key" }, 401);
@@ -155,9 +157,10 @@ export const createThirdPartyChildHandler = factory.createHandlers(
         await withTenantContext(tenantId, (tx) =>
           writeAuditEntry(tx, {
             tenantId,
-            actorId: applicationActorId,
-            actorType: "api_key",
-            actingPersonId,
+            ...thirdPartyAuditActor(applicationActorId, {
+              userId: actingPersonId,
+              isService,
+            }),
             resourceType: "ticket",
             resourceId: parentId,
             action: "child.access_denied",
@@ -232,6 +235,11 @@ export const createThirdPartyChildHandler = factory.createHandlers(
       },
       async () => {
         try {
+          // The create event names the same actor as the audit row below (#1473).
+          const childActor = thirdPartyAuditActor(applicationActorId, {
+            userId: actingPersonId,
+            isService,
+          });
           const result = await withTenantContext(tenantId, async (tx) => {
             const created = await createChildRelation(tx, tenantId, {
               parentId,
@@ -241,8 +249,9 @@ export const createThirdPartyChildHandler = factory.createHandlers(
               dueDate: input.dueDate,
               remark: input.remark,
               createdBy: actingPersonId,
-              actorType: "api_key",
-              actingPersonId,
+              actorType: childActor.actorType,
+              actingPersonId: childActor.actingPersonId,
+              auditMetadata: childActor.metadata,
               maxAncestorDepth: 1,
               originMechanism: "api",
               originOidcClientId: originOidcClientId ?? undefined,
@@ -250,13 +259,14 @@ export const createThirdPartyChildHandler = factory.createHandlers(
             });
             await writeAuditEntry(tx, {
               tenantId,
-              actorId: applicationActorId,
-              actorType: "api_key",
-              actingPersonId,
+              ...thirdPartyAuditActor(
+                applicationActorId,
+                { userId: actingPersonId, isService },
+                { parentId },
+              ),
               resourceType: "ticket",
               resourceId: created.instance.id,
               action: "child.created",
-              metadata: { parentId },
             });
             // ADR-012 Phase G, spec R7 -- same redact-then-strip pass the
             // GET routes apply, so a create response is never a second,

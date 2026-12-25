@@ -9,6 +9,7 @@ import {
 } from "@platform/db";
 import { getFileStream, FileError } from "@platform/files";
 import { writeAuditEntry } from "@platform/audit";
+import { thirdPartyAuditActor } from "./audit-actor.js";
 import { logger } from "@platform/logger";
 import { factory } from "./factory.js";
 import { requireTicketScope } from "./require-ticket-scope.js";
@@ -38,7 +39,7 @@ export const downloadAttachmentHandler = factory.createHandlers(
   async (c) => {
     const id = c.req.param("id") ?? "";
     const { tenantId, userId: authUserId } = c.get("auth");
-    const { userId: actingPersonId } = c.get("actingPerson");
+    const { userId: actingPersonId, isService } = c.get("actingPerson");
     const applicationActorId = applicationActorIdFromUserId(authUserId);
 
     const [attachment] = await withTenantContext(tenantId, (tx) =>
@@ -86,9 +87,10 @@ export const downloadAttachmentHandler = factory.createHandlers(
         await withTenantContext(tenantId, (tx) =>
           writeAuditEntry(tx, {
             tenantId,
-            actorId: applicationActorId,
-            actorType: "api_key",
-            actingPersonId,
+            ...thirdPartyAuditActor(applicationActorId, {
+              userId: actingPersonId,
+              isService,
+            }),
             resourceType: "attachment",
             resourceId: id,
             action: "attachment.download_denied",
@@ -114,9 +116,10 @@ export const downloadAttachmentHandler = factory.createHandlers(
         await withTenantContext(tenantId, (tx) =>
           writeAuditEntry(tx, {
             tenantId,
-            actorId: applicationActorId,
-            actorType: "api_key",
-            actingPersonId,
+            ...thirdPartyAuditActor(applicationActorId, {
+              userId: actingPersonId,
+              isService,
+            }),
             resourceType: "attachment",
             resourceId: id,
             action: "attachment.downloaded",

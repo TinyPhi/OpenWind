@@ -616,13 +616,20 @@ export async function createEntity(
       // value, so it's mapped to "api" here (matching child-relations.ts's
       // identical mapping for sub-ticket creation).
       triggeredBy:
-        input.actorType === "api_key"
+        input.actorType === "api_key" || input.actorType === "service"
           ? "api"
           : (input.actorType ??
             (input.createdBy !== undefined ? "user" : "system")),
       actorId: input.actorId ?? input.createdBy ?? null,
       comment: "Record created",
+      // A service key's create names the service and the key id, as a
+      // sub-ticket's and a comment's events do (#1473). Spread first, so it
+      // cannot override the event's own keys.
       metadata: {
+        ...(input.actorType === "service" && {
+          ...input.auditMetadata,
+          actorType: "service",
+        }),
         type: "create",
         fields: redactedFieldsForEvents,
         actorName: input.actorName ?? null,
@@ -687,6 +694,7 @@ export async function createEntity(
     actorType:
       input.actorType ?? (input.createdBy !== undefined ? "user" : "system"),
     actingPersonId: input.actingPersonId,
+    metadata: input.auditMetadata,
     resourceType: entityType.name,
     resourceId: row.id,
     action: "created",

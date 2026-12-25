@@ -198,6 +198,7 @@ export async function createChildRelation(
     remark,
     actorType,
     actingPersonId,
+    auditMetadata,
     maxAncestorDepth,
     originMechanism,
     originOidcClientId,
@@ -398,7 +399,11 @@ export async function createChildRelation(
   // cast on read, so an unmapped value would be served as-is to
   // GET /entities/:id/events consumers expecting one of the 4 canonical
   // strings).
-  const triggeredBy = actorType === "api_key" ? "api" : (actorType ?? "user");
+  // A service key's call (#1473) came in through the API too.
+  const triggeredBy =
+    actorType === "api_key" || actorType === "service"
+      ? "api"
+      : (actorType ?? "user");
 
   // Emit create event so history and comments work on the child
   await db.insert(workflowEvents).values({
@@ -411,6 +416,7 @@ export async function createChildRelation(
     actorId: createdBy ?? "system",
     comment: null,
     metadata: {
+      ...auditMetadata,
       type: "create",
       actorName: createdBy ?? null,
       ...(actorType && { actorType }),

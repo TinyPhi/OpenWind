@@ -140,7 +140,9 @@ export const workflowEvents = pgTable(
     // all-or-nothing shape as entity_instances' origin columns (see that
     // table's comment in entity-engine.ts) — comments are stored as
     // workflow_events rows, so this is where the comment-level and
-    // activity-timeline origin tag (spec R3/R5) is read from.
+    // activity-timeline origin tag (spec R3/R5) is read from. As there,
+    // originOidcClientId is a key's OIDC client id or, for a service key,
+    // `service:<registered service id>` (#1558); a join to api_keys skips those.
     originMechanism: text("origin_mechanism"),
     originOidcClientId: text("origin_oidc_client_id"),
     originPerformerUserId: text("origin_performer_user_id"),

@@ -1,5 +1,5 @@
 -- ============================================================
--- Migration: 0190_workflow_transitions_service_permitted
+-- Migration: 0191_workflow_transitions_service_permitted
 -- Integration contract T20 (docs/specs/integration-contract.md D9, R17, V6):
 -- a transition a service key may make is marked service_permitted, off by default.
 -- ============================================================

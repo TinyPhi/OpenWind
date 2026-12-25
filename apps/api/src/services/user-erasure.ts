@@ -160,6 +160,11 @@ export type UserErasureResult = {
    */
   redactedServiceContacts: Array<{ id: string }>;
   /**
+   * API keys (revoked and expired ones included) whose application_contact_email was the
+   * target's own address, now redacted (#1561). The caller audits each so an admin sets a new contact.
+   */
+  redactedPartnerContacts: Array<{ id: string }>;
+  /**
    * Whether the target was a member of this tenant (had a tenant_users row) before the erasure.
    * The route erases their Superset account only then (#728), so an admin cannot reach a person
    * outside their organisation through Superset.
@@ -343,7 +348,7 @@ export async function eraseUserFromTenant(
   if (member !== undefined && memberEmail === "") {
     logger.debug(
       { tenantId },
-      "Erased member has no email on record; service contacts not checked",
+      "Erased member has no email on record; service and partner contacts not checked",
     );
   }
   const redactedServiceContacts =
@@ -359,6 +364,21 @@ export async function eraseUserFromTenant(
             ),
           )
           .returning({ id: registeredServices.id });
+  // #1561: the same gap for a partner key's application_contact_email. Every key of the tenant,
+  // revoked and expired ones too, because rotation copies the column forward.
+  const redactedPartnerContacts =
+    memberEmail === ""
+      ? []
+      : await tx
+          .update(apiKeys)
+          .set({ applicationContactEmail: REDACTED })
+          .where(
+            and(
+              eq(apiKeys.tenantId, tenantId),
+              sql`lower(btrim(${apiKeys.applicationContactEmail})) = lower(${memberEmail}::text)`,
+            ),
+          )
+          .returning({ id: apiKeys.id });
 
   await tx
     .update(entityInstances)
@@ -807,6 +827,7 @@ export async function eraseUserFromTenant(
   return {
     rotatedApiKeys,
     redactedServiceContacts,
+    redactedPartnerContacts,
     wasMember: member !== undefined,
     reportingAuditRowsPseudonymised,
     whatsappPhone,

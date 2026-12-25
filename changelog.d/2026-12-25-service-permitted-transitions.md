@@ -13,4 +13,4 @@
 
 ### Upgrade notes
 
-- Migration `0190` adds `workflow_transitions.service_permitted` (false for every existing transition) and widens the audit action check.
+- Migration `0191` adds `workflow_transitions.service_permitted` (false for every existing transition) and widens the audit action check.

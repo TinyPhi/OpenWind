@@ -474,6 +474,11 @@ export const adminAuditLog = pgTable(
       t.tenantId,
       t.actorId,
     ),
+    // Migration 0190 (#1473): the Access Log key filter's metadata.apiKeyId arm, for service-key rows.
+    tenantApiKeyIdx: index("admin_audit_log_tenant_api_key_idx").on(
+      t.tenantId,
+      sql`(${t.metadata} ->> 'apiKeyId')`,
+    ),
     tenantCreatedIdx: index("audit_log_tenant_created_idx").on(
       t.tenantId,
       t.createdAt,

@@ -10,6 +10,7 @@ import {
 } from "@platform/db";
 import { logger } from "@platform/logger";
 import { writeAuditEntry } from "@platform/audit";
+import { thirdPartyAuditActor } from "./audit-actor.js";
 import { applicationActorIdFromUserId } from "../../lib/application-actor-id.js";
 import { resolveOriginOidcClientId } from "../../lib/resolve-origin-oidc-client-id.js";
 import { zValidator } from "../../lib/validator.js";
@@ -114,10 +115,11 @@ export const createThirdPartyCommentHandler = factory.createHandlers(
 
     // docs/specs/third-party-api-origin-tagging.md §V -- same fail-closed
     // rationale as tickets.ts's identical check (the key just authenticated
-    // this request; a null here means it was revoked/deleted in between).
+    // this request; a null here means it was revoked/deleted in between). A
+    // service's `service:<id>` identity stands in as the client (#1558).
     const originOidcClientId =
       isService === true
-        ? null
+        ? actingPersonId
         : await resolveOriginOidcClientId(tenantId, applicationActorId);
     if (isService !== true && !originOidcClientId) {
       return c.json({ error: "UNAUTHORIZED", message: "Invalid API key" }, 401);
@@ -146,9 +148,10 @@ export const createThirdPartyCommentHandler = factory.createHandlers(
         await withTenantContext(tenantId, (tx) =>
           writeAuditEntry(tx, {
             tenantId,
-            actorId: applicationActorId,
-            actorType: "api_key",
-            actingPersonId,
+            ...thirdPartyAuditActor(applicationActorId, {
+              userId: actingPersonId,
+              isService,
+            }),
             resourceType: "ticket",
             resourceId: id,
             action: "comment.access_denied",
@@ -197,6 +200,7 @@ export const createThirdPartyCommentHandler = factory.createHandlers(
               attachmentIds,
               actingPersonId,
               applicationActorId,
+              isService,
             ),
           );
         } catch (err) {
@@ -225,14 +229,19 @@ export const createThirdPartyCommentHandler = factory.createHandlers(
               workflowId,
               fromState: instance.currentState,
               toState: instance.currentState,
-              triggeredBy: "api_key",
+              // The canonical triggered_by value for an API call is "api";
+              // "api_key" is an actor type, not a trigger (as child-relations.ts maps it).
+              triggeredBy: "api",
               actorId: actingPersonId,
               comment: null,
+              // Same actor as the audit row below: a service key's comment
+              // names the service, with the key id and no acting person (#1473).
               metadata: {
                 type: "comment",
                 text,
-                actorType: "api_key",
-                actingPersonId,
+                ...(isService === true
+                  ? { actorType: "service", apiKeyId: applicationActorId }
+                  : { actorType: "api_key", actingPersonId }),
               },
               originMechanism: "api",
               originOidcClientId,
@@ -242,13 +251,14 @@ export const createThirdPartyCommentHandler = factory.createHandlers(
           if (inserted) {
             await writeAuditEntry(tx, {
               tenantId,
-              actorId: applicationActorId,
-              actorType: "api_key",
-              actingPersonId,
+              ...thirdPartyAuditActor(
+                applicationActorId,
+                { userId: actingPersonId, isService },
+                { eventId: inserted.id },
+              ),
               resourceType: "ticket",
               resourceId: id,
               action: "comment.created",
-              metadata: { eventId: inserted.id },
             });
           }
           return [inserted];

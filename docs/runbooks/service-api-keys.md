@@ -12,8 +12,14 @@ Why this matters (ADR-012 Amendment 1 S7):
 
 - `contact_email` is intentionally **excluded from user data exports** because it is operational contact metadata for the service, not a person's profile record.
 - If a personal email address were entered by mistake, update it immediately via `PATCH /api-keys/services/:id` to a shared team/role alias.
-- **On user erasure** (G-1, #1473), a `contact_email` equal to the erased member's email (case and surrounding spaces ignored) is replaced with `[REDACTED]`, and the audit log gets a `registered_service` `updated` entry with `reason: "contact_email_erased"` for each such service. Search the Access Log for that reason and set a role mailbox on each service. Only the member's **current** email is matched: a person with no membership in the organisation has no email on record there, and an earlier address, a `+tag` variant or an alias of the same mailbox is not caught. When an erasure request names other addresses, check every service's contact by hand (`GET /api-keys/services`) and change any that match.
+- **On user erasure** (G-1, #1473), a `contact_email` equal to the erased member's email (case and surrounding spaces ignored) is replaced with `[REDACTED]`, and the audit log gets a `registered_service` `updated` entry with `reason: "contact_email_erased"` for each such service. These entries have a user actor, so the Third-Party Access Log does not show them: search the admin audit log (`GET /admin/audit?resourceType=registered_service&action=updated`) for that reason and set a role mailbox on each service. Only the member's **current** email is matched: a person with no membership in the organisation has no email on record there, and an earlier address, a `+tag` variant or an alias of the same mailbox is not caught. When an erasure request names other addresses, check every service's contact by hand (`GET /api-keys/services`) and change any that match.
 - **After redaction the service has no outside contact.** The key-expiry notice skips a contact that is not an address, so only the key's creator or the tenant's admins are told until an admin sets a new role mailbox.
+
+### Partner key contact (`api_keys.application_contact_email`)
+
+The same policy applies to the contact on a partner key (an action-scoped third-party key, ADR-012): it should be a role or group mailbox. It is left out of user data exports for the same reason, and rotation and Emergency Rotate copy it onto the replacement key.
+
+- **On user erasure** (#1561), an `application_contact_email` equal to the erased member's email (case and surrounding spaces ignored) is replaced with `[REDACTED]` on every key of the organisation, revoked and expired ones included, so a later rotation cannot carry the address forward. The audit log gets an `api_key` `updated` entry with `reason: "contact_email_erased"` for each such key. As for a service, find them in the admin audit log (`GET /admin/audit?resourceType=api_key&action=updated`), not the Third-Party Access Log. Only a live partner key (unrevoked, action-scoped) needs a new contact, and only it accepts one: set a role mailbox with `PATCH /api-keys/:id`. A revoked or legacy key returns 404 there and keeps `[REDACTED]`. The same limits apply as for a service: only the member's current email is matched, so check other addresses an erasure request names by hand (`GET /api-keys`).
 
 ## Day-to-Day Operations
 
@@ -50,11 +56,16 @@ All mutating operations require a signed-in tenant admin (`apikey:` callers are 
 ### Auditing service actions
 
 - Migration `0189_audit_log_actor_type_service.sql` adds `'service'` to `audit_log_actor_type_check` and `AuditActorType` in `@platform/audit`, ready to distinguish machine callers (`actor_type = 'service'`, `actor_id = 'service:<id>'`) from human users and dual-identity partner keys (`actor_type = 'api_key'`).
-- **Status:** the schema type is now available, but third-party routes do **not** yet emit `actor_type = 'service'` — wiring them is tracked as a follow-up on `#1473`. The Admin Third-Party Access Log (`GET /admin/third-party-access-logs`) now queries both `api_key` and `service` rows and resolves `service:<uuid>` names from `registered_services`.
+- **Third-party routes write `service` rows.** A call made with a service key is stored with `actor_type = 'service'`,
+  `actor_id = 'service:<id>'`, no `acting_person_id`, and the key that made the call in `metadata.apiKeyId`. This
+  covers every third-party route and the "created" row the entity engine writes for a ticket a service creates. A
+  person-backed key's rows are unchanged: `actor_type = 'api_key'`, the key's id, and the person in `acting_person_id`.
+  The Admin Third-Party Access Log (`GET /admin/third-party-access-logs`) shows the registered service's name, reports
+  `metadata.apiKeyId` as `applicationKeyId`, and a filter on a key's id finds that key's rows only, not those of the service's other keys.
 - User erasure (`anonymizeAuditLogForTenant`) keys strictly on `actor_type = 'user'`, so `actor_id` on `actor_type = 'service'` rows is never overwritten.
-- **All actions by one service in the last 30 days.** Until the routes are wired, a service's calls are stored as its
-  keys' rows (`actor_type = 'api_key'`, `actor_id` = the key's id), so the query covers both forms. It also covers keys
-  the service has rotated away, since a rotation adds a key row and keeps the old one:
+- **All actions by one service in the last 30 days.** Calls made before the routes wrote `service` rows are stored as
+  the service's keys' rows (`actor_type = 'api_key'`, `actor_id` = the key's id), so the query covers both forms. It
+  also covers keys the service has rotated away, since a rotation adds a key row and keeps the old one:
 
   ```sql
   SELECT a.created_at, a.action, a.resource_type, a.resource_id, a.actor_type, a.actor_id

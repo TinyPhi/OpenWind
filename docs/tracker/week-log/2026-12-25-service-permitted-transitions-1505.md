@@ -5,7 +5,7 @@
 
 ## Done
 
-- Migration `0190` adds `workflow_transitions.service_permitted` (boolean, not null, default false) and
+- Migration `0191` (after #1555's `0190`) adds `workflow_transitions.service_permitted` (boolean, not null, default false) and
   adds `workflow.transition_service_permitted_updated` to the audit action check.
 - The workflow engine refuses a `service:<id>` actor on an unflagged transition with
   `TRANSITION_FORBIDDEN` before any write. People, including people on a partner key, are unaffected.

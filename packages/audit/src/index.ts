@@ -237,7 +237,7 @@ export type AuditAction =
   | "workflow.transition_added"
   | "workflow.transition_removed"
   // Integration contract R17: `servicePermitted` set or cleared on an existing transition.
-  // Migration 0190 extends the DB CHECK constraint in the same commit.
+  // Migration 0191 extends the DB CHECK constraint in the same commit.
   | "workflow.transition_service_permitted_updated"
   | "entity_field.added"
   | "entity_field.updated"
@@ -346,6 +346,12 @@ export type QueryAuditLogInput = {
    * rows (rotations), so its access-log filter needs to match any one of
    * several actorIds, not just a single exact key. */
   actorId?: string | string[] | undefined;
+  /**
+   * Rows written by any of these API keys: actor_id is one of them (a person-backed
+   * key), or metadata.apiKeyId is (a service key, whose actor_id is the service,
+   * #1473). Unlike a `service:<id>` actorId, it does not match the service's other keys.
+   */
+  actorOrApiKeyId?: readonly string[] | undefined;
   actorType?: AuditActorType | AuditActorType[] | undefined;
   /** ADR-012 Phase F — the real person acting through a third-party API key, distinct from actorId (the key itself). */
   actingPersonId?: string | undefined;
@@ -411,6 +417,17 @@ export async function queryAuditLog(
         ? inArray(adminAuditLog.actorId, input.actorId)
         : eq(adminAuditLog.actorId, input.actorId),
     );
+  }
+  if (input.actorOrApiKeyId !== undefined) {
+    if (input.actorOrApiKeyId.length === 0) {
+      return { entries: [], nextCursor: null };
+    }
+    const ids = [...input.actorOrApiKeyId];
+    const byKey = or(
+      inArray(adminAuditLog.actorId, ids),
+      inArray(sql`${adminAuditLog.metadata} ->> 'apiKeyId'`, ids),
+    );
+    if (byKey !== undefined) conditions.push(byKey);
   }
   if (input.actorType !== undefined) {
     conditions.push(

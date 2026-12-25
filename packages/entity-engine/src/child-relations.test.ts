@@ -345,6 +345,38 @@ describe("createChildRelation", () => {
     ).toBe("api");
   });
 
+  it("records a service key's sub-ticket as triggered by the api, with the key id and no acting person (#1473)", async () => {
+    mockSelectSeq.push(() => [fakeParent]);
+    mockSelectSeq.push(() => [fakeLimits]);
+    mockSelectSeq.push(() => []);
+    mockSelectSeq.push(() => [{ n: 0 }]);
+    mockSelectSeq.push(() => []);
+    mockInsertReturning
+      .mockResolvedValueOnce([fakeChild])
+      .mockResolvedValueOnce(fakeRelPair);
+
+    await createChildRelation(dbMock as never, TENANT, {
+      parentId: PARENT_ID,
+      childFields: { title: "Sub-task" },
+      entityTypeId: "et-aaa",
+      createdBy: "service:svc-1",
+      actorType: "service",
+      auditMetadata: { apiKeyId: "key-1", type: "spoofed" },
+    });
+
+    const event = mockInsertValues.mock.calls.find(
+      (call) =>
+        (call[0] as { triggeredBy?: unknown })?.triggeredBy !== undefined,
+    )?.[0] as { triggeredBy?: string; metadata?: Record<string, unknown> };
+    expect(event.triggeredBy).toBe("api");
+    expect(event.metadata).toMatchObject({
+      type: "create",
+      actorType: "service",
+      apiKeyId: "key-1",
+    });
+    expect(event.metadata).not.toHaveProperty("actingPersonId");
+  });
+
   it("rejects a create when the caller-supplied maxAncestorDepth is met, under the same lock as the general depth check", async () => {
     mockSelectSeq.push(() => [fakeParent]);
     mockSelectSeq.push(() => [fakeLimits]);

@@ -14,7 +14,7 @@ const ACTOR_SUB = "pa-99";
 const mockState = {
   tenant: {
     isSandbox: false,
-    config: { installed_modules: [] },
+    config: { installed_modules: [] as unknown[] },
     zitadelOrgId: "org-1" as string | null,
   },
   ownerExists: true,
@@ -149,6 +149,9 @@ vi.mock("@platform/db", () => ({
   scheduleRules: "scheduleRules",
   entityTypes: "entityTypes",
   db: {
+    transaction: async (
+      fn: (tx: ReturnType<typeof makeTx>) => Promise<unknown>,
+    ) => fn(makeTx()),
     select: () => ({
       from: () => ({
         where: () => ({
@@ -309,6 +312,18 @@ describe("solution pack apply", () => {
     );
   });
 
+  it("does not count a nested list entry as an installed module (#1547)", async () => {
+    mockState.tenant.config.installed_modules = [["crm"]];
+    await expect(
+      assertApplicableTenant(TENANT_ID, ["crm"], "solution"),
+    ).rejects.toThrow("required modules not installed: crm");
+
+    mockState.tenant.config.installed_modules = ["crm"];
+    await expect(
+      assertApplicableTenant(TENANT_ID, ["crm"], "solution"),
+    ).resolves.toBeUndefined();
+  });
+
   it("builds a NOT is_sandbox guard SQL for solution mode and validates UUID", () => {
     const sql = realTenantGuardSql(TENANT_ID);
     expect(sql).toContain("NOT is_sandbox");
@@ -359,6 +374,7 @@ describe("solution pack apply", () => {
           backfilledBy: ACTOR_SUB,
         }),
       }),
+      expect.anything(),
     );
 
     // A new version still needs the owner's role, and fails closed without Zitadel.
@@ -405,6 +421,7 @@ describe("solution pack apply", () => {
           backfilled: true,
         }),
       }),
+      expect.anything(),
     );
   });
 
@@ -453,12 +470,15 @@ describe("solution pack apply", () => {
         }),
       }),
     );
-    expect(mockRecordPlatformAdminAction).toHaveBeenCalledWith({
-      actorSub: ACTOR_SUB,
-      action: "pack.applied",
-      targetTenantId: TENANT_ID,
-      metadata: { packId: "acme-sol", version: 1, mode: "solution" },
-    });
+    expect(mockRecordPlatformAdminAction).toHaveBeenCalledWith(
+      {
+        actorSub: ACTOR_SUB,
+        action: "pack.applied",
+        targetTenantId: TENANT_ID,
+        metadata: { packId: "acme-sol", version: 1, mode: "solution" },
+      },
+      expect.anything(),
+    );
   });
 
   it("on upgrade, updates unchanged row and refuses/reports same-second tenant-edited row", async () => {
@@ -652,8 +672,8 @@ describe("solution pack apply", () => {
       actorSub: ACTOR_SUB,
     });
     expect(mockExecuteRawInTenantContext).not.toHaveBeenCalled();
-    // Advisory lock + 1 config SQL statement.
-    expect(mockState.executeCalls).toHaveLength(2);
+    // Advisory lock + 1 config SQL statement + the platform audit entry's own lock (#1526).
+    expect(mockState.executeCalls).toHaveLength(3);
   });
 
   it("dry-run runs each config file with its guards in the apply tx, previews row changes, then rolls back", async () => {

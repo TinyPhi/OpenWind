@@ -4,6 +4,7 @@ import { withTenantContext, db } from "@platform/db";
 import { getWorkflow, WorkflowError } from "@platform/workflow-engine";
 import { listEntityFields } from "@platform/entity-engine";
 import { writeAuditEntry } from "@platform/audit";
+import { thirdPartyAuditActor } from "./audit-actor.js";
 import { logger } from "@platform/logger";
 import { factory } from "./factory.js";
 import { requireTicketScope } from "./require-ticket-scope.js";
@@ -39,7 +40,7 @@ export const getThirdPartyWorkflowFieldsHandler = factory.createHandlers(
   async (c) => {
     const rawWorkflowId = c.req.param("workflowId");
     const { tenantId, userId: authUserId } = c.get("auth");
-    const { userId: actingPersonId } = c.get("actingPerson");
+    const { userId: actingPersonId, isService } = c.get("actingPerson");
     const applicationActorId = applicationActorIdFromUserId(authUserId);
 
     // A non-UUID path segment can never resolve to a real workflow row --
@@ -76,9 +77,10 @@ export const getThirdPartyWorkflowFieldsHandler = factory.createHandlers(
         await withTenantContext(tenantId, (tx) =>
           writeAuditEntry(tx, {
             tenantId,
-            actorId: applicationActorId,
-            actorType: "api_key",
-            actingPersonId,
+            ...thirdPartyAuditActor(applicationActorId, {
+              userId: actingPersonId,
+              isService,
+            }),
             resourceType: "workflow",
             resourceId: workflow.id,
             action: "workflow_fields.listed",
