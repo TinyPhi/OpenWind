@@ -105,10 +105,11 @@ export const createThirdPartyChildHandler = factory.createHandlers(
 
     // docs/specs/third-party-api-origin-tagging.md R4/§V -- sub-tickets follow
     // the exact same tagging rules as top-level tickets (see tickets.ts's
-    // identical check for the full rationale).
+    // identical check for the full rationale, and for a service's identity
+    // standing in as the client, #1558).
     const originOidcClientId =
       isService === true
-        ? null
+        ? actingPersonId
         : await resolveOriginOidcClientId(tenantId, applicationActorId);
     if (isService !== true && !originOidcClientId) {
       return c.json({ error: "UNAUTHORIZED", message: "Invalid API key" }, 401);
@@ -252,15 +253,9 @@ export const createThirdPartyChildHandler = factory.createHandlers(
               actingPersonId: childActor.actingPersonId,
               auditMetadata: childActor.metadata,
               maxAncestorDepth: 1,
-              // All three origin fields or none (entity_instances_origin_all_or_nothing).
-              // A service key has no OIDC client, so a service-created record is untagged (#1473).
-              ...(originOidcClientId
-                ? {
-                    originMechanism: "api" as const,
-                    originOidcClientId,
-                    originPerformerUserId: actingPersonId,
-                  }
-                : {}),
+              originMechanism: "api",
+              originOidcClientId: originOidcClientId ?? undefined,
+              originPerformerUserId: actingPersonId,
             });
             await writeAuditEntry(tx, {
               tenantId,

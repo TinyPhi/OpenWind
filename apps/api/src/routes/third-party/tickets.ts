@@ -238,9 +238,11 @@ export const createThirdPartyTicketHandler = factory.createHandlers(
     // ran), so a null here means it was revoked/deleted in the moment
     // between auth and this line -- treat as unauthorized, not a 500, since
     // the caller's credential is what actually became invalid.
+    // A service key has no OIDC client, so its `service:<id>` identity stands
+    // in: migration 0091's CHECK needs all three origin columns or none (#1558).
     const originOidcClientId =
       isService === true
-        ? null
+        ? actingPersonId
         : await resolveOriginOidcClientId(tenantId, applicationActorId);
     if (isService !== true && !originOidcClientId) {
       return c.json({ error: "UNAUTHORIZED", message: "Invalid API key" }, 401);
@@ -339,15 +341,9 @@ export const createThirdPartyTicketHandler = factory.createHandlers(
               actorType: createAuditActor.actorType,
               actingPersonId: createAuditActor.actingPersonId,
               auditMetadata: createAuditActor.metadata,
-              // All three origin fields or none (entity_instances_origin_all_or_nothing).
-              // A service key has no OIDC client, so a service-created record is untagged (#1473).
-              ...(originOidcClientId
-                ? {
-                    originMechanism: "api" as const,
-                    originOidcClientId,
-                    originPerformerUserId: actingPersonId,
-                  }
-                : {}),
+              originMechanism: "api",
+              originOidcClientId: originOidcClientId ?? undefined,
+              originPerformerUserId: actingPersonId,
               // docs/specs/ticket-severity-and-tags.md R1 — the third-party
               // API always creates at Medium, unconditionally; no request
               // param can set this (out of scope for this feature's v1).

@@ -6,6 +6,6 @@
 - **Third-Party Access Log:** a service row shows the registered service's name and the key's id. Filtering by a key id finds that key's calls, including a service key's, and not those of the service's other keys. Migration 0190 adds an index on `admin_audit_log (tenant_id, metadata ->> 'apiKeyId')` for this filter; building it briefly holds up writes to the audit log, so run it in a quiet period on a large installation.
 - **Sub-tickets and comments by a service key:** their workflow events now name the service too (`actorType = 'service'`, the key id, no acting person), matching the audit row.
 
-### Fixed
+### Not in this change
 
-- **A service key can create tickets, sub-tickets and comments:** since #1524 turned minting on, these calls returned 500 on `main`, because the routes tagged the record with `origin_mechanism = 'api'` and a performer but no OIDC client id, and the `*_origin_all_or_nothing` checks (migration 0091) need all three or none. A service key has no OIDC client, so a service-created record now carries no origin tag. Partner keys' records are tagged as before.
+- **Service-key ticket, sub-ticket and comment creates returning 500** is fixed by #1558 (PR 1560), which tags these records with the service's own identity (`service:<id>`). This change carries the same three route lines so the two merge cleanly.

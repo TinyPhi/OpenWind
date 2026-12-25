@@ -331,14 +331,16 @@ describe("third-party audit attribution for a service key (#1473)", () => {
         auditMetadata: { apiKeyId: KEY_ID },
       }),
     );
-    // No OIDC client for a service, so no origin tag at all (all three or none).
-    const createInput = engine.createEntity.mock.lastCall?.[2] as Record<
-      string,
-      unknown
-    >;
-    expect(createInput).not.toHaveProperty("originMechanism");
-    expect(createInput).not.toHaveProperty("originOidcClientId");
-    expect(createInput).not.toHaveProperty("originPerformerUserId");
+    // No OIDC client for a service: its own identity is the origin client (#1558).
+    expect(engine.createEntity).toHaveBeenCalledWith(
+      expect.anything(),
+      TENANT_ID,
+      expect.objectContaining({
+        originMechanism: "api",
+        originOidcClientId: SERVICE_ACTOR,
+        originPerformerUserId: SERVICE_ACTOR,
+      }),
+    );
   });
 
   it("POST /tickets/:id/comments: comment.created and comment.access_denied are written as the service", async () => {

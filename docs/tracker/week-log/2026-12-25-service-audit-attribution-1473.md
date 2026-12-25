@@ -45,11 +45,12 @@
   It failed on `entity_instances_origin_all_or_nothing`: since #1524, `tickets.ts`, `children.ts` and `comments.ts`
   set `origin_mechanism = 'api'` and a performer for a service but no OIDC client id, and migration 0091 needs all
   three or none. `service-caller.test.ts` mocks the database, so it never saw this.
-- Owner's decision: a service-created record carries no origin tag. The three routes now set the origin fields only
-  when there is an OIDC client id, which every partner key has (they return 401 otherwise), so partner records are
-  unchanged. An origin tag for services, if wanted, belongs to the integration contract.
-- `third-party-service-origin.isolation.test.ts` creates a ticket, a comment and a sub-ticket with a service key and
-  checks all three origin columns are null; the unit route test checks the create input for both key kinds.
+- First fix (`261d663b`): leave all three origin columns null for a service. **Reversed by the owner on 2026-12-25**
+  in favour of #1558 (PR 1560): a service's records are tagged with its own identity, `service:<id>`, as both the
+  origin client and the performer. This PR now carries PR 1560's three route lines unchanged, so the two merge in
+  either order, and leaves the origin columns' tests to PR 1560.
+- The null-origin assertions are gone. The suite is renamed `third-party-service-event-actor.isolation.test.ts` and
+  keeps the event-actor checks below; the unit route test now expects `service:<id>` in all three origin fields.
 
 ## Review follow-up (PR 1555)
 
@@ -64,7 +65,7 @@
 
 - Sub-ticket create event: `children.ts` passes the `thirdPartyAuditActor` fields to `createChildRelation`, which now
   takes `actorType: "service"` (mapped to `triggered_by = 'api'`) and `auditMetadata` (merged under the event's own
-  keys). The comment event records `actorType: "service"` and `apiKeyId` for a service. The service-origin isolation
+  keys). The comment event records `actorType: "service"` and `apiKeyId` for a service. The service event-actor isolation
   suite checks both events against their `admin_audit_log` row.
 - Migration 0190: `admin_audit_log_tenant_api_key_idx` on `(tenant_id, metadata ->> 'apiKeyId')`, so the key filter's
   OR can use two indexes. `lock_timeout` and a Locking note as 0188; a planner-only isolation test.

@@ -1,14 +1,10 @@
 /**
- * #1473 — a service key has no OIDC client, so the records it creates carry no
- * origin tag. entity_instances and workflow_events both require all three
- * origin columns or none (migration 0091), so a service create, sub-ticket or
- * comment that set origin_mechanism without a client id used to fail with 500.
+ * #1473 — a comment and a sub-ticket created by a service key name the same
+ * actor on their workflow event as on their admin_audit_log row: the service,
+ * the key id in metadata, and no acting person (PR 1555 review). The origin
+ * columns of these records are covered by #1558's isolation suites.
  * Real Postgres, RLS and app_user enforced; auth and the service identity are
  * set by a stub middleware, as in the other third-party isolation suites.
- *
- * The same suite checks that the comment's and the sub-ticket's workflow event
- * name the same actor as their admin_audit_log row: the service, the key id in
- * metadata, and no acting person (PR 1555 review).
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { Hono } from "hono";
@@ -17,7 +13,6 @@ import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   db,
   tenants,
-  entityInstances,
   workflowEvents,
   adminAuditLog,
   withTenantContext,
@@ -103,22 +98,6 @@ function makeServiceApp(): Hono<Vars> {
 
 const DUE_DATE = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
 
-async function originOf(instanceId: string): Promise<unknown> {
-  const [row] = await withTenantContext(TENANT, (tx) =>
-    tx
-      .select({
-        mechanism: entityInstances.originMechanism,
-        clientId: entityInstances.originOidcClientId,
-        performer: entityInstances.originPerformerUserId,
-      })
-      .from(entityInstances)
-      .where(eq(entityInstances.id, instanceId)),
-  );
-  return row;
-}
-
-const UNTAGGED = { mechanism: null, clientId: null, performer: null };
-
 async function auditRow(action: string): Promise<unknown> {
   const rows = await withTenantContext(TENANT, (tx) =>
     tx
@@ -147,7 +126,7 @@ const SERVICE_AUDIT = {
   apiKeyId: KEY_ID,
 };
 
-describe("records created by a service key carry no origin tag (#1473)", () => {
+describe("events a service key writes name the service as their actor (#1473)", () => {
   let ticketId: string;
 
   beforeAll(async () => {
@@ -168,11 +147,7 @@ describe("records created by a service key carry no origin tag (#1473)", () => {
     ticketId = ((await res.json()) as { data: { id: string } }).data.id;
   });
 
-  it("creates the ticket with all three origin columns null", async () => {
-    expect(await originOf(ticketId)).toEqual(UNTAGGED);
-  });
-
-  it("posts a comment whose workflow event has all three origin columns null", async () => {
+  it("records the service, its key id and no acting person on a comment's event and audit row", async () => {
     const res = await makeServiceApp().request(
       `/tickets/${ticketId}/comments`,
       {
@@ -186,9 +161,6 @@ describe("records created by a service key carry no origin tag (#1473)", () => {
     const [event] = await withTenantContext(TENANT, (tx) =>
       tx
         .select({
-          mechanism: workflowEvents.originMechanism,
-          clientId: workflowEvents.originOidcClientId,
-          performer: workflowEvents.originPerformerUserId,
           metadata: workflowEvents.metadata,
         })
         .from(workflowEvents)
@@ -199,14 +171,13 @@ describe("records created by a service key carry no origin tag (#1473)", () => {
           ),
         ),
     );
-    const { metadata, ...origin } = event ?? {};
-    expect(origin).toEqual(UNTAGGED);
+    const metadata = event?.metadata;
     expect(metadata).toMatchObject({ actorType: "service", apiKeyId: KEY_ID });
     expect(metadata).not.toHaveProperty("actingPersonId");
     expect(await auditRow("comment.created")).toEqual(SERVICE_AUDIT);
   });
 
-  it("creates a sub-ticket with all three origin columns null", async () => {
+  it("records the service, its key id and no acting person on a sub-ticket's create event and audit row", async () => {
     const res = await makeServiceApp().request(
       `/tickets/${ticketId}/children`,
       {
@@ -225,7 +196,6 @@ describe("records created by a service key carry no origin tag (#1473)", () => {
     );
     expect(res.status).toBe(201);
     const childId = ((await res.json()) as { data: { id: string } }).data.id;
-    expect(await originOf(childId)).toEqual(UNTAGGED);
 
     const [created] = await withTenantContext(TENANT, (tx) =>
       tx
