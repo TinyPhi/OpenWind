@@ -1,0 +1,455 @@
+# Event subscriptions
+
+> A registered URL in one tenant receives a signed, ordered stream of that tenant's work-item events.
+> Registered by a tenant admin, or by a service key for the work items its service created. ADR-010
+> Decision 3, build #1237.
+
+status: draft
+created: 2026-12-25
+updated: 2026-12-25
+issue: #1597 (spec for #1237; part of #1505). OQ-5: #1598. Owner of the spec: PrabhuVijit; reviewer: abmish
+
+---
+
+## §G Goal
+
+ADR-010 Decision 3 decided an `event_subscriptions` table on ADR-009's outbound delivery
+infrastructure, and ADR-012 Amendment 2 C7 (draft, `docs/specs/adr-012-amendment-2-draft.md`) lets a
+service key register one of them. Nothing is built. This spec says what the build must do.
+
+Done means:
+
+- A tenant admin registers a URL and a set of event types; the URL then receives every matching
+  work-item event in that tenant, signed, at least once, with a per-work-item `sequence`.
+- A service key registers one subscription for its service. It receives events only for the work
+  items its service reaches under ADR-012 S5 and Amendment 2 C1, and only after a tenant admin
+  approves the URL.
+- A failing or disabled subscription holds its events for 7 days and loses none silently.
+- Erasure and tenant purge reach every stored payload; isolation tests cover every new row and route.
+- Every rule names what a test observes.
+
+The integration contract's T7 (`docs/specs/integration-contract.md`) emits its `work_item.*` events
+over this mechanism. This spec owns the mechanism: table, registration, envelope, sequence, signing,
+delivery, held events, erasure, egress and limits. The contract owns what each event's `event` body
+carries.
+
+**This spec does not start the build.** #1237 is parked until a human decides a consumer needs it
+and signs off 3A work (CLAUDE.md; abmish, #1237 comment 2026-12-07). ADR-010 OQ-5 is answered before
+the contract's Phase 2 (contract Q-10); the owner decided it on 2026-12-25 (Q-1 below).
+
+### Code facts this spec rests on (checked 2026-12-25)
+
+| fact                                                                                                                                                                                                                                                                                                                                                   | where                                                                                      |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| No `event_subscriptions` table, route or worker exists                                                                                                                                                                                                                                                                                                 | `packages/db/src/schema`, `apps/worker/src`                                                |
+| Signing is HMAC-SHA256 over `` `${deliveryId}.${timestamp}.${rawBody}` ``, header `X-OpenWind-Signature: t=<unix>,v1=<hex>`, plus `X-OpenWind-Delivery-Id`. The delivery id is inside the signed text (it closed a replay-relabel bypass found in #364's review). ADR-010's "`timestamp + body`" and the worker's own header comment are older wording | `packages/connector-sdk/src/outbound-envelope.ts` (`signOutboundPayload`)                  |
+| Envelope: `version` (1), `deliveryId`, `eventType`, `tenantId`, `connectorId`, `timestamp` (send time of the attempt), `data`                                                                                                                                                                                                                          | `buildOutboundEnvelope`, same file                                                         |
+| Connector outbound retries: 11 attempts, exponential from 45 s, ≈ 25.6 h in total; 15 s timeout per attempt                                                                                                                                                                                                                                            | `apps/worker/src/queues.ts` (`connectorOutboundQueue`), `connector-outbound-worker.ts`     |
+| Per attempt the worker re-checks: tenant active, kill switch (`connector_credentials.disabled_at`, fail closed on a missing row), SSRF (`assertEgressAllowed`), then pins the TCP connection to the validated IP with `node:http(s).request`                                                                                                           | `apps/worker/src/connector-outbound-worker.ts`                                             |
+| One row per attempt in `connector_delivery_attempts` (pending, success, failed, exhausted); an exhausted delivery also writes `dead_letter_events` with the redacted payload                                                                                                                                                                           | same, and migration `0057_connector_delivery_attempts.sql`                                 |
+| The connector job carries the payload in its BullMQ job data                                                                                                                                                                                                                                                                                           | `ConnectorOutboundJobData.payload`                                                         |
+| Two SSRF guards: `assertEgressAllowed` (connector-sdk; ports 80, 443, 8080, 8443; no operator CIDRs) and `validateWebhookUrl` (automation-engine; operator `SSRF_BLOCK_CIDRS`). Both fail closed and return the IP to pin                                                                                                                              | `packages/connector-sdk/src/ssrf-guard.ts`, `packages/automation-engine/src/ssrf-guard.ts` |
+| The automation `webhook` action is one request per rule firing: SSRF-checked and pinned, 10 s default timeout (30 s max), no signature, no retry, no attempt record                                                                                                                                                                                    | `packages/automation-engine/src/actions/webhook.ts`                                        |
+| The outbox poller claims an allowlist of event types and marks each row delivered once it is on `automationQueue`; automations are its only consumer                                                                                                                                                                                                   | `apps/worker/src/outbox-poller.ts`                                                         |
+| `registered_services` has `source_slug` and `status` (`active`, `disabled`)                                                                                                                                                                                                                                                                            | `packages/db/src/schema/platform.ts`                                                       |
+| Every tenant table must be in `PURGED_TENANT_TABLES` or `ERASURE_EXEMPT_TABLES`, checked by the purge and erasure coverage tests                                                                                                                                                                                                                       | `apps/worker/src/tenant-purge.ts`                                                          |
+
+## §C Constraints
+
+| constraint    | value                                                                                                                                                                                                                                                                                                                              |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| tenancy       | every row tenant-scoped: RLS policy on `app.tenant_id`, `app_user` grants, an explicit `tenant_id` filter in every query (ADR-001, `.claude/rules/security.md`). Cross-tenant event visibility is out of scope (ADR-010 Deferred Decisions)                                                                                        |
+| who registers | a tenant admin (internal API, `admin` role), or a service key for its own service (third-party API `/api/v1`, ADR-012 Amendment 1). A partner key acting with a person does not register in v1 (Q-5)                                                                                                                               |
+| filter        | event types only (ADR-010 OQ-3, resolved 2026-08-05). Whether an admin subscription may also name a workflow list is Q-2                                                                                                                                                                                                           |
+| delivery      | its own BullMQ queue, not `outbox_events` and not `connector-outbound` (ADR-010 Decision 3); the ADR-009 Decision 9 retry tail, signing, delivery id, versioned envelope, per-attempt SSRF check and attempt record; the ADR-009 Decision 11 non-destructive kill switch                                                           |
+| payload       | an explicit field allowlist (ADR-009 Decision 10). The only personal data is the assignee's email in assignment events (Amendment 2 C5), which needs the tenant's outbound personal-data register (contract T21) to exist                                                                                                          |
+| secrets       | the signing secret is generated by the platform, shown once, stored as OpenBao Transit ciphertext through `@platform/secrets` (ADR-023)                                                                                                                                                                                            |
+| retention     | ADR-015: a tenant purge deletes every row; a user erasure scrubs the person from every undelivered payload. Held events live at most 7 days (contract R14). Delivery metadata and attempts are kept 30 days (ADR-009 Decision 9's 30-day delivery log)                                                                             |
+| module layer  | none: platform feature, no `modules/` change (ADR-004)                                                                                                                                                                                                                                                                             |
+| out of scope  | cross-tenant or platform-level subscribers (ADR-010 Tier 2); field- or entity-type-level filtering (OQ-3); a redrive UI; partner self-registration (Q-5); custom request headers; a combined cap across the three outbound paths (Q-1); which fields each `work_item.*` event carries (the contract's §I); parallel approval (#65) |
+
+## §I Interfaces
+
+### Tables
+
+All three carry `-- analytics: excluded (...)` in their migration and get no `analytics_user` grant.
+
+**`event_subscriptions`**, `-- analytics: excluded (integration config: endpoint URL and signing-secret ciphertext; not reporting data)`
+
+| column                                                    | notes                                                                                                                           |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `id`, `tenant_id`                                         | uuid; `tenant_id` FK `tenants` on delete cascade                                                                                |
+| `registered_service_id`                                   | nullable FK `registered_services` (same tenant, composite FK on `(tenant_id, id)`). Unique per tenant when set: one per service |
+| `url`                                                     | https URL, ≤ 2048 chars, no user-info part                                                                                      |
+| `event_types`                                             | text[], non-empty, each from the public catalogue below                                                                         |
+| `contract_version`                                        | integer, the envelope's `contractVersion` this subscriber reads                                                                 |
+| `secret_ciphertext`                                       | current signing secret                                                                                                          |
+| `previous_secret_ciphertext`                              | nullable; still signed with until `previous_secret_expires_at` (24 h after a rotation)                                          |
+| `status`                                                  | `pending_approval`, `active`, `paused` (automatic, R8), `disabled` (kill switch). CHECK constraint                              |
+| `status_reason`, `status_changed_at`, `status_changed_by` | who or what last changed the status                                                                                             |
+| `approved_by`, `approved_at`                              | the tenant admin who approved the current URL                                                                                   |
+| `created_by`, `created_at`, `updated_at`                  | a user id or `service:<id>`                                                                                                     |
+
+**`event_subscription_deliveries`** (the delivery store; held events are rows here), `-- analytics: excluded (outbound payloads hold personal data: assignee email)`
+
+| column                                                  | notes                                                                                                               |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `id`, `tenant_id`, `subscription_id`                    | FK to the subscription, on delete cascade                                                                           |
+| `delivery_id`                                           | uuid, unique; the `X-OpenWind-Delivery-Id`, stable across retries                                                   |
+| `event_type`, `work_item_id`, `sequence`, `occurred_at` | as sent                                                                                                             |
+| `data`                                                  | jsonb, the envelope's `data`; set to null once delivered, or 7 days after `occurred_at`                             |
+| `subject_user_ids`                                      | uuid[], users whose personal data is in `data` (the assignee). Never sent. Lets erasure find the row (contract R14) |
+| `status`                                                | `held`, `queued`, `delivered`, `exhausted`, `dropped`                                                               |
+| `delivered_at`, `created_at`                            |                                                                                                                     |
+
+**`event_subscription_attempts`**, `-- analytics: excluded (delivery log: endpoint errors and latency)`: `id`, `tenant_id`,
+`delivery_row_id` (FK, cascade), `attempt_number`, `status` (`pending`, `success`, `failed`,
+`exhausted`), `http_status`, `latency_ms`, `error_category` (`timeout`, `http_status`, `network`,
+`egress_blocked`, `tls`), `error` (≤ 500 chars, log detail only, never the response body),
+`next_retry_at`, `created_at`. The shape of `connector_delivery_attempts`, kept apart because that
+table's `connector_id` points at the connector catalogue.
+
+**`work_item_event_sequences`**, `-- analytics: excluded (delivery bookkeeping)`: `tenant_id`, `work_item_id` (PK together),
+`last_sequence` bigint.
+
+### Public event catalogue (v1)
+
+Internal outbox names are not part of the contract; subscribers see only these.
+
+| public `eventType`       | from outbox event                             | notes                                                     |
+| ------------------------ | --------------------------------------------- | --------------------------------------------------------- |
+| `work_item.created`      | `entity.created` on an entity with a workflow |                                                           |
+| `work_item.assigned`     | `entity.assigned`, `entity.unassigned`        | unassigned is `assignee: null`                            |
+| `work_item.transitioned` | `workflow.transitioned`                       |                                                           |
+| `work_item.sla_breached` | `workflow.sla_breached`                       |                                                           |
+| `subscription.test`      | none; sent by the test route                  | `sequence` 0, `workItem` null; never stored past delivery |
+
+`entity.updated` and `entity.due_date_overdue` are not published in v1. New types are additive
+(contract D6); the contract's `work_item.source_changed_after_decision` joins with its T8.
+
+### Envelope
+
+The ADR-009 envelope with `subscriptionId` where the connector envelope has `connectorId`:
+
+```json
+{
+  "version": 1,
+  "deliveryId": "uuid",
+  "eventType": "work_item.transitioned",
+  "tenantId": "uuid",
+  "subscriptionId": "uuid",
+  "timestamp": "2026-12-25T10:15:03Z",
+  "data": {
+    "contractVersion": 1,
+    "sequence": 7,
+    "occurredAt": "2026-12-25T10:15:00Z",
+    "workItem": {
+      "id": "uuid",
+      "workflowId": "uuid",
+      "state": "string",
+      "dueDate": "ISO 8601"
+    },
+    "source": null,
+    "event": {}
+  }
+}
+```
+
+`source` is the contract's source block when the work item has one, else null. `event` is defined
+per type by the contract's §I. Envelope ≤ 64 KB serialised.
+
+Headers: `Content-Type: application/json`, `User-Agent: OpenWind-Webhooks/1`,
+`X-OpenWind-Delivery-Id`, `X-OpenWind-Signature: t=<unix>,v1=<hex>[,v1=<hex>]` (a second `v1` during
+the 24 h after a secret rotation, signed with the previous secret). The signed text is
+`` `${deliveryId}.${t}.${rawBody}` ``, as `signOutboundPayload` computes it.
+
+### Routes
+
+Internal (session auth, `requireRole("admin")`, tenant from the session):
+
+| route                                       | does                                                                   |
+| ------------------------------------------- | ---------------------------------------------------------------------- |
+| `POST /api/event-subscriptions`             | create; optional `registeredServiceId`; returns the secret once; 201   |
+| `GET /api/event-subscriptions`, `GET …/:id` | list, read (never the secret)                                          |
+| `PATCH …/:id`                               | URL, event types, contract version                                     |
+| `DELETE …/:id`                              | delete with its deliveries; 204                                        |
+| `POST …/:id/approve`                        | approve a service-registered URL (R3)                                  |
+| `POST …/:id/disable`, `POST …/:id/enable`   | kill switch (R7); enable also resumes a paused one                     |
+| `POST …/:id/rotate-secret`                  | new secret, shown once; previous one signs for 24 h                    |
+| `POST …/:id/test`                           | queue one `subscription.test` delivery                                 |
+| `GET …/:id/deliveries`                      | deliveries with their attempts, newest first; `data` is never returned |
+
+Third-party (service key only, `entity:ticket:read` scope; one subscription, so no id in the path):
+
+| route                                           | does                                                                            |
+| ----------------------------------------------- | ------------------------------------------------------------------------------- |
+| `PUT /api/v1/event-subscription`                | create or replace the service's subscription; 201 or 200; secret once on create |
+| `GET /api/v1/event-subscription`                | read it, with status                                                            |
+| `DELETE /api/v1/event-subscription`             | delete it; 204                                                                  |
+| `POST /api/v1/event-subscription/rotate-secret` | as the admin route                                                              |
+
+Errors (added to `apps/api/src/middleware/error-handler.ts`): 422 `SUBSCRIPTION_URL_BLOCKED`, 422
+`EVENT_TYPE_UNKNOWN`, 422 `CONTRACT_VERSION_UNSUPPORTED` (contract D6), 409
+`SUBSCRIPTION_LIMIT_REACHED`, 403 `SUBSCRIPTION_DISABLED_BY_ADMIN`. A subscription of another tenant
+is 404.
+
+## §R Requirements
+
+R1: Subscriptions are tenant-scoped rows that only their own tenant can see.
+✓ Each of the four tables has RLS enabled and a tenant policy; with tenant A's context set, a select,
+update or delete of tenant B's rows affects nothing (isolation suite).
+✓ Every engine query on them filters `tenant_id` explicitly as well.
+✓ Each migration carries its `-- analytics: excluded (…)` line, and `analytics_user` has no grant on them.
+✓ All four tables are in `PURGED_TENANT_TABLES`; the purge coverage test passes, and a purge leaves
+no row of the purged tenant in them.
+
+R2: A tenant admin registers a subscription.
+✓ An admin's create with an https URL that passes the egress check (R10) and known event types
+returns 201 with the secret; a later read never contains it. Status is `active`.
+✓ A non-admin gets 403; an unknown event type gets 422 `EVENT_TYPE_UNKNOWN`; an unsupported
+contract version gets 422 `CONTRACT_VERSION_UNSUPPORTED`.
+✓ An admin subscription with no `registeredServiceId` receives matching events for every work item
+in the tenant. (If Q-2 allows a workflow list, one with a list receives only those workflows' items.)
+✓ An admin may create the one subscription of a registered service by naming it; it is then scoped as
+in R3. A second one for the same service returns 409 `SUBSCRIPTION_LIMIT_REACHED`.
+✓ A tenant has at most 10 subscriptions without a registered service (a fixed limit in code); the 11th
+returns 409 `SUBSCRIPTION_LIMIT_REACHED` (see Q-1).
+✓ Registering or updating any subscription (admin or service) so that it includes `work_item.assigned`
+adds an entry to the tenant's outbound personal-data register (contract R12) atomically with the
+change; if the entry cannot be written, nothing is stored.
+✓ Create, update, approve, disable, enable, rotate and delete each write an `admin_audit_log` entry
+naming the actor (user or `service:<id>`) and the subscription id, never the secret or the URL's
+query string.
+
+R3: A service key registers one subscription, for what its service reaches, and an admin approves its URL.
+✓ `PUT /api/v1/event-subscription` with a service key holding `entity:ticket:read` creates the
+service's subscription in status `pending_approval`; a partner key acting with a person gets 403.
+✓ A second `PUT` replaces the same row (never a second row). A `PUT` that changes the URL puts it
+back into `pending_approval`; one that changes only event types keeps its status.
+✓ While `pending_approval`, matching events are stored as held (R7) and nothing is sent. A tenant
+admin's approve sends them, in order; tenant admins are notified once when a URL awaits approval.
+✓ The subscription receives an event only for a work item its service reaches by the Amendment 2 C1
+rule (the slug when the item has a `source_system`, `created_by = service:<id>` when it has none),
+evaluated when the event is stored **and again before each attempt**. A held or queued event for an
+item the service no longer reaches (after a slug transfer) is marked `dropped`, never sent.
+✓ A service key of tenant A cannot read, change or delete any subscription but its own service's;
+it never sees an admin subscription.
+✓ A service cannot enable a subscription an admin disabled: its `PUT` returns 403
+`SUBSCRIPTION_DISABLED_BY_ADMIN`. It may delete its own.
+✓ A disabled registered service's subscription sends nothing and holds events (R7).
+
+R4: Every matching event is stored once per subscription and delivered at least once.
+✓ Each outbox event of a published type (§I) produces exactly one delivery row per matching
+subscription, even if the fan-out step runs twice for it (same outbox id → same rows).
+✓ The same event to two subscriptions has two different `deliveryId`s and the same `sequence`.
+✓ A retry of a delivery reuses its `deliveryId` and its `data` unchanged.
+✓ Automations still receive every outbox event exactly as before (the existing automation tests pass
+unchanged).
+✓ An event for an entity with no workflow is not published.
+✓ Handing an outbox event to subscriptions is durable: if that step fails or the worker stops, it is
+retried, and an outbox event is never marked done for subscriptions until its delivery rows exist. A
+fan-out that still fails after its retries is recorded where an admin sees it (R12) and logged with
+`tenantId` and the outbox id; it is never silently skipped (V7).
+
+R5: Events carry a per-work-item sequence in commit order.
+✓ For one work item, successive events have strictly increasing `sequence`, in the order their
+changes were committed, including under two concurrent writers (contract R9, V5).
+✓ Different work items have independent sequences; gaps are allowed (a subscription filtered by type
+sees gaps), repeats and decreases never are.
+✓ A change that rolls back produces no event, and no subscriber ever sees a sequence number for it.
+✓ A sequence is assigned to every published event, whether or not the tenant has a subscription, so
+a subscription registered later continues an item's numbering and never restarts it.
+
+R6: Deliveries are signed and verifiable.
+✓ A receiver holding the secret verifies `X-OpenWind-Signature` over
+`` `${deliveryId}.${t}.${rawBody}` `` with the existing `verifyOutboundSignature`; a body, delivery id or
+timestamp changed by one byte fails verification.
+✓ `t` is the send time of each attempt, so a retry carries a fresh `t` and a fresh signature over the
+same body.
+✓ For 24 h after a rotation, each delivery carries two `v1` values, one per secret; after that, only
+the new one. The rotate response is the only place the new secret appears.
+✓ The secret is stored only as Transit ciphertext; no log line, audit entry, error or delivery row
+contains it.
+
+R7: A subscription that is not active holds its events for 7 days and loses none silently.
+✓ An admin's disable (kill switch) sets `disabled` without deleting the row, the secret or held
+events; no attempt is made while disabled, re-checked before each attempt (fail closed on a missing row).
+✓ Events raised while a subscription is `pending_approval`, `paused` or `disabled`, or while its
+tenant is suspended, are stored as `held`.
+✓ On enable or approve, held events are queued in `sequence` order per work item.
+✓ A held event older than 7 days (from `occurred_at`) is marked `dropped`, its `data` set to null, and
+counted on the connection's health (contract R14); the receiver can re-read the work item.
+✓ The platform-wide switch (an env flag read through `@platform/config`, off by default until launch)
+holds every subscription's events the same way.
+
+R8: Failed deliveries retry on the ADR-009 tail, and a dead endpoint pauses.
+✓ A non-2xx response, a timeout (15 s), a network error or a blocked egress check fails the attempt; a
+redirect is not followed and counts as a failure.
+✓ A failed delivery is retried 11 times in all, on an exponential schedule from 45 s (≈ 25.6 h, the
+connector outbound tail); each attempt writes one `event_subscription_attempts` row with its status, HTTP status,
+latency and error; the last failure marks the delivery `exhausted`.
+✓ An exhausted delivery is not copied to `dead_letter_events`: the delivery row is its one terminal
+record, so erasure has one place to look.
+✓ A subscription with an exhausted delivery and no successful delivery in the last 24 h goes to
+`paused`; new events are held (R7), tenant admins are notified once, and `enable` resumes it.
+✓ No copy of `data` exists outside the delivery store (not in queue job data, not in a dead-letter
+row): an erasure between two attempts is reflected in the next attempt's body.
+
+R9: Erasure and retention reach every stored payload.
+✓ A user erasure removes the person's email from `data` of every undelivered (`held`, `queued`) or
+`exhausted` row whose `subject_user_ids` contains them, before any later attempt, and removes their id
+from `subject_user_ids`. The event is still delivered, with the assignee's `email` null.
+✓ A user erasure pseudonymises `created_by`, `approved_by` and `status_changed_by` when they equal the
+user's id; a `service:` id is never touched (ADR-012 S10).
+✓ The new tables appear in the erasure coverage guard (scrubbed or exempt with a reason).
+✓ `data` is null on every delivered row, and on every row 7 days after `occurred_at`.
+✓ Delivery and attempt rows older than 30 days are deleted by the retention sweep.
+✓ The erasure runbook states that what was delivered cannot be recalled and the receiver holds a copy
+(Amendment 2 C5).
+
+R10: Egress is checked at registration and before every attempt.
+✓ A URL that is not https, has a user-info part, or exceeds 2048 characters is refused with 422
+`SUBSCRIPTION_URL_BLOCKED` at create and update.
+✓ A URL whose host resolves to a blocked range, or uses a port the guard refuses, is refused the same
+way at create and update, and fails the attempt (R8) at send time, re-resolved on every attempt.
+✓ The connection is pinned to the validated IP, with SNI and certificate checked against the original
+host name.
+✓ The 422 does not say which range or address was blocked; the log does, with `tenantId` and the
+subscription id.
+
+R11: Rate limits bound registration and sending.
+✓ The admin routes are under the tenant tier (600/min); the third-party routes under the per-key tier
+(ADR-012 S8, ADR-013).
+✓ `test` is limited to 5 per subscription per hour; the 6th returns 429.
+✓ Sending is limited per subscription (default 600 deliveries a minute, set through `@platform/config`).
+An attempt over the limit is postponed, never counted as a failed attempt.
+
+R12: Delivery state is visible to an admin.
+✓ `GET …/:id/deliveries` lists each delivery's event type, work item, sequence, status and attempts,
+and never `data`. An attempt shows its HTTP status and error category, never the raw error text or a
+resolved address.
+✓ A fan-out failure (R4) is listed for the tenant's admins.
+✓ The connection-health inputs the contract's R14 reads (last successful delivery, failed and
+exhausted in 24 h, held and dropped counts, status) are queryable per subscription.
+
+R13: Isolation holds on every route.
+✓ Tenant A's admin, using tenant B's subscription id on each internal route, gets 404 and changes
+nothing.
+✓ Tenant A's service key on each third-party route sees and changes only its own service's
+subscription.
+✓ An event in tenant A is never stored for, or sent to, a subscription of tenant B (fan-out test with
+subscriptions in both tenants).
+✓ The isolation suite covers the four tables (R1) and these routes in `tests/isolation/`.
+
+## §V Invariants
+
+- V1: A subscription receives events of its own tenant only.
+- V2: A service's subscription never receives an event for a work item its service does not reach at
+  send time.
+- V3: Per work item, `sequence` never repeats for a new event and never decreases (contract V5).
+- V4: Every stored payload is reachable by user erasure until it is sent or expires, and by tenant purge always.
+- V5: No delivery attempt skips the egress check, and no connection uses an address the check did not return.
+- V6: A service-registered URL receives nothing until a tenant admin approved that URL.
+- V7: An event that is not delivered is always visible as held, exhausted or dropped; none disappears.
+- V8: The signing secret leaves the platform only in the create and rotate responses.
+
+## §STRIDE Abuse cases
+
+| threat                 | case                                                                        | blocked by                                                                            |
+| ---------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| spoofing               | an attacker posts fake events to a receiver                                 | HMAC with a per-subscription secret, delivery id inside the signed text (R6)          |
+| spoofing               | a captured delivery is replayed with a new delivery id                      | the id is signed; receivers dedupe on it within the `t` window (R6)                   |
+| tampering              | a leaked service key points its subscription at an attacker's URL           | a URL change returns to `pending_approval`; admin approval required (R3, V6)          |
+| tampering              | a URL re-pointed to an internal host after registration (DNS rebinding)     | egress check on every attempt, pinned IP (R10, V5)                                    |
+| repudiation            | who registered, approved or disabled a subscription                         | audit entries for every change (R2)                                                   |
+| information disclosure | tenant A's events reach tenant B                                            | RLS + explicit filter, fan-out isolation test (R1, R13)                               |
+| information disclosure | a service gets events for items it did not create, or after a slug transfer | C1 check at store and at send (R3, V2)                                                |
+| information disclosure | an erased person's email is sent after erasure                              | payload read from the row at each attempt; erasure scrubs rows (R8, R9)               |
+| information disclosure | the secret leaks through logs or the read API                               | ciphertext only, shown once (R6, V8)                                                  |
+| denial of service      | a dead endpoint fills the queue with retries                                | auto-pause after 24 h, events held not retried (R8); per-subscription send rate (R11) |
+| denial of service      | an admin creates many subscriptions to amplify every event                  | 10 per tenant plus one per service (R2); see Q-1                                      |
+| elevation of privilege | a partner key registers a tenant-wide subscription                          | only admins and service keys register (R3, Q-5)                                       |
+
+## Questions
+
+Recommendations for the owner (PrabhuVijit) and the reviewer (abmish). ADR-010 changes are written by
+a human.
+
+| id  | question                                                                                                            | recommendation                                                                                                                                                                                                                                                                                               |
+| --- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Q-1 | ADR-010 OQ-5: is there a combined cap across the automation `webhook` action, connector outbound and subscriptions? | **Decided (owner, 2026-12-25):** no. The 2026-12-23 decision stands, monitoring and react, no combined cap for v1, and OQ-5 is closed. This spec relies on monitoring plus its own per-subscription limits (R2, R8, R11). A human places the ADR-010 edit from [adr-010-edits-draft](adr-010-edits-draft.md) |
+| Q-2 | May an admin subscription name a list of workflows, or is that beyond OQ-3's "type-level filtering only"?           | Allow an optional workflow list. It narrows what leaves the tenant (less personal data) and is a scope, not a field filter. Default without it: every work item in the tenant. Needs the owner's reading of OQ-3                                                                                             |
+| Q-3 | Does a service-registered URL need a tenant admin's approval before it receives anything?                           | Yes (R3). C5 allows the assignee email only to an endpoint a tenant admin installed; a service key chooses its own URL, so without approval a leaked key could redirect the stream                                                                                                                           |
+| Q-4 | Which egress guard, and do operators' `SSRF_BLOCK_CIDRS` apply?                                                     | `assertEgressAllowed` (the delivery path already uses it; it has the port allowlist), extended with an optional extra-CIDR list fed from `SSRF_BLOCK_CIDRS`, so one operator setting covers every outbound path. An additive `connector-sdk` change                                                          |
+| Q-5 | May a partner key (acting with a person) register its own subscription?                                             | Not in v1. ADR-010's Tier 1 partner has no named consumer for this (#1237 parked); an admin can register on its behalf. Reopen when a partner asks                                                                                                                                                           |
+| Q-6 | Should a failing subscription pause automatically?                                                                  | Yes, after an exhausted delivery and 24 h with no success (R8). Without it every event to a dead endpoint costs 11 attempts over a day                                                                                                                                                                       |
+| Q-7 | Is this spec a sign-off to build #1237?                                                                             | No. Building needs the human 3A sign-off and the contract's Phase 2 decision; this spec is what that sign-off approves                                                                                                                                                                                       |
+
+### Q-1 in full: ADR-010 OQ-5
+
+**Where it stands.** ADR-010 Decision 6 flags that one tenant event can fan out through three
+independent outbound paths with no combined limit. OQ-5 records an owner decision on 2026-12-23
+accepting "monitoring-and-react, no proactive cap for v1", but its status line still reads "Open
+(accepted default)" with the trigger "ADR-013 tier assignment is wired and real per-tenant traffic is
+observable". #1484's Q-10 asks that OQ-5 be answered before the contract's Phase 2, and #1598 asks a
+human to record the answer in the ADR.
+
+**What changes with this spec.** Subscriptions make the third path real. The three paths differ:
+
+| path                       | retries                  | attempt record                | per-path bound today                         |
+| -------------------------- | ------------------------ | ----------------------------- | -------------------------------------------- |
+| automation `webhook`       | none                     | none (logs only)              | automation circuit breaker and recursion cap |
+| connector outbound         | 11, ≈ 25.6 h             | `connector_delivery_attempts` | one installation per (tenant, connector)     |
+| event subscriptions (here) | 11, ≈ 25.6 h, then pause | `event_subscription_attempts` | R2's counts, R8's pause, R11's send rate     |
+
+**Options.**
+
+- **A. No combined cap; bound each path and measure all three (recommended).** Keep the 2026-12-23
+  decision. This spec bounds its own path (one subscription per service, 10 admin subscriptions per
+  tenant, a per-subscription send rate, auto-pause). Add one counter per path for attempts and
+  outcomes, so "monitoring" has something to watch (a per-path metric without a tenant label, and
+  per-tenant counts queryable from the two attempt tables; the automation `webhook` path has only
+  logs, which is the gap to accept or close). Reopen when a tenant's outbound attempts across the
+  paths, or the outbound queues' lag, pass a threshold the owner sets once traffic exists.
+  _For:_ nothing is sized without traffic (ADR-009's precedent), no change to `automation-engine`,
+  each path fails on its own. _Against:_ a tenant with many rules, connectors and subscriptions has no
+  single ceiling; the bound is the sum of three.
+- **B. A combined per-tenant send budget.** One Redis rate key per tenant, checked by all three paths
+  before each attempt. _For:_ one ceiling per tenant. _Against:_ the automation `webhook` action cannot
+  defer (no retry), so over budget it drops; it couples three packages and changes `automation-engine`
+  (mandatory `/security-review`); the number is a guess with no traffic.
+- **C. A combined count cap** on webhook rules + connector installations + subscriptions per tenant.
+  _For:_ simple and visible at configuration time. _Against:_ a count does not measure load (one busy
+  rule outweighs ten idle subscriptions), and it refuses legitimate configurations.
+
+**Owner decision (2026-12-25).** Option A: keep the 2026-12-23 decision (monitoring and react, no combined
+cap for v1) and close OQ-5. This spec relies on monitoring plus its per-subscription limits. ADR files are
+human-only, so the status change is drafted in [adr-010-edits-draft](adr-010-edits-draft.md) for the owner
+to place; the decision is also recorded on #1598.
+
+## §T Tasks
+
+| id   | task                                                                                                                                                                                            | phase | status | depends                 |
+| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ------ | ----------------------- |
+| ES1  | `/spec-review`; owner and reviewer answer Q-1 to Q-7; status → review, then approved                                                                                                            | 0     | todo   | —                       |
+| ES2  | A human places [adr-010-edits-draft](adr-010-edits-draft.md) in ADR-010 (OQ-5 closed, signing note) and signs off the #1237 build (3A scope call)                                               | 0     | todo   | ES1                     |
+| ES3  | Migration: the four tables, RLS, grants, analytics lines, purge and erasure coverage entries; isolation tests for the tables (R1, R13)                                                          | 1     | todo   | ES2                     |
+| ES4  | Sequence assigned in the producer transaction for published outbox events (workflow-engine and entity-engine writers) (R5)                                                                      | 1     | todo   | ES3                     |
+| ES5  | Admin routes, error codes, audit, limits, register entry; route isolation tests (R2, R6, R10, R11, R13)                                                                                         | 1     | todo   | ES3, contract T21       |
+| ES6  | Service routes, approval, the C1 scope check at store and send; service-route isolation tests (R3, R13)                                                                                         | 2     | todo   | ES5, contract T3, #1473 |
+| ES7  | Fan-out from the outbox poller, its own queue and worker: signing with rotation, pinned delivery, retries, attempts, held events, pause, platform switch (R4, R6–R8, R10, R11)                  | 2     | todo   | ES4, ES5                |
+| ES8  | Erasure, purge and retention sweep for the new rows; runbook line (R9)                                                                                                                          | 2     | todo   | ES7                     |
+| ES9  | Delivery list and the health inputs contract R14 reads (R12)                                                                                                                                    | 2     | todo   | ES7                     |
+| ES10 | `docs/third-party-api-design.md`: subscriptions, the envelope, signature verification, receiver rules (dedupe on delivery id, ±5 min on `t`, order by `sequence`), the catalogue (contract T17) | 2     | todo   | ES6                     |
+
+phase gate: all unit, integration and isolation tests pass before the next phase. Every phase touches
+tables, routes, auth or outbound egress, so every phase gets `/security-review`.
+
+## §B Bugs / Backprop Log
+
+| id  | what failed | root cause | promoted to §V? |
+| --- | ----------- | ---------- | --------------- |
+
+---
+
+_spec is source of truth — update as decisions are made_
