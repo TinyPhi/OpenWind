@@ -9,7 +9,7 @@
 ADR-001 (Multitenancy/RLS — tenant-match enforcement here reuses that model).  
 **Supersedes:** —  
 **Superseded by:** —  
-**Amended by:** Amendment 1 (2026-12-23, accepted 2026-12-23); Amendment 2 (2026-12-25, Proposed), at the end of this document
+**Amended by:** Amendment 1 (2026-12-23, accepted 2026-12-23); Amendment 2 (2026-12-25, accepted 2026-12-25), at the end of this document
 
 > **Naming note (2026-12-23).** "Tier 2" means two different things in the accepted ADRs. In ADR-010 it is trusted in-house sibling products with cross-tenant or platform-level access (deferred). In ADR-012 Decision 2 it was a dropped fallback list of approved identities for applications without Zitadel login. Neither is the other.
 
@@ -349,7 +349,7 @@ User erasure pseudonymises a row only when its acting person or actor equals the
 
 ## Amendment 2 (2026-12-25): the integration contract
 
-**Status:** Proposed. Drafted from the integration-contract spec (#1472, PR #1484); the reviewer (abmish)
+**Status:** Accepted (owner, 2026-12-25: approval is acceptance; [decision comment](https://github.com/TinyPhi/OpenWind/issues/1590#issuecomment-8070068815)). Drafted from the integration-contract spec (#1472, PR #1484); the reviewer (abmish)
 recorded a decision on every question and approved the spec at `5fa19bf5` on 2026-12-24
 ([PR #1484](https://github.com/TinyPhi/OpenWind/pull/1484)). Placed 2026-12-25 (#1589). Built so far: the
 `source_slug` column on `registered_services` (#1489), the slug transfer route (#1524), and

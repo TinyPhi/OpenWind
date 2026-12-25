@@ -1,4 +1,4 @@
-## 2026-12-25 — ADR-012 Amendment 2 placed as Proposed (#1589)
+## 2026-12-25 — ADR-012 Amendment 2 placed and accepted (#1589, #1590)
 
 **Session type:** Docs
 **PR:** the one that carries this file
@@ -29,6 +29,11 @@ rest.
 - **Tracker:** the 3A row names the placement and the child issues.
 - **Issues:** the pending work of #1505 is filed as #1589 to #1613, each linked to #1505.
 
+- **Accepted (#1590):** the owner accepted Amendment 2 as written the same day (approval is acceptance; decision
+  comment on #1590). ADR-012's status line and header, the ADR-010 note and the two index cells say accepted, and
+  the Owner decisions log has a 2026-12-25 row. The contract's T1 is done, and its Q-13 row and Questions preamble
+  say so.
+
 ### Verification
 
 - `pnpm check-adr-references`: OK, 30 ADRs, no dead references.
@@ -36,5 +41,4 @@ rest.
 
 ### Not done
 
-- Accepting Amendment 2 is a human decision (#1590); T1 and the Q-13 row close then.
 - The contract's own status stays `review` (#1591).

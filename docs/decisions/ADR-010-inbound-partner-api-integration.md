@@ -142,7 +142,7 @@ under-privilege sibling products:
 
    > **Status (2026-12-23):** not built. There is no `event_subscriptions` table in `packages/db/src/schema`, and `apps/worker/src/connector-outbound-worker.ts` calls it future work. Until it exists, a partner cannot subscribe to platform events; the automation engine's single-URL `webhook` action and the connector runtime (ADR-009) are the only outbound paths.
 
-   > **Note (2026-12-25).** ADR-012 Amendment 2 (Proposed) lets a service key register one subscription in its own tenant, and makes this decision's build (#1237) a prerequisite of the integration contract's event phase.
+   > **Note (2026-12-25).** ADR-012 Amendment 2 (accepted 2026-12-25) lets a service key register one subscription in its own tenant, and makes this decision's build (#1237) a prerequisite of the integration contract's event phase.
 
 4. **Public API versioning is decided now, before Tier 1 has a live external consumer.**
    URL-path versioning (`/v1/...`) for any endpoint intended for Tier 1 consumption — the same
