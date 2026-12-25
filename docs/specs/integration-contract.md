@@ -5,7 +5,7 @@
 
 status: review
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-25
 issue: #1472 (owner of the spec: PrabhuVijit; reviewer: abmish)
 
 ---
@@ -70,8 +70,8 @@ is safe without it.
 
 ## §D Decisions in this spec
 
-The author agreed these on 2026-12-24. The ADR-level ones are drafted as ADR-012 Amendment 2 and wait
-for the reviewer's decisions (see "Questions").
+The author agreed these on 2026-12-24. The ADR-level ones are ADR-012 Amendment 2, placed as Proposed on
+2026-12-25 (#1589) after the reviewer's decisions (see "Questions"); it is not yet accepted.
 
 **D1. One fact, one owner.** The product owns the thing's state and fields. OpenWind owns the work
 item's state, assignee, due date and decision. Neither side writes the other's facts. OpenWind may put
@@ -573,8 +573,8 @@ R8, R10 and R16 of the first draft moved to the split-out specs (§G).
 
 The author (PrabhuVijit) agreed every answer on 2026-12-24. The reviewer (abmish) recorded a decision on
 each, with conditions, in a dated comment on PR #1484 the same day. Those decisions do not accept the
-five split-out specs and do not place ADR-012 Amendment 2. A human places it as Proposed once the
-reviewer has re-reviewed the fixes for their second review, and T1 then closes. Q-5, Q-7, Q-8 and Q-12
+five split-out specs. The reviewer approved the second-review fixes at `5fa19bf5`, and a human placed
+ADR-012 Amendment 2 as Proposed on 2026-12-25 (#1589). T1 closes when it is accepted (#1590). Q-5, Q-7, Q-8 and Q-12
 moved with their features to the split-out specs.
 
 | id   | question                                                                      | answer                                                                                                                                                    | reviewer, 2026-12-24                                                                                                                                                        |
@@ -594,7 +594,7 @@ moved with their features to the split-out specs.
 
 | id  | task                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | phase | status      | depends                     |
 | --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ----------- | --------------------------- |
-| T1  | Reviewer decisions recorded 2026-12-24; reviewer re-reviews the second-review fixes; a human places ADR-012 Amendment 2 as Proposed and accepts it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | 0     | in progress | —                           |
+| T1  | Reviewer decisions recorded 2026-12-24; reviewer approved the fixes at `5fa19bf5`; ADR-012 Amendment 2 placed as Proposed 2026-12-25 (#1589); a human accepts it (#1590)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | 0     | in progress | —                           |
 | T2  | `/spec-review` on this spec; fix blockers; status → review                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | 0     | done        | —                           |
 | T3  | Source block on create and read; slug transfer and release, with registered services **disabled, never hard-deleted** (no `DELETE` route, #1508), and the D3 precedence rule (slug when the item has a `source_system`, `created_by` when it has none) as the one service access check in every third-party route and the service branch of `hasEntityAccess`, and in the actor guards for a service actor; contract version check; duplicate open ref 409 (R1, R2, R11, V3). The `source_slug` column comes from #1489 (agreed 2026-12-24: schema only; T3 adds setting, transfer and release). Only transfer has a route so far (`POST /api-keys/services/:id/transfer-slug`, PR #1524); release has none yet | 1     | todo        | T1, #1473                   |
 | T4  | Copied-field list on the workflow, read-only in OpenWind, size caps, redaction (R3, V2)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | 1     | todo        | T3                          |

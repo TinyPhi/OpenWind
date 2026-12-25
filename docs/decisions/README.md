@@ -38,9 +38,9 @@ status and what amends it. Update it, including the routing table below, in the 
 | [007](ADR-007-rls-workflow-config-tables.md)                     | RLS on workflow config tables              | Accepted                              | —                               | Core          |
 | [008](ADR-008-api-key-credential-lifecycle-hardening.md)         | API key and credential lifecycle hardening | Accepted                              | —                               | 3A            |
 | [009](ADR-009-connector-runtime-webhook-gateway-architecture.md) | Connector runtime and webhook gateway      | Accepted                              | —                               | 3A            |
-| [010](ADR-010-inbound-partner-api-integration.md)                | Inbound partner API                        | Accepted                              | —                               | 3A            |
+| [010](ADR-010-inbound-partner-api-integration.md)                | Inbound partner API                        | Accepted                              | ADR-012 Amendment 2 (Proposed)  | 3A            |
 | [011](ADR-011-plugin-system.md)                                  | Plugin system                              | Accepted                              | —                               | 3B            |
-| [012](ADR-012-third-party-api-ticket-access.md)                  | Third-party API access to tickets          | Accepted                              | Amendment 1                     | 3A            |
+| [012](ADR-012-third-party-api-ticket-access.md)                  | Third-party API access to tickets          | Accepted                              | Amendments 1, 2 (2 Proposed)    | 3A            |
 | [013](ADR-013-unified-rate-limiting-strategy.md)                 | Unified rate limiting                      | Accepted                              | —                               | 3A            |
 | [014](ADR-014-notification-sla-retry-escalation.md)              | Notification SLA, retry, escalation        | Accepted                              | —                               | 3E            |
 | [015](ADR-015-observability-compliance.md)                       | Observability and compliance               | Accepted                              | —                               | 3D            |

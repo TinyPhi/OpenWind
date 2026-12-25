@@ -1,0 +1,37 @@
+## 2026-12-25 — ADR-012 Amendment 2 placed as Proposed (#1589)
+
+**Session type:** Docs
+**PR:** the one that carries this file
+**Branch:** `docs/PLAT-1589-place-adr-012-amendment-2`
+
+The reviewer (abmish) approved the integration contract's second-review fixes at `5fa19bf5` on PR #1484, which
+met the draft's condition for placing it. A human applied the ADR edits; the agent prepared the text and did the
+rest.
+
+### Done
+
+- **ADR-012:** Amendment 2 (decisions C1 to C8) appended as **Proposed**, dated 2026-12-25; the header's
+  **Amended by** names it. The draft text was brought up to date before placing: the status line says what is
+  built (`source_slug` #1489, slug transfer #1524, T20 #1567), the "Order" paragraph is in the past tense because
+  T20 lifted the service-key `transition` gate, Consequences splits done from not started, and
+  `SERVICE_VERB_NOT_YET_AVAILABLE` is out of the error-code list (it is no longer in the code).
+- **ADR-012 Amendment 1:** the status line and the Consequences "Build work" bullet no longer call the service key
+  unbuilt (#1588).
+- **ADR-010:** a dated note under Decision 3 says Amendment 2 lets a service key register one subscription and makes
+  #1237 a prerequisite of the contract's event phase.
+- **`docs/decisions/README.md`:** ADR-010's **Amended by** is `ADR-012 Amendment 2 (Proposed)`, ADR-012's is
+  `Amendments 1, 2 (2 Proposed)`.
+- **Specs:** `docs/specs/adr-012-amendment-2-draft.md` deleted and its row removed from `docs/specs/README.md`;
+  `integration-contract.md` §D, Questions and T1 say the amendment is placed and T1 closes on acceptance.
+- **Tracker:** the 3A row names the placement and the child issues.
+- **Issues:** the pending work of #1505 is filed as #1589 to #1613, each linked to #1505.
+
+### Verification
+
+- `pnpm check-adr-references`: OK, 30 ADRs, no dead references.
+- prettier: clean on every changed file (checked with LF endings; the working copy is CRLF under `autocrlf`).
+
+### Not done
+
+- Accepting Amendment 2 is a human decision (#1590); T1 and the Q-13 row close then.
+- The contract's own status stays `review` (#1591).
