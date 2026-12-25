@@ -35,6 +35,7 @@ const TRIGGER_COLORS: Record<string, string> = {
   "entity.created": "#10b981",
   "entity.assigned": "#3b82f6",
   "entity.updated": "#f59e0b",
+  "entity.due_date_overdue": "#ef4444",
   "schedule.cron": "#6b7280",
   "connector.event": "#ec4899",
 };

@@ -109,6 +109,24 @@ describe("trigger config keys the wizard sends", () => {
     expect(res.status).toBe(201);
   });
 
+  it("accepts an overdue rule scoped to an entity type, and refuses any other key (#1507)", async () => {
+    const ok = await create("entity.due_date_overdue", {
+      entityTypeId: ENTITY_TYPE_ID,
+    });
+    expect(ok.status).toBe(201);
+    expect(storedConfig()).toEqual({ entityTypeId: ENTITY_TYPE_ID });
+
+    const stray = await create("entity.due_date_overdue", {
+      entityTypeId: ENTITY_TYPE_ID,
+      field: "status",
+    });
+    expect(stray.status).toBe(400);
+    const notUuid = await create("entity.due_date_overdue", {
+      entityTypeId: "not-a-uuid",
+    });
+    expect(notUuid.status).toBe(400);
+  });
+
   it("accepts and validates state on an SLA-breached rule", async () => {
     const ok = await create("workflow.sla_breached", {
       workflowId: WORKFLOW_ID,

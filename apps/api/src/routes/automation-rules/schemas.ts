@@ -13,6 +13,7 @@ export const TRIGGER_TYPES = [
   "entity.created",
   "entity.assigned",
   "entity.updated",
+  "entity.due_date_overdue",
 ] as const;
 
 // #684: accepted once but never emitted, so rules using them were silently
@@ -221,6 +222,8 @@ export const TRIGGER_CONFIG_SCHEMAS = {
     .strict(),
   "entity.created": z.object({ entityTypeId, entityType }).strict(),
   "entity.assigned": z.object({ entityTypeId, entityType }).strict(),
+  // docs/specs/due-date.md R4, R10: the worker emits the event once, at the due time.
+  "entity.due_date_overdue": z.object({ entityTypeId, entityType }).strict(),
   "entity.updated": z
     .object({
       entityTypeId,

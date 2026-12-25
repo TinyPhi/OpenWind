@@ -8,7 +8,8 @@ export type TriggerType =
   | "workflow.sla_breached"
   | "field.changed"
   | "entity.created"
-  | "entity.assigned";
+  | "entity.assigned"
+  | "entity.due_date_overdue";
 
 export type ConditionLeaf = {
   id?: string; // local only, for React keys — not validated by automation engine

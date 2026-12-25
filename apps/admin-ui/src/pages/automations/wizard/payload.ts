@@ -14,6 +14,7 @@ const WIZARD_TRIGGERS: ReadonlySet<string> = new Set<TriggerType>([
   "field.changed",
   "entity.created",
   "entity.assigned",
+  "entity.due_date_overdue",
 ]);
 
 // #684: "State entered" and "Field changed" are wizard choices, not API

@@ -6,6 +6,7 @@ const TRIGGER_LABELS: Record<string, string> = {
   "entity.created": "Record created",
   "entity.assigned": "Record assigned",
   "entity.updated": "Record updated",
+  "entity.due_date_overdue": "Overdue",
   "workflow.entered_state": "State entered",
   "field.changed": "Field changed",
   "schedule.cron": "Scheduled",
