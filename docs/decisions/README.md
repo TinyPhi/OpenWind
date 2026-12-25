@@ -59,6 +59,7 @@ status and what amends it. Update it, including the routing table below, in the 
 | [028](ADR-028-workflow-and-entity-type-versioning.md)            | Workflow and entity-type versioning        | Accepted (2026-12-08)                 | —                               | Core          |
 | [029](ADR-029-org-directory.md)                                  | Org directory                              | Accepted (2026-12-21)                 | —                               | Platform      |
 | [030](ADR-030-department-roles-and-module-manifest.md)           | Department roles and module manifest       | Accepted (2026-12-23)                 | —                               | Platform      |
+| [032](ADR-032-identity-provider-adapter.md)                      | Identity provider adapter                  | Proposed                              | —                               | Platform      |
 
 ## Read when touching
 
@@ -138,7 +139,7 @@ Decisions taken by the owner outside the ADR text are recorded here, with where 
 | ADR-021 OQ-9                                       | Open. Owner: the project owner. Trigger: the private review's findings are closed; record the outcome in the ADR.                                                                                                              |
 | ADR-005 issuing-side tender                        | A `/spec` for the issuing side before anything is built. Working default accepted.                                                                                                                                             |
 | ADR-004 module upgrades                            | Not an ADR item: the upgrade runner, upgrade files and CI guard are not built (#1253 open). The version table exists (#1386).                                                                                                  |
-| Identity provider direction                        | Simpler alternatives to Zitadel are being explored. Any change needs a human-written ADR and touches ADR-001, 019, 022 and 029. No decision yet.                                                                               |
+| Identity provider direction                        | Keep Zitadel and put its calls behind a thin adapter in `packages/auth`: ADR-032 (Proposed). Moving to another provider stays out of scope.                                                                                    |
 | ADR-022 Amendment 1, implementation                | Accepted; the build is tracked by #1261 and has not started.                                                                                                                                                                   |
 | ADR-019 Stage 2 gate                               | Stays off. Criterion 21 needs a production-configured environment whose owner and date are TBD, and the gate owner has set no deadline.                                                                                        |
 
