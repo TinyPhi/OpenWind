@@ -29,7 +29,10 @@
 import { sql, inArray } from "drizzle-orm";
 import { db, outboxEvents, setOutboxSweeperRole } from "@platform/db";
 import { logger } from "@platform/logger";
+import { STALE_DUE_DATE_THRESHOLD_MS } from "@platform/entity-engine";
 import { dueDateQueue, dueDateApproachingQueue } from "./queues.js";
+
+export { STALE_DUE_DATE_THRESHOLD_MS };
 
 export type DueDateJobData = {
   outboxEventId: string;
@@ -41,8 +44,6 @@ export type DueDateJobData = {
 
 const BATCH_SIZE = 50;
 const DEFAULT_POLL_INTERVAL_MS = 10_000;
-
-export const STALE_DUE_DATE_THRESHOLD_MS = 48 * 60 * 60 * 1000;
 
 // docs/specs/due-date.md R7 — how far ahead of the due date the
 // "approaching" warning fires.

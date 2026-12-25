@@ -18,18 +18,10 @@ const ALLOWED_SYSTEM_FIELDS = new Set([
   "helpdesk/article.category",
   "helpdesk/comment.body",
   "helpdesk/comment.ticket_id",
-  // Engine-written; also config.readOnly (checked below).
-  "tender/tender.submitted_at",
-  "tender/tender.submitted_by",
 ]);
 
 // Not workflows: comments render in their own panel and have no title.
 const TYPES_WITHOUT_TITLE = new Set(["helpdesk/comment"]);
-
-const READ_ONLY_FIELDS = [
-  "tender/tender.submitted_at",
-  "tender/tender.submitted_by",
-];
 
 // Fields with their own built-in control, left out of the generic field list.
 const VIRTUAL_FIELDS = ["helpdesk/ticket.severity"];
@@ -176,12 +168,12 @@ describe("module seeds — mandatory title and protected fields", () => {
     expect(unexpected).toEqual([]);
   });
 
-  it("marks engine-written fields read-only", () => {
-    const notReadOnly = READ_ONLY_FIELDS.filter((k) => {
-      const row = rows.find((r) => key(r) === k);
-      return !row || !/"readOnly"\s*:\s*true/.test(row.config);
-    });
-    expect(notReadOnly).toEqual([]);
+  it("seeds no field that claims to be engine-written", () => {
+    // Nothing on the server writes a field, and `readOnly` is only a form hint, so a seeded
+    // "engine-written" field stays empty (tender's submitted_at/by, #1455). Read such times
+    // from the transition history instead.
+    const claimed = rows.filter((r) => /"readOnly"\s*:\s*true/.test(r.config));
+    expect(claimed.map(key)).toEqual([]);
   });
 
   it("marks fields with a built-in control virtual", () => {

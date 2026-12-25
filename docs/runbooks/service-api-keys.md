@@ -10,8 +10,10 @@
 
 Why this matters (ADR-012 Amendment 1 S7):
 
-- `contact_email` is intentionally **excluded from user data exports** and user erasure because it is operational contact metadata for the service, not a person's profile record.
+- `contact_email` is intentionally **excluded from user data exports** because it is operational contact metadata for the service, not a person's profile record.
 - If a personal email address were entered by mistake, update it immediately via `PATCH /api-keys/services/:id` to a shared team/role alias.
+- **On user erasure** (G-1, #1473), a `contact_email` equal to the erased member's email (case and surrounding spaces ignored) is replaced with `[REDACTED]`, and the audit log gets a `registered_service` `updated` entry with `reason: "contact_email_erased"` for each such service. Search the Access Log for that reason and set a role mailbox on each service. Only the member's **current** email is matched: a person with no membership in the organisation has no email on record there, and an earlier address, a `+tag` variant or an alias of the same mailbox is not caught. When an erasure request names other addresses, check every service's contact by hand (`GET /api-keys/services`) and change any that match.
+- **After redaction the service has no outside contact.** The key-expiry notice skips a contact that is not an address, so only the key's creator or the tenant's admins are told until an admin sets a new role mailbox.
 
 ## Day-to-Day Operations
 
@@ -23,7 +25,7 @@ All mutating operations require a signed-in tenant admin (`apikey:` callers are 
   - an existing active `serviceId`, or
   - inline `serviceName`, `serviceContactEmail` (role mailbox), and optional `sourceSlug` (`^[a-z0-9-]{1,64}$`).
 - Service keys have a 365-day lifetime (`API_KEY_SERVICE_TTL_DAYS` in `@platform/auth`).
-- The existing `api-key-expiry-worker` sends expiry notices at 14 days and 3 days before expiration **to the key's creator** (or current tenant admins if the creator is gone). Emailing `registered_services.contact_email` directly (Q-A2) is tracked as a follow-up on `#1473`.
+- The `api-key-expiry-worker` sends expiry notices at 14 days and 3 days before expiration **to the key's creator** (or current tenant admins if the creator is gone), in-app and by e-mail. For a service key it also e-mails `registered_services.contact_email` (Q-A2, `#1473`). The contact is read when the e-mail goes out, gets the e-mail only (no in-app notice), is skipped when it is an address one of those people already receives, and is skipped while the service is `disabled` or when the stored value is not an e-mail address (an erased contact); the creator or admins are still told. The contact's e-mail has its own wording: it names the service and the expiry date, asks the reader to have an OpenWind administrator rotate the key, and has no link, because a role mailbox has no account to open the admin UI with. It is sent separately, after the people's e-mail, and is best-effort: a failed send (for example a temporary error at the mail provider) is logged and **not retried**, because a retry would resend to the people. The 3-day notice is the second chance; if the error log shows `service contact e-mail failed`, tell the contact directly. With outbound e-mail switched off, the contact gets nothing.
 
 ### Rotating keys
 
@@ -36,6 +38,7 @@ All mutating operations require a signed-in tenant admin (`apikey:` callers are 
 - Disable immediately via `PATCH /api-keys/services/:id` with `{ "status": "disabled" }`.
 - Every key linked to the service is rejected with `401` on auth lookup immediately, and its `source_slug` stays reserved.
 - **Warning:** re-enabling a disabled service (`status: "active"`) **brings its same existing keys back to life**. For a suspected key compromise, always use `POST /api-keys/:id/emergency-rotate` (zero grace) instead of relying on disable/re-enable.
+- Re-enabling asks for confirmation (G-3, #1473). If the service has any unrevoked, unexpired key, `PATCH` with `{ "status": "active" }` returns `409 REACTIVATION_CONFIRMATION_REQUIRED` with `keyCount` and `keys` (each live key's `id`, `name` and `lastUsedAt`, most recently used first, at most 50) and changes nothing. Revoke any key you do not trust first (`DELETE /api-keys/:id`; emergency-rotate refuses a disabled service), then resend with `{ "status": "active", "confirmReactivateKeys": true }`. The response's `reactivatedKeyCount` and the audit entry's `metadata.reactivatedKeyCount` record how many keys came back.
 
 ### Transferring a `source_slug` to a successor service
 

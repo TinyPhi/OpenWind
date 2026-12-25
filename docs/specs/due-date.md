@@ -27,16 +27,16 @@ automatic signals hang off it, both separate from the SLA outbox and scheduler:
 
 ## §C Constraints
 
-| constraint    | value                                                                                                                                                                                                                                                                                                                                          |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| stack         | Hono API, Drizzle/Postgres, BullMQ, apps/admin-ui                                                                                                                                                                                                                                                                                              |
-| durability    | own outbox rows, poller and queues, modelled on `sla-scheduler.ts` and `alert-scheduler.ts`; `sla-scheduler.ts` and `sla-breacher.ts` are never touched                                                                                                                                                                                        |
-| RLS           | no new table (the column lives on `entity_instances`); outbox rows use the existing `outbox_events` policy                                                                                                                                                                                                                                     |
-| timezone      | the browser reads and writes local time; the API takes and stores UTC (ISO 8601)                                                                                                                                                                                                                                                               |
-| poll interval | `due-date-scheduler.ts` polls every 10 s, 50 rows at a time                                                                                                                                                                                                                                                                                    |
-| constants     | `STALE_DUE_DATE_THRESHOLD_MS` = 48 h; `DUE_DATE_APPROACHING_LEAD_MS` = 2 days. Neither is a setting                                                                                                                                                                                                                                            |
-| out of scope  | per-ticket reminder offsets; recurrence; audit-log entries for due date edits (same reasoning as ticket alerts; open question for the owner, 2026-12-24: the due date is now mandatory and drives overdue counts, so whether edits should be audited is not decided); merging with the SLA or ticket-alert code paths; an overdue notification |
-| related specs | [mandatory-ticket-fields](mandatory-ticket-fields.md) decides whether a due date must exist and which values are accepted; this spec covers what a due date does once it is set                                                                                                                                                                |
+| constraint    | value                                                                                                                                                                                                                               |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| stack         | Hono API, Drizzle/Postgres, BullMQ, apps/admin-ui                                                                                                                                                                                   |
+| durability    | own outbox rows, poller and queues, modelled on `sla-scheduler.ts` and `alert-scheduler.ts`; `sla-scheduler.ts` and `sla-breacher.ts` are never touched                                                                             |
+| RLS           | no new table (the column lives on `entity_instances`); outbox rows use the existing `outbox_events` policy                                                                                                                          |
+| timezone      | the browser reads and writes local time; the API takes and stores UTC (ISO 8601)                                                                                                                                                    |
+| poll interval | `due-date-scheduler.ts` polls every 10 s, 50 rows at a time                                                                                                                                                                         |
+| constants     | `STALE_DUE_DATE_THRESHOLD_MS` = 48 h; `DUE_DATE_APPROACHING_LEAD_MS` = 2 days. Neither is a setting                                                                                                                                 |
+| out of scope  | per-ticket reminder offsets; recurrence; merging with the SLA or ticket-alert code paths; an overdue notification. (Audit entries for due date edits were out of scope until the owner decided on 2026-12-25 that they are in: R9.) |
+| related specs | [mandatory-ticket-fields](mandatory-ticket-fields.md) decides whether a due date must exist and which values are accepted; this spec covers what a due date does once it is set                                                     |
 
 ## §I Interfaces
 
@@ -109,7 +109,7 @@ R4: Passing the due date fires an overdue event, separate from SLA.
 ✓ at the due time the worker writes `entity.due_date_overdue` only if the ticket still exists, is not archived, and its `due_date` still equals the scheduled value
 ✓ rules configured on that trigger run through the outbox poller; with no rule, nothing visible happens
 ✓ a scheduled event the scheduler first sees more than 48 h after the later of its due date and the time it was written is marked delivered and never fires; one less than 48 h late by that measure fires at once (no dead-letter row, unlike SLA). A row written after its due date, such as a restore of a ticket already past due, fires at once however long ago the date was (§B2, #1509)
-✓ a sub-ticket created through the child ticket path (UI, API, automation `create_child`, third-party children) writes its `entity.due_date_scheduled` row in the same transaction, like any ticket (§B1, #1501)
+✓ a sub-ticket created through the child ticket path (UI, API, automation `create_child`, third-party children) writes its `entity.due_date_scheduled` row in the same transaction, like any ticket, unless its due date is already more than 48 h in the past: that path alone accepts a past date (create, bulk create and edit refuse one), and such a date is not scheduled (§B1, §B6, #1501, #1530)
 ✓ the worker writes one `entity.due_date_overdue` event per ticket and due date; a replayed or duplicate job writes no second one (§B3, #1503)
 
 R5: Editing a due date replaces the pending events; none is stale or doubled.
@@ -133,6 +133,15 @@ R8: The due date is visible where people work.
 ✓ the ticket page shows an editable due date to the people who may edit it, and does not offer an empty value
 ✓ the personal dashboard lists the soonest due dates (20 at most) and marks overdue ones
 ✓ the overview counts tickets overdue only while they are not in a terminal state
+
+R9: Every due date edit is audited.
+✓ an edit that changes a ticket's due date writes one `updated` audit entry in the same transaction, naming the person who made it, the old date and the new date (`dueDate` in the before and after snapshots) and the time
+✓ this holds for a single edit with fields, a single edit of only the due date, and both bulk shapes (#1507)
+✓ an edit that leaves the due date alone, or writes the same value, adds no due date to its entry, and a same-value write adds no entry
+✓ an assignee or state change on its own writes no new audit entry; that is unchanged
+
+R10: An admin can build a rule on the overdue event without the API.
+✓ the automation wizard lists the overdue trigger, and its text says the rule fires once, at the due time, and never for a ticket whose due date is edited before then
 
 ## §V Invariants
 
@@ -166,6 +175,9 @@ Phases 1 to 3 below shipped with #347. T14 to T16 were gaps found on 2026-12-24 
 | T14 | Child ticket path writes `entity.due_date_scheduled` on create (R4, #1501)               | —     | done   | T4      |
 | T15 | `restoreEntity` schedules again for every restored ticket with a due date (R6, #1509)    | —     | done   | T4      |
 | T16 | Record that an overdue event was written, so a replayed job writes no second one (#1503) | —     | done   | T10     |
+| T17 | Child ticket path skips a due date over 48 hours past on create (R4, #1530)              | —     | done   | T14     |
+| T18 | Audit every due date edit with who, the old and the new date (R9, #1507)                 | —     | done   | T3      |
+| T19 | Admin UI: the automation wizard offers the overdue trigger (R10, #1507)                  | —     | done   | T7      |
 
 phase gate: unit and integration tests pass before advancing a phase.
 
@@ -178,8 +190,9 @@ Found 2026-12-24 by reading the code against the original spec. None is reported
 | B1  | Fixed. Sub-tickets never fired overdue or approaching events (#1501). Every ticket must have a due date, including sub-tickets, but only the entity engine writes the scheduled row.                                                                                                                                                                           | `createChildRelation` in `child-relations.ts` inserts `dueDate` directly and does not call `rescheduleDueDate` (private to `engine.ts`). No test covers it. Changing the date later through `updateEntity` does schedule. | yes (§V, third bullet) |
 | B2  | Fixed. A restored ticket fired nothing until its due date was edited (#1502), and one already past due was not re-armed. Both are now armed, and the scheduler counts lateness from when the row was written, so a ticket restored past due fires its overdue event at once (#1509). One already fired for that due date before the archive fires no second.   | `restoreEntity` in `archive.ts` does not touch outbox rows.                                                                                                                                                               | no                     |
 | B3  | Fixed. The original spec said replaying an already-fired job is a no-op (#1503). It is not: the overdue and approaching workers write their event whenever their checks pass, and records nothing. A job is run once in normal operation (the job id is unique and the write is in one transaction), so this shows only on a manual replay or a Redis restore. | no per-ticket record of "overdue already fired"                                                                                                                                                                           | no                     |
-| B4  | The overdue trigger has no entry in the admin UI's automation wizard (no reference to it under `apps/admin-ui`), and no seeded module uses it. It can be used only through the API.                                                                                                                                                                            | the trigger was added in the API and engine only                                                                                                                                                                          | no                     |
+| B4  | Fixed (#1507). The overdue trigger had no entry in the admin UI's automation wizard, and the API refused it as a rule trigger, so no admin could build a rule on it; no seeded module used it.                                                                                                                                                                 | the trigger was added to the engine only, never to the API's trigger list or the wizard                                                                                                                                   | no                     |
 | B5  | Code comments cite `ui-feature-checklist-and-rules.md §2.8` for the approaching rule; that file is not in the repository. The rule is now written down in R7 above, and the four comments on the approaching rule cite it.                                                                                                                                     | the file was removed or never committed                                                                                                                                                                                   | no                     |
+| B6  | Fixed. A sub-ticket created with a due date over 48 hours in the past fired overdue at once after #1530. Create, bulk create and edit refuse a past date, so only this path could write one (#1530 G-1). Such a date is no longer scheduled.                                                                                                                   | the child ticket path had no past-date check, and the scheduler's stale rule (48 hours) was only applied to rows already written                                                                                          | no                     |
 
 ---
 

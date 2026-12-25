@@ -292,6 +292,11 @@ function validateDueDateAfterCreation(
 // without letting a ticket start with its SLA clock visibly in the past.
 const CREATE_DUE_DATE_GRACE_MS = 15_000;
 
+// A due date more than this far in the past is never scheduled on create, and the worker's
+// scheduler drops a row this late as stale. One value, so the two cannot drift apart
+// (docs/specs/due-date.md R4).
+export const STALE_DUE_DATE_THRESHOLD_MS = 48 * 60 * 60 * 1000;
+
 // Create-path counterpart of validateDueDateAfterCreation: the entity is
 // being created now, so "after creation" means "not in the past", with the
 // grace margin above.
@@ -1153,11 +1158,11 @@ export async function updateEntity(
         });
       }
 
-      // ui-feature-checklist-and-rules.md §2.5 — a genuine custom-field edit
-      // notifies creator + assignedTo. Deliberately excludes the case where
-      // `changed` contains ONLY the synthetic "assignedTo"/"state" pseudo-keys
-      // above — those are entity.assigned's and workflow.transitioned's jobs
-      // respectively (§2.4), and firing both here too would double-notify.
+      // A genuine custom-field edit notifies creator + assignedTo. Deliberately
+      // excludes the case where `changed` contains ONLY the synthetic
+      // "assignedTo"/"state" pseudo-keys above — those are entity.assigned's and
+      // workflow.transitioned's jobs respectively, and firing both here too would
+      // double-notify.
       const realFieldKeys = Object.keys(changed).filter(
         (k) => k !== "assignedTo" && k !== "state",
       );
@@ -1195,15 +1200,23 @@ export async function updateEntity(
       resourceType: entityType.name,
       resourceId: instanceId,
       action: "updated",
-      beforeSnapshot: lineItemsAuditSnapshots(
-        allFields,
-        existing.fields as Record<string, unknown>,
-        row.fields as Record<string, unknown>,
+      beforeSnapshot: withDueDateChange(
+        lineItemsAuditSnapshots(
+          allFields,
+          existing.fields as Record<string, unknown>,
+          row.fields as Record<string, unknown>,
+        ),
+        existing.dueDate,
+        row.dueDate,
       ).before,
-      afterSnapshot: lineItemsAuditSnapshots(
-        allFields,
-        existing.fields as Record<string, unknown>,
-        row.fields as Record<string, unknown>,
+      afterSnapshot: withDueDateChange(
+        lineItemsAuditSnapshots(
+          allFields,
+          existing.fields as Record<string, unknown>,
+          row.fields as Record<string, unknown>,
+        ),
+        existing.dueDate,
+        row.dueDate,
       ).after,
       entityFields: allFields.map((f) => ({
         name: f.name,
@@ -1425,6 +1438,36 @@ export async function updateEntity(
           },
         });
       }
+    }
+
+    // This branch writes no audit entry for an assignee or state change, and keeps it that way.
+    // A due date edit is audited (docs/specs/due-date.md R9): who, the old and the new date.
+    if (existing.dueDate?.getTime() !== row.dueDate?.getTime()) {
+      const [dueEntityType, dueAllFields] = await Promise.all([
+        loadEntityType(db, existing.entityTypeId, tenantId),
+        loadEntityFields(db, existing.entityTypeId, tenantId),
+      ]);
+      const dueSnapshots = withDueDateChange(
+        { before: {}, after: {} },
+        existing.dueDate,
+        row.dueDate,
+      );
+      await fireEntityAuditHook({
+        db,
+        tenantId,
+        actorId: input.actorId ?? "system",
+        actorType:
+          input.actorType ?? (input.actorId !== undefined ? "user" : "system"),
+        resourceType: dueEntityType.name,
+        resourceId: instanceId,
+        action: "updated",
+        beforeSnapshot: dueSnapshots.before,
+        afterSnapshot: dueSnapshots.after,
+        entityFields: dueAllFields.map((f) => ({
+          name: f.name,
+          sensitivity: f.sensitivity,
+        })),
+      });
     }
 
     return rowToShapedInstance(db, tenantId, row, true);
@@ -2105,6 +2148,37 @@ async function rowToShapedInstance(
   return instance;
 }
 
+/**
+ * A due date lives on the instance row, not in `fields`, so the audit snapshots never held it
+ * (docs/specs/due-date.md R9). Adds it, old and new, only when the edit changed it, so the entry of
+ * an edit that leaves it alone looks as before.
+ */
+function withDueDateChange(
+  snapshots: {
+    before: Record<string, unknown> | null;
+    after: Record<string, unknown> | null;
+  },
+  oldDue: Date | null,
+  newDue: Date | null,
+): {
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+} {
+  if ((oldDue?.getTime() ?? null) === (newDue?.getTime() ?? null)) {
+    return snapshots;
+  }
+  return {
+    before: {
+      ...(snapshots.before ?? {}),
+      dueDate: oldDue?.toISOString() ?? null,
+    },
+    after: {
+      ...(snapshots.after ?? {}),
+      dueDate: newDue?.toISOString() ?? null,
+    },
+  };
+}
+
 /** Audit snapshots for a record that may hold tables, without a field query when it cannot. */
 async function auditSnapshotsFor(
   db: DbOrTx,
@@ -2753,8 +2827,16 @@ export async function bulkUpdateEntities(
             resourceType: entityType.name,
             resourceId: id,
             action: "updated",
-            beforeSnapshot: snapshots.before,
-            afterSnapshot: snapshots.after,
+            beforeSnapshot: withDueDateChange(
+              snapshots,
+              existing.dueDate,
+              row.dueDate,
+            ).before,
+            afterSnapshot: withDueDateChange(
+              snapshots,
+              existing.dueDate,
+              row.dueDate,
+            ).after,
             entityFields: allFields.map((f) => ({
               name: f.name,
               sensitivity: f.sensitivity,
@@ -2887,8 +2969,16 @@ export async function bulkUpdateEntities(
             resourceType: bulkEntityType.name,
             resourceId: id,
             action: "updated",
-            beforeSnapshot: snapshots.before,
-            afterSnapshot: snapshots.after,
+            beforeSnapshot: withDueDateChange(
+              snapshots,
+              existing.dueDate,
+              row.dueDate,
+            ).before,
+            afterSnapshot: withDueDateChange(
+              snapshots,
+              existing.dueDate,
+              row.dueDate,
+            ).after,
             entityFields: bulkAllFields.map((f) => ({
               name: f.name,
               sensitivity: f.sensitivity,

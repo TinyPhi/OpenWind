@@ -28,8 +28,8 @@ export type CreateReferenceLinkInput = {
   actorId?: string | null;
 };
 
-// ui-feature-checklist-and-rules.md §3.1/§3.2 — linking/unlinking must log a
-// workflow_events row on BOTH tickets involved, not just a server log line.
+// Linking and unlinking must log a workflow_events row on BOTH tickets
+// involved, not just a server log line.
 // Mirrors apps/api/src/lib/emit-access-event.ts's resolveWorkflowContext
 // (child tickets may have a null workflowId of their own; walk up to the
 // parent's) — duplicated rather than imported since entity-engine's

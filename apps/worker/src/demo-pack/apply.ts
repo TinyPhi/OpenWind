@@ -19,7 +19,7 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { writeAuditEntry } from "@platform/audit";
-import { readUserRoles } from "@platform/auth";
+import { readUserRoles, readUserState } from "@platform/auth";
 import {
   db,
   entityFields,
@@ -683,6 +683,8 @@ const TENANT_ADMIN_ROLE = "admin";
  * Amendment 2, Decision 4), so it must hold the tenant admin role. Roles live in Zitadel, not in
  * tenant_users. Anything short of a complete role list that shows the role refuses the apply.
  */
+const ACTIVE_USER_STATE = "USER_STATE_ACTIVE";
+
 async function assertOwnerIsTenantAdmin(
   tenantId: string,
   ownerUserId: string,
@@ -709,6 +711,20 @@ async function assertOwnerIsTenantAdmin(
   ) {
     throw new PackApplyError([
       `owner "${ownerUserId}" is not an admin of tenant ${tenantId}`,
+    ]);
+  }
+  // A grant outlives a deactivated or locked account, so the roles alone do not show a usable owner.
+  // readUserState is not scoped to an organisation: it is safe only because the org-scoped roles
+  // check above has already refused a user from any other organisation. Keep the two together.
+  const user = await readUserState(ownerUserId);
+  if (!user.complete) {
+    throw new PackApplyError([
+      `could not read the state of --owner "${ownerUserId}" from Zitadel, so it cannot be checked as an active user; try again`,
+    ]);
+  }
+  if (user.state !== ACTIVE_USER_STATE) {
+    throw new PackApplyError([
+      `owner "${ownerUserId}" is not an active Zitadel user (state: ${user.state ?? "not found"})`,
     ]);
   }
 }

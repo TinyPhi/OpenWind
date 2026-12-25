@@ -108,6 +108,12 @@ export type ActorCondition =
    */
   | { op: "actor_is_creator" }
   /**
+   * The actor is the user the record is assigned to ("only the assignee may start or submit it").
+   * An unassigned record satisfies it for nobody. Use this, never `not` around a rule that means
+   * "anyone but the assignee": actor rules cannot sit under `not`.
+   */
+  | { op: "actor_is_assignee" }
+  /**
    * The actor has not already acted on this instance ("each stage needs a different person").
    * With `states`, only earlier transitions that left one of those states count.
    */
@@ -127,6 +133,8 @@ export interface ActorContext {
   actorId: string | null;
   /** The user who created the record, or null if it was not created by a user. */
   createdBy: string | null;
+  /** The user the record is assigned to, or null when it is unassigned. */
+  assignedTo: string | null;
   /**
    * Users who already performed a transition on this instance, with the state each one left.
    * Undefined when the context was not loaded, which fails any rule that needs it.

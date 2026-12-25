@@ -1,9 +1,10 @@
 import { z } from "zod";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, or, sql } from "drizzle-orm";
 import { requireAuth, requireRole, requireIntrospection } from "@platform/auth";
 import {
   withTenantContext,
   registeredServices,
+  apiKeys,
   isUniqueViolation,
 } from "@platform/db";
 import { writeAuditEntry } from "@platform/audit";
@@ -18,6 +19,9 @@ const UpdateRegisteredServiceSchema = z
     // be disabled immediately (revoking all of its keys on auth lookup) while
     // keeping its row and source_slug reserved.
     status: z.enum(["active", "disabled"]).optional(),
+    // G-3 (#1473): re-enabling a disabled service brings its unrevoked,
+    // unexpired keys back into use, so the caller must confirm it explicitly.
+    confirmReactivateKeys: z.boolean().optional(),
   })
   .refine(
     (v) =>
@@ -27,8 +31,15 @@ const UpdateRegisteredServiceSchema = z
     { message: "At least one of name, contactEmail, or status is required" },
   );
 
+// keyCount stays exact; the list is capped so the 409 body stays small.
+const REACTIVATION_KEY_LIST_LIMIT = 50;
+
+// A malformed id would reach Postgres as a uuid cast and fail with 22P02 (a 500).
+const ServiceIdParamSchema = z.object({ id: z.guid() });
+
 const TransferSlugSchema = z.object({
-  targetServiceId: z.string().uuid(),
+  // The same check as the :id param, so a service id is accepted or refused alike in both places.
+  targetServiceId: z.guid(),
 });
 
 function refuseApiKeyCaller(userId: string): boolean {
@@ -78,9 +89,10 @@ export const updateRegisteredServiceHandler = factory.createHandlers(
   requireAuth(),
   requireRole("admin"),
   requireIntrospection(),
+  zValidator("param", ServiceIdParamSchema),
   zValidator("json", UpdateRegisteredServiceSchema),
   async (c) => {
-    const id = c.req.param("id") ?? "";
+    const { id } = c.req.valid("param");
     const { tenantId, userId } = c.get("auth");
     if (refuseApiKeyCaller(userId)) {
       return c.json(
@@ -110,9 +122,44 @@ export const updateRegisteredServiceHandler = factory.createHandlers(
             eq(registeredServices.tenantId, tenantId),
           ),
         )
+        .for("update")
         .limit(1);
 
       if (!existing) return { error: "not_found" as const };
+
+      const reactivating =
+        input.status === "active" && existing.status === "disabled";
+      let reactivatedKeyCount: number | undefined;
+      if (reactivating) {
+        const liveKeys = and(
+          eq(apiKeys.tenantId, tenantId),
+          eq(apiKeys.serviceId, id),
+          isNull(apiKeys.revokedAt),
+          or(isNull(apiKeys.expiresAt), gt(apiKeys.expiresAt, sql`now()`)),
+        );
+        const [row] = await tx
+          .select({ count: sql<number>`count(*)::int` })
+          .from(apiKeys)
+          .where(liveKeys);
+        reactivatedKeyCount = row?.count ?? 0;
+        if (reactivatedKeyCount > 0 && input.confirmReactivateKeys !== true) {
+          const keys = await tx
+            .select({
+              id: apiKeys.id,
+              name: apiKeys.name,
+              lastUsedAt: apiKeys.lastUsedAt,
+            })
+            .from(apiKeys)
+            .where(liveKeys)
+            .orderBy(sql`${apiKeys.lastUsedAt} desc nulls last`)
+            .limit(REACTIVATION_KEY_LIST_LIMIT);
+          return {
+            error: "confirmation_required" as const,
+            keyCount: reactivatedKeyCount,
+            keys,
+          };
+        }
+      }
 
       let updated;
       try {
@@ -172,12 +219,26 @@ export const updateRegisteredServiceHandler = factory.createHandlers(
           contactEmail: updated.contactEmail,
           status: updated.status,
         },
+        ...(reactivatedKeyCount !== undefined
+          ? { metadata: { reactivatedKeyCount } }
+          : {}),
       });
 
-      return { updated };
+      return { updated, reactivatedKeyCount };
     });
 
     if ("error" in result) {
+      if (result.error === "confirmation_required") {
+        return c.json(
+          {
+            error: "REACTIVATION_CONFIRMATION_REQUIRED",
+            message: `Re-enabling this service brings ${result.keyCount} unrevoked API key(s) back into use. Revoke any compromised key first, then resend with confirmReactivateKeys: true.`,
+            keyCount: result.keyCount,
+            keys: result.keys,
+          },
+          409,
+        );
+      }
       if (result.error === "name_in_use") {
         return c.json(
           {
@@ -196,7 +257,14 @@ export const updateRegisteredServiceHandler = factory.createHandlers(
       );
     }
 
-    return c.json({ data: result.updated });
+    return c.json({
+      data: {
+        ...result.updated,
+        ...(result.reactivatedKeyCount !== undefined
+          ? { reactivatedKeyCount: result.reactivatedKeyCount }
+          : {}),
+      },
+    });
   },
 );
 
@@ -214,9 +282,10 @@ export const transferRegisteredServiceSlugHandler = factory.createHandlers(
   requireAuth(),
   requireRole("admin"),
   requireIntrospection(),
+  zValidator("param", ServiceIdParamSchema),
   zValidator("json", TransferSlugSchema),
   async (c) => {
-    const sourceId = c.req.param("id") ?? "";
+    const { id: sourceId } = c.req.valid("param");
     const { tenantId, userId } = c.get("auth");
     if (refuseApiKeyCaller(userId)) {
       return c.json(

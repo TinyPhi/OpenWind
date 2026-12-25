@@ -1,7 +1,8 @@
 /**
  * docs/specs/due-date.md R4 and R6, B1 and B2 (#1501, #1502), against a real database: a due date
  * is scheduled on every path that writes one.
- * - a sub-ticket created with a due date writes one pending `entity.due_date_scheduled` row;
+ * - a sub-ticket created with a due date writes one pending `entity.due_date_scheduled` row,
+ *   unless the date is already over 48 hours past (#1530 G-1);
  * - restoring an archived ticket writes a fresh row for it and for each restored descendant that has
  *   a due date, one already past included (the scheduler then fires its overdue event at once),
  *   and none for one that never had a date.
@@ -136,6 +137,25 @@ describe("due date scheduling on a sub-ticket (#1501)", () => {
   it("writes one pending scheduled row when a sub-ticket is created with a due date", async () => {
     const parentId = await newParent();
     const due = inDays(3);
+
+    const childId = await newChild(parentId, due);
+
+    const pending = await pendingScheduled(childId);
+    expect(pending).toHaveLength(1);
+    expect(pending[0]!.getTime()).toBe(due.getTime());
+  });
+
+  it("writes no scheduled row for a sub-ticket created with a due date over 48 hours in the past", async () => {
+    const parentId = await newParent();
+
+    const childId = await newChild(parentId, new Date(Date.now() - 10 * DAY));
+
+    expect(await pendingScheduled(childId)).toHaveLength(0);
+  });
+
+  it("still writes a scheduled row for a sub-ticket created with a due date under 48 hours in the past", async () => {
+    const parentId = await newParent();
+    const due = new Date(Date.now() - DAY);
 
     const childId = await newChild(parentId, due);
 
