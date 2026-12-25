@@ -15,6 +15,10 @@ only; the ADR amends ADR-006 through a short Amendment 2.
   accepted limitation.
 - The ADR index gains the ADR-033 row and a routing row; the next free number is 034.
 
+- The review on #1624 added the sixth scan status (`deleted`), tied the file rule to `isServableScanStatus`, named the open records the behaviour
+  change refuses, and linked Q3 to evidence-on-close Q-8. The owner chose, on 2026-12-25, that a caller sees only the steps their role can
+  take; a step blocked only by a missing role is folded into "waiting on someone else" (Decision 3), and ADR-006 Amendment 2 says the same.
+
 ## Verified
 
 - `getAvailableTransitions` and `executeTransition` in `packages/workflow-engine/src/engine.ts`: the guard order, the type-blind required-field
@@ -26,5 +30,4 @@ only; the ADR amends ADR-006 through a short Amendment 2.
 ## Not done
 
 - No code in this pull request. The build follows the next-steps spec (pull request #1583) after acceptance.
-- The spec still says "infected or failed" for the file states; it moves to the real status names, and records the three decisions above, in a
-  follow-up to #1583.
+- The next-steps spec (R1, R7, V7) follows the "only steps their role can take" rule in a follow-up pull request after ADR-033 is accepted.

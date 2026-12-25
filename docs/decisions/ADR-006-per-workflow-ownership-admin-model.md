@@ -313,5 +313,6 @@ Creator-based gating on transitions now exists in a different form: the actor-aw
 ADR-033 adds `GET /entities/:id/next-steps`, which tells the caller which transitions they may take, which need input and which
 are blocked, with a reason code. It reads access the way the transitions list does (`hasEntityAccess`) and reports the guards as
 they are. Known gap 1 therefore stays an accepted limitation: a person who holds an access grant but not a role the transition
-lists sees that step as `blocked` with `ROLE_MISSING`, because the guards still ignore `__accessUsers`. An ownership or access
+lists is not offered that step, because the guards still ignore `__accessUsers`; it is folded into "waiting on someone else", and
+a refusal carries `ROLE_MISSING`. An ownership or access
 grant changes who can read a record and who may be waited on, not which transitions are open.
