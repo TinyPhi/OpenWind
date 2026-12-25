@@ -45,6 +45,7 @@ const {
   emitAccessEvent,
   emitAccessRequestSubmitted,
   emitFileDownloaded,
+  emitFileViewed,
   emitFileDeleted,
 } = await import("./emit-access-event.js");
 
@@ -212,6 +213,39 @@ describe("emitFileDownloaded (§3.4)", () => {
       "file-1",
       "report.pdf",
     );
+
+    expect(workflowEventInserts.length).toBe(0);
+  });
+});
+
+describe("emitFileViewed (#1580)", () => {
+  beforeEach(() => {
+    workflowEventInserts.length = 0;
+    outboxEventInserts.length = 0;
+    instanceRow = { workflowId: "wf-1", currentState: "open" };
+  });
+
+  it("writes a file_viewed workflow_events row, never an outbox event", async () => {
+    await emitFileViewed("t-aaa", "inst-1", "u-viewer", "file-1", "report.pdf");
+
+    expect(workflowEventInserts.length).toBe(1);
+    expect(workflowEventInserts[0]).toMatchObject({
+      tenantId: "t-aaa",
+      instanceId: "inst-1",
+      actorId: "u-viewer",
+      metadata: {
+        type: "file_viewed",
+        fileId: "file-1",
+        originalName: "report.pdf",
+      },
+    });
+    expect(outboxEventInserts.length).toBe(0);
+  });
+
+  it("writes nothing when the instance has no resolvable workflow", async () => {
+    instanceRow = { workflowId: null, currentState: null };
+
+    await emitFileViewed("t-aaa", "inst-1", "u-viewer", "file-1", "report.pdf");
 
     expect(workflowEventInserts.length).toBe(0);
   });
