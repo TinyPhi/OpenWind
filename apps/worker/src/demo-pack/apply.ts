@@ -39,6 +39,7 @@ import {
 import { createEntity } from "@platform/entity-engine";
 import { executeTransition } from "@platform/workflow-engine";
 import { logger } from "@platform/logger";
+import { installedModuleSlugs } from "../installed-modules.js";
 import { suppressOutboxEventsWrittenByThisTransaction } from "../sandbox-module-data-seed.js";
 import {
   applyAutomationRules,
@@ -165,9 +166,7 @@ export async function assertApplicableTenant(
     ]);
   }
   const config = (tenant.config ?? {}) as Record<string, unknown>;
-  const installed = Array.isArray(config["installed_modules"])
-    ? (config["installed_modules"] as unknown[]).map(String)
-    : [];
+  const installed = installedModuleSlugs(config);
   const missing = requiresModules.filter((m) => !installed.includes(m));
   if (missing.length > 0) {
     throw new PackApplyError([

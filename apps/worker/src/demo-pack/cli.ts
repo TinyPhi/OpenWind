@@ -18,6 +18,7 @@ import {
   assertApplicableTenant,
   type ApplyResult,
 } from "./apply.js";
+import { installedModuleSlugs } from "../installed-modules.js";
 import { grantPersonaRoles, type GrantOutcome } from "./grant-roles.js";
 import { verifyPack } from "./verify.js";
 import { PackApplyError } from "./apply-config.js";
@@ -102,9 +103,7 @@ async function wipeTenant(tenantId: string): Promise<void> {
     .where(eq(tenants.id, tenantId))
     .limit(1);
   const config = (tenant?.config ?? {}) as Record<string, unknown>;
-  const installed = Array.isArray(config["installed_modules"])
-    ? config["installed_modules"]
-    : [];
+  const installed = installedModuleSlugs(config);
   if (installed.length > 0) {
     throw new PackApplyError([
       `--wipe refused: this sandbox has core modules installed (${installed.join(", ")}) and reset would reseed their sample data. Create the sandbox with "Include the standard business modules" unticked.`,

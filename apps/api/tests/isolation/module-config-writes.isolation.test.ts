@@ -16,8 +16,17 @@
  * Also here, because they need the same stand-in for the seed: a tenant that is
  * gone by the time the list is written, and two installs at once (#1438).
  */
-import { describe, it, expect, beforeEach, afterAll, vi } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  beforeEach,
+  afterEach,
+  afterAll,
+  vi,
+} from "vitest";
 import { eq, sql } from "drizzle-orm";
+import { logger } from "@platform/logger";
 import type * as PlatformDb from "@platform/db";
 
 const TENANT = "bbbbbbbb-1220-4000-b000-0000000000b1";
@@ -163,10 +172,14 @@ describe("module install and uninstall change only installed_modules (#1220 B-1)
   });
 });
 
-describe("entries in installed_modules that are not text (#1468)", () => {
+describe("entries in installed_modules that are not module slugs (#1468, #1547)", () => {
   // A hand-edited config can hold anything in the list. Only the module slugs
-  // (strings) count; the rest is dropped when the list is next written.
-  const MIXED = ["crm", 5, null, { slug: "x" }, ["y"], true];
+  // count; the rest is dropped when the list is next written.
+  const MIXED = ["crm", 5, null, { slug: "x" }, ["y"], true, "", "Not A Slug"];
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
 
   async function setInstalled(list: unknown[]): Promise<void> {
     await db
@@ -177,28 +190,51 @@ describe("entries in installed_modules that are not text (#1468)", () => {
       .where(eq(tenants.id, TENANT));
   }
 
-  it("the module list still marks the text entries as installed", async () => {
-    await setInstalled([5, null, SLUG]);
+  /** The warnings that say entries were removed. */
+  function removals(warn: { mock: { calls: unknown[][] } }): unknown[] {
+    return warn.mock.calls
+      .map(([details]) => details)
+      .filter((details) => Object.hasOwn(details as object, "dropped"));
+  }
+
+  it("the module list still marks the slugs as installed, without a warning", async () => {
+    await setInstalled([5, null, "", SLUG]);
+    const warn = vi.spyOn(logger, "warn");
 
     const listed = await ModuleService.listModules(TENANT, true);
 
+    expect(warn).not.toHaveBeenCalled();
     expect(listed.find((m) => m["slug"] === SLUG)?.["installed"]).toBe(true);
   });
 
-  it("install writes back only the text entries", async () => {
+  it("install writes back only the slugs, and warns once that it dropped the rest", async () => {
     await setInstalled(MIXED);
+    const warn = vi.spyOn(logger, "warn");
 
     await ModuleService.installModule(TENANT, SLUG);
 
+    expect(removals(warn)).toEqual([{ tenantId: TENANT, dropped: 7 }]);
     expect((await config())["installed_modules"]).toEqual(["crm", SLUG]);
   });
 
-  it("uninstall writes back only the text entries", async () => {
+  it("uninstall writes back only the slugs, with the same warning", async () => {
     await setInstalled([...MIXED, SLUG]);
+    const warn = vi.spyOn(logger, "warn");
 
     await ModuleService.uninstallModule(TENANT, SLUG);
 
+    expect(removals(warn)).toEqual([{ tenantId: TENANT, dropped: 7 }]);
     expect((await config())["installed_modules"]).toEqual(["crm"]);
+  });
+
+  it("uninstall of a module that is not installed writes nothing, so it does not warn", async () => {
+    await setInstalled(MIXED);
+    const warn = vi.spyOn(logger, "warn");
+
+    await ModuleService.uninstallModule(TENANT, SLUG);
+
+    expect(removals(warn)).toEqual([]);
+    expect((await config())["installed_modules"]).toEqual(MIXED);
   });
 });
 
