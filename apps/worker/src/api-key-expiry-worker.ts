@@ -100,10 +100,22 @@ export function outboundJobData(
   notificationId: string,
   tenantId: string,
   serviceId: string | null | undefined,
-): { notificationId: string; tenantId: string; serviceId?: string } {
-  return serviceId
-    ? { notificationId, tenantId, serviceId }
-    : { notificationId, tenantId };
+  expiresAt?: Date,
+): {
+  notificationId: string;
+  tenantId: string;
+  serviceId?: string;
+  expiresAt?: string;
+} {
+  if (!serviceId) return { notificationId, tenantId };
+  return expiresAt
+    ? {
+        notificationId,
+        tenantId,
+        serviceId,
+        expiresAt: expiresAt.toISOString(),
+      }
+    : { notificationId, tenantId, serviceId };
 }
 
 /**
@@ -284,9 +296,13 @@ export async function sendOneNotice(
   }
   if (await isOutboundNotificationsEnabled()) {
     await notifyOutboundQueue
-      .add("dispatch", outboundJobData(created.id, tenantId, key.serviceId), {
-        jobId: created.id,
-      })
+      .add(
+        "dispatch",
+        outboundJobData(created.id, tenantId, key.serviceId, key.expiresAt),
+        {
+          jobId: created.id,
+        },
+      )
       .catch((err: unknown) => {
         logger.error(
           { err, tenantId, notificationId: created.id },

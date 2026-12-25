@@ -51,7 +51,11 @@ vi.mock("bullmq", () => ({
 let claimedRows: Array<{ title: string; body: string; link: string | null }>;
 let recipientRows: Array<{ userId: string }>;
 let failedNotificationRows: Array<{ type: string }>;
-let serviceRows: Array<{ contactEmail: string; status: string }> = [];
+let serviceRows: Array<{
+  name: string;
+  contactEmail: string;
+  status: string;
+}> = [];
 
 const mockReturning = vi.fn(() => Promise.resolve(claimedRows));
 const mockUpdateWhere = vi.fn(() => ({ returning: mockReturning }));
@@ -97,6 +101,7 @@ vi.mock("@platform/db", () => ({
     __table: "registered_services",
     id: "rs.id",
     tenantId: "rs.tenantId",
+    name: "rs.name",
     contactEmail: "rs.contactEmail",
     status: "rs.status",
   },
@@ -126,7 +131,7 @@ vi.mock("@platform/logger", () => ({
 
 vi.mock("./queues.js", () => ({ connection: {} }));
 
-const { maskEmail, addServiceContact } =
+const { maskEmail, addServiceContact, contactNotice } =
   await import("./notification-outbound-worker.js");
 const { getUserById } = await import("@platform/auth");
 const { logger } = await import("@platform/logger");
@@ -398,16 +403,47 @@ describe("service key expiry notice: the service contact (#1473, Q-A2)", () => {
   });
 
   it("e-mails the creator, then the active service's contact on its own, looked up within the tenant", async () => {
-    serviceRows = [{ contactEmail: "ops-team@example.com", status: "active" }];
+    serviceRows = [
+      {
+        name: "Billing sync",
+        contactEmail: "ops-team@example.com",
+        status: "active",
+      },
+    ];
 
     await capturedProcessor?.({
-      data: { notificationId: "n-svc", tenantId: "t-1", serviceId: "svc-1" },
+      data: {
+        notificationId: "n-svc",
+        tenantId: "t-1",
+        serviceId: "svc-1",
+        expiresAt: "2031-03-20T12:00:00.000Z",
+      },
     });
 
     expect(sent()).toEqual([
       [creator],
       [{ userId: "service:svc-1", email: "ops-team@example.com" }],
     ]);
+    const bodies = fetchMock.mock.calls.map(
+      (call) =>
+        JSON.parse((call[1] as { body: string }).body) as {
+          title: string;
+          body: string;
+          link: string | null;
+        },
+    );
+    // The people keep the notice as written; the contact gets its own wording and no admin-UI link.
+    expect(bodies[0]).toMatchObject({
+      body: "B",
+      link: "https://openwind.example.com/api-keys",
+    });
+    expect(bodies[1]).toEqual(
+      expect.objectContaining({
+        title: "API key expiring",
+        link: null,
+        body: 'The API key used by the service "Billing sync" expires on 2031-03-20 (UTC). Ask your OpenWind administrator to rotate it before then so the service keeps working.',
+      }),
+    );
     expect(mockServiceWhere).toHaveBeenCalledWith({
       op: "and",
       args: [
@@ -418,7 +454,13 @@ describe("service key expiry notice: the service contact (#1473, Q-A2)", () => {
   });
 
   it("keeps the creator's e-mail sent when the contact's dispatch is rejected", async () => {
-    serviceRows = [{ contactEmail: "ops-team@example.com", status: "active" }];
+    serviceRows = [
+      {
+        name: "Billing sync",
+        contactEmail: "ops-team@example.com",
+        status: "active",
+      },
+    ];
     fetchMock
       .mockResolvedValueOnce({ ok: true, status: 200 })
       .mockResolvedValueOnce({ ok: false, status: 422 });
@@ -440,6 +482,31 @@ describe("service key expiry notice: the service contact (#1473, Q-A2)", () => {
     );
   });
 
+  it("masks the contact's address in the error it logs", async () => {
+    serviceRows = [
+      {
+        name: "Billing sync",
+        contactEmail: "ops-team@example.com",
+        status: "active",
+      },
+    ];
+    fetchMock
+      .mockResolvedValueOnce({ ok: true, status: 200 })
+      .mockRejectedValueOnce(new Error("rejected ops-team@example.com"));
+
+    await capturedProcessor?.({
+      data: { notificationId: "n-mask", tenantId: "t-1", serviceId: "svc-1" },
+    });
+
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({ error: "rejected o***@example.com" }),
+      expect.stringContaining("service contact e-mail failed"),
+    );
+    expect(JSON.stringify(vi.mocked(logger.error).mock.calls)).not.toContain(
+      "ops-team@example.com",
+    );
+  });
+
   it("keeps the creator's e-mail sent when the contact lookup fails", async () => {
     mockServiceWhere.mockRejectedValueOnce(new Error("db down"));
 
@@ -454,7 +521,13 @@ describe("service key expiry notice: the service contact (#1473, Q-A2)", () => {
   });
 
   it("sends once when the contact is the creator's own address, whatever its case", async () => {
-    serviceRows = [{ contactEmail: " Creator@Example.com ", status: "active" }];
+    serviceRows = [
+      {
+        name: "Billing sync",
+        contactEmail: " Creator@Example.com ",
+        status: "active",
+      },
+    ];
 
     await capturedProcessor?.({
       data: { notificationId: "n-dup", tenantId: "t-1", serviceId: "svc-1" },
@@ -465,7 +538,11 @@ describe("service key expiry notice: the service contact (#1473, Q-A2)", () => {
 
   it("leaves the contact out while the service is disabled, and still tells the creator", async () => {
     serviceRows = [
-      { contactEmail: "ops-team@example.com", status: "disabled" },
+      {
+        name: "Billing sync",
+        contactEmail: "ops-team@example.com",
+        status: "disabled",
+      },
     ];
 
     await capturedProcessor?.({
@@ -492,6 +569,20 @@ describe("service key expiry notice: the service contact (#1473, Q-A2)", () => {
 
     expect(mockServiceWhere).not.toHaveBeenCalled();
     expect(sent()).toEqual([[creator]]);
+  });
+});
+
+describe("contactNotice", () => {
+  it("names the service and the date, with angle brackets removed", () => {
+    expect(contactNotice("<b>Sync</b>", "2031-03-20T12:00:00.000Z")).toEqual({
+      title: "API key expiring",
+      body: 'The API key used by the service "bSync/b" expires on 2031-03-20 (UTC). Ask your OpenWind administrator to rotate it before then so the service keeps working.',
+    });
+  });
+
+  it("says soon when the job has no usable date", () => {
+    expect(contactNotice("Sync", undefined).body).toContain("expires soon.");
+    expect(contactNotice("Sync", "not-a-date").body).toContain("expires soon.");
   });
 });
 

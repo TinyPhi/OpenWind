@@ -123,6 +123,20 @@ describe("outboundJobData (#1473, Q-A2)", () => {
       serviceId: "svc-1",
     });
   });
+
+  it("carries the expiry for the contact's wording, only on a service key", () => {
+    const at = new Date("2031-03-20T12:00:00Z");
+    expect(outboundJobData("n1", "t1", "svc-1", at)).toEqual({
+      notificationId: "n1",
+      tenantId: "t1",
+      serviceId: "svc-1",
+      expiresAt: "2031-03-20T12:00:00.000Z",
+    });
+    expect(outboundJobData("n1", "t1", null, at)).toEqual({
+      notificationId: "n1",
+      tenantId: "t1",
+    });
+  });
 });
 
 describe("sendOneNotice: who gets a service key's notice (#1473, Q-A2)", () => {
@@ -176,7 +190,12 @@ describe("sendOneNotice: who gets a service key's notice (#1473, Q-A2)", () => {
     expect(insertedRecipients.map((r) => r.userId)).toEqual(["u-creator"]);
     expect(notifyOutboundQueue.add).toHaveBeenCalledWith(
       "dispatch",
-      { notificationId: "n1", tenantId: "t1", serviceId: "svc-1" },
+      {
+        notificationId: "n1",
+        tenantId: "t1",
+        serviceId: "svc-1",
+        expiresAt: expiresIn(10).toISOString(),
+      },
       { jobId: "n1" },
     );
   });

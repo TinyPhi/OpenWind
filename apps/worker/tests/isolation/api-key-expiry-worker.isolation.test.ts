@@ -484,6 +484,7 @@ describe("api key expiry notices (#1254)", () => {
         .returning({ id: registeredServices.id });
 
       expect(await readServiceContact(OTHER_TENANT, service!.id)).toEqual({
+        name: "Other tenant's service",
         contactEmail: "other-ops@example.com",
         status: "active",
       });

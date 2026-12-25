@@ -23,6 +23,8 @@ interface OutboundJobData {
   tenantId: string;
   /** A service key's expiry notice (#1473, Q-A2): also e-mail this registered service's contact_email. */
   serviceId?: string;
+  /** The service key's expiry (ISO 8601), for the contact's own wording. */
+  expiresAt?: string;
 }
 
 type OutboundRecipient = { userId: string; email: string | null };
@@ -31,10 +33,11 @@ type OutboundRecipient = { userId: string; email: string | null };
 export async function readServiceContact(
   tenantId: string,
   serviceId: string,
-): Promise<{ contactEmail: string; status: string } | undefined> {
+): Promise<{ name: string; contactEmail: string; status: string } | undefined> {
   const [service] = await withTenantContext(tenantId, (tx) =>
     tx
       .select({
+        name: registeredServices.name,
         contactEmail: registeredServices.contactEmail,
         status: registeredServices.status,
       })
@@ -47,6 +50,27 @@ export async function readServiceContact(
       ),
   );
   return service;
+}
+
+/**
+ * What the service's contact reads. It is an outside mailbox with no account here, so it names the
+ * service rather than the key, has no link to the admin UI, and asks for an admin to rotate the key.
+ * Angle brackets are removed from the name, as in every other notification body.
+ */
+export function contactNotice(
+  serviceName: string,
+  expiresAt: string | undefined,
+): { title: string; body: string } {
+  const name = serviceName.replace(/[<>]/g, "");
+  const date = expiresAt ? new Date(expiresAt) : null;
+  const when =
+    date && !Number.isNaN(date.getTime())
+      ? `on ${date.toISOString().slice(0, 10)} (UTC)`
+      : "soon";
+  return {
+    title: "API key expiring",
+    body: `The API key used by the service "${name}" expires ${when}. Ask your OpenWind administrator to rotate it before then so the service keeps working.`,
+  };
 }
 
 // Same rule as serviceContactEmail at mint. User erasure (G-1) overwrites a personal contact with a
@@ -173,7 +197,7 @@ async function dispatchOutbound(payload: OutboundPayload): Promise<void> {
 export const notificationOutboundWorker = new Worker<OutboundJobData>(
   "notify-outbound",
   async (job) => {
-    const { notificationId, tenantId, serviceId } = job.data;
+    const { notificationId, tenantId, serviceId, expiresAt } = job.data;
 
     const active = await validateActiveTenant(tenantId, "Outbound dispatch", {
       notificationId,
@@ -287,19 +311,19 @@ export const notificationOutboundWorker = new Worker<OutboundJobData>(
     // with no retry (a retry would resend to the people). Read at send time, so an edited contact or
     // a disable since the notice was written counts.
     if (serviceId) {
+      let contactEmail: string | null = null;
       try {
-        const contact = addServiceContact(
-          recipients,
-          serviceId,
-          await readServiceContact(tenantId, serviceId),
-        ).slice(recipients.length);
-        if (contact.length > 0) {
+        const service = await readServiceContact(tenantId, serviceId);
+        const contact = addServiceContact(recipients, serviceId, service).slice(
+          recipients.length,
+        );
+        if (service && contact[0]) {
+          contactEmail = contact[0].email;
           await dispatchOutbound({
             notificationId,
             tenantId,
-            title: notification.title,
-            body: notification.body,
-            link: toAbsoluteLink(notification.link),
+            ...contactNotice(service.name, expiresAt),
+            link: null,
             recipients: contact,
             channels: { email: true, sms: false, whatsapp: false },
           });
@@ -308,14 +332,25 @@ export const notificationOutboundWorker = new Worker<OutboundJobData>(
               tenantId,
               notificationId,
               serviceId,
-              email: maskEmail(contact[0]?.email ?? null),
+              email: maskEmail(contactEmail),
             },
             "Notification outbound: service contact e-mailed",
           );
         }
       } catch (err) {
+        // Only the message, with the contact's address masked, in case a provider error echoes it.
+        const message = err instanceof Error ? err.message : String(err);
         logger.error(
-          { err, tenantId, notificationId, serviceId },
+          {
+            error: contactEmail
+              ? message
+                  .split(contactEmail)
+                  .join(maskEmail(contactEmail) ?? "***")
+              : message,
+            tenantId,
+            notificationId,
+            serviceId,
+          },
           "Notification outbound: service contact e-mail failed; the key's people were told",
         );
       }

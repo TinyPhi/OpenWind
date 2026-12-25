@@ -26,6 +26,14 @@ Branch: `claude/plat-1473-expiry-notice-contact-32fc91`
 - `/security-review`: no findings.
 - `docs/runbooks/service-api-keys.md` now describes the contact notice instead of listing it as a follow-up.
 
+## Review follow-up (abmish on #1557: S-1 to S-3)
+
+- S-1: the contact's e-mail has its own title and body (`contactNotice`): it names the service and the expiry date,
+  asks for an OpenWind administrator to rotate the key, and has no link. The job now also carries the key's
+  `expiresAt` (service keys only), and `readServiceContact` also returns the service name.
+- S-2: the runbook says the contact send is best-effort and not retried, with the 3-day notice as the second chance.
+- S-3: the contact failure log records only the error message, with the contact's address masked.
+
 ## Open
 
 - The outbound service's payload contract is still unsettled. The contact uses the existing recipient shape with a
