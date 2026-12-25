@@ -7,7 +7,7 @@ status and what amends it. Update it, including the routing table below, in the 
 ## Rules
 
 - **Claim the number first.** Before drafting, comment on the tracking issue with the number you are
-  taking, then open the pull request. The next free number is **033**. (031 and 032 are claimed on #1571 and #1456. 025 was claimed twice in
+  taking, then open the pull request. The next free number is **034**. (031, 032 and 033 are claimed on #1571, #1456 and #1582. 025 was claimed twice in
   December 2026; this rule is why.)
 - **One status vocabulary:** `Proposed` (under review), `Accepted`, `Superseded by ADR-NNN`. "Draft"
   is a pull-request state, not an ADR status.
@@ -34,7 +34,7 @@ status and what amends it. Update it, including the routing table below, in the 
 | [003](ADR-003-field-validation.md)                               | Entity field validation strategy           | Accepted                              | Amendment 1                           | Core          |
 | [004](ADR-004-config-first-module-design.md)                     | Config-first module design                 | Accepted                              | Amendment 1                           | Core          |
 | [005](ADR-005-module-optionality-and-tender.md)                  | Core vs. optional modules, and `tender`    | Accepted                              | Amendment 1 (2026-10-31)              | Core          |
-| [006](ADR-006-per-workflow-ownership-admin-model.md)             | Per-workflow ownership/admin model         | Accepted                              | Amendment 1                           | Core          |
+| [006](ADR-006-per-workflow-ownership-admin-model.md)             | Per-workflow ownership/admin model         | Accepted                              | Amendments 1, 2                       | Core          |
 | [007](ADR-007-rls-workflow-config-tables.md)                     | RLS on workflow config tables              | Accepted                              | —                                     | Core          |
 | [008](ADR-008-api-key-credential-lifecycle-hardening.md)         | API key and credential lifecycle hardening | Accepted                              | —                                     | 3A            |
 | [009](ADR-009-connector-runtime-webhook-gateway-architecture.md) | Connector runtime and webhook gateway      | Accepted                              | —                                     | 3A            |
@@ -61,6 +61,7 @@ status and what amends it. Update it, including the routing table below, in the 
 | [030](ADR-030-department-roles-and-module-manifest.md)           | Department roles and module manifest       | Accepted (2026-12-23)                 | —                                     | Platform      |
 | [031](ADR-031-where-openwind-stops.md)                           | Where OpenWind stops (the line)            | Accepted (2026-12-25; D7 Proposed)    | —                                     | Platform      |
 | [032](ADR-032-identity-provider-adapter.md)                      | Identity provider adapter                  | Accepted (2026-12-25)                 | —                                     | Platform      |
+| [033](ADR-033-next-steps-answer.md)                              | The next-steps answer                      | Accepted (2026-12-25)                 | —                                     | Core          |
 
 ## Read when touching
 
@@ -78,6 +79,7 @@ The routing table `CLAUDE.md` points at. Find the area you are about to change, 
 | Identity provider calls, `zitadel-management`, claims mapping (`packages/auth`)                      | ADR-032, ADR-012                                                                     |
 | Module category / auto-provisioning (`tender`, `optional`), the module catalog                       | ADR-005                                                                              |
 | Workflow ownership / access grants (accepted limitation: transition guards ignore `__accessUsers`)   | ADR-006                                                                              |
+| Next steps, transition refusal codes, what counts as a filled required field                         | ADR-033, ADR-006, ADR-002                                                            |
 | RLS on entity_types/workflows/workflow_states/workflow_transitions, `tenant-purge.ts` state deletion | ADR-007                                                                              |
 | `api_keys` (audit, expiry, rotation, scopes)                                                         | ADR-008                                                                              |
 | Connector runtime, webhook gateway, outbound delivery (3A)                                           | ADR-009, `.claude/context/phase-3-primer.md`                                         |
