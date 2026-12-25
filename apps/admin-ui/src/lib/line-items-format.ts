@@ -31,7 +31,8 @@ export function formatCellValue(
   language: string,
 ): string {
   if (column.type === "number" || column.type === "currency") {
-    if (value === null || value === undefined || value === "") return "—";
+    const blank = typeof value === "string" && value.trim() === "";
+    if (value === null || value === undefined || blank) return "—";
     const n =
       typeof value === "number" || typeof value === "string"
         ? value

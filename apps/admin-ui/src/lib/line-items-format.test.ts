@@ -34,7 +34,15 @@ describe("formatCellValue (#1338)", () => {
     );
   });
 
-  it.each([null, undefined, "", "abc", NaN])("shows a dash for %j", (value) => {
-    expect(show(value)).toBe("—");
+  it("rounds the stored text itself, not a JS number near it", () => {
+    expect(show("1.005")).toBe("1.01");
+    expect(show("12345678901234.565")).toBe("12,345,678,901,234.57");
   });
+
+  it.each([null, undefined, "", "  ", "abc", NaN])(
+    "shows a dash for %j",
+    (value) => {
+      expect(show(value)).toBe("—");
+    },
+  );
 });
