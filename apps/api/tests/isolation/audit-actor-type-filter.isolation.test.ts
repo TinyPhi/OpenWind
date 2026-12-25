@@ -11,6 +11,7 @@ import {
   ALL_AUDIT_ACTOR_TYPES,
   queryAuditLog,
   type AuditActorType,
+  type AuditLogEntry,
 } from "@platform/audit";
 import type * as AuditModule from "@platform/audit";
 import { getAuditLogHandler } from "../../src/routes/admin/audit.js";
@@ -59,6 +60,7 @@ function appFor(tenantId: string) {
       userId: "isolation-test-user",
       roles: ["admin"],
       email: "test@example.com",
+      displayName: "Isolation test user",
     });
     await next();
   });
@@ -104,16 +106,18 @@ describe("GET /admin/audit actorType filter (#1576)", () => {
   });
 
   it("keeps tenants apart by the route's RLS alone, when the query has no tenant filter", async () => {
-    vi.mocked(queryAuditLog).mockImplementationOnce(async (tx) => ({
-      entries: await tx
+    const unfiltered = vi.fn<typeof queryAuditLog>(async (tx) => ({
+      entries: (await tx
         .select()
         .from(adminAuditLog)
-        .where(eq(adminAuditLog.actorType, "service")),
+        .where(eq(adminAuditLog.actorType, "service"))) as AuditLogEntry[],
       nextCursor: null,
     }));
+    vi.mocked(queryAuditLog).mockImplementationOnce(unfiltered);
 
     const res = await appFor(TENANT_B).request("/audit?actorType=service");
 
+    expect(unfiltered).toHaveBeenCalledOnce();
     expect(res.status).toBe(200);
     const { data } = (await res.json()) as { data: { actorId: string }[] };
     expect(data.map((e) => e.actorId)).toEqual([`service:${TENANT_B}`]);
