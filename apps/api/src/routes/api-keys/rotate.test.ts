@@ -691,7 +691,7 @@ describe("POST /api-keys/:id/rotate — service keys (#1473 PR 1)", () => {
   it("refuses rotating a service key with entity:ticket:transition (422 SERVICE_VERB_NOT_YET_AVAILABLE, #1508)", async () => {
     mockOriginalRows = [
       {
-        id: "svc-key-transition",
+        id: "10000000-0000-4000-8000-0000000000a1",
         name: "svc-key",
         scopes: ["entity:ticket:read", "entity:ticket:transition"],
         scopesFormat: "action",
@@ -705,9 +705,10 @@ describe("POST /api-keys/:id/rotate — service keys (#1473 PR 1)", () => {
         serviceId: "svc-1",
       },
     ];
-    const res = await makeApp().request("/svc-key-transition/rotate", {
-      method: "POST",
-    });
+    const res = await makeApp().request(
+      "/10000000-0000-4000-8000-0000000000a1/rotate",
+      { method: "POST" },
+    );
     expect(res.status).toBe(422);
     const json = await res.json();
     expect(json.error).toBe("SERVICE_VERB_NOT_YET_AVAILABLE");
