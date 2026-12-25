@@ -22,6 +22,13 @@
 - `docs/runbooks/service-api-keys.md`: re-enable procedure. Changelog fragment
   `changelog.d/2026-12-25-registered-service-reenable-confirm.md` (API contract change).
 
+### Review follow-ups (#1556)
+
+- **S-1:** the 409 also lists the live keys (`id`, `name`, `lastUsedAt`, most recently used first, capped at 50;
+  `keyCount` stays exact), so the admin can see which keys would come back without another call.
+- **S-2:** dropped the no-op `.limit(1)` on the `count(*)` query.
+- **S-3:** no admin-ui screen calls this route yet; noted on the PR for when one does.
+
 ## Verification
 
 - `pnpm typecheck`, `pnpm lint`, `pnpm test`: see the PR.

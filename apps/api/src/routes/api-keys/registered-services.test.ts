@@ -51,6 +51,9 @@ vi.mock("@platform/db", () => {
               limit: async () => mockSelectQueue.shift() ?? [],
             }),
             limit: async () => mockSelectQueue.shift() ?? [],
+            // Lets a query be awaited straight after where() (the key count).
+            then: (resolve: (rows: unknown[]) => unknown) =>
+              resolve(mockSelectQueue.shift() ?? []),
           };
           return result;
         },
@@ -92,6 +95,9 @@ vi.mock("@platform/db", () => {
     apiKeys: {
       tenantId: "tenant_id",
       serviceId: "service_id",
+      id: "id",
+      name: "name",
+      lastUsedAt: "last_used_at",
       revokedAt: "revoked_at",
       expiresAt: "expires_at",
     },
@@ -229,19 +235,32 @@ describe("registered-services routes (#1473 PR 2 / #1508)", () => {
     }
 
     it("returns 409 with the live key count and changes nothing without confirmation", async () => {
-      mockSelectQueue.push([disabledRow], [{ count: 2 }]);
+      const liveKeys = [
+        {
+          id: "33333333-3333-4333-8333-333333333333",
+          name: "assetflow-prod",
+          lastUsedAt: "2026-12-20T10:00:00.000Z",
+        },
+        {
+          id: "44444444-4444-4444-8444-444444444444",
+          name: "assetflow-spare",
+          lastUsedAt: null,
+        },
+      ];
+      mockSelectQueue.push([disabledRow], [{ count: 2 }], liveKeys);
       mockUpdateRows.push({ ...disabledRow, status: "active" });
       const res = await patch({ status: "active" });
       expect(res.status).toBe(409);
       const json = await res.json();
       expect(json.error).toBe("REACTIVATION_CONFIRMATION_REQUIRED");
       expect(json.keyCount).toBe(2);
+      expect(json.keys).toEqual(liveKeys);
       expect(mockUpdateCallCount).toBe(0);
       expect(mockWriteAuditEntry).not.toHaveBeenCalled();
     });
 
     it("returns 409 when confirmReactivateKeys is false", async () => {
-      mockSelectQueue.push([disabledRow], [{ count: 1 }]);
+      mockSelectQueue.push([disabledRow], [{ count: 1 }], []);
       const res = await patch({
         status: "active",
         confirmReactivateKeys: false,

@@ -164,9 +164,16 @@ describe("registered-services re-enable — confirmation and tenant isolation (G
     mockAuth.tenantId = TENANT_A;
     const res = await patch(svcAId, { status: "active" });
     expect(res.status).toBe(409);
-    const json = (await res.json()) as { error: string; keyCount: number };
+    const json = (await res.json()) as {
+      error: string;
+      keyCount: number;
+      keys: Array<{ id: string; name: string; lastUsedAt: string | null }>;
+    };
     expect(json.error).toBe("REACTIVATION_CONFIRMATION_REQUIRED");
     expect(json.keyCount).toBe(1);
+    expect(json.keys).toEqual([
+      expect.objectContaining({ name: "g3-live", lastUsedAt: null }),
+    ]);
     expect(await statusOf(svcAId)).toBe("disabled");
   });
 

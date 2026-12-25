@@ -31,6 +31,9 @@ const UpdateRegisteredServiceSchema = z
     { message: "At least one of name, contactEmail, or status is required" },
   );
 
+// keyCount stays exact; the list is capped so the 409 body stays small.
+const REACTIVATION_KEY_LIST_LIMIT = 50;
+
 const TransferSlugSchema = z.object({
   targetServiceId: z.string().uuid(),
 });
@@ -123,23 +126,32 @@ export const updateRegisteredServiceHandler = factory.createHandlers(
         input.status === "active" && existing.status === "disabled";
       let reactivatedKeyCount: number | undefined;
       if (reactivating) {
+        const liveKeys = and(
+          eq(apiKeys.tenantId, tenantId),
+          eq(apiKeys.serviceId, id),
+          isNull(apiKeys.revokedAt),
+          or(isNull(apiKeys.expiresAt), gt(apiKeys.expiresAt, sql`now()`)),
+        );
         const [row] = await tx
           .select({ count: sql<number>`count(*)::int` })
           .from(apiKeys)
-          .where(
-            and(
-              eq(apiKeys.tenantId, tenantId),
-              eq(apiKeys.serviceId, id),
-              isNull(apiKeys.revokedAt),
-              or(isNull(apiKeys.expiresAt), gt(apiKeys.expiresAt, sql`now()`)),
-            ),
-          )
-          .limit(1);
+          .where(liveKeys);
         reactivatedKeyCount = row?.count ?? 0;
         if (reactivatedKeyCount > 0 && input.confirmReactivateKeys !== true) {
+          const keys = await tx
+            .select({
+              id: apiKeys.id,
+              name: apiKeys.name,
+              lastUsedAt: apiKeys.lastUsedAt,
+            })
+            .from(apiKeys)
+            .where(liveKeys)
+            .orderBy(sql`${apiKeys.lastUsedAt} desc nulls last`)
+            .limit(REACTIVATION_KEY_LIST_LIMIT);
           return {
             error: "confirmation_required" as const,
             keyCount: reactivatedKeyCount,
+            keys,
           };
         }
       }
@@ -217,6 +229,7 @@ export const updateRegisteredServiceHandler = factory.createHandlers(
             error: "REACTIVATION_CONFIRMATION_REQUIRED",
             message: `Re-enabling this service brings ${result.keyCount} unrevoked API key(s) back into use. Revoke any compromised key first, then resend with confirmReactivateKeys: true.`,
             keyCount: result.keyCount,
+            keys: result.keys,
           },
           409,
         );
