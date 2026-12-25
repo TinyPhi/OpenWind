@@ -77,9 +77,11 @@ vi.mock("../../lib/redis.js", () => ({
 }));
 
 const mockEmitFileDownloaded = vi.fn();
+const mockEmitFileViewed = vi.fn();
 const mockEmitFileDeleted = vi.fn();
 vi.mock("../../lib/emit-access-event.js", () => ({
   emitFileDownloaded: (...args: unknown[]) => mockEmitFileDownloaded(...args),
+  emitFileViewed: (...args: unknown[]) => mockEmitFileViewed(...args),
   emitFileDeleted: (...args: unknown[]) => mockEmitFileDeleted(...args),
 }));
 
@@ -172,6 +174,7 @@ beforeEach(() => {
   mockEntitySelectResult.length = 0;
   mockAuth = { tenantId: "tenant-1", userId: "user-1", roles: ["admin"] };
   mockEmitFileDownloaded.mockReset();
+  mockEmitFileViewed.mockReset();
   mockEmitFileDeleted.mockReset();
 });
 
@@ -520,6 +523,82 @@ describe("GET /files/:id", () => {
       EXISTING_FILE_ID,
       "report.pdf",
     );
+  });
+
+  it("logs file_viewed, not file_downloaded, for an inline preview (#1580)", async () => {
+    mockAuth = { tenantId: "tenant-1", userId: "user-admin", roles: ["admin"] };
+    mockFilesSelectResult.push({
+      entityId: "entity-1",
+      uploadedBy: "user-owner",
+    });
+    mockEntitySelectResult.push({
+      createdBy: "user-owner",
+      assignedTo: null,
+      fields: {},
+    });
+    vi.mocked(getFileStream).mockResolvedValue({
+      stream: makeStream(),
+      originalName: "report.pdf",
+      mimeType: "application/pdf",
+      sizeBytes: 13,
+    });
+
+    const app = buildApp();
+    const res = await app.request(`/files/${EXISTING_FILE_ID}?inline=1`);
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-disposition")).toMatch(/^inline;/);
+    expect(mockEmitFileViewed).toHaveBeenCalledWith(
+      "tenant-1",
+      "entity-1",
+      "user-admin",
+      EXISTING_FILE_ID,
+      "report.pdf",
+    );
+    expect(mockEmitFileDownloaded).not.toHaveBeenCalled();
+  });
+
+  it("logs file_downloaded for an inline request the server serves as an attachment (svg, #1580)", async () => {
+    mockAuth = { tenantId: "tenant-1", userId: "user-admin", roles: ["admin"] };
+    mockFilesSelectResult.push({
+      entityId: "entity-1",
+      uploadedBy: "user-owner",
+    });
+    mockEntitySelectResult.push({
+      createdBy: "user-owner",
+      assignedTo: null,
+      fields: {},
+    });
+    vi.mocked(getFileStream).mockResolvedValue({
+      stream: makeStream(),
+      originalName: "logo.svg",
+      mimeType: "image/svg+xml",
+      sizeBytes: 13,
+    });
+
+    const app = buildApp();
+    const res = await app.request(`/files/${EXISTING_FILE_ID}?inline=1`);
+
+    expect(res.headers.get("content-disposition")).toMatch(/^attachment;/);
+    expect(mockEmitFileDownloaded).toHaveBeenCalledTimes(1);
+    expect(mockEmitFileViewed).not.toHaveBeenCalled();
+  });
+
+  it("does not log file_viewed for an unbound file (#1580)", async () => {
+    mockAuth = { tenantId: "tenant-1", userId: "user-owner", roles: ["user"] };
+    mockFilesSelectResult.push({ entityId: null, uploadedBy: "user-owner" });
+    vi.mocked(getFileStream).mockResolvedValue({
+      stream: makeStream(),
+      originalName: "report.pdf",
+      mimeType: "application/pdf",
+      sizeBytes: 13,
+    });
+
+    const app = buildApp();
+    await app.request(`/files/${EXISTING_FILE_ID}?inline=1`);
+
+    expect(mockEmitFileViewed).not.toHaveBeenCalled();
+    expect(mockEmitFileDownloaded).not.toHaveBeenCalled();
   });
 
   it("does not log a history event for an unbound file (no entityId)", async () => {

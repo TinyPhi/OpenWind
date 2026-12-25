@@ -1776,6 +1776,7 @@
     "feedFileAttached": "<strong>{{actor}}</strong> attached <strong>{{file}}</strong>",
     "feedFileDeleted": "<strong>{{actor}}</strong> deleted <strong>{{file}}</strong>",
     "feedFileDownloaded": "<strong>{{actor}}</strong> downloaded <strong>{{file}}</strong>",
+    "feedFileViewed": "<strong>{{actor}}</strong> viewed <strong>{{file}}</strong>",
     "feedSeverityFromTo": "<strong>{{actor}}</strong> changed severity from <prev/> to <next/>",
     "feedSeverityTo": "<strong>{{actor}}</strong> changed severity to <next/>",
     "feedTagAdded": "<strong>{{actor}}</strong> added tag <tag/>",
