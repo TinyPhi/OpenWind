@@ -161,6 +161,7 @@ describe("events a service key writes name the service as their actor (#1473)", 
     const [event] = await withTenantContext(TENANT, (tx) =>
       tx
         .select({
+          triggeredBy: workflowEvents.triggeredBy,
           metadata: workflowEvents.metadata,
         })
         .from(workflowEvents)
@@ -172,6 +173,7 @@ describe("events a service key writes name the service as their actor (#1473)", 
         ),
     );
     const metadata = event?.metadata;
+    expect(event?.triggeredBy).toBe("api");
     expect(metadata).toMatchObject({ actorType: "service", apiKeyId: KEY_ID });
     expect(metadata).not.toHaveProperty("actingPersonId");
     expect(await auditRow("comment.created")).toEqual(SERVICE_AUDIT);

@@ -51,7 +51,7 @@ export async function referenceAttachments(
   attachmentIds: string[],
   actingPersonId: string,
   applicationActorId: string,
-  isService?: boolean,
+  isService: boolean | undefined,
 ): Promise<void> {
   try {
     await doReferenceAttachments(

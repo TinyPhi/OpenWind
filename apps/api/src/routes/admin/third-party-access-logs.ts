@@ -151,7 +151,6 @@ export const getThirdPartyAccessLogsHandler = factory.createHandlers(
           );
         for (const svc of svcs) {
           applicationNames.set(`service:${svc.id}`, svc.name);
-          applicationNames.set(svc.id, svc.name);
         }
       }
 

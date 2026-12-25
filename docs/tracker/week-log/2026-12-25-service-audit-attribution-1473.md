@@ -72,3 +72,15 @@
 - No change for the OIDC client question: a person-backed key with no client returns 401 before any create in all three
   routes. No change for older service rows: before this PR they were stored with the key id in `actor_id`, which the
   filter still matches, and nothing on `main` wrote `actor_type = 'service'`.
+
+## Third review follow-up (PR 1555, review of 70d02325)
+
+- M-1: this PR and PR 1560 both added a service-key test at the same spot in
+  `third-party-ticket-create.isolation.test.ts`, so they conflicted. This PR's test now sits at the end of the
+  `describe`, and `git merge-tree` against PR 1560's head is clean, so the two merge in either order, tests included.
+- G-1: a top-level ticket's create event names the service (`actorType: "service"`, `apiKeyId`), as the sub-ticket's and
+  comment's do; the ticket-create isolation test checks it. G-2: `referenceAttachments` takes `isService` as a required
+  argument.
+- S-1: the audit hook's `metadata` doc says it must not carry field values. S-2: the comment event's `triggered_by` is
+  `api`, not `api_key`. S-3: the Access Log no longer stores a service's name under its bare id. S-4: migration 0190 is
+  the next free number; whoever merges a second migration must renumber and update `_journal.json`.

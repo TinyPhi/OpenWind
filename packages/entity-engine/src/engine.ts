@@ -622,7 +622,14 @@ export async function createEntity(
             (input.createdBy !== undefined ? "user" : "system")),
       actorId: input.actorId ?? input.createdBy ?? null,
       comment: "Record created",
+      // A service key's create names the service and the key id, as a
+      // sub-ticket's and a comment's events do (#1473). Spread first, so it
+      // cannot override the event's own keys.
       metadata: {
+        ...(input.actorType === "service" && {
+          ...input.auditMetadata,
+          actorType: "service",
+        }),
         type: "create",
         fields: redactedFieldsForEvents,
         actorName: input.actorName ?? null,

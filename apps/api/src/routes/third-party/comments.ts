@@ -229,7 +229,9 @@ export const createThirdPartyCommentHandler = factory.createHandlers(
               workflowId,
               fromState: instance.currentState,
               toState: instance.currentState,
-              triggeredBy: "api_key",
+              // The canonical triggered_by value for an API call is "api";
+              // "api_key" is an actor type, not a trigger (as child-relations.ts maps it).
+              triggeredBy: "api",
               actorId: actingPersonId,
               comment: null,
               // Same actor as the audit row below: a service key's comment

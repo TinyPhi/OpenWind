@@ -56,7 +56,10 @@ export type EntityAuditHookParams = {
   beforeSnapshot: Record<string, unknown> | null;
   /** Raw (unredacted) field values after mutation, or null for "deleted" actions. */
   afterSnapshot: Record<string, unknown> | null;
-  /** Extra row metadata, e.g. the key id behind a service caller (#1473). */
+  /**
+   * Extra row metadata, e.g. the key id behind a service caller (#1473). Never put field values
+   * here: the hook redacts the snapshots, not this, so a PII value would be stored as is.
+   */
   metadata?: Record<string, unknown> | undefined;
   /** Full field list for the entity type — used by the hook for PII redaction. */
   entityFields: ReadonlyArray<{
