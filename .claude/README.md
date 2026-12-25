@@ -56,7 +56,7 @@ so do images. CI and the PR review are the gate for prose, and prettier, `pnpm c
 (optionally after `cd <dir> &&` or with `-C <dir>`) with plain or quoted words after it: a chained command,
 `sh -c`, `eval`, `-c alias.…`, a `$(…)` message or a redirect sends it to the full gate, because anything more
 could change what lands after the check runs. It is also refused when the commit amends (any spelling of
-`--amend`, quoted or abbreviated), runs during a merge, adds a symlink or an executable, or when the index differs
+`--amend`, quoted or abbreviated), adds a symlink or an executable, or when the index differs
 from the working tree (code staged earlier cannot ride along). So write a docs commit message with `-m "…"` or
 `-F file`, not a command substitution. It does not cover `.claude/`, `.github/`, `CLAUDE.md`, scripts, code or
 config. It is not a bypass and writes nothing to `bypass.log`.
@@ -71,7 +71,9 @@ if the bypasses fell.
 
 The fast path trusts the path rule, not the content: a docs-only commit that edits an ADR is still stopped by
 `protected-paths` on the edit, and CODEOWNERS plus the PR review cover what the hook cannot see. A merge commit
-that only resolves a docs conflict still takes the full gate (#1488).
+is judged by the same rule: during a merge the diff holds everything that comes in from the other parent, so a merge
+of `main` into a docs branch takes the fast path only when every file it brings in or resolves is on the list. One
+file from `main` that is not (a script, `CLAUDE.md`, a spec) sends it to the full gate (#1488).
 
 ### Docs stay in sync, commit by commit
 
