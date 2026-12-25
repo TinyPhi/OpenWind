@@ -3,7 +3,7 @@
 > Every closed work item says how sure we are it is done: self-reported, evidenced or
 > source-confirmed.
 
-status: draft
+status: approved
 created: 2026-12-24
 updated: 2026-12-25
 issue: split out of #1472 in review (PR #1484) (owner of the spec: PrabhuVijit; reviewer: abmish); sign-off #1594
@@ -85,10 +85,10 @@ R2: Levels only go up.
 
 ## §T Tasks
 
-| id  | task                                                                                                   | phase | status | depends               |
-| --- | ------------------------------------------------------------------------------------------------------ | ----- | ------ | --------------------- |
-| T1  | Owner sign-off (Q-1 to Q-5 decided 2026-12-25; the spec itself open); `/spec-review` (done 2026-12-25) | 0     | todo   | —                     |
-| T2  | Levels on close; `sourceDone`; counts by level (R1, R2)                                                | 1     | todo   | T1, evidence-on-close |
+| id  | task                                                                                   | phase | status | depends               |
+| --- | -------------------------------------------------------------------------------------- | ----- | ------ | --------------------- |
+| T1  | Owner sign-off (done 2026-12-25, Q-1 to Q-5 decided); `/spec-review` (done 2026-12-25) | 0     | todo   | —                     |
+| T2  | Levels on close; `sourceDone`; counts by level (R1, R2)                                | 1     | todo   | T1, evidence-on-close |
 
 ## §B Bugs / Backprop Log
 

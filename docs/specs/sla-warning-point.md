@@ -2,7 +2,7 @@
 
 > An SLA can warn before it is breached, not only when it is.
 
-status: draft
+status: approved
 created: 2026-12-24
 updated: 2026-12-25
 issue: split out of #1472 in review (PR #1484) (owner of the spec: PrabhuVijit; reviewer: abmish); sign-off #1596
@@ -68,14 +68,14 @@ time left.
 | Q-2 | What unit is the warning point?                                                                                                                                                 | **Decided (owner, 2026-12-25):** A whole percentage of `sla_hours` elapsed, 1 to 99 (for example 80 = warn at 80 % of the SLA). Chosen over minutes before the due time               |
 | Q-3 | After downtime, a warning job fires late. ADR-002 recovery fires breaches within 48 h and dead-letters older ones. For a warning?                                               | **Decided (owner, 2026-12-25):** Skip a warning whose breach time has passed (the breach says more); otherwise follow the breach rule                                                 |
 | Q-4 | Is `workflow.sla_warning` an automation trigger (so a tenant rule can notify or escalate on it), and does the notification poller send it?                                      | **Decided (owner, 2026-12-25):** Yes to the trigger, which also puts it on the outbox allowlist; notifications through a rule, not a fixed send                                       |
-| Q-5 | Is this ADR-level?                                                                                                                                                              | Yes: it adds a timer and an event to ADR-002's SLA design. Drafted as [ADR-002 Amendment 3](adr-002-amendment-3-draft.md), Proposed                                                   |
+| Q-5 | Is this ADR-level?                                                                                                                                                              | **Decided (owner, 2026-12-25):** Yes, ADR-level. it adds a timer and an event to ADR-002's SLA design. Drafted as [ADR-002 Amendment 3](adr-002-amendment-3-draft.md), Proposed       |
 
 ## §T Tasks
 
-| id  | task                                                                                                                                               | phase | status | depends |
-| --- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ------ | ------- |
-| T1  | Owner sign-off (Q-1 to Q-4 decided 2026-12-25; Q-5 and the spec itself open); `/spec-review` (done 2026-12-25); a human places ADR-002 Amendment 3 | 0     | todo   | —       |
-| T2  | Warning point on SLAs; event; outbox allowlist (R1, R2)                                                                                            | 1     | todo   | T1      |
+| id  | task                                                                                                                              | phase | status | depends |
+| --- | --------------------------------------------------------------------------------------------------------------------------------- | ----- | ------ | ------- |
+| T1  | Owner sign-off (done 2026-12-25, Q-1 to Q-5 decided); `/spec-review` (done 2026-12-25); a human places ADR-002 Amendment 3 (open) | 0     | todo   | —       |
+| T2  | Warning point on SLAs; event; outbox allowlist (R1, R2)                                                                           | 1     | todo   | T1      |
 
 ## §B Bugs / Backprop Log
 

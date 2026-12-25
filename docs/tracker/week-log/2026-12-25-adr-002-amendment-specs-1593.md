@@ -36,3 +36,6 @@
   trigger, with notifications through rules.
 - Still open: evidence-on-close Q-2 and sla-warning-point Q-5 (ADR-level, drafted as Amendments 2 and 3), and the
   sign-off of each spec.
+- Later the same day the owner decided both open questions (evidence on close and the SLA warning point are
+  ADR-level) and signed off all three specs: they are `approved`, and Amendments 2 and 3 are ready for a human to
+  place as Proposed.

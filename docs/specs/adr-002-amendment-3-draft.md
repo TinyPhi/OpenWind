@@ -4,9 +4,8 @@
 > (`docs/decisions/README.md`: agents draft, humans place and accept). ADR files are protected from
 > agent edits, so the text lives here until then. Delete this file in the PR that places it.
 
-status: draft. **Do not place yet.** It is placed as Proposed once the owner has signed off
-[sla-warning-point](sla-warning-point.md). Its Q-1 to Q-4 were decided by the owner on 2026-12-25,
-and the decisions below match those answers.
+status: draft, **ready to place as Proposed.** The owner signed off [sla-warning-point](sla-warning-point.md) on
+2026-12-25, decided it is ADR-level and answered its Q-1 to Q-5; the decisions below match those answers.
 created: 2026-12-25
 updated: 2026-12-25
 spec: [sla-warning-point](sla-warning-point.md) (#1596, part of #1505)
