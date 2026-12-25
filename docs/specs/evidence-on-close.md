@@ -65,7 +65,11 @@ remove it: those roles stay as names in the audit trail, which erasure already p
 removed item keeps a tombstone: the file's hash, when it was accepted, the transition, and "erased on
 <date>". A data subject's request about their personal data inside evidence someone else uploaded,
 gave or accepted goes through the admin flag: a tenant admin flags the item as holding that person's
-data, and erasing the person then removes it.
+data, and erasing the person then removes it. The order matters: flag the item first, then erase the
+person, because once the person is erased nothing links the item to them and a flag set afterwards
+has nothing to match. If the person was erased before the item was flagged, the content cannot be
+matched to them any more, so a platform operator removes it by hand, item by item, with the same
+tombstone and the reason recorded in the platform audit log.
 ✓ Erasing the person who uploaded or gave an evidence item removes its content and keeps a tombstone.
 ✓ Erasing the person who accepted an evidence item removes its content and keeps a tombstone.
 ✓ Erasing a person an admin flagged on an evidence item removes that item's content, even on a work
