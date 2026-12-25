@@ -40,6 +40,11 @@ rest.
   the Owner decisions log has a 2026-12-25 row. The contract's T1 is done, and its Q-13 row and Questions preamble
   say so.
 
+- **abmish's review of `224b235c`:** the contract's T3 row says setting the slug on a new inline service and
+  transfer are built. The contract moves to `accepted` in the change that accepts Amendment 2, as the owner set on
+  #1614 (#1591). The acceptance record (the #1590 decision and the Owner decisions row) covers the complete text,
+  C2 included.
+
 ### Verification
 
 - `pnpm check-adr-references`: OK, 30 ADRs, no dead references.
@@ -47,4 +52,4 @@ rest.
 
 ### Not done
 
-- The contract's own status stays `review` (#1591).
+- Nothing for #1589 to #1591.
