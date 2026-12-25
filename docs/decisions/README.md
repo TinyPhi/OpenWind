@@ -7,7 +7,7 @@ status and what amends it. Update it, including the routing table below, in the 
 ## Rules
 
 - **Claim the number first.** Before drafting, comment on the tracking issue with the number you are
-  taking, then open the pull request. The next free number is **030**. (025 was claimed twice in
+  taking, then open the pull request. The next free number is **033**. (031 and 032 are claimed on #1571 and #1456.) (025 was claimed twice in
   December 2026; this rule is why.)
 - **One status vocabulary:** `Proposed` (under review), `Accepted`, `Superseded by ADR-NNN`. "Draft"
   is a pull-request state, not an ADR status.
@@ -59,6 +59,7 @@ status and what amends it. Update it, including the routing table below, in the 
 | [028](ADR-028-workflow-and-entity-type-versioning.md)            | Workflow and entity-type versioning        | Accepted (2026-12-08)                 | —                               | Core          |
 | [029](ADR-029-org-directory.md)                                  | Org directory                              | Accepted (2026-12-21)                 | —                               | Platform      |
 | [030](ADR-030-department-roles-and-module-manifest.md)           | Department roles and module manifest       | Accepted (2026-12-23)                 | —                               | Platform      |
+| [031](ADR-031-where-openwind-stops.md)                           | Where OpenWind stops (the line)            | Proposed                              | —                               | Platform      |
 
 ## Read when touching
 
@@ -72,7 +73,7 @@ The routing table `CLAUDE.md` points at. Find the area you are about to change, 
 | Line-items field (table of rows in a record), its editor and totals                                  | ADR-026                                                                              |
 | Reporting over item lines (projection table)                                                         | ADR-027, ADR-019                                                                     |
 | Editing workflow or entity-type definitions, field deletion, module upgrades                         | ADR-028, ADR-004                                                                     |
-| Anything under `modules/`                                                                            | ADR-004 (config-first)                                                               |
+| Anything under `modules/`                                                                            | ADR-004 (config-first), ADR-020, ADR-031 (what a module may be)                      |
 | Module category / auto-provisioning (`tender`, `optional`), the module catalog                       | ADR-005                                                                              |
 | Workflow ownership / access grants (accepted limitation: transition guards ignore `__accessUsers`)   | ADR-006                                                                              |
 | RLS on entity_types/workflows/workflow_states/workflow_transitions, `tenant-purge.ts` state deletion | ADR-007                                                                              |
@@ -133,9 +134,7 @@ Decisions taken by the owner outside the ADR text are recorded here, with where 
 | Source model and edition split                     | Tracked in #778. Deliberately not written here: the detail is held in the maintainers' local notes.                                                                                                                            |
 | Parallel approval (#65)                            | Off-limits; ADR-002 WE-06 stays open until a human lifts it.                                                                                                                                                                   |
 | ADR-025 amendment: SMS through NMS                 | Accepted as ADR-025 Amendment 1. Open: Q-A1, whether NMS sends SMS on the same project key and on what terms (the owner asks the provider). Nothing is built until it is answered. Voice stays open. Counsel is not yet asked. |
-| ADR-020 PR-template block (OQ-4)                   | A small follow-up PR adds the "seed change" block to `.github/pull_request_template.md`. Accepted, not yet built.                                                                                                              |
 | Module manifest and per-tenant capability settings | ADR-030 Decision 6: no manifest yet. Revisit when the Templates page needs a role list before install, or a second module needs to declare a setting (Q-3).                                                                    |
-| ADR-021 OQ-9                                       | Open. Owner: the project owner. Trigger: the private review's findings are closed; record the outcome in the ADR.                                                                                                              |
 | ADR-005 issuing-side tender                        | A `/spec` for the issuing side before anything is built. Working default accepted.                                                                                                                                             |
 | ADR-004 module upgrades                            | Not an ADR item: the upgrade runner, upgrade files and CI guard are not built (#1253 open). The version table exists (#1386).                                                                                                  |
 | Identity provider direction                        | Simpler alternatives to Zitadel are being explored. Any change needs a human-written ADR and touches ADR-001, 019, 022 and 029. No decision yet.                                                                               |
@@ -152,6 +151,7 @@ Edits that change no word of Context, Decision or Consequences. Each is in the g
 | 2026-12-23 | 014, 016, 017, 025                                              | Open-question tables turned into blocks; "Implementation status" lists and ADR-025's implementation plan removed; `Amended by` header lines on 016 and 017; notes on the failure type name (014), the built roster addendum (016), group schedules against Addendum A1 (017), and the merged #1220 (025). Owner decisions on seven items added.                                                                                                                                                                                                                                                                                   |
 | 2026-12-23 | 002, 004, 005, 006, 020, 021                                    | Open-question tables turned into blocks (ADR-006's resolutions table too); ADR-021's "Proposed" answers labelled Accepted as written (2026-12-08); notes on the withdrawn `script` action (002, 004, 020), on ADR-020's acceptance (005), on the closed gaps and ADR-007 (006), on the module-version table (004, 020), and on the `inspection` catalogue row (020).                                                                                                                                                                                                                                                              |
 | 2026-12-23 | 001, 003, 007, 011, 015, 018, 019, 022, 023, 026, 027, 028, 029 | Open-question tables turned into blocks (ADR-019's struck-through rows too); ADR-007's and ADR-023's historical implementation lists removed; notes on the unbuilt `isolated-vm` formula evaluator and the unbuilt module validators (003), the superseded access table, the role switch and the unbuilt `workflow_templates` (001), the closed #1247 and #1248 and the module-version table (003, 028), the plugin loader gap #644 (011), `tenant_settings` (015), the package name and now-tracked specs (026), the finished audit table and the open #1261 (022), and the Superset scope call (019, 027). ADR-024 needed none. |
+| 2026-12-25 | 017                                                             | The 2026-11-30 acceptance lines say "the owner" in place of a name                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
 ## Verification
 

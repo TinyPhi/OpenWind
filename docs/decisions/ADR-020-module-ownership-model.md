@@ -5,7 +5,7 @@
 **Deciders:** Engineering Lead; accepted by the project owner on 2026-12-21.  
 **Related to:** ADR-004 (config-first module design), ADR-005 (core vs. optional modules),
 ADR-009 (connector runtime / webhook gateway), ADR-016 (on-call routing), ADR-017 (temporal
-scheduler), issue #622 (direction), #606 / #680 (first case), #613 (3H tracker), #673 (module
+scheduler), ADR-031 (the line), issue #622 (direction), #606 / #680 (first case), #613 (3H tracker), #673 (module
 upgrade workflow), #695 (ADR backlog).  
 **Supersedes:** —  
 **Superseded by:** —  
@@ -155,7 +155,7 @@ on demand, not owned outright. Applying the criteria to each seed:
   Some seeds reset tenant-editable config when re-run. For example, `procurement` deletes and
   re-inserts its workflow states and transitions (`modules/procurement/seed/001_seed.sql:31-33`).
   Until #673 lands, any seed change to an installed module must ship with an explicit backfill
-  note in its PR (proposed PR-template line, OQ-4). This ADR does not choose the #673 mechanism.
+  note in its PR (PR-template line, OQ-4). This ADR does not choose the #673 mechanism.
 
 > **Update (2026-12-23).** #673 is closed. The per-tenant version table exists (migration 0182, #1386) and the upgrade spec is accepted (#1253, still open), but there is no upgrade runner and no upgrade file yet. So this Decision's backfill-note rule still applies.
 
@@ -279,7 +279,7 @@ Concretely:
 
 ### OQ-4: Should the Decision 2 backfill note become a PR-template or guardrail check until #673 lands?
 
-**Status:** Accepted (owner decision 2026-12-23); the PR-template line is not yet added
+**Status:** Accepted (owner decision 2026-12-23); the PR-template line is added (PR #1512, 2026-12-25)
 
 **Proposed:** yes, as a PR-template line only. Add an "If this PR touches `modules/*/seed/`" block to `.github/pull_request_template.md` asking how installed tenants receive the change (or "new installs only") and whether re-running the seed resets tenant-edited states or transitions (#673). The template is not a workflow file, so it is in scope. A CI guardrail in `scripts/check-contribution-guardrails.sh` runs from a human-owned workflow and is left to a human. Follow-up PR, not part of this ADR. Needs human confirmation.
 
@@ -304,7 +304,7 @@ Concretely:
 
 **Status:** Accepted (owner, 2026-12-23: approval is acceptance; [decision comment](https://github.com/TinyPhi/OpenWind/pull/1460#issuecomment-8003439703)), with [owner's answers](https://github.com/TinyPhi/OpenWind/pull/1460#issuecomment-7998063253). Drafted at the owner's instruction on 2026-12-23 from decisions D9 and D12 of the inspection module spec (PR #1442). The row is added to the catalogue above when the module is built; nothing is built yet.
 
-**Amends:** the provisional catalogue in Decision 1, and applies Decisions 2 and 3 to one new module.
+**Amends:** the provisional catalogue in Decision 1, and applies Decisions 2 and 3 to one new module. Criterion 3 of Decision A2 was reworded on 2026-12-25 to match ADR-031.
 
 ### Context
 
@@ -324,7 +324,7 @@ The criteria are conjunctive (the boundary rule), so a failure on any one makes 
 
 1. **Moves a record between roles.** Holds (owner, Q-A1). The module's own job is an inspection record that goes from `scheduled` to `in_progress` to `submitted`, then `approved` or `returned` (or `cancelled`), with a supervisor who is not the person who submitted it. The capture on a phone is done by a separate client and is not part of the module.
 2. **Thin data model.** Holds (owner, Q-A2). Two entity types: the inspection, whose checklist is a line-items table, and a subject record that is a thin reference (a code, a name, a kind, a place, a `parent_code`, a `qr_payload`, `source_system` and `external_ref`). The register of the things themselves stays in the source system.
-3. **Expressible in the three engines, with no engine change specific to one tenant.** Holds. The engine work the spec lists (a schedule rule over a group of subjects, a locked column and row conditions, file metadata, packs for real tenants) is generic: any tenant benefits and none is special. It is a prerequisite for the full flow, not for an install; the first phase runs with the gaps the spec records.
+3. **Expressible in the three engines, with no engine change specific to one tenant.** Holds. The module is a review pack: a supervisor approves or returns, and the outcome goes back to the capture product as an event. The engine work it needs is generic and serves every template: worker scoping per workflow, an assignee condition, enforced read-only fields and packs for real tenants. Group-schedule fan-out, the locked column and file metadata are not built in OpenWind (ADR-031).
 4. **Works when the record comes from an external system.** Holds. The subject carries `source_system` and `external_ref`, as `vendor` does in vendor-approval.
 
 ### Decision A3 — what classification commits the platform to
