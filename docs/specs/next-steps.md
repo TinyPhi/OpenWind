@@ -79,7 +79,9 @@ R4: visibility is least-needed.
 ✓ No request parameter computes the answer for another person, so a caller cannot learn why someone else is blocked.
 
 R5: "required field is filled" depends on the field type.
-✓ A `file` or `files` field is filled only by a file that belongs to this record and is in an openable state (see O1). A comment attachment does not fill it.
+✓ A `file` or `files` field is filled only by a file that belongs to this record and is `clean`, or `unscanned` where scanning is off (ADR-033 Decision 4). A comment attachment does not fill it.
+✓ A file that is `pending` shows as "waiting for the scan", not as blocked; a `quarantined` or `scan_failed` file does not fill the field.
+✓ A required line-items field is filled only by at least one row.
 ✓ Other field types keep today's rule (null, undefined or empty string is missing); no behaviour change for them.
 
 R6: the answer and the execution never disagree.
@@ -109,7 +111,7 @@ R12: a stale answer is handled.
 
 - V1: the next-steps answer and `executeTransition` evaluate the same rules in one place; neither has its own copy.
 - V2: nothing in the answer lets a caller learn a record, a rule or a person they could not read already.
-- V3: a required file field is never satisfied by a file from another record, another tenant, or one that is infected or failed its scan.
+- V3: a required file field is never satisfied by a file from another record, another tenant, or one that is `pending`, `quarantined` or `scan_failed`.
 - V4: the existing transitions endpoint and the engine's refusals keep their current shape.
 - V5: no module-specific code anywhere in this feature.
 - V6: the answer is a snapshot; `executeTransition` re-evaluates every rule under its lock, so a stale answer can only cause a refusal, never a wrong approval.
@@ -134,11 +136,11 @@ R12: a stale answer is handled.
 | T11 | Board badge, a generic notification with a link and no reason code (R10, V8), integration-contract section for the mobile client                                 | 3     | todo   | T4      |
 | T12 | Scripted walk-through of vendor approval per role (the #691 steps) as the acceptance check                                                                       | 4     | todo   | T8,T10  |
 | T13 | Page handles a refused step by refetching and saying what changed (R12); documents the endpoint in the integration contract and `docs/third-party-api-design.md` | 2     | todo   | T7      |
-| O1  | Open: does a file still being scanned satisfy a required file field? Recommended: no; `clean` yes; `unscanned` only where the deployment skips scanning (dev)    | —     | open   | T0      |
-| O2  | Open: does a required line-items field need at least one row? Recommended: yes, decided with ADR-026                                                             | —     | open   | T0      |
-| O3  | Open: should `waitingOn` name people or only roles and the assignee? Recommended: roles and assignee only                                                        | —     | open   | T0      |
+| O1  | Closed 2026-12-25 (ADR-033 Decision 4): only `clean`, or `unscanned` where scanning is off; `pending` shows "waiting for the scan"                               | —     | closed | T0      |
+| O2  | Closed 2026-12-25 (ADR-033 Decision 4): yes, at least one row; ADR-026 is unchanged                                                                              | —     | closed | T0      |
+| O3  | Closed 2026-12-25 (ADR-033 Decision 1): `waitingOn` names roles and the assignee only, never other people                                                        | —     | closed | T0      |
 | O4  | Open: where the admin "Override state" control sits once buttons are visible. Recommended: a secondary menu, unchanged                                           | —     | open   | T7      |
-| O5  | Open: do callers who hold none of the workflow's acting roles (customers) see step labels and `waitingOn.roles`? Recommended: no, only 'waiting on someone else' | —     | open   | T0      |
+| O5  | Closed 2026-12-25 (ADR-033 Decision 3): no step list and no role names, only the state and "waiting on someone else"                                             | —     | closed | T0      |
 
 phase gate: all unit and integration tests pass before the next phase starts. Phase 1 is deployable alone: nothing calls the new endpoint yet.
 
