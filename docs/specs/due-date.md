@@ -109,7 +109,7 @@ R4: Passing the due date fires an overdue event, separate from SLA.
 ✓ at the due time the worker writes `entity.due_date_overdue` only if the ticket still exists, is not archived, and its `due_date` still equals the scheduled value
 ✓ rules configured on that trigger run through the outbox poller; with no rule, nothing visible happens
 ✓ a scheduled event the scheduler first sees more than 48 h after the later of its due date and the time it was written is marked delivered and never fires; one less than 48 h late by that measure fires at once (no dead-letter row, unlike SLA). A row written after its due date, such as a restore of a ticket already past due, fires at once however long ago the date was (§B2, #1509)
-✓ a sub-ticket created through the child ticket path (UI, API, automation `create_child`, third-party children) writes its `entity.due_date_scheduled` row in the same transaction, like any ticket (§B1, #1501)
+✓ a sub-ticket created through the child ticket path (UI, API, automation `create_child`, third-party children) writes its `entity.due_date_scheduled` row in the same transaction, like any ticket, unless its due date is already more than 48 h in the past: that path alone accepts a past date (create, bulk create and edit refuse one), and such a date is not scheduled (§B1, §B6, #1501, #1530)
 ✓ the worker writes one `entity.due_date_overdue` event per ticket and due date; a replayed or duplicate job writes no second one (§B3, #1503)
 
 R5: Editing a due date replaces the pending events; none is stale or doubled.
@@ -175,8 +175,9 @@ Phases 1 to 3 below shipped with #347. T14 to T16 were gaps found on 2026-12-24 
 | T14 | Child ticket path writes `entity.due_date_scheduled` on create (R4, #1501)               | —     | done   | T4      |
 | T15 | `restoreEntity` schedules again for every restored ticket with a due date (R6, #1509)    | —     | done   | T4      |
 | T16 | Record that an overdue event was written, so a replayed job writes no second one (#1503) | —     | done   | T10     |
-| T17 | Audit every due date edit with who, the old and the new date (R9, #1507)                 | —     | done   | T3      |
-| T18 | Admin UI: the automation wizard offers the overdue trigger (R10, #1507)                  | —     | done   | T7      |
+| T17 | Child ticket path skips a due date over 48 hours past on create (R4, #1530)              | —     | done   | T14     |
+| T18 | Audit every due date edit with who, the old and the new date (R9, #1507)                 | —     | done   | T3      |
+| T19 | Admin UI: the automation wizard offers the overdue trigger (R10, #1507)                  | —     | done   | T7      |
 
 phase gate: unit and integration tests pass before advancing a phase.
 
@@ -191,6 +192,7 @@ Found 2026-12-24 by reading the code against the original spec. None is reported
 | B3  | Fixed. The original spec said replaying an already-fired job is a no-op (#1503). It is not: the overdue and approaching workers write their event whenever their checks pass, and records nothing. A job is run once in normal operation (the job id is unique and the write is in one transaction), so this shows only on a manual replay or a Redis restore. | no per-ticket record of "overdue already fired"                                                                                                                                                                           | no                     |
 | B4  | Fixed (#1507). The overdue trigger had no entry in the admin UI's automation wizard, and the API refused it as a rule trigger, so no admin could build a rule on it; no seeded module used it.                                                                                                                                                                 | the trigger was added to the engine only, never to the API's trigger list or the wizard                                                                                                                                   | no                     |
 | B5  | Code comments cite `ui-feature-checklist-and-rules.md §2.8` for the approaching rule; that file is not in the repository. The rule is now written down in R7 above, and the four comments on the approaching rule cite it.                                                                                                                                     | the file was removed or never committed                                                                                                                                                                                   | no                     |
+| B6  | Fixed. A sub-ticket created with a due date over 48 hours in the past fired overdue at once after #1530. Create, bulk create and edit refuse a past date, so only this path could write one (#1530 G-1). Such a date is no longer scheduled.                                                                                                                   | the child ticket path had no past-date check, and the scheduler's stale rule (48 hours) was only applied to rows already written                                                                                          | no                     |
 
 ---
 

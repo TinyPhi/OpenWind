@@ -6,7 +6,8 @@ import type {
 } from "./types.js";
 
 /**
- * `actor` is only needed for the actor rules (actor_not_creator, actor_not_prior_actor). A tree
+ * `actor` is only needed for the actor rules (actor_not_creator, actor_is_creator, actor_is_assignee,
+ * actor_not_prior_actor). A tree
  * that uses one without it evaluates to false: segregation of duties fails closed.
  */
 export function evaluateConditionTree(
@@ -35,6 +36,9 @@ export function evaluateConditionTree(
   if (tree.op === "actor_is_creator") {
     return actorId !== null && actorId === actor?.createdBy;
   }
+  if (tree.op === "actor_is_assignee") {
+    return actorId !== null && actorId === actor?.assignedTo;
+  }
   if (tree.op === "actor_not_prior_actor") {
     const prior = actor?.priorActors;
     const states = tree.states;
@@ -62,6 +66,7 @@ export function treeUsesActorRule(
   return (
     tree.op === "actor_not_creator" ||
     tree.op === "actor_is_creator" ||
+    tree.op === "actor_is_assignee" ||
     tree.op === "actor_not_prior_actor"
   );
 }

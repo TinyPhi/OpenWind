@@ -42,8 +42,6 @@ Every stage gated by role + required fields; full audit trail via workflow_event
 | boq_file             | file_ref                 | internal    | boq_preparation → pending_costing_review                                               |
 | costing_child_id     | entity_ref (self, child) | internal    | written by automation action on entry to pending_costing_review (see Automation rules) |
 | tender_documents     | file_ref                 | internal    | document_preparation → pending_submission_review                                       |
-| submitted_at         | datetime                 | internal    | written by engine on transition to submitted                                           |
-| submitted_by         | user_ref                 | internal    | written by engine on transition to submitted                                           |
 
 **Child ticket (costing sub-task):** existing mechanism, unmodified. Fields: title, assignedTo (the costing analyst — any user, no role requirement), dueDate, description (seeded from tender `title` + `summary` only — no client_name/finance_details/eligibility_criteria copied in; no file-content parsing). `child_status`: open → closed, reopenable by the tender's agent with comment (loop for revisions). Same child reused across reject/reopen cycles — a new child is NEVER created per reopen (see §V; existing mechanism caps children per parent at 10 and this flow must never approach that cap through normal use).
 
@@ -114,7 +112,7 @@ R7: Financial/eligibility data is tagged for audit redaction consistent w/ platf
 R8: Submission is recorded, not enforced with proof.
 ✓ Transition to `submitted` requires no file attachment
 ✓ Tender remains queryable/reportable in `submitted` terminal state
-✓ `submitted_at`/`submitted_by` populated automatically on transition, no manual entry needed
+✓ when the tender was submitted, and by whom, is read from its transition history (the event into `submitted`); there is no field for it, so no client can set it (#1455)
 
 R9: Costing child ticket is created automatically exactly once per tender, and reused across revision loops.
 ✓ First transition into pending_costing_review creates exactly one child ticket, assigned to a specific costing analyst user
@@ -154,7 +152,7 @@ R10: No workflow transition relies on a role that doesn't exist in the platform'
 | T10 | reopen test: agent (non-assignee) can flip child_status closed→open with comment — R5                              | 2     | todo   | T3       |
 | T14 | audit task: grep seed SQL for any role string other than agent/admin — R10                                         | 1     | todo   | T2,T3    |
 | T11 | redaction test: financial-sensitivity fields masked in workflow_events.metadata — R7                               | 2     | todo   | T1,T2    |
-| T12 | submission test: transition to `submitted` succeeds with no file, sets submitted_at/by — R8                        | 2     | todo   | T2       |
+| T12 | submission test: transition to `submitted` succeeds with no file, and the history records the time and actor — R8  | 2     | todo   | T2       |
 | T13 | register module in `modules` registry table + install flow smoke test                                              | 3     | todo   | T1-T12   |
 
 phase gate: all unit + integration tests pass before advancing to next phase; isolation suite (T6) and automation suite (T9) must pass before T13 (install flow) per platform convention on tenant-sensitive data

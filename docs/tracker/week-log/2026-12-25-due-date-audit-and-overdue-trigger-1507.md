@@ -10,7 +10,7 @@
   engine for all four paths.
 - **Wizard (R10).** The API's trigger list gains `entity.due_date_overdue` with an `entityTypeId` scope; the wizard
   offers "Overdue", saves and reopens it, and every locale file has the strings.
-- The spec: §C no longer lists audit as out of scope, R9 and R10, tasks T17 and T18, and B4 corrected.
+- The spec: §C no longer lists audit as out of scope, R9 and R10, tasks T18 and T19 (T17 is #1530's), and B4 corrected.
 
 ## Found while building
 

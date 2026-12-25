@@ -119,10 +119,10 @@ export async function emitAccessEvent(
     );
 
     // access_grant/access_revoke/access_update all map to a notification
-    // trigger — access_reject deliberately does not (ui-feature-checklist-and-rules.md
-    // §2.10: only the requester is notified of a rejection, and that's driven
-    // directly by resolve-access-request.ts's own access_request.updated
-    // outbox write, not this generic access-event path).
+    // trigger — access_reject deliberately does not (only the requester is
+    // notified of a rejection, and that's driven directly by
+    // resolve-access-request.ts's own access_request.updated outbox write, not
+    // this generic access-event path).
     const notificationEventType =
       payload.type === "access_grant"
         ? ("access.granted" as const)
@@ -154,7 +154,7 @@ export async function emitAccessEvent(
   }
 }
 
-// ui-feature-checklist-and-rules.md §3.6 — the access REQUEST itself (not
+// The access REQUEST itself (not
 // just its eventual approval/rejection, see resolve-access-request.ts) needs
 // its own history line: "Priyanka requested read-write access". Deliberately
 // not routed through emitAccessEvent/AccessEventType — a request has no
@@ -189,8 +189,8 @@ export async function emitAccessRequestSubmitted(
   }
 }
 
-// ui-feature-checklist-and-rules.md §3.4 — "this user downloaded this file"
-// needs its own history line. Unlike file_attached/file_deleted (already
+// "This user downloaded this file" needs its own history line. Unlike
+// file_attached/file_deleted (already
 // wired in create-attachment.ts/delete-attachment.ts, which mutate the
 // attachment itself), a download is read-only, so this is new: nothing else
 // writes a history row for GET /files/:id today.
@@ -223,7 +223,7 @@ export async function emitFileDownloaded(
   }
 }
 
-// ui-feature-checklist-and-rules.md §3.5 — mirrors the same file_deleted
+// Mirrors the same file_deleted
 // metadata shape create-attachment.ts's sibling delete-attachment.ts already
 // writes for the primary per-ticket attachment-delete UX; this covers the
 // separate, lower-level DELETE /files/:id admin endpoint

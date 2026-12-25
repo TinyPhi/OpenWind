@@ -30,6 +30,10 @@ vi.mock("@platform/auth", () => ({
       complete: true,
     };
   },
+  readUserState: async () => {
+    if (zitadel.down) throw new Error("zitadel unreachable");
+    return { complete: true, state: "USER_STATE_ACTIVE" };
+  },
 }));
 // A tenant member who is not an admin and never applied anything.
 const MEMBER = "u-sol-lifecycle-member";

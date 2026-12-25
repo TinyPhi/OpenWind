@@ -41,6 +41,9 @@ const ActorNotCreatorSchema = z
 const ActorIsCreatorSchema = z
   .object({ op: z.literal("actor_is_creator") })
   .strict();
+const ActorIsAssigneeSchema = z
+  .object({ op: z.literal("actor_is_assignee") })
+  .strict();
 const ActorNotPriorActorSchema = z
   .object({
     op: z.literal("actor_not_prior_actor"),
@@ -55,6 +58,7 @@ type TransitionConditionInput =
   | { op: (typeof FIELD_OPS)[number]; field: string; value?: unknown }
   | z.infer<typeof ActorNotCreatorSchema>
   | z.infer<typeof ActorIsCreatorSchema>
+  | z.infer<typeof ActorIsAssigneeSchema>
   | z.infer<typeof ActorNotPriorActorSchema>;
 
 // v3's ZodDiscriminatedUnionOption<"op"> is gone. zod 4's option type ($ZodTypeDiscriminable)
@@ -66,6 +70,7 @@ type DiscriminatedOptions = [z.ZodObject, ...z.ZodObject[]];
 const LEAVES = [
   ActorNotCreatorSchema,
   ActorIsCreatorSchema,
+  ActorIsAssigneeSchema,
   ActorNotPriorActorSchema,
   ...FieldConditionSchemas,
 ];
@@ -98,7 +103,7 @@ function treeSchema(levels: number): z.ZodType<TransitionConditionInput> {
 }
 
 // `not` would turn an actor rule's refusal of an unidentified actor into a pass. To express
-// "only the creator", use actor_is_creator. One linear walk after parsing, because a refine
+// "only the creator" or "only the assignee", use actor_is_creator or actor_is_assignee. One linear walk after parsing, because a refine
 // cannot sit inside a discriminated union.
 function notOverActorRule(tree: TransitionConditionTree): boolean {
   if ("children" in tree) return tree.children.some(notOverActorRule);
@@ -113,7 +118,7 @@ export const TransitionConditionsSchema = treeSchema(MAX_DEPTH).superRefine(
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message:
-          "actor rules cannot be placed under `not`; use actor_is_creator for 'only the creator'",
+          "actor rules cannot be placed under `not`; use actor_is_creator or actor_is_assignee for 'only the creator' or 'only the assignee'",
       });
     }
   },
