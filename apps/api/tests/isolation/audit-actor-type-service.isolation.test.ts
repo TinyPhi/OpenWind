@@ -5,6 +5,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { db, tenants, adminAuditLog, withTenantContext } from "@platform/db";
+import { ALL_AUDIT_ACTOR_TYPES } from "@platform/audit";
 
 const TENANT_ID = "cccccccc-1473-4000-c000-000000000003";
 
@@ -49,5 +50,21 @@ describe("admin_audit_log — actor_type = 'service' (migration 0189)", () => {
         VALUES (${TENANT_ID}, 'bot:1', 'bot', 'ticket', '00000000-0000-4000-8000-000000000002', 'created')
       `),
     ).rejects.toBeTruthy();
+  });
+
+  // Without this, a type added to the code but not to the CHECK passes the audit filter while every
+  // insert with it fails (#1621).
+  it("allows exactly the actor types in ALL_AUDIT_ACTOR_TYPES", async () => {
+    const [check] = await db.execute<{ definition: string }>(sql`
+      SELECT pg_get_constraintdef(oid) AS definition
+      FROM pg_constraint
+      WHERE conname = 'audit_log_actor_type_check'
+        AND conrelid = 'public.admin_audit_log'::regclass
+    `);
+    const allowed = [...(check?.definition ?? "").matchAll(/'([^']+)'/g)].map(
+      (match) => match[1],
+    );
+
+    expect(allowed.sort()).toEqual([...ALL_AUDIT_ACTOR_TYPES].sort());
   });
 });
