@@ -89,6 +89,15 @@ describe("countSlugHits", () => {
       "// helpdesk\n/* crm\n crm */\nconst a = 1; // vendor-approval\nconst url = 'http://x/helpdesk';\n";
     assert.deepEqual(countSlugHits(src, slugs), { helpdesk: 1 });
   });
+
+  it("ignores comments, but not code, in a file with Windows line endings (#1578)", () => {
+    const source =
+      "// helpdesk\r\nconst a = 1; // vendor-approval\r\n/* crm\r\n crm */\r\n";
+    assert.deepEqual(countSlugHits(source, slugs), {});
+    assert.deepEqual(countSlugHits(`${source}const b = "crm";\r\n`, slugs), {
+      crm: 1,
+    });
+  });
 });
 
 describe("scanModuleNames", () => {
