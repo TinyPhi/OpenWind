@@ -29,6 +29,9 @@ type ActingPersonVariables = {
 
 const ACTING_PERSON_TOKEN_HEADER = "X-Acting-Person-Token";
 
+// Identities that start with this are minted only for registered services.
+const RESERVED_SERVICE_PREFIX = "service:";
+
 // ADR-012 Phase B, spec R3 / design doc Round 4 NEW-04: independent of
 // whatever lifetime Zitadel itself is configured with for this token — an
 // operator silently lengthening that setting later must not widen this
@@ -191,7 +194,7 @@ export const requireActingPerson = (): MiddlewareHandler =>
         if (!keyRow.serviceId || keyRow.serviceStatus !== "active") {
           return unauthorized(c);
         }
-        const serviceActorId = `service:${keyRow.serviceId}`;
+        const serviceActorId = `${RESERVED_SERVICE_PREFIX}${keyRow.serviceId}`;
         c.set("actingPerson", {
           userId: serviceActorId,
           email: "",
@@ -273,6 +276,20 @@ export const requireActingPerson = (): MiddlewareHandler =>
 
       const userId = claims.sub;
       if (!userId) {
+        return unauthorized(c);
+      }
+
+      // `service:` is reserved for registered services (#1473). A partner that
+      // runs its own IdP controls `sub`, so without this a person could be
+      // recorded as a service (spoofed performer in list views, and dropped
+      // from notification recipients). Only the service-key branch above may
+      // produce a `service:` identity. Same rule as the key route (#1574):
+      // case-insensitive, leading whitespace ignored.
+      if (userId.trim().toLowerCase().startsWith(RESERVED_SERVICE_PREFIX)) {
+        logger.warn(
+          { tenantId: auth.tenantId },
+          "acting-person token sub uses the reserved service prefix",
+        );
         return unauthorized(c);
       }
 
