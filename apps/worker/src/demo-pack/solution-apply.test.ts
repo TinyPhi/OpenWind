@@ -64,6 +64,7 @@ const mockExecuteRawInTenantContext = vi.fn().mockResolvedValue(undefined);
 const mockLoggerError = vi.fn();
 const mockLoggerInfo = vi.fn();
 const mockReadUserRoles = vi.fn();
+const mockReadUserState = vi.fn();
 
 const TABLE_NAMES = {
   tenants: "tenants",
@@ -178,6 +179,7 @@ vi.mock("@platform/db", () => ({
 
 vi.mock("@platform/auth", () => ({
   readUserRoles: (...args: unknown[]) => mockReadUserRoles(...args),
+  readUserState: (...args: unknown[]) => mockReadUserState(...args),
 }));
 
 vi.mock("@platform/audit", () => ({
@@ -275,6 +277,10 @@ describe("solution pack apply", () => {
     mockReadUserRoles.mockResolvedValue({
       rolesByUserId: new Map([[OWNER_ID, ["admin"]]]),
       complete: true,
+    });
+    mockReadUserState.mockResolvedValue({
+      complete: true,
+      state: "USER_STATE_ACTIVE",
     });
     mockState.ownerExists = true;
     mockState.packVersionRow = null;
@@ -849,6 +855,49 @@ describe("solution pack apply", () => {
     expect(mockWriteAuditEntry).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["deactivated", "USER_STATE_INACTIVE"],
+    ["locked", "USER_STATE_LOCKED"],
+  ])(
+    "refuses a %s --owner who still holds the admin grant",
+    async (_name, state) => {
+      mockReadUserState.mockResolvedValue({ complete: true, state });
+      await expect(
+        applyPack(solutionPack(1), {
+          tenantId: TENANT_ID,
+          ownerUserId: OWNER_ID,
+          actorSub: ACTOR_SUB,
+        }),
+      ).rejects.toThrow(
+        `owner "${OWNER_ID}" is not an active Zitadel user (state: ${state})`,
+      );
+      expect(mockReadUserState).toHaveBeenCalledWith(OWNER_ID);
+      expect(mockState.insertedTables).toEqual([]);
+      expect(mockWriteAuditEntry).not.toHaveBeenCalled();
+    },
+  );
+
+  it("refuses an --owner Zitadel no longer knows, and fails closed when the state cannot be read", async () => {
+    const opts = {
+      tenantId: TENANT_ID,
+      ownerUserId: OWNER_ID,
+      actorSub: ACTOR_SUB,
+    };
+    mockReadUserState.mockResolvedValue({ complete: true, state: null });
+    await expect(applyPack(solutionPack(1), opts)).rejects.toThrow(
+      `owner "${OWNER_ID}" is not an active Zitadel user (state: not found)`,
+    );
+
+    mockReadUserState.mockResolvedValue({ complete: false });
+    await expect(
+      applyPack(solutionPack(1), { ...opts, dryRun: true }),
+    ).rejects.toThrow(
+      `could not read the state of --owner "${OWNER_ID}" from Zitadel`,
+    );
+    expect(mockState.insertedTables).toEqual([]);
+    expect(mockWriteAuditEntry).not.toHaveBeenCalled();
+  });
+
   it("accepts an --owner holding the admin role", async () => {
     await applyPack(solutionPack(1), {
       tenantId: TENANT_ID,
@@ -856,6 +905,7 @@ describe("solution pack apply", () => {
       actorSub: ACTOR_SUB,
     });
     expect(mockReadUserRoles).toHaveBeenCalledWith("org-1");
+    expect(mockReadUserState).toHaveBeenCalledWith(OWNER_ID);
     expect(mockState.insertedTables).toContain("automationRules");
   });
 

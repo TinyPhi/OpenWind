@@ -354,8 +354,8 @@ export async function resolveRecipients(
       };
     }
 
-    // ui-feature-checklist-and-rules.md §2.5 — same creator+assignedTo-only
-    // scoping as §2.4, for the same reason (not the full ACL).
+    // Same creator+assignedTo-only scoping as workflow.transitioned below, for
+    // the same reason (not the full ACL).
     case "entity.updated": {
       const parsed = EntityUpdatedSchema.safeParse(payload);
       if (!parsed.success) {
@@ -408,8 +408,8 @@ export async function resolveRecipients(
       };
     }
 
-    // ui-feature-checklist-and-rules.md §2.4 — creator + assignedTo ONLY,
-    // deliberately not the full __accessUsers ACL (unlike workflow.sla_breached
+    // Creator + assignedTo ONLY, deliberately not the full __accessUsers ACL
+    // (unlike workflow.sla_breached
     // below, which notifies workflow ADMINS, a completely different
     // recipient set scoped by workflow, not by ticket).
     case "workflow.transitioned": {
