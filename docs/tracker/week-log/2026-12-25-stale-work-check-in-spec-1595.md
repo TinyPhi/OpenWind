@@ -26,6 +26,17 @@
 - Owner decision (2026-12-25), recorded as answered Q-7: a work item's owner is its assignee; with no
   assignee the check-in is skipped and the workflow's owner is told at once.
 
+- Review on PR #1617 (PrabhuVijit, no blockers):
+  - G-1: the manager notification now carries no title until Q-4 is answered;
+  - G-2: the owner notification's title matches ADR-025 ticket alerts; a per-workflow opt-out is new Q-9;
+  - G-3: how staleness is found is new Q-8 (a `last_activity_at` column and index, an owner call because it
+    changes the entity engine's schema), named in T2;
+  - S-1: a trivial `summary` change accepted as a residual in the abuse-case table;
+  - S-3: Q-1 now points at the working calendar ADR-031 option (b) needs for SLAs.
+
+- Owner sign-off (PrabhuVijit, 2026-12-25): Q-1 to Q-9 answered with the proposed option each time and folded
+  into §I, R1, R2, the abuse-case table and §T; T1 done; status `approved`; specs README row updated.
+
 ## Not done
 
-- Owner sign-off and answers to Q-1 to Q-6 (T1). Status stays `draft`.
+- T2 to T4 (build). No phase or track starts without the owner's go-ahead.
