@@ -24,6 +24,9 @@ amendment is placed first, renumber both and their references.
 4. In `docs/decisions/README.md`, add 3 to ADR-002's **Amended by** cell (for example
    `Amendments 1, 2, 3 (2 and 3 Proposed)`), and add a row to the decisions log.
 5. Run `pnpm check-adr-references`.
+   Then check the placed text against this draft at the approved commit: the placed section must match
+   the draft's section below word for word, apart from `<date>` (for example
+   `git show <approved-sha>:docs/specs/adr-002-amendment-3-draft.md` and diff the section).
 6. Change the spec's `adr:` line and Q-5 to point at the placed amendment, and delete this file.
 
 ---
@@ -51,6 +54,10 @@ to 99 (spec Q-2); the warning is due at entry + `sla_hours` × percentage / 100.
 point on a state with no `sla_hours`, is refused with 422.
 
 ### Decision W2 — the warning uses the breach timer's path
+
+The warning time is computed by the same function as the breach time, so if the SLA later gains a
+working calendar and pause (ADR-031 Decision 7, Proposed, names that as engine work), the warning
+follows it.
 
 On entry into such a state, the engine schedules the warning the same way as the breach: an outbox
 row in the transition's transaction, a delayed job with a deterministic job id, and a check inside a

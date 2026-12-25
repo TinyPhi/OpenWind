@@ -25,6 +25,9 @@ first, renumber both and their references here, in the two specs and in `docs/sp
 4. Optional, the human's call: add a one-line note to ADR-015's erasure section:
    `> **Note (<date>).** ADR-002 Amendment 2 (Proposed) sets which evidence on a closed work item a user erasure removes.`
 5. Run `pnpm check-adr-references`.
+   Then check the placed text against this draft at the approved commit: the placed section must match
+   the draft's section below word for word, apart from `<date>` (for example
+   `git show <approved-sha>:docs/specs/adr-002-amendment-2-draft.md` and diff the section).
 6. Change the spec's `adr:` line and Q-2 to point at the placed amendment, and delete this file.
 
 ---
@@ -62,15 +65,18 @@ sequence, inside the transition lock, after the conditions. A call that does not
 and changes nothing. `getAvailableTransitions` reports the rule, so the UI can ask for it first.
 
 - A `file` must be a clean-scanned attachment of the same tenant and work item. A file whose scan has not
-  finished is refused with 422 (spec Q-3).
+  finished, or failed, is refused with 422 (spec Q-3). Where the deployment has scanning off, an
+  `unscanned` file is accepted (spec Q-8).
 - A `link` is an `https://` URL that OpenWind stores and never requests. A rule can require a file
   copy with it; only the copy captures the page.
 - A `reference` is a string of at most 256 characters.
 
-Each accepted item records who gave it, who accepted it (the actor of the transition), when, and on
-which transition; a file also records its SHA-256. The transition's audit entry carries the item's
+Each accepted item records who gave it, who accepted it (the actor of the transition, so the acceptor
+is always the person who closed the work item), when, and on which transition; a file also records its SHA-256. The transition's audit entry carries the item's
 id, kind, hash and who and when, never a link's URL or a reference's string, so the append-only audit
-log never needs an edit for erasure.
+log never needs an edit for erasure. The outbound `work_item.transitioned` does carry them, so they
+are listed in the tenant's outbound personal-data register (integration contract T21) before it is
+sent, and a delivered copy cannot be recalled.
 
 ### Decision E2 — evidence is immutable, and erasure removes it by a narrow rule
 
@@ -78,19 +84,19 @@ Accepted evidence cannot be edited or removed by a user or a service through any
 delete route included. Only user erasure, tenant purge and one operator path remove its content.
 
 OpenWind cannot read a file to tell whether it shows a person, so a user erasure removes the content
-of an evidence item only where the erased person gave it, accepted it, or an admin flagged the item
-as holding that person's data. Being the work item's assignee or the closing transition's actor
-without having given or accepted the item does not remove it; those references are pseudonymised as
-ADR-015 already does. Each removed item keeps a tombstone (hash, accepted time, transition, "erased
+of an evidence item only where the erased person gave it or an admin flagged the item as holding that
+person's data. Being the work item's assignee, the closing transition's actor or the item's acceptor
+does not remove it; those references are pseudonymised as ADR-015 already does (spec Q-7). Each removed item keeps a tombstone (hash, accepted time, transition, "erased
 on <date>") that never names the erased person. A link is removed outright. A tenant purge removes all
 evidence content in the tenant.
 
 The admin flag must be set before the person is erased; once they are erased nothing links the item
-to them. For an item found later, a platform operator removes it by hand, with the same tombstone and
+to them. The erasure runbook makes flagging a step before erasure, and the erasure screen asks for
+it. For an item found later, a platform operator removes it by hand, with the same tombstone and
 the reason in the platform audit log. Only a person with the
 admin role may set or clear the flag, never an API key, and each change is audited (spec Q-4).
 
-**The trade-off, recorded on purpose.** Evidence on work a person was merely assigned to or performed
+**The trade-off, recorded on purpose.** Evidence on work a person was merely assigned to, performed or closed
 is kept as the tenant's business record, often under a retention duty. The cost is that such evidence
 can still show the person (a photo, a signature) until an admin flags it. The gain is that one
 erasure request cannot wipe the records of every job the person held, other people's data and

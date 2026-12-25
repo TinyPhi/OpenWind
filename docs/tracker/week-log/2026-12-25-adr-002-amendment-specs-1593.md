@@ -39,3 +39,15 @@
 - Later the same day the owner decided both open questions (evidence on close and the SLA warning point are
   ADR-level) and signed off all three specs: they are `approved`, and Amendments 2 and 3 are ready for a human to
   place as Proposed.
+
+### PR #1616 review fixes
+
+- M-1: the acceptor is always the person who closed the work item, so erasure no longer removes evidence for being
+  its acceptor; only the uploader or giver and the admin flag are reasons (owner, evidence-on-close Q-7). Spec and
+  Amendment 2 changed together.
+- G-1 and S-2: link and reference fields go in the outbound personal-data register (T21) before they are sent; the
+  erasure runbook says delivered copies can't be recalled and makes flagging a step before erasure.
+- G-2: `unscanned` evidence is accepted only where scanning is off (owner, Q-8, matching next-steps O1).
+- G-3 and G-4: a reopened work item keeps its level but leaves the closed-work count; a `sourceDone: false` after close
+  shows in the timeline (owner, trust-levels Q-6).
+- S-1 and S-3: Amendment 3 computes the warning time with the breach's function; both drafts gain a placement check.
