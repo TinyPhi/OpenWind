@@ -5,8 +5,8 @@
 
 status: draft
 created: 2026-12-24
-updated: 2026-12-24
-issue: split out of #1472 in review (PR #1484) (owner of the spec: PrabhuVijit; reviewer: abmish)
+updated: 2026-12-25
+issue: split out of #1472 in review (PR #1484) (owner of the spec: PrabhuVijit; reviewer: abmish); sign-off #1594
 
 ---
 
@@ -26,10 +26,22 @@ both evidenced and source-confirmed, and shows both.
 
 ## §C Constraints
 
-| constraint | value                                                                                                          |
-| ---------- | -------------------------------------------------------------------------------------------------------------- |
-| depends on | [evidence-on-close](evidence-on-close.md); the integration contract's source update                            |
-| contract   | adds optional `sourceDone: true` to a source update and `trustLevel` to a closing event, as an additive change |
+| constraint | value                                                                                                                                                                             |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| depends on | [evidence-on-close](evidence-on-close.md); the integration contract's source update                                                                                               |
+| contract   | adds optional `sourceDone: true` to a source update and `trustLevel` to a closing event, as an additive change                                                                    |
+| ordering   | a `sourceDone` change is a source update, so it needs the `transition` verb and is ordered by revision (ADR-012 Amendment 2 draft, C4): an older revision never sets or clears it |
+| ADR        | not an ADR-002 amendment: it adds no transition rule. Whether it needs ADR text at all is Q-1                                                                                     |
+| non-goals  | a level on an open work item; a level set or raised by a person; a level from a source other than the work item's own source system                                               |
+
+## §I Interfaces
+
+| where                                | carries                                                                                   |
+| ------------------------------------ | ----------------------------------------------------------------------------------------- |
+| work item                            | its closing level (`self-reported` or `evidenced`), `sourceConfirmed` and `sourceDoneAt`  |
+| source update (integration contract) | optional `sourceDone: true \| false`                                                      |
+| closing `work_item.transitioned`     | `trustLevel`, in the shape Q-3 decides                                                    |
+| list row and closed-work count       | the level, and a count of closed work items split by level over the existing list filters |
 
 ## §R Requirements
 
@@ -43,7 +55,10 @@ as well as its own level.
 ✓ A later update with `sourceDone: false` while it is open clears `sourceDoneAt`; after it closes,
 nothing removes `source-confirmed` (R2).
 ✓ The level shows on the work item and in its list row, and a count of closed work can be split by
-level.
+level: for a set of closed work items, the counts of `self-reported`, `evidenced` and
+`source-confirmed` match the items' own levels.
+✓ A `sourceDone` from a service whose slug is not the work item's source is refused as any such
+source update is (ADR-012 Amendment 2 draft, C1) and changes nothing.
 ✓ A closing `work_item.transitioned` carries `trustLevel`.
 
 R2: Levels only go up.
@@ -52,13 +67,24 @@ R2: Levels only go up.
 ## §V Invariants
 
 - V1: `source-confirmed` comes only from the source system, and never stands in for evidence.
+- V2: A level is set by the engine at close or by the source; no user, admin or API call sets it.
+
+## Questions
+
+| id  | question                                                                                                                                         | proposed answer                                                                                                                                           |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Q-1 | Does this need ADR text?                                                                                                                         | No ADR-002 amendment: no transition rule changes. The contract fields are additive under ADR-012 Amendment 2 C6, so the spec alone may do. Owner decides  |
+| Q-2 | A closing transition whose rule requires no evidence, closed with evidence given anyway (evidence-on-close Q-5): `evidenced` or `self-reported`? | `evidenced` only when the transition's rule requires evidence and it was met, so the level means "the workflow asked for proof and got it". Owner decides |
+| Q-3 | A work item can be both evidenced and source-confirmed. What is the shape of `trustLevel` on the event?                                          | `trustLevel: "self-reported" \| "evidenced"` plus `sourceConfirmed: boolean`, rather than a list. Owner decides                                           |
+| Q-4 | A close by an automation (`system` actor) or by the admin state override (ADR-002 Amendment 1) into a terminal state: which level?               | `self-reported`, since no person gave proof on that call; the override's reason stays in its audit entry. Owner decides                                   |
+| Q-5 | A work item reopened by the state override and closed again: does it keep its first level?                                                       | Yes (R2: levels only go up), and the second close can raise it. Owner decides                                                                             |
 
 ## §T Tasks
 
-| id  | task                                                    | phase | status | depends               |
-| --- | ------------------------------------------------------- | ----- | ------ | --------------------- |
-| T1  | Owner sign-off; `/spec-review`                          | 0     | todo   | —                     |
-| T2  | Levels on close; `sourceDone`; counts by level (R1, R2) | 1     | todo   | T1, evidence-on-close |
+| id  | task                                                          | phase | status | depends               |
+| --- | ------------------------------------------------------------- | ----- | ------ | --------------------- |
+| T1  | Owner sign-off (Q-1 to Q-5); `/spec-review` (done 2026-12-25) | 0     | todo   | —                     |
+| T2  | Levels on close; `sourceDone`; counts by level (R1, R2)       | 1     | todo   | T1, evidence-on-close |
 
 ## §B Bugs / Backprop Log
 

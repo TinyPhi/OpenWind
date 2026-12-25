@@ -5,8 +5,9 @@
 
 status: draft
 created: 2026-12-24
-updated: 2026-12-24
-issue: split out of #1472 in review (PR #1484) (owner of the spec: PrabhuVijit; reviewer: abmish)
+updated: 2026-12-25
+issue: split out of #1472 in review (PR #1484) (owner of the spec: PrabhuVijit; reviewer: abmish); sign-off #1593
+adr: [ADR-002 Amendment 2 draft](adr-002-amendment-2-draft.md) (Proposed, for a human to place)
 
 ---
 
@@ -17,12 +18,13 @@ decision. Any workflow can use it, whether or not the work item came from a sour
 
 ## §C Constraints
 
-| constraint | value                                                                                                                                                                                                                                                                                        |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| files      | the existing upload, malware scan and storage path (`@platform/files`; ADR-012 Phase D for the third-party API)                                                                                                                                                                              |
-| links      | never fetched by OpenWind (no SSRF surface, no content OpenWind did not choose to accept)                                                                                                                                                                                                    |
-| erasure    | ADR-015: user erasure and tenant purge must still be able to remove personal data                                                                                                                                                                                                            |
-| closing    | a closing transition is any transition into a state the workflow marks terminal. It sets the work item's `closed_at` (ADR-012 Amendment 2 C1, a platform column on every work item). This spec does not depend on transition-outcomes; it shows a transition's outcome where one is declared |
+| constraint | value                                                                                                                                                                                                                                                                                                                                                                                     |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| files      | the existing upload, malware scan and storage path (`@platform/files`; ADR-012 Phase D for the third-party API)                                                                                                                                                                                                                                                                           |
+| links      | never fetched by OpenWind (no SSRF surface, no content OpenWind did not choose to accept)                                                                                                                                                                                                                                                                                                 |
+| erasure    | ADR-015: user erasure and tenant purge must still be able to remove personal data                                                                                                                                                                                                                                                                                                         |
+| closing    | a closing transition is any transition into a state the workflow marks terminal. It sets the work item's `closed_at` (ADR-012 Amendment 2 C1, a platform column on every work item). This spec does not depend on transition-outcomes; it shows a transition's outcome where one is declared. `closed_at` comes from ADR-012 Amendment 2, which is drafted but not placed: T2 waits on it |
+| non-goals  | evidence on a transition that does not close; OpenWind fetching or snapshotting a link (Q-1); editing or replacing accepted evidence; a service closing a work item (PR #1567 refuses a service a transition into a final step, so today the acceptor is always a person)                                                                                                                 |
 
 ## §I Interfaces
 
@@ -36,26 +38,40 @@ Every accepted item records who uploaded or gave it, who accepted it (the person
 the transition), when, and on which transition. A link is a pointer that can break or change; only an attached copy captures
 the page, and a transition's rule can require one.
 
-Declared on the workflow: per closing transition, which evidence kinds are required (none, any, or a named
-kind), and whether a link needs a file copy.
+Declared on the workflow: per closing transition, which evidence kinds are required (none, any one
+kind, or one named kind: `file`, `link` or `reference`), and whether a link needs a file copy.
+
+Evidence is given in the same call as the transition, on the admin-ui route and on the third-party
+transition route. The transition's audit entry and `work_item.transitioned` carry each item's id,
+kind, hash (for a file) and who and when. They carry a link's URL and a reference's string only in
+the outbound event, not in the append-only audit entry, so that erasing an item does not need to edit
+the audit log (R3).
 
 ## §R Requirements
 
-R1: A transition can require evidence.
+R1: A closing transition can require evidence.
 ✓ A closing transition configured to require evidence, called without it, returns 422 and the state is
 unchanged.
 ✓ A closing transition whose rule requires a copy with a link, given a link without one, returns 422.
+✓ A closing transition whose rule names one kind, given only another kind, returns 422.
+✓ `getAvailableTransitions` reports the evidence rule of each closing transition, so the UI can ask
+for it before the call.
 
 R2: OpenWind keeps what it accepted.
 ✓ With a file, the stored SHA-256 equals the hash of the uploaded bytes; a file that fails the
-malware scan is not accepted.
+malware scan is not accepted. A file whose scan has not finished is handled as Q-3 decides.
+✓ A file given as evidence must belong to the same tenant and the same work item; any other id returns
+422 (or 404 if the caller cannot see it).
+✓ A link must be `https://`, at most 2048 characters and carry no user info (`user:pass@`); any other
+returns 422.
 ✓ With a link, the stored URL is returned on read and in `work_item.transitioned`; OpenWind makes no
 request to it.
 ✓ Each accepted item returns who uploaded or gave it, who accepted it, when, and the transition, and
 the same appears in the transition's audit entry.
 
 R3: Evidence is immutable to users and services, and erasure still works.
-✓ Accepted evidence cannot be edited or removed by a user or a service through any API.
+✓ Accepted evidence cannot be edited or removed by a user or a service through any API, including
+the file delete route for an attachment that is accepted evidence.
 ✓ OpenWind cannot read a file or a screenshot to tell whether it holds a person's data, so a user
 erasure applies one narrow rule. It removes the content of an evidence item only where the erased
 person uploaded or gave that item, or accepted it, plus any item an admin has flagged as holding that
@@ -92,19 +108,24 @@ keeps the same tombstone, and records the reason in the platform audit log.
   where erasure includes a platform operator's removal of an item whose person was erased before it
   was flagged (R3), and a tombstone never holds the erased person's identity.
 - V2: OpenWind never requests a link given as evidence.
+- V3: The append-only audit entry never holds a link's URL or a reference's string, so erasure never edits the audit log.
 
 ## Questions
 
-| id  | question                                                    | proposed answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| --- | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Q-1 | Should OpenWind fetch a snapshot of a page given as a link? | No. The rule can require the person to attach a copy. Deliberately narrower than a snapshot by OpenWind                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| Q-2 | Is this ADR-level?                                          | Likely an amendment to ADR-002 (what a transition can require); a human decides and writes it. It must record the retention trade-off in R3: erasure removes only evidence the person uploaded, gave or accepted, plus admin-flagged items, so evidence on work they were merely assigned to or performed is kept as the tenant's record. The cost is that such evidence can still show the person (a photo, a signature) until an admin flags it; the gain is that one erasure request cannot wipe the records of every job the person held, other people's data and dispute evidence included |
+| id  | question                                                                                                                                                           | proposed answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Q-1 | Should OpenWind fetch a snapshot of a page given as a link?                                                                                                        | No. The rule can require the person to attach a copy. Deliberately narrower than a snapshot by OpenWind                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Q-2 | Is this ADR-level?                                                                                                                                                 | Yes: drafted as [ADR-002 Amendment 2](adr-002-amendment-2-draft.md) (what a closing transition can require, and how its evidence is erased), Proposed, for a human to place and accept. It must record the retention trade-off in R3: erasure removes only evidence the person uploaded, gave or accepted, plus admin-flagged items, so evidence on work they were merely assigned to or performed is kept as the tenant's record. The cost is that such evidence can still show the person (a photo, a signature) until an admin flags it; the gain is that one erasure request cannot wipe the records of every job the person held, other people's data and dispute evidence included |
+| Q-3 | A file's malware scan is asynchronous (`@platform/files`). What happens when the file given as evidence has not finished its scan at the moment of the transition? | Refuse with 422 until the scan is clean, so nothing unscanned is ever accepted. The alternative (accept now, revoke on a failed scan) would reopen a closed work item, which V1 forbids. Owner decides                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| Q-4 | Who may set or clear the admin flag that ties an evidence item to a person (R3)?                                                                                   | A person with the admin role only, audited; an API key, even with the admin scope, is refused (the same rule as the actor-rule gate in ADR-002 Amendment 1). Owner decides                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Q-5 | Evidence given on a closing transition whose rule requires none: kept or refused?                                                                                  | Kept, under the same rules as required evidence. trust-levels needs this answer: see its Q-2                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| Q-6 | A work item reopened by the state override (ADR-002 Amendment 1) and closed again: is the first close's evidence still the evidence of the work item?              | Yes: evidence belongs to the transition it was given on and is never removed by a reopen; the second close's rule applies again on its own                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 
 ## §T Tasks
 
 | id  | task                                                                                                                                                                                | phase | status | depends            |
 | --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ------ | ------------------ |
-| T1  | Owner sign-off; `/spec-review`; any ADR text written by a human                                                                                                                     | 0     | todo   | —                  |
+| T1  | Owner sign-off (Q-2 to Q-6); `/spec-review` (done 2026-12-25); a human places ADR-002 Amendment 2                                                                                   | 0     | todo   | —                  |
 | T2  | Evidence rule on transitions; kinds; refusal without evidence (R1)                                                                                                                  | 1     | todo   | T1, C1 `closed_at` |
 | T3  | Storage, hashes, who and when, audit entry (R2)                                                                                                                                     | 1     | todo   | T2                 |
 | T4  | Immutability; erasure by the R3 rule (uploader, acceptor, admin flag; not assignee or `performedBy`) and purge, with tombstones; the admin flag; isolation tests for each case (R3) | 1     | todo   | T3                 |
