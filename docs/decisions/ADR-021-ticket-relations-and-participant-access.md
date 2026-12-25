@@ -210,8 +210,8 @@ never reads `entity_relations`. So `blocks` is advisory by absence, and ADR-006 
   children. Mitigation: none in code. Tracked as an Open Question.
 - **A child assignee cannot read the parent** unless separately granted, so design §7.5 "ancestor
   read" is not delivered. This matches the Jira behaviour the design doc criticised (§3.1).
-- **Relation-route and mention-grant validation is under a private review** (OQ-9).
-  Mitigation: the outcome is recorded here when it closes.
+- **Relation-route and mention-grant validation was fixed under GHSA-xgxf-m4r9-xm4v** (OQ-9).
+  Mitigation: fixed; see OQ-9.
 - **JSONB ACL filtering** (`engine.ts:1428-1450`, `fields->'__accessUsers' ? userId`) has no
   expression index yet. The in-code comment already names the mitigation.
 
@@ -234,7 +234,7 @@ never reads `entity_relations`. So `blocks` is advisory by absence, and ADR-006 
 
 ## Open Questions
 
-Accepted as written on 2026-12-08: the answers marked **Proposed** below are now the decided answers. OQ-9 stays open until the private review outcome is recorded here.
+Accepted as written on 2026-12-08: the answers marked **Proposed** below are now the decided answers.
 
 ### OQ-1: Should a child assignee get read (or read + comment) on ancestors?
 
@@ -280,11 +280,16 @@ Accepted as written on 2026-12-08: the answers marked **Proposed** below are now
 
 ### OQ-9: Validation of the generic relation route and of UI mention grants.
 
-**Status:** Open. Owner: the project owner (2026-12-23). Trigger: the private review's findings are closed
+**Status:** Resolved (2026-09-30).
 
-Two within-tenant findings, tracked privately (no cross-tenant widening). Outcome to be recorded here.
+The review found two within-tenant problems, both published as GHSA-xgxf-m4r9-xm4v (medium) and fixed on 2026-09-30 in the advisory's private fork (merge commit 77ae2481, so there is no PR number).
 
-**Owner decision (2026-12-23, in conversation; linked from the index):** the project owner owns this question. It stays open until the private review's findings are closed, and the outcome is then recorded here.
+1. **The generic relation route** (`POST /entities/:id/relations`) accepted the engine-owned types `parent_of`, `child_of`, `references` and `referenced_by`, which skipped the one-parent, depth and cycle rules, and it did not require a `user`-role caller to be able to read the target. It now refuses the reserved types (422), and a target the caller cannot read, a missing target and a cross-tenant target all return the same 404 body, so the route cannot probe which ids exist.
+2. **UI @mention grants** (`add-comment.ts`) could grant access to a user who is not a member of the tenant, and could rewrite an existing access entry. A mention now adds access only for a tenant member who has none, never rewrites an entry, and gives a non-member neither a grant nor a notification.
+
+Neither finding crossed a tenant boundary. Tests: `create-relation-guards.isolation.test.ts` (4 cases) and two new cases in `add-comment.test.ts`; the week-log entry is `2026-09-28-ghsa-xgxf-relations-and-mentions.md`.
+
+**Owner decision (2026-12-23, in conversation; linked from the index):** the project owner owned this question, and it stayed open until the review's findings were closed. Recorded as resolved on 2026-12-25 after the fix was found on `main` (`create-relation.ts`, `add-comment.ts`).
 
 ### OQ-10: Should `entity_relations` get an RLS-only (GUC, no `WHERE`) isolation test?
 
@@ -307,4 +312,4 @@ Two within-tenant findings, tracked privately (no cross-tenant widening). Outcom
 - **Accepted 2026-12-08, and the on-acceptance steps are done:** the design document was removed (it stays in git
   history, see the reading note), `docs/specs/tender-management.md` points to this ADR (#620 asks 3–4), OQ-10 is
   done (#1273) and OQ-11 needed no further edit (ADR-006 already describes the shipped `grant-access.ts`).
-- **Still open:** OQ-9, until the private review outcome is recorded here.
+- **Resolved 2026-12-25:** OQ-9 (GHSA-xgxf-m4r9-xm4v, fixed 2026-09-30).

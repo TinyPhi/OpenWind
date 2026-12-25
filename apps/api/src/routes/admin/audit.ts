@@ -11,8 +11,12 @@ import { zValidator } from "../../lib/validator.js";
 import { z } from "zod";
 import { requireAuth, requireRole } from "@platform/auth";
 import { withTenantContext } from "@platform/db";
-import { queryAuditLog, ALL_AUDIT_ACTIONS } from "@platform/audit";
-import type { AuditAction, AuditActorType } from "@platform/audit";
+import {
+  queryAuditLog,
+  ALL_AUDIT_ACTIONS,
+  ALL_AUDIT_ACTOR_TYPES,
+} from "@platform/audit";
+import type { AuditAction } from "@platform/audit";
 import { factory } from "./factory.js";
 
 // z.enum needs a non-empty tuple. The list is derived from an exhaustive
@@ -24,7 +28,7 @@ const AUDIT_ACTION_VALUES = ALL_AUDIT_ACTIONS as [
 
 const AuditQuerySchema = z.object({
   actorId: z.string().optional(),
-  actorType: z.enum(["user", "api_key", "system"]).optional(),
+  actorType: z.enum(ALL_AUDIT_ACTOR_TYPES).optional(),
   resourceType: z.string().optional(),
   resourceId: z.guid().optional(),
   action: z.enum(AUDIT_ACTION_VALUES).optional(),
@@ -47,7 +51,7 @@ export const getAuditLogHandler = factory.createHandlers(
       queryAuditLog(tx, {
         tenantId,
         actorId: q.actorId,
-        actorType: q.actorType as AuditActorType | undefined,
+        actorType: q.actorType,
         resourceType: q.resourceType,
         resourceId: q.resourceId,
         action: q.action,

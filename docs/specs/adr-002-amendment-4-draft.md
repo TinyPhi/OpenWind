@@ -21,11 +21,9 @@ their references here, in the spec and in `docs/specs/README.md`.
 2. In ADR-002's header, add `Amendment 4 (<date>, Proposed)` to **Amended by:**.
 3. In `docs/decisions/README.md`, add 4 to ADR-002's **Amended by** cell (marked Proposed), and add a row to
    the decisions log for the placement.
-4. In the same or a following human-authored change, add the matching lines this amendment needs outside
-   ADR-002, which agents do not write:
-   - ADR-012 Amendment 2 C2: "deciding" includes an unlabelled transition into a terminal state (D2 below),
-     and no transition into a terminal state is service-permitted, whatever its outcome (D3).
-   - The integration contract's R6 and V6 (`docs/specs/integration-contract.md`) say the same.
+4. Nothing to change outside ADR-002: ADR-012 Amendment 2 C2 and the integration contract's D9, R6 and V6
+   already say that an unlabelled transition into a terminal state is deciding (D2 below) and that no
+   transition into a terminal state is service-permitted, whatever its outcome (D3) (placed in #1614).
 5. Run `pnpm check-adr-references`.
 6. Change the spec's `adr:` line and Q-6 to point at the placed amendment, and delete this file.
 

@@ -41,6 +41,6 @@
 
 ## Not done
 
-- A human places ADR-002 Amendment 4 and adds the matching lines to ADR-012 Amendment 2 C2 and the contract's
-  R6 and V6 (Q-1, Q-7).
+- A human places ADR-002 Amendment 4. The matching lines for Q-1 and Q-7 in ADR-012 Amendment 2 C2 and the
+  contract's D9, R6 and V6 were placed in #1614.
 - `integration-contract.md` and `docs/decisions/` are unchanged.
