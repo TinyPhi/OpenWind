@@ -306,7 +306,7 @@ Creator-based gating on transitions now exists in a different form: the actor-aw
 
 ## Amendment 2 (2026-12-25): the next-steps answer reports this model, it does not change it
 
-**Status:** Recorded with ADR-033 (Proposed). It takes effect when ADR-033 is accepted.
+**Status:** Accepted with ADR-033 (owner, 2026-12-25).
 
 **Amends:** Known gap 1 and Decision 3 only in what a client can see. Nothing the engine allows changes.
 

@@ -61,7 +61,7 @@ status and what amends it. Update it, including the routing table below, in the 
 | [030](ADR-030-department-roles-and-module-manifest.md)           | Department roles and module manifest       | Accepted (2026-12-23)                 | —                               | Platform      |
 | [031](ADR-031-where-openwind-stops.md)                           | Where OpenWind stops (the line)            | Accepted (2026-12-25; D7 Proposed)    | —                               | Platform      |
 | [032](ADR-032-identity-provider-adapter.md)                      | Identity provider adapter                  | Accepted (2026-12-25)                 | —                               | Platform      |
-| [033](ADR-033-next-steps-answer.md)                              | The next-steps answer                      | Proposed                              | —                               | Core          |
+| [033](ADR-033-next-steps-answer.md)                              | The next-steps answer                      | Accepted (2026-12-25)                 | —                               | Core          |
 
 ## Read when touching
 

@@ -7,7 +7,7 @@ only; the ADR amends ADR-006 through a short Amendment 2.
 
 ## Done
 
-- ADR-033 added as Proposed. The owner's approval of the pull request is its acceptance. It records one engine answer
+- ADR-033 added, and accepted by the owner on 2026-12-25 (approval of the pull request is acceptance). It records one engine answer
   (`GET /entities/:id/next-steps`), stable reason codes, the caller-only visibility rules (no on-behalf-of parameter, no reason code in a
   notification, one fixed answer for a condition on an unreadable field, a reduced view for a customer), the one rule for "this required field
   is filled", and that the answer and the execution never disagree.

@@ -1,6 +1,6 @@
 # ADR-033: The Next-Steps Answer — One Engine Answer to "What Happens Next, and What Is Stopping Me"
 
-**Status:** Proposed (the owner's approval of the pull request is acceptance)
+**Status:** Accepted (owner, 2026-12-25: approval of the pull request is acceptance)
 **Date:** 2026-12-25
 **Deciders:** Project owner
 **Tracking issue:** #1582 (number claimed there)
