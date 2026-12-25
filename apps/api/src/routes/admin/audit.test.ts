@@ -38,9 +38,12 @@ vi.mock("@platform/audit", () => ({
     "access.revoked",
     "notification.channel_failed",
   ],
+  // Not the real list, so the tests show that the route and the spec read this one.
+  ALL_AUDIT_ACTOR_TYPES: ["user", "service", "test_only_type"],
 }));
 
 const { getAuditLogHandler } = await import("./audit.js");
+const { openApiSpec } = await import("../../openapi.js");
 // requireRole(...) is called once, when the handler chain is built.
 const roleCallsAtLoad = [...mockRequireRole.mock.calls];
 
@@ -99,6 +102,35 @@ describe("GET /admin/audit", () => {
     expect(mockQueryAuditLog.mock.calls[0]?.[1]).toMatchObject({
       action: undefined,
     });
+  });
+
+  it.each(["user", "service", "test_only_type"])(
+    "passes actorType=%s, from the shared list, to the query (#1576)",
+    async (actorType) => {
+      const res = await makeApp().request(`/audit?actorType=${actorType}`);
+
+      expect(res.status).toBe(200);
+      expect(mockQueryAuditLog.mock.calls[0]?.[1]).toMatchObject({ actorType });
+    },
+  );
+
+  it("rejects an actorType that is not in the shared list", async () => {
+    const res = await makeApp().request("/audit?actorType=bot");
+
+    expect(res.status).toBe(400);
+    expect(mockQueryAuditLog).not.toHaveBeenCalled();
+  });
+
+  it("documents the same actor types in the OpenAPI spec", () => {
+    const expected = ["user", "service", "test_only_type"];
+    const parameter = openApiSpec.paths["/admin/audit"].get.parameters.find(
+      (p) => p.name === "actorType",
+    );
+
+    expect(parameter?.schema).toMatchObject({ enum: expected });
+    expect(
+      openApiSpec.components.schemas.AuditEntry.properties.actorType.enum,
+    ).toEqual(expected);
   });
 
   it("returns the page envelope", async () => {

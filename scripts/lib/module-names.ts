@@ -64,8 +64,9 @@ function stripComments(source: string): string {
   const noBlocks = source.replace(/\/\*[\s\S]*?\*\//g, (m) =>
     m.replace(/[^\n]/g, ""),
   );
+  // A Windows checkout ends lines with \r\n. A \r left on the line would stop `.*$` from matching.
   return noBlocks
-    .split("\n")
+    .split(/\r?\n/)
     .map((line) => line.replace(/(^|\s)\/\/.*$/, "$1"))
     .join("\n");
 }

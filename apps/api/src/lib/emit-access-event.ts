@@ -8,5 +8,6 @@ export {
   emitAccessEvent,
   emitAccessRequestSubmitted,
   emitFileDownloaded,
+  emitFileViewed,
   emitFileDeleted,
 } from "@platform/workflow-engine";
