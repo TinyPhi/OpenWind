@@ -14,10 +14,9 @@ issue: #1597 (spec for #1237; part of #1505). OQ-5: #1598. Owner of the spec: Pr
 ## §G Goal
 
 ADR-010 Decision 3 decided an `event_subscriptions` table on ADR-009's outbound delivery
-infrastructure, and ADR-012 Amendment 2 C7 lets a
-service key register one of them. Amendment 2 is placed in ADR-012 as Proposed by #1614; until that merges,
-its text is `docs/specs/adr-012-amendment-2-draft.md`, which #1614 deletes. Whichever of #1614 and this spec's
-PR merges second updates this paragraph. Nothing is built. This spec says what the build must do.
+infrastructure, and [ADR-012 Amendment 2](../decisions/ADR-012-third-party-api-ticket-access.md) C7
+("Amendment 2 (2026-12-25): the integration contract", accepted 2026-12-25, placed by #1614) lets a service
+key register one of them. Nothing is built. This spec says what the build must do.
 
 Done means:
 

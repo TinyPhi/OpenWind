@@ -30,8 +30,8 @@ The section's existing "Owner decision (2026-12-23)" paragraph stays as it is.
 
 ## Edit 2: the signing note under Decision 3
 
-#1614 (placing ADR-012 Amendment 2) adds its own dated note under Decision 3, after the "Status (2026-12-23)"
-note. Place #1614 first, then add this note after #1614's note:
+#1614 (merged) added its own "Note (2026-12-25)" under Decision 3, after the "Status (2026-12-23)" note. Add
+this note after #1614's note:
 
 ```markdown
 > **Note (2026-12-25).** The signature is HMAC-SHA256 over `deliveryId.timestamp.body`, not `timestamp + body`: the delivery id is inside the signed text so a captured delivery cannot be replayed under a new id (`packages/connector-sdk/src/outbound-envelope.ts`, from #364's security review). Event subscriptions sign the same way (`docs/specs/event-subscriptions.md`).
