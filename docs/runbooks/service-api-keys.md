@@ -49,11 +49,16 @@ All mutating operations require a signed-in tenant admin (`apikey:` callers are 
 ### Auditing service actions
 
 - Migration `0189_audit_log_actor_type_service.sql` adds `'service'` to `audit_log_actor_type_check` and `AuditActorType` in `@platform/audit`, ready to distinguish machine callers (`actor_type = 'service'`, `actor_id = 'service:<id>'`) from human users and dual-identity partner keys (`actor_type = 'api_key'`).
-- **Status:** the schema type is now available, but third-party routes do **not** yet emit `actor_type = 'service'` — wiring them is tracked as a follow-up on `#1473`. The Admin Third-Party Access Log (`GET /admin/third-party-access-logs`) now queries both `api_key` and `service` rows and resolves `service:<uuid>` names from `registered_services`.
+- **Third-party routes write `service` rows.** A call made with a service key is stored with `actor_type = 'service'`,
+  `actor_id = 'service:<id>'`, no `acting_person_id`, and the key that made the call in `metadata.apiKeyId`. This
+  covers every third-party route and the "created" row the entity engine writes for a ticket a service creates. A
+  person-backed key's rows are unchanged: `actor_type = 'api_key'`, the key's id, and the person in `acting_person_id`.
+  The Admin Third-Party Access Log (`GET /admin/third-party-access-logs`) shows the registered service's name, reports
+  `metadata.apiKeyId` as `applicationKeyId`, and a filter on a key's id finds that key's rows only, not those of the service's other keys.
 - User erasure (`anonymizeAuditLogForTenant`) keys strictly on `actor_type = 'user'`, so `actor_id` on `actor_type = 'service'` rows is never overwritten.
-- **All actions by one service in the last 30 days.** Until the routes are wired, a service's calls are stored as its
-  keys' rows (`actor_type = 'api_key'`, `actor_id` = the key's id), so the query covers both forms. It also covers keys
-  the service has rotated away, since a rotation adds a key row and keeps the old one:
+- **All actions by one service in the last 30 days.** Calls made before the routes wrote `service` rows are stored as
+  the service's keys' rows (`actor_type = 'api_key'`, `actor_id` = the key's id), so the query covers both forms. It
+  also covers keys the service has rotated away, since a rotation adds a key row and keeps the old one:
 
   ```sql
   SELECT a.created_at, a.action, a.resource_type, a.resource_id, a.actor_type, a.actor_id

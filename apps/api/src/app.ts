@@ -69,6 +69,7 @@ registerEntityAuditHook(async (p) => {
     actorId: p.actorId,
     actorType: p.actorType,
     actingPersonId: p.actingPersonId,
+    metadata: p.metadata,
     resourceType: p.resourceType,
     resourceId: p.resourceId,
     action: p.action,

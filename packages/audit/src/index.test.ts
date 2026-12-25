@@ -58,7 +58,7 @@ mockInsert.mockReturnValue({ values: mockValues });
 
 const mockDb = { insert: mockInsert };
 
-const { writeAuditEntry, anonymizeAuditLogForTenant } =
+const { writeAuditEntry, anonymizeAuditLogForTenant, queryAuditLog } =
   await import("./index.js");
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
@@ -343,5 +343,17 @@ describe("anonymizeAuditLogForTenant", () => {
     const serialized = JSON.stringify(setArg.actorId);
     expect(serialized).toContain("user");
     expect(serialized).not.toContain("service");
+  });
+});
+
+describe("queryAuditLog actorOrApiKeyId", () => {
+  it("returns no entries without querying when the key list is empty", async () => {
+    const select = vi.fn();
+    const result = await queryAuditLog({ select } as never, {
+      tenantId: "tenant-a",
+      actorOrApiKeyId: [],
+    });
+    expect(result).toEqual({ entries: [], nextCursor: null });
+    expect(select).not.toHaveBeenCalled();
   });
 });

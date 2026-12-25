@@ -32,6 +32,7 @@ import {
 import { postSystemComment } from "../../lib/post-system-comment.js";
 import { postRemarkComment } from "../../lib/post-remark-comment.js";
 import { writeAuditEntry } from "@platform/audit";
+import { thirdPartyAuditActor } from "./audit-actor.js";
 import { logger } from "@platform/logger";
 
 function isEntityNotFound(err: unknown): boolean {
@@ -68,7 +69,8 @@ export const getThirdPartyTicketHandler = factory.createHandlers(
   async (c) => {
     const id = c.req.param("id") ?? "";
     const { tenantId, userId: authUserId } = c.get("auth");
-    const { userId } = c.get("actingPerson");
+    const actingPerson = c.get("actingPerson");
+    const { userId } = actingPerson;
     const applicationActorId = applicationActorIdFromUserId(authUserId);
 
     try {
@@ -87,9 +89,7 @@ export const getThirdPartyTicketHandler = factory.createHandlers(
           await withTenantContext(tenantId, (tx) =>
             writeAuditEntry(tx, {
               tenantId,
-              actorId: applicationActorId,
-              actorType: "api_key",
-              actingPersonId: userId,
+              ...thirdPartyAuditActor(applicationActorId, actingPerson),
               resourceType: "ticket",
               resourceId: id,
               action: "ticket.view_denied",
@@ -122,9 +122,7 @@ export const getThirdPartyTicketHandler = factory.createHandlers(
         await withTenantContext(tenantId, (tx) =>
           writeAuditEntry(tx, {
             tenantId,
-            actorId: applicationActorId,
-            actorType: "api_key",
-            actingPersonId: userId,
+            ...thirdPartyAuditActor(applicationActorId, actingPerson),
             resourceType: "ticket",
             resourceId: id,
             action: "ticket.viewed",
@@ -205,6 +203,10 @@ export const createThirdPartyTicketHandler = factory.createHandlers(
     const { userId: actingPersonId, isService } = c.get("actingPerson");
     const input = c.req.valid("json");
     const applicationActorId = applicationActorIdFromUserId(authUserId);
+    const createAuditActor = thirdPartyAuditActor(applicationActorId, {
+      userId: actingPersonId,
+      isService,
+    });
     const idempotencyKey = c.req.header("Idempotency-Key");
 
     // ADR-012 Amendment 1 S8: Idempotency-Key is mandatory on service create.
@@ -333,9 +335,12 @@ export const createThirdPartyTicketHandler = factory.createHandlers(
               dueDate: input.dueDate,
               remark: input.remark,
               createdBy: actingPersonId,
-              actorId: applicationActorId,
-              actorType: "api_key",
-              actingPersonId,
+              // The engine's own "created" audit row: the service for a
+              // service key (#1473), the key and its person otherwise.
+              actorId: createAuditActor.actorId,
+              actorType: createAuditActor.actorType,
+              actingPersonId: createAuditActor.actingPersonId,
+              auditMetadata: createAuditActor.metadata,
               originMechanism: "api",
               originOidcClientId: originOidcClientId ?? undefined,
               originPerformerUserId: actingPersonId,
@@ -354,6 +359,7 @@ export const createThirdPartyTicketHandler = factory.createHandlers(
               input.attachmentIds,
               actingPersonId,
               applicationActorId,
+              isService,
             );
             // ADR-012 Phase G, spec R7 -- same redact-then-strip pass every
             // read endpoint applies, so a create response (which echoes the
