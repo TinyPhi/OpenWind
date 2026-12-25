@@ -31,7 +31,6 @@ import {
   tenantPackVersions,
   tenants,
   tenantUsers,
-  withPlatformAdminContext,
   withTenantContext,
   workflows,
   workflowTransitions,
@@ -636,16 +635,25 @@ function formatLastError(err: unknown): string {
   return summary.slice(0, 200);
 }
 
-async function ensurePlatformAuditRecorded(
-  tenantId: string,
-  packId: string,
-  version: number,
-  actorSub: string,
-  // The owner stored on the applied version, never the --owner of the run that repairs the entry.
-  appliedOwner: string | null,
-): Promise<void> {
-  const existingAudit = await withPlatformAdminContext((tx) =>
-    tx
+/**
+ * Writes the platform `pack.applied` entry for one (tenant, pack, version) unless one exists, and
+ * returns whether it wrote. The check and the insert share a transaction behind an advisory lock on
+ * that key, so the applying run's post-commit write and a concurrent run's backfill cannot both
+ * insert (#1526). Whichever gets the lock first writes the only entry.
+ */
+export async function recordPackAppliedOnce(input: {
+  tenantId: string;
+  packId: string;
+  version: number;
+  actorSub: string;
+  metadata: Record<string, unknown>;
+}): Promise<boolean> {
+  const { tenantId, packId, version, actorSub, metadata } = input;
+  return db.transaction(async (tx) => {
+    await tx.execute(
+      sql`SELECT pg_advisory_xact_lock(hashtextextended(${`pack.applied:${tenantId}:${packId}:${version}`}, 0))`,
+    );
+    const existing = await tx
       .select({ id: platformAdminAuditLog.id })
       .from(platformAdminAuditLog)
       .where(
@@ -656,24 +664,39 @@ async function ensurePlatformAuditRecorded(
           sql`${platformAdminAuditLog.metadata} ->> 'version' = ${String(version)}`,
         ),
       )
-      .limit(1),
-  );
-  if (existingAudit.length === 0) {
-    await recordPlatformAdminAction({
-      actorSub,
-      action: "pack.applied",
-      targetTenantId: tenantId,
-      metadata: {
-        packId,
-        version,
-        mode: "solution",
-        ownerUserId: appliedOwner,
-        backfilled: true,
-        // Who repaired the entry, not who first applied the version.
-        backfilledBy: actorSub,
-      },
-    });
-  }
+      .limit(1);
+    if (existing.length > 0) return false;
+    await recordPlatformAdminAction(
+      { actorSub, action: "pack.applied", targetTenantId: tenantId, metadata },
+      tx,
+    );
+    return true;
+  });
+}
+
+async function ensurePlatformAuditRecorded(
+  tenantId: string,
+  packId: string,
+  version: number,
+  actorSub: string,
+  // The owner stored on the applied version, never the --owner of the run that repairs the entry.
+  appliedOwner: string | null,
+): Promise<void> {
+  await recordPackAppliedOnce({
+    tenantId,
+    packId,
+    version,
+    actorSub,
+    metadata: {
+      packId,
+      version,
+      mode: "solution",
+      ownerUserId: appliedOwner,
+      backfilled: true,
+      // Who repaired the entry, not who first applied the version.
+      backfilledBy: actorSub,
+    },
+  });
 }
 
 const TENANT_ADMIN_ROLE = "admin";
@@ -1109,10 +1132,11 @@ async function applySolutionPack(
 
   if (!dryRun) {
     try {
-      await recordPlatformAdminAction({
+      await recordPackAppliedOnce({
+        tenantId,
+        packId: pack.manifest.id,
+        version: pack.manifest.version,
         actorSub,
-        action: "pack.applied",
-        targetTenantId: tenantId,
         metadata: {
           packId: pack.manifest.id,
           version: pack.manifest.version,
