@@ -29,6 +29,11 @@ is evaluated by the same engine path that checks roles and conditions, under the
   ADR-002 WE-04 allows once a concrete module needs one (`vendor-approval` does).
 - **D2 — `actor_not_creator` and `actor_is_creator`.** True iff the actor is identified and is not (or is)
   `entity_instances.created_by`. The positive form exists so "only the requester may withdraw" never needs `not`.
+- **D2a — `actor_is_assignee` (#1516, 2026-12-25).** True iff the actor is identified and is
+  `entity_instances.assigned_to`. An unassigned record satisfies it for nobody, the creator included. The role list and
+  the conditions are both required, so listing `admin` on the transition does not let an admin past it; an admin gets
+  in through a second transition between the same states with role `admin` and no assignee rule. Like the other actor
+  rules it fails closed and cannot sit under `not`. ADR-006's accepted limitation is unchanged.
 - **D3 — `actor_not_prior_actor`, optional `states`.** True iff the actor is identified and has
   not performed a transition on this instance. With `states`, only earlier transitions that left one
   of those states count. "Acted" means a real state change (`from_state` differs from `to_state`), which

@@ -205,6 +205,7 @@ describe("actor rules (segregation of duties)", () => {
   const ctx = (over: Partial<ActorContext> = {}): ActorContext => ({
     actorId: "u-actor",
     createdBy: "u-creator",
+    assignedTo: "u-assignee",
     priorActors: [{ actorId: "u-earlier", fromState: "review" }],
     ...over,
   });
@@ -329,12 +330,65 @@ describe("actor rules (segregation of duties)", () => {
     });
   });
 
+  describe("actor_is_assignee", () => {
+    it("passes only for the assignee", () => {
+      expect(
+        evaluateConditionTree(
+          { op: "actor_is_assignee" },
+          {},
+          ctx({ actorId: "u-assignee" }),
+        ),
+      ).toBe(true);
+      expect(
+        evaluateConditionTree({ op: "actor_is_assignee" }, {}, ctx()),
+      ).toBe(false);
+    });
+    it("does not pass the creator just because they created the record", () => {
+      expect(
+        evaluateConditionTree(
+          { op: "actor_is_assignee" },
+          {},
+          ctx({ actorId: "u-creator" }),
+        ),
+      ).toBe(false);
+    });
+    it("fails closed with no actor, no assignee, or no context", () => {
+      expect(
+        evaluateConditionTree(
+          { op: "actor_is_assignee" },
+          {},
+          ctx({ actorId: null }),
+        ),
+      ).toBe(false);
+      expect(
+        evaluateConditionTree(
+          { op: "actor_is_assignee" },
+          {},
+          ctx({ actorId: "u-assignee", assignedTo: null }),
+        ),
+      ).toBe(false);
+      expect(evaluateConditionTree({ op: "actor_is_assignee" }, {})).toBe(
+        false,
+      );
+    });
+    it("two unidentified sides never match each other", () => {
+      expect(
+        evaluateConditionTree(
+          { op: "actor_is_assignee" },
+          {},
+          ctx({ actorId: null, assignedTo: null }),
+        ),
+      ).toBe(false);
+    });
+  });
+
   describe("an actor rule under not() is never satisfied", () => {
     // not(actor_not_creator) would read as "only the creator" but would PASS an unidentified
     // actor, because the inner rule fails closed and not() inverts the refusal.
     it.each([
       ["actor_not_creator", { op: "actor_not_creator" }],
       ["actor_is_creator", { op: "actor_is_creator" }],
+      ["actor_is_assignee", { op: "actor_is_assignee" }],
       ["actor_not_prior_actor", { op: "actor_not_prior_actor" }],
     ] as const)("%s", (_name, child) => {
       const tree = { op: "not", child } as const;
@@ -377,6 +431,7 @@ describe("actor rules (segregation of duties)", () => {
       expect(treeUsesActorRule({ op: "eq", field: "a", value: 1 })).toBe(false);
       expect(treeUsesActorRule({ op: "actor_not_creator" })).toBe(true);
       expect(treeUsesActorRule({ op: "actor_is_creator" })).toBe(true);
+      expect(treeUsesActorRule({ op: "actor_is_assignee" })).toBe(true);
       expect(
         treeUsesActorRule({
           op: "and",
