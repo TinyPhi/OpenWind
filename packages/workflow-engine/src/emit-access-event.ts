@@ -194,7 +194,12 @@ export async function emitAccessRequestSubmitted(
 // wired in create-attachment.ts/delete-attachment.ts, which mutate the
 // attachment itself), a download is read-only, so this is new: nothing else
 // writes a history row for GET /files/:id today.
-export async function emitFileDownloaded(
+//
+// A preview (the file opened in the page, not saved) is a different act and
+// gets its own line, file_viewed (#1580). Both stay in the history because it
+// is the access trail for evidence.
+async function emitFileAccess(
+  type: "file_downloaded" | "file_viewed",
   tenantId: string,
   instanceId: string,
   actorId: string,
@@ -215,12 +220,46 @@ export async function emitFileDownloaded(
         triggeredBy: "user",
         actorId,
         comment: null,
-        metadata: { type: "file_downloaded", fileId, originalName },
+        metadata: { type, fileId, originalName },
       }),
     );
   } catch {
-    // Best-effort — never block the download itself
+    // Best-effort — never block the file response itself
   }
+}
+
+export function emitFileDownloaded(
+  tenantId: string,
+  instanceId: string,
+  actorId: string,
+  fileId: string,
+  originalName: string,
+): Promise<void> {
+  return emitFileAccess(
+    "file_downloaded",
+    tenantId,
+    instanceId,
+    actorId,
+    fileId,
+    originalName,
+  );
+}
+
+export function emitFileViewed(
+  tenantId: string,
+  instanceId: string,
+  actorId: string,
+  fileId: string,
+  originalName: string,
+): Promise<void> {
+  return emitFileAccess(
+    "file_viewed",
+    tenantId,
+    instanceId,
+    actorId,
+    fileId,
+    originalName,
+  );
 }
 
 // Mirrors the same file_deleted
