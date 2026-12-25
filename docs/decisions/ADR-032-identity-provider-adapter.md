@@ -1,6 +1,6 @@
 # ADR-032: Identity Provider Adapter — a Thin Layer Between OpenWind and Zitadel
 
-**Status:** Proposed (the owner's approval of the pull request is acceptance)
+**Status:** Accepted (owner, 2026-12-25: approval of the pull request is acceptance)
 **Date:** 2026-12-25
 **Deciders:** Project owner
 **Tracking issue:** #1456 (number claimed there)
