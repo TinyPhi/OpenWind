@@ -6,7 +6,7 @@
 
 status: implemented (PR #556)
 created: 2026-09-02
-updated: 2026-09-02
+updated: 2026-12-25
 
 ---
 
@@ -92,6 +92,16 @@ app's key is rotated or its `applicationName` is renamed.
 ✓ Rename an app's `applicationName` after tickets are tagged → those tickets' tags now
 display the new name (not the name at creation time)
 
+R8: A service API key (#1473) has no OIDC client and no person behind it. Its tickets,
+sub-tickets and comments store the service's own identity, `service:<registered service id>`,
+as both the origin client and the performer (#1558). The tag names the registered service as
+both the application and the performer.
+✓ A service key creates a ticket, a sub-ticket and a comment (201), each with
+`origin_oidc_client_id` and `origin_performer_user_id` both `service:<id>`
+✓ The tag shows the registered service's current name for both halves, read for the row's own
+tenant only; a service id is never sent to the identity provider as a user lookup
+✓ An unknown service, or one in another tenant, shows `Unknown application` and the raw id
+
 ## §V Invariants
 
 - Every 3rd-party-originated ticket/comment/sub-ticket ALWAYS has a non-null, resolvable
@@ -101,7 +111,8 @@ display the new name (not the name at creation time)
   (new, via the required app-identifier param).
 - Human/in-app-created content NEVER shows a tag.
 - A tag's app reference is always the stable per-application identifier
-  (`oidcClientId`), never a mutable name string or a rotation-specific key id.
+  (`oidcClientId`, or `service:<id>` for a service key), never a mutable name string or a
+  rotation-specific key id.
 
 ## §T Tasks
 
@@ -139,8 +150,9 @@ phase gate: all unit + isolation tests pass before advancing to next phase
 
 ## §B Bugs / Backprop Log
 
-| id  | what failed | root cause | promoted to §V? |
-| --- | ----------- | ---------- | --------------- |
+| id  | what failed                                                                                   | root cause                                                                                                                                                                                                                                 | promoted to §V?                                   |
+| --- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------- |
+| B1  | A service key's ticket, sub-ticket and comment creates returned a 500 (#1558, found in #1555) | The routes set `origin_mechanism` and the performer but left `origin_oidc_client_id` NULL for a service, which migration 0091's all-or-nothing CHECK refuses. Unit tests mock the database, and no real-database test created as a service | Yes: the third §V bullet now names `service:<id>` |
 
 ---
 
