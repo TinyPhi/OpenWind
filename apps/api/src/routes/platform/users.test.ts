@@ -220,6 +220,7 @@ describe("GET /users", () => {
       mockEraseUserFromTenant.mockResolvedValue({
         rotatedApiKeys: [],
         redactedServiceContacts: [],
+        redactedPartnerContacts: [],
         wasMember: true,
         reportingAuditRowsPseudonymised: 3,
         whatsappPhone: null,
@@ -348,6 +349,7 @@ describe("GET /users", () => {
       mockEraseUserFromTenant.mockResolvedValueOnce({
         rotatedApiKeys: [],
         redactedServiceContacts: [],
+        redactedPartnerContacts: [],
         wasMember: false,
         reportingAuditRowsPseudonymised: 0,
       });
@@ -398,6 +400,7 @@ describe("GET /users", () => {
           { id: "key-2", expiresAt: rotateBy },
         ],
         redactedServiceContacts: [],
+        redactedPartnerContacts: [],
         wasMember: true,
         reportingAuditRowsPseudonymised: 0,
       });
@@ -434,6 +437,7 @@ describe("GET /users", () => {
       mockEraseUserFromTenant.mockResolvedValueOnce({
         rotatedApiKeys: [],
         redactedServiceContacts: [{ id: "svc-1" }, { id: "svc-2" }],
+        redactedPartnerContacts: [],
         wasMember: true,
         reportingAuditRowsPseudonymised: 0,
       });
@@ -456,6 +460,34 @@ describe("GET /users", () => {
         }),
         expect.objectContaining({
           resourceId: "svc-2",
+          metadata: { reason: "contact_email_erased" },
+        }),
+      ]);
+    });
+
+    it("audits each partner key whose personal contact email was redacted (#1561)", async () => {
+      mockEraseUserFromTenant.mockResolvedValueOnce({
+        rotatedApiKeys: [],
+        redactedServiceContacts: [],
+        redactedPartnerContacts: [{ id: "key-9" }],
+        wasMember: true,
+        reportingAuditRowsPseudonymised: 0,
+      });
+      mockWithTenantContext.mockImplementationOnce((_tenantId, cb) => cb({}));
+
+      const res = await makeApp().request("/users/target-user-123", {
+        method: "DELETE",
+      });
+      expect(res.status).toBe(200);
+      const keyEntries = mockWriteAuditEntry.mock.calls
+        // second argument is writeAuditEntry's AuditEntryInput
+        .map((c) => c[1] as { resourceType: string })
+        .filter((e) => e.resourceType === "api_key");
+      expect(keyEntries).toEqual([
+        expect.objectContaining({
+          resourceId: "key-9",
+          action: "updated",
+          actorType: "user",
           metadata: { reason: "contact_email_erased" },
         }),
       ]);
@@ -515,6 +547,7 @@ describe("GET /users", () => {
         mockEraseUserFromTenant.mockResolvedValueOnce({
           rotatedApiKeys: [],
           redactedServiceContacts: [],
+          redactedPartnerContacts: [],
           wasMember,
           reportingAuditRowsPseudonymised: 0,
         });
@@ -609,6 +642,7 @@ describe("GET /users", () => {
       mockEraseUserFromTenant.mockResolvedValueOnce({
         rotatedApiKeys: [],
         redactedServiceContacts: [],
+        redactedPartnerContacts: [],
         wasMember: true,
         reportingAuditRowsPseudonymised: 0,
         whatsappPhone: "+919876543210",

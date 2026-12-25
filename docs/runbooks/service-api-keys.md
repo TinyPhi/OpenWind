@@ -15,6 +15,12 @@ Why this matters (ADR-012 Amendment 1 S7):
 - **On user erasure** (G-1, #1473), a `contact_email` equal to the erased member's email (case and surrounding spaces ignored) is replaced with `[REDACTED]`, and the audit log gets a `registered_service` `updated` entry with `reason: "contact_email_erased"` for each such service. Search the Access Log for that reason and set a role mailbox on each service. Only the member's **current** email is matched: a person with no membership in the organisation has no email on record there, and an earlier address, a `+tag` variant or an alias of the same mailbox is not caught. When an erasure request names other addresses, check every service's contact by hand (`GET /api-keys/services`) and change any that match.
 - **After redaction the service has no outside contact.** The key-expiry notice skips a contact that is not an address, so only the key's creator or the tenant's admins are told until an admin sets a new role mailbox.
 
+### Partner key contact (`api_keys.application_contact_email`)
+
+The same policy applies to the contact on a partner key (an action-scoped third-party key, ADR-012): it should be a role or group mailbox. It is left out of user data exports for the same reason, and rotation and Emergency Rotate copy it onto the replacement key.
+
+- **On user erasure** (#1561), an `application_contact_email` equal to the erased member's email (case and surrounding spaces ignored) is replaced with `[REDACTED]` on every key of the organisation, revoked and expired ones included, so a later rotation cannot carry the address forward. The audit log gets an `api_key` `updated` entry with `reason: "contact_email_erased"` for each such key. Search the Access Log for that reason and set a role mailbox with `PATCH /api-keys/:id`. The same limits apply as for a service: only the member's current email is matched, so check other addresses an erasure request names by hand (`GET /api-keys`).
+
 ## Day-to-Day Operations
 
 All mutating operations require a signed-in tenant admin (`apikey:` callers are refused with `403 FORBIDDEN`).

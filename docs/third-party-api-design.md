@@ -18,6 +18,10 @@ updated: 2026-08-31
   tenant + grants scopes; `X-Acting-Person-Token` (a short-lived Zitadel/OIDC token) identifies
   the human the key is acting on behalf of. Both are required on every route unless noted.
   See ADR-012 and `packages/auth`.
+- **Partner contact**: a partner key's `applicationContactEmail` should be a role or group
+  mailbox. It is not in user data exports, and user erasure redacts one equal to the erased
+  member's address on every key of the tenant, revoked ones included (#1561; runbook
+  `docs/runbooks/service-api-keys.md`).
 - **Service keys (`key_kind = 'service'`, #1473)**: machine/service callers linked to a
   tenant-scoped `registered_services` row authenticate with their API key _without_
   `X-Acting-Person-Token` (sending one is rejected with `401`). Service keys allow only the
