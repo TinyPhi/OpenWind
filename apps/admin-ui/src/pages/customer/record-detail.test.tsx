@@ -609,6 +609,18 @@ describe("CustomerRecordDetail — History tab access-event rendering (ui-featur
           originalName: "report.pdf",
         },
       },
+      {
+        id: "ev-file-viewed",
+        fromState: null,
+        toState: "",
+        actorId: ADMIN_USER,
+        triggeredAt: new Date().toISOString(),
+        metadata: {
+          type: "file_viewed",
+          fileId: "file-2",
+          originalName: "photo.png",
+        },
+      },
     ];
 
     mockFetchWithAuth.mockImplementation((url: string) => {
@@ -656,6 +668,8 @@ describe("CustomerRecordDetail — History tab access-event rendering (ui-featur
     // §3.4 — a file download gets its own history line, distinct from
     // attach/delete.
     expect(await screen.findByText(/downloaded/)).toBeDefined();
+    // #1580 — a preview is told apart from a download.
+    expect(await screen.findByText(/\bviewed\b/)).toBeDefined();
   });
 });
 

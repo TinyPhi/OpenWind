@@ -51,5 +51,6 @@ export {
   emitAccessEvent,
   emitAccessRequestSubmitted,
   emitFileDownloaded,
+  emitFileViewed,
   emitFileDeleted,
 } from "./emit-access-event.js";

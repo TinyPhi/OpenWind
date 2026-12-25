@@ -36,6 +36,12 @@
 
 - Owner sign-off (PrabhuVijit, 2026-12-25): Q-1 to Q-9 answered with the proposed option each time and folded
   into §I, R1, R2, the abuse-case table and §T; T1 done; status `approved`; specs README row updated.
+- Second review on PR #1617 (abmish, changes requested), fixed:
+  - §I's defaults no longer contradict "absent means never stale": a per-state `staleCheck` switch, off by
+    default, and the Q-1 defaults fill a value left out when it is on;
+  - owner's decision (2026-12-25): creation, a bulk state change and an admin override each set
+    `last_activity_at` and clear the flag (R1, Q-8).
+- Merged main; the specs README conflict kept main's rows and this spec's `approved` row.
 
 ## Not done
 
