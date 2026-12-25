@@ -652,6 +652,8 @@
     "triggerRecordCreatedDesc": "When a new record of a given type is created",
     "triggerRecordAssigned": "Record assigned",
     "triggerRecordAssignedDesc": "When a record is assigned to a user",
+    "triggerDueDateOverdue": "Overdue",
+    "triggerDueDateOverdueDesc": "When a record passes its due date. Fires once, at the due time; if the due date is changed first, it fires at the new date instead",
     "chooseTriggerHelp": "Choose what event triggers this automation rule.",
     "workflow": "Workflow",
     "selectWorkflowPlaceholder": "Select a workflow…",

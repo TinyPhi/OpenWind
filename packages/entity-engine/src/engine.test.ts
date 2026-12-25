@@ -579,6 +579,12 @@ describe("updateEntity — dueDate", () => {
     mockUpdateReturning.mockResolvedValue([
       { ...fakeInstance, dueDate: new Date(dueDate) },
     ]);
+    // After the two queued reads: the logging step's parent lookup (the instance has no workflow),
+    // then the entity type the due-date audit entry loads. Queued here, not in beforeEach, so a
+    // test that never reaches them leaves nothing queued for the next one.
+    dbMock.select
+      .mockReturnValueOnce(makeQueryBuilder(() => []))
+      .mockReturnValueOnce(makeQueryBuilder(() => [fakeEntityType]));
 
     await updateEntity(dbMock as never, TENANT_ID, INSTANCE_ID, { dueDate });
 
@@ -606,6 +612,8 @@ describe("updateEntity — dueDate", () => {
     dbMock.select
       .mockReturnValueOnce(makeQueryBuilder(() => [instanceWithDueDate]))
       .mockReturnValueOnce(makeQueryBuilder(() => []))
+      .mockReturnValueOnce(makeQueryBuilder(() => []))
+      .mockReturnValueOnce(makeQueryBuilder(() => [fakeEntityType]))
       .mockReturnValue(makeQueryBuilder(() => []));
     mockUpdateReturning.mockResolvedValue([{ ...fakeInstance, dueDate: null }]);
 

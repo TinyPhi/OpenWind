@@ -8,6 +8,10 @@ describe("triggerLabel", () => {
     );
   });
 
+  it("names the overdue event 'Overdue' (#1507)", () => {
+    expect(triggerLabel("entity.due_date_overdue", {})).toBe("Overdue");
+  });
+
   it("names an unscoped update 'Record updated'", () => {
     expect(triggerLabel("entity.updated", {})).toBe("Record updated");
     expect(triggerLabel("entity.updated", undefined)).toBe("Record updated");

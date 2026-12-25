@@ -533,6 +533,64 @@ if git worktree add -q --detach "$FP_WT" HEAD >/dev/null 2>&1; then
     git -C "$FP_WT" reset -q -- "$p"
     rm -f "$FP_WT/$p"
   done
+  # A merge is judged like any other commit, by everything it brings in or resolves (#1488). The commits are made
+  # on the throwaway worktree's detached HEAD, so no branch is left behind.
+  gq() { git -C "$FP_WT" -c core.hooksPath=/dev/null -c user.name=hooktest -c user.email=hooktest@example.invalid "$@"; }
+  MN=0
+  # mk_merge <incoming path>...: main-like side adds the given files, the branch side adds a docs file, then
+  # merge without committing, as `git merge main` does on a docs branch.
+  mk_merge() {
+    MN=$((MN + 1))
+    local base inc f
+    base=$(git -C "$FP_WT" rev-parse HEAD)
+    for f in "$@"; do
+      mkdir -p "$FP_WT/$(dirname "$f")"
+      printf 'incoming\n' >"$FP_WT/$f"
+      git -C "$FP_WT" add "$f"
+    done
+    gq commit -q -m incoming
+    inc=$(git -C "$FP_WT" rev-parse HEAD)
+    gq checkout -q --detach "$base"
+    mkdir -p "$FP_WT/docs/runbooks"
+    printf 'branch side\n' >"$FP_WT/docs/runbooks/_hooktest_branch_$MN.md"
+    git -C "$FP_WT" add "docs/runbooks/_hooktest_branch_$MN.md"
+    gq commit -q -m branch
+    gq merge -q --no-commit --no-ff "$inc" >/dev/null 2>&1 || true
+  }
+  merge_done() { gq merge --abort >/dev/null 2>&1 || true; }
+  MERGE_CMD='{"tool_name":"Bash","tool_input":{"command":"git commit -m x"}}'
+  mk_merge docs/runbooks/_hooktest_in.md
+  ck 0 "a merge that brings in only fast-path docs commits with no plan, review or marker" "$(fp "$MERGE_CMD")"
+  merge_done
+  mk_merge docs/runbooks/_hooktest_in.md scripts/_hooktest_in.sh
+  ck 2 "a merge that also brings in a script takes the full gate" "$(fp "$MERGE_CMD")"
+  merge_done
+  mk_merge docs/runbooks/_hooktest_in.md _hooktest_root.md
+  ck 2 "a merge that also brings in a root file takes the full gate" "$(fp "$MERGE_CMD")"
+  merge_done
+  mk_merge docs/specs/_hooktest_in.md
+  ck 2 "a merge that brings in a spec takes the full gate" "$(fp "$MERGE_CMD")"
+  merge_done
+  mk_merge docs/runbooks/_hooktest_in.md
+  ck 2 "a merge commit with --amend takes the full gate" "$(fp '{"tool_name":"Bash","tool_input":{"command":"git commit --amend -m x"}}')"
+  merge_done
+  # The case that started it: both sides add the same doc, and the person resolves the conflict.
+  MN=$((MN + 1))
+  base=$(git -C "$FP_WT" rev-parse HEAD)
+  mkdir -p "$FP_WT/docs/runbooks"
+  printf 'incoming\n' >"$FP_WT/docs/runbooks/_hooktest_conflict.md"
+  git -C "$FP_WT" add docs/runbooks/_hooktest_conflict.md
+  gq commit -q -m incoming
+  inc=$(git -C "$FP_WT" rev-parse HEAD)
+  gq checkout -q --detach "$base"
+  printf 'branch side\n' >"$FP_WT/docs/runbooks/_hooktest_conflict.md"
+  git -C "$FP_WT" add docs/runbooks/_hooktest_conflict.md
+  gq commit -q -m branch
+  gq merge -q --no-commit --no-ff "$inc" >/dev/null 2>&1 || true
+  printf 'resolved\n' >"$FP_WT/docs/runbooks/_hooktest_conflict.md"
+  git -C "$FP_WT" add docs/runbooks/_hooktest_conflict.md
+  ck 0 "a merge whose only conflict is a resolved doc commits on the fast path" "$(fp "$MERGE_CMD")"
+  merge_done
   git worktree remove --force "$FP_WT" >/dev/null 2>&1
 else
   echo "  skip  fast-path ALLOW assertions (could not create a test worktree in this environment)"

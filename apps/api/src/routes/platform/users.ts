@@ -212,7 +212,7 @@ usersRouter.delete(
     // The transaction answers with the WhatsApp number it removed (ADR-025 Decision 5).
     const whatsappPhone = await withTenantContext(tenantId, async (tx) => {
       const erased = await eraseUserFromTenant(tx, tenantId, targetUserId);
-      const { rotatedApiKeys } = erased;
+      const { rotatedApiKeys, redactedServiceContacts } = erased;
       wasMember = erased.wasMember;
       reportingAuditRowsPseudonymised = erased.reportingAuditRowsPseudonymised;
       // #688: one entry per key put on a forced rotation window, so admins
@@ -229,6 +229,19 @@ usersRouter.delete(
             reason: "creator_erased",
             rotateBy: key.expiresAt?.toISOString() ?? null,
           },
+        });
+      }
+      // G-1 (#1473): the service's contact was the erased person's own
+      // address; the entry tells admins to set a role mailbox instead.
+      for (const service of redactedServiceContacts) {
+        await writeAuditEntry(tx, {
+          tenantId,
+          actorId: adminUserId,
+          actorType: "user",
+          resourceType: "registered_service",
+          resourceId: service.id,
+          action: "updated",
+          metadata: { reason: "contact_email_erased" },
         });
       }
 
