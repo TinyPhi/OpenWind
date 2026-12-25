@@ -13,8 +13,26 @@
 - A recorded transition keeps the outcome it ran with; outcome edits are audited (R2, R3, V3). `deciding` is read
   from one place (R4, V2). Added §I and Questions.
 
+## Review round 1 (PR #1615, 2026-12-26)
+
+- M-1: a save that sets a deciding outcome and `servicePermitted: true` together returns 422; a cleared flag is
+  listed with when and by whom, and notifies the expiry notice's recipients (proposed, Q-8).
+- M-2: no terminal transition is service-permitted whatever its outcome (§C, V5); owner to confirm and align the
+  contract's V6 and ADR-012 Amendment 2 C2 (Q-7). Q-1's opt-out is flagged as a residual needing sign-off.
+- G-1 tie-break, G-2 migration number and lock, S-1 bulk and override test, S-2 optional editor hint.
+
+## Owner sign-off (2026-12-26)
+
+- The owner (PrabhuVijit) answered Q-1 to Q-6 on 2026-12-25 (relayed from the #1473 session) and Q-7, Q-8 on
+  2026-12-26, each time choosing the proposed answer. The spec records each answer, T1 is done and the status
+  is `approved`.
+- Q-1 widens "deciding" to an unlabelled transition into a terminal state, so R4 and V2 now read the target
+  state too.
+- Drafted ADR-002 Amendment 4 (`docs/specs/adr-002-amendment-4-draft.md`) with steps for a human to place it,
+  and a row for it in `docs/specs/README.md`.
+
 ## Not done
 
-- Owner answers to Q-1 to Q-6. Q-1 (does a terminal transition without an outcome count as deciding for R6 and
-  R7) may need a line in the contract's R6 and in ADR-012 Amendment 2 C2, which humans own.
+- A human places ADR-002 Amendment 4 and adds the matching lines to ADR-012 Amendment 2 C2 and the contract's
+  R6 and V6 (Q-1, Q-7). The reviewer (abmish) is asked to accept Q-1's `completed`/`cancelled` opt-out as a residual.
 - `integration-contract.md` and `docs/decisions/` are unchanged.
