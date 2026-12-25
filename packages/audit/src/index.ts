@@ -63,7 +63,7 @@ import {
   type AuditRequestKind,
 } from "./request-kind.js";
 
-export type AuditActorType = "user" | "api_key" | "system";
+export type AuditActorType = "user" | "api_key" | "service" | "system";
 export type AuditAction =
   | "created"
   | "updated"
@@ -343,7 +343,7 @@ export type QueryAuditLogInput = {
    * rows (rotations), so its access-log filter needs to match any one of
    * several actorIds, not just a single exact key. */
   actorId?: string | string[] | undefined;
-  actorType?: AuditActorType | undefined;
+  actorType?: AuditActorType | AuditActorType[] | undefined;
   /** ADR-012 Phase F — the real person acting through a third-party API key, distinct from actorId (the key itself). */
   actingPersonId?: string | undefined;
   /** ADR-012 Phase F — outcome is derived (see classifyOutcome), not stored; this filters by the set of AuditAction values that classify to the given outcome. */
@@ -409,8 +409,13 @@ export async function queryAuditLog(
         : eq(adminAuditLog.actorId, input.actorId),
     );
   }
-  if (input.actorType !== undefined)
-    conditions.push(eq(adminAuditLog.actorType, input.actorType));
+  if (input.actorType !== undefined) {
+    conditions.push(
+      Array.isArray(input.actorType)
+        ? inArray(adminAuditLog.actorType, input.actorType)
+        : eq(adminAuditLog.actorType, input.actorType),
+    );
+  }
   if (input.resourceType !== undefined)
     conditions.push(eq(adminAuditLog.resourceType, input.resourceType));
   if (input.resourceId !== undefined)
@@ -508,8 +513,8 @@ const PURGED_PERSON_PLACEHOLDER = "[REDACTED]";
  * are replaced with a fixed placeholder, while action/resourceType/
  * resourceId/createdAt (and therefore the derived outcome) are preserved
  * and remain queryable. Only `actorId` on actorType='user' rows is a person
- * identifier -- on 'api_key' rows actorId is the api_keys row id (an
- * application identity, not a person) and is left untouched; actingPersonId
+ * identifier -- on 'api_key' and 'service' rows actorId is a machine
+ * identity (not a person) and is left untouched; actingPersonId
  * is always a real person identifier whenever set (ADR-012 Phase B,
  * GAP-05), regardless of actorType, so it's always anonymized when present.
  *

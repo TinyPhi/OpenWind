@@ -13,15 +13,18 @@ import {
 import { withTenantContext, apiKeys, registeredServices } from "@platform/db";
 import { writeAuditEntry } from "@platform/audit";
 import { and, eq, gt, isNull, ne, or } from "drizzle-orm";
+import { zValidator } from "../../lib/validator.js";
 import { factory } from "./factory.js";
+import { ApiKeyIdParamSchema } from "./id-param.js";
 import { scopeCeilingError } from "./scope-ceiling.js";
 
 export const rotateApiKeyHandler = factory.createHandlers(
   requireAuth(),
   requireRole("admin"),
   requireIntrospection(),
+  zValidator("param", ApiKeyIdParamSchema),
   async (c) => {
-    const id = c.req.param("id") ?? "";
+    const { id } = c.req.valid("param");
     const { tenantId, roles, userId } = c.get("auth");
 
     // M-2 (#1473): API keys must never rotate API keys — a role-format admin

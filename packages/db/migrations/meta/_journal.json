@@ -1324,6 +1324,13 @@
       "when": 1795737600000,
       "tag": "0188_outbox_events_instance_idx",
       "breakpoints": false
+    },
+    {
+      "idx": 189,
+      "version": "7",
+      "when": 1795824000000,
+      "tag": "0189_audit_log_actor_type_service",
+      "breakpoints": false
     }
   ]
 }

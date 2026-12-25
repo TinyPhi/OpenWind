@@ -2,8 +2,9 @@
  * docs/specs/due-date.md R4 and R6, B1 and B2 (#1501, #1502), against a real database: a due date
  * is scheduled on every path that writes one.
  * - a sub-ticket created with a due date writes one pending `entity.due_date_scheduled` row;
- * - restoring an archived ticket writes a fresh row for it and for each restored descendant whose
- *   due date is still ahead, and none for one that has passed or never had a date.
+ * - restoring an archived ticket writes a fresh row for it and for each restored descendant that has
+ *   a due date, one already past included (the scheduler then fires its overdue event at once),
+ *   and none for one that never had a date.
  *
  * Uses its own freshly generated tenant, so leftovers from other suites can't collide.
  */
@@ -159,7 +160,7 @@ describe("due date scheduling on restore (#1502)", () => {
     expect(await pendingScheduled(parentId)).toHaveLength(1);
   });
 
-  it("writes one for each restored sub-ticket whose due date is ahead, and none for one that has passed", async () => {
+  it("writes one for each restored sub-ticket that has a due date, one that has passed included", async () => {
     const parentId = await newParent();
     const aheadId = await newChild(parentId, inDays(4));
     const passedId = await newChild(parentId, inDays(2));
@@ -176,7 +177,7 @@ describe("due date scheduling on restore (#1502)", () => {
     );
 
     expect(await pendingScheduled(aheadId)).toHaveLength(1);
-    expect(await pendingScheduled(passedId)).toHaveLength(0);
+    expect(await pendingScheduled(passedId)).toHaveLength(1);
   });
 
   it("does not stack a second pending row when the ticket is archived and restored twice", async () => {

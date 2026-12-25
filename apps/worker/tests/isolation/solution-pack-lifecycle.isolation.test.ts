@@ -21,12 +21,18 @@ const PACK_ID = `lifecycle-sol-${Date.now()}`;
 
 // A later change reads the owner's Zitadel roles (#1498); answer as an admin so this test does not
 // depend on a live Zitadel. Nothing on this branch imports it yet, so the mock is inert here.
+const zitadel = vi.hoisted(() => ({ down: false }));
 vi.mock("@platform/auth", () => ({
-  readUserRoles: async () => ({
-    rolesByUserId: new Map([[OWNER, ["admin"]]]),
-    complete: true,
-  }),
+  readUserRoles: async () => {
+    if (zitadel.down) throw new Error("zitadel unreachable");
+    return {
+      rolesByUserId: new Map([[OWNER, ["admin"]]]),
+      complete: true,
+    };
+  },
 }));
+// A tenant member who is not an admin and never applied anything.
+const MEMBER = "u-sol-lifecycle-member";
 
 interface RuleSpec {
   name: string;
@@ -169,8 +175,10 @@ async function purge(): Promise<void> {
   await db.delete(tenants).where(eq(tenants.id, TENANT));
 }
 
+// No catch: deleting rows that are not there never fails, so an error here is real (a foreign key,
+// say) and should fail with its own cause, not as a duplicate-slug error in the next run.
 beforeAll(async () => {
-  await purge().catch(() => undefined);
+  await purge();
   await db.insert(tenants).values({
     id: TENANT,
     name: "Solution lifecycle tenant",
@@ -179,16 +187,24 @@ beforeAll(async () => {
     zitadelOrgId: "org-sol-lifecycle-1500",
     config: { installed_modules: [] },
   });
-  await db.insert(tenantUsers).values({
-    tenantId: TENANT,
-    userId: OWNER,
-    email: "owner@sol-lifecycle.test",
-    displayName: "Owner",
-  });
+  await db.insert(tenantUsers).values([
+    {
+      tenantId: TENANT,
+      userId: OWNER,
+      email: "owner@sol-lifecycle.test",
+      displayName: "Owner",
+    },
+    {
+      tenantId: TENANT,
+      userId: MEMBER,
+      email: "member@sol-lifecycle.test",
+      displayName: "Member",
+    },
+  ]);
 });
 
 afterAll(async () => {
-  await purge().catch(() => undefined);
+  await purge();
 });
 
 // The steps build on each other, so they run in order in one describe.
@@ -308,10 +324,44 @@ describe("solution pack lifecycle against real Postgres (#1500)", () => {
 
     const counts = await auditCounts(3);
     expect(counts.tenant).toBe(1);
-    // The winner writes the platform entry after its transaction commits, and the waiter runs the
-    // missing-entry backfill as soon as the lock is released, so both can write one. Not pinned here.
+    // #1526: the winner writes the platform entry after its transaction commits, and the waiter runs
+    // the missing-entry backfill as soon as the lock is released, so both can write one. Pinned as a
+    // todo below rather than asserted here.
     expect(counts.platform).toBeGreaterThanOrEqual(1);
   });
+
+  it("names the stored owner, not this run's --owner, when it backfills a missing platform entry", async () => {
+    // A version that committed and then crashed before its platform audit entry: the version row
+    // exists and the platform log has no entry for it. A fresh pack id keeps the append-only log clean.
+    const crashedPack = `${PACK_ID}-crashed`;
+    await db.execute(sql`
+      INSERT INTO tenant_pack_versions (tenant_id, pack_id, applied_version, applied_at, applied_by, row_hashes)
+      VALUES (${TENANT}, ${crashedPack}, 1, now(), ${OWNER}, '{}'::jsonb)`);
+    const pack = solutionPack(1, [{ name: "Rule A", priority: 1 }], "v1");
+    pack.manifest.id = crashedPack;
+
+    zitadel.down = true;
+    try {
+      const result = await applyPack(pack, { ...opts, ownerUserId: MEMBER });
+      expect(result.skipped).toBe(true);
+    } finally {
+      zitadel.down = false;
+    }
+
+    const entries = await db.execute<{ owner: string | null; by: string }>(
+      sql`SELECT metadata ->> 'ownerUserId' AS owner, metadata ->> 'backfilledBy' AS by
+          FROM platform_admin_audit_log
+          WHERE target_tenant_id = ${TENANT} AND action = 'pack.applied'
+            AND metadata ->> 'packId' = ${crashedPack}`,
+    );
+    expect([...entries]).toEqual([{ owner: OWNER, by: ACTOR }]);
+  });
+
+  // #1526. Not it.fails: the race is rare, so the "exactly one" assertion passes on most runs and
+  // it.fails would turn CI red at random. Make this a real test when #1526 is fixed.
+  it.todo(
+    "leaves exactly one platform pack.applied entry after two concurrent applies of one version (#1526)",
+  );
 
   it("refuses to apply to a tenant that has become a sandbox, and changes nothing", async () => {
     await db

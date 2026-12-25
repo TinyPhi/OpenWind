@@ -29,7 +29,7 @@ vi.mock("@platform/auth", () => ({
 
 let mockUpdateReturns: unknown[] = [
   {
-    id: "key-1",
+    id: "10000000-0000-4000-8000-000000000001",
     name: "acme-key",
     applicationName: "Acme Helpdesk Sync",
     applicationDescription: "Updated description",
@@ -39,9 +39,11 @@ let mockUpdateReturns: unknown[] = [
 const mockUpdateSet = vi.fn();
 const mockWhere = vi.fn();
 const mockWriteAuditEntry = vi.fn();
+const mockWithTenantContext = vi.fn();
 
 vi.mock("@platform/db", () => ({
   withTenantContext: (_tenantId: unknown, fn: (tx: unknown) => unknown) => {
+    mockWithTenantContext();
     const tx = {
       update: () => tx,
       set: (...args: unknown[]) => {
@@ -97,7 +99,7 @@ describe("PATCH /api-keys/:id — description/contact-email only (ADR-012 Phase 
     vi.clearAllMocks();
     mockUpdateReturns = [
       {
-        id: "key-1",
+        id: "10000000-0000-4000-8000-000000000001",
         name: "acme-key",
         applicationName: "Acme Helpdesk Sync",
         applicationDescription: "Updated description",
@@ -107,11 +109,14 @@ describe("PATCH /api-keys/:id — description/contact-email only (ADR-012 Phase 
   });
 
   it("returns 200 and updates applicationDescription/applicationContactEmail", async () => {
-    const res = await makeApp().request("/key-1", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: body(),
-    });
+    const res = await makeApp().request(
+      "/10000000-0000-4000-8000-000000000001",
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: body(),
+      },
+    );
     expect(res.status).toBe(200);
     const setArg = mockUpdateSet.mock.calls[0][0];
     expect(setArg.applicationDescription).toBe("Updated description");
@@ -119,63 +124,81 @@ describe("PATCH /api-keys/:id — description/contact-email only (ADR-012 Phase 
   });
 
   it("rejects an attempt to change scopes — the schema doesn't accept that field at all", async () => {
-    const res = await makeApp().request("/key-1", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ scopes: ["entity:ticket:create"] }),
-    });
+    const res = await makeApp().request(
+      "/10000000-0000-4000-8000-000000000001",
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scopes: ["entity:ticket:create"] }),
+      },
+    );
     expect(res.status).toBe(400);
   });
 
   it("rejects an attempt to change the name — the schema doesn't accept that field at all", async () => {
-    const res = await makeApp().request("/key-1", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: "renamed-key" }),
-    });
+    const res = await makeApp().request(
+      "/10000000-0000-4000-8000-000000000001",
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "renamed-key" }),
+      },
+    );
     expect(res.status).toBe(400);
   });
 
   it("rejects an attempt to change oidcClientId — the schema doesn't accept that field at all", async () => {
-    const res = await makeApp().request("/key-1", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ oidcClientId: "some-other-client" }),
-    });
+    const res = await makeApp().request(
+      "/10000000-0000-4000-8000-000000000001",
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ oidcClientId: "some-other-client" }),
+      },
+    );
     expect(res.status).toBe(400);
   });
 
   it("allows updating just the description alone", async () => {
-    const res = await makeApp().request("/key-1", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ applicationDescription: "Only description" }),
-    });
+    const res = await makeApp().request(
+      "/10000000-0000-4000-8000-000000000001",
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ applicationDescription: "Only description" }),
+      },
+    );
     expect(res.status).toBe(200);
     const setArg = mockUpdateSet.mock.calls[0][0];
     expect(setArg).toEqual({ applicationDescription: "Only description" });
   });
 
   it("returns 422 when the body is empty", async () => {
-    const res = await makeApp().request("/key-1", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({}),
-    });
+    const res = await makeApp().request(
+      "/10000000-0000-4000-8000-000000000001",
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      },
+    );
     expect(res.status).toBe(422);
   });
 
   it("returns 400 for a malformed applicationContactEmail", async () => {
-    const res = await makeApp().request("/key-1", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ applicationContactEmail: "not-an-email" }),
-    });
+    const res = await makeApp().request(
+      "/10000000-0000-4000-8000-000000000001",
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ applicationContactEmail: "not-an-email" }),
+      },
+    );
     expect(res.status).toBe(400);
   });
 
   it("guards the update with isNull(revokedAt) — a revoked key can't be edited", async () => {
-    await makeApp().request("/key-1", {
+    await makeApp().request("/10000000-0000-4000-8000-000000000001", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: body(),
@@ -188,7 +211,7 @@ describe("PATCH /api-keys/:id — description/contact-email only (ADR-012 Phase 
   });
 
   it("guards the update with eq(scopesFormat, 'action') — only action-format keys can be edited", async () => {
-    await makeApp().request("/key-1", {
+    await makeApp().request("/10000000-0000-4000-8000-000000000001", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: body(),
@@ -206,16 +229,19 @@ describe("PATCH /api-keys/:id — description/contact-email only (ADR-012 Phase 
 
   it("returns 404 when the key doesn't exist, belongs to another tenant, or is revoked", async () => {
     mockUpdateReturns = [];
-    const res = await makeApp().request("/key-1", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: body(),
-    });
+    const res = await makeApp().request(
+      "/10000000-0000-4000-8000-000000000001",
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: body(),
+      },
+    );
     expect(res.status).toBe(404);
   });
 
   it("writes an 'updated' audit entry only when a row was actually changed", async () => {
-    await makeApp().request("/key-1", {
+    await makeApp().request("/10000000-0000-4000-8000-000000000001", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: body(),
@@ -228,11 +254,33 @@ describe("PATCH /api-keys/:id — description/contact-email only (ADR-012 Phase 
 
   it("does not write an audit entry on 404", async () => {
     mockUpdateReturns = [];
-    await makeApp().request("/key-1", {
+    await makeApp().request("/10000000-0000-4000-8000-000000000001", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: body(),
     });
     expect(mockWriteAuditEntry).not.toHaveBeenCalled();
   });
+});
+
+// #1538: a malformed :id used to reach Postgres as a uuid cast and fail with 22P02 (a 500).
+describe("PATCH /:id with a malformed id", () => {
+  it.each(["not-a-uuid", "1", "10000000-0000-4000-8000-00000000000z"])(
+    "refuses %s with 400 before any database query",
+    async (badId) => {
+      mockWithTenantContext.mockClear();
+      mockWriteAuditEntry.mockClear();
+      const res = await makeApp().request(`/${badId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ description: "x" }),
+      });
+      expect(res.status).toBe(400);
+      const json = await res.json();
+      expect(json.error).toBe("VALIDATION_ERROR");
+      expect(json.fields[0].field).toBe("id");
+      expect(mockWithTenantContext).not.toHaveBeenCalled();
+      expect(mockWriteAuditEntry).not.toHaveBeenCalled();
+    },
+  );
 });
