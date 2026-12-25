@@ -30,12 +30,21 @@ updated: 2026-08-31
   `API_KEY_PARTNER_TTL_DAYS = 90`), resolve caller identity `service:<id>`, skip the
   per-`(key, person)` rate-limit tier while keeping per-tenant and per-key limits, and never
   receive notifications (`notification-recipients.ts` excludes `service:*`).
-  - **Minting & `transition` gate (PR 2, #1508)**: `POST /api-keys` mints service keys for an
+  - **Minting (PR 2, #1508)**: `POST /api-keys` mints service keys for an
     existing active `serviceId` or inline registration (`serviceName`, `serviceContactEmail`,
-    optional `sourceSlug`, writing a `registered_service` `created` audit entry). Until
-    contract T20 adds `servicePermitted` on workflow transitions, `entity:ticket:transition`
-    is refused with `422 SERVICE_VERB_NOT_YET_AVAILABLE` on `create`, `rotate`, and
-    `emergency-rotate`, and with `403 TRANSITION_FORBIDDEN` on `POST /api/v1/tickets/:id/transitions`.
+    optional `sourceSlug`, writing a `registered_service` `created` audit entry).
+  - **Transitions by a service (`servicePermitted`, integration contract T20 / D9)**: each workflow
+    transition has a `servicePermitted` flag, off by default. A service key may hold
+    `entity:ticket:transition` (mint, rotate and emergency rotate accept it), but
+    `POST /api/v1/tickets/:id/transitions` lets a `service:<id>` caller make only a flagged
+    transition; any other returns `403 TRANSITION_FORBIDDEN`. A person, including one acting through
+    a partner key, is unaffected. A transition into a final (terminal) state can never be flagged:
+    transition create and update, adding or marking a state terminal, and the canvas save all return
+    `422 SERVICE_PERMITTED_TERMINAL` naming each offending transition, and the engine also refuses a
+    service at run time (`403 TRANSITION_FORBIDDEN`) on any transition whose target is a final step. A workflow admin sets the flag
+    through the API or the switch in the workflow editor; changes are audited as
+    `workflow.transition_service_permitted_updated`, and module packs cannot set it (the pack lint
+    refuses any pack SQL that names `service_permitted`).
   - **Third-party caller behavior**: `POST /api/v1/tickets` requires `Idempotency-Key` for
     service callers (`400 IDEMPOTENCY_KEY_REQUIRED`, ADR-012 S8); `POST /api/v1/tickets/:id/comments`
     skips mention resolution/auto-grant for service callers (S6).

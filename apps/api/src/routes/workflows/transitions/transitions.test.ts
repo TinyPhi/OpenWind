@@ -33,6 +33,7 @@ let mockBeforeRow: {
   label?: string | null;
   requiresComment?: boolean;
   requiresFields?: string[];
+  servicePermitted?: boolean;
 } | null = {
   allowedRoles: [],
 };
@@ -700,5 +701,100 @@ describe("condition audit (segregation of duties)", () => {
     });
 
     expect(conditionEntries()).toHaveLength(0);
+  });
+});
+
+// ── servicePermitted (integration contract T20, D9 / V6) ───────────────────────
+
+describe("servicePermitted on the transition routes (T20)", () => {
+  const send = (method: "POST" | "PATCH", path: string, body: unknown) =>
+    makeApp().request(path, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  it("passes servicePermitted through on create", async () => {
+    mockAddTransition.mockResolvedValue({
+      ...fakeTransition,
+      servicePermitted: true,
+    });
+    const res = await send("POST", `/${WF_ID}/transitions`, {
+      fromState: "open",
+      toState: "in_progress",
+      servicePermitted: true,
+    });
+    expect(res.status).toBe(201);
+    expect(mockAddTransition).toHaveBeenCalledWith(
+      expect.anything(),
+      "t-aaa",
+      WF_ID,
+      expect.anything(),
+      expect.objectContaining({ servicePermitted: true }),
+    );
+  });
+
+  it("returns 422 naming the transition when the engine refuses a flag on a transition into a final step", async () => {
+    const { WorkflowError } = await import("@platform/workflow-engine");
+    mockAddTransition.mockRejectedValue(
+      new WorkflowError("SERVICE_PERMITTED_TERMINAL", {
+        transitions: [
+          { id: null, fromState: "open", toState: "closed", label: "Close" },
+        ],
+      }),
+    );
+    const res = await send("POST", `/${WF_ID}/transitions`, {
+      fromState: "open",
+      toState: "closed",
+      servicePermitted: true,
+    });
+    expect(res.status).toBe(422);
+    const json = await res.json();
+    expect(json.error).toBe("SERVICE_PERMITTED_TERMINAL");
+    expect(json.meta.transitions[0].toState).toBe("closed");
+  });
+
+  it("rejects a non-boolean servicePermitted with 400", async () => {
+    const res = await send("PATCH", `/${WF_ID}/transitions/${TRANS_ID}`, {
+      servicePermitted: "yes",
+    });
+    expect(res.status).toBe(400);
+    expect(mockUpdateTransition).not.toHaveBeenCalled();
+  });
+
+  it("audits a changed flag on update with its old and new value", async () => {
+    mockBeforeRow = { allowedRoles: [], servicePermitted: false };
+    mockUpdateTransition.mockResolvedValue({
+      ...fakeTransition,
+      servicePermitted: true,
+    });
+    const res = await send("PATCH", `/${WF_ID}/transitions/${TRANS_ID}`, {
+      servicePermitted: true,
+    });
+    expect(res.status).toBe(200);
+    const entries = auditEntries(
+      "workflow.transition_service_permitted_updated",
+    ) as unknown as Array<Record<string, unknown>>;
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      resourceId: WF_ID,
+      beforeSnapshot: { [TRANS_ID]: { servicePermitted: false } },
+      afterSnapshot: { [TRANS_ID]: { servicePermitted: true } },
+    });
+  });
+
+  it("writes no service-permitted audit entry when the flag is unchanged", async () => {
+    mockBeforeRow = { allowedRoles: [], servicePermitted: true };
+    mockUpdateTransition.mockResolvedValue({
+      ...fakeTransition,
+      servicePermitted: true,
+    });
+    const res = await send("PATCH", `/${WF_ID}/transitions/${TRANS_ID}`, {
+      servicePermitted: true,
+    });
+    expect(res.status).toBe(200);
+    expect(
+      auditEntries("workflow.transition_service_permitted_updated"),
+    ).toHaveLength(0);
   });
 });

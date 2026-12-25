@@ -90,20 +90,23 @@ vi.mock("@platform/logger", () => ({
 }));
 
 vi.mock("@platform/db", () => {
+  const rows = async () => [
+    {
+      id: "11111111-1111-4111-8111-111111111111",
+      workflowId: "22222222-2222-4222-8222-222222222222",
+      currentState: "open",
+      assignedTo: null,
+      createdBy: "service:svc-1",
+      fields: {},
+    },
+  ];
   const tx = {
     select: () => ({
       from: () => ({
         where: () => ({
-          limit: async () => [
-            {
-              id: "11111111-1111-4111-8111-111111111111",
-              workflowId: "22222222-2222-4222-8222-222222222222",
-              currentState: "open",
-              assignedTo: null,
-              createdBy: "service:svc-1",
-              fields: {},
-            },
-          ],
+          limit: rows,
+          // The transitions route locks the row first (T0).
+          for: () => ({ limit: rows }),
         }),
       }),
     }),
@@ -123,6 +126,28 @@ vi.mock("@platform/db", () => {
   };
 });
 
+// T20: the route no longer refuses a service caller itself; the engine's servicePermitted guard
+// does. The engine is stubbed so this suite checks what the route hands it and how it maps the
+// refusal; the guard itself is covered in packages/workflow-engine/src/engine.test.ts.
+const mockExecuteTransition = vi.fn();
+vi.mock("@platform/workflow-engine", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  executeTransition: (...args: unknown[]) => mockExecuteTransition(...args),
+}));
+
+vi.mock("@platform/entity-engine", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getEntity: vi.fn(async () => ({
+    id: "11111111-1111-4111-8111-111111111111",
+    workflowId: "22222222-2222-4222-8222-222222222222",
+    currentState: "open",
+    createdBy: "service:svc-1",
+    assignedTo: null,
+    fields: {},
+  })),
+}));
+
+import { WorkflowError } from "@platform/workflow-engine";
 import { executeThirdPartyTransitionHandler } from "./transitions.js";
 import { createThirdPartyTicketHandler } from "./tickets.js";
 import { createThirdPartyCommentHandler } from "./comments.js";
@@ -147,9 +172,15 @@ describe("third-party routes — service caller behavior (#1473 PR 2 / #1508)", 
     mockActingPerson.isService = true;
     mockMentionAdd.mockClear();
     mockResolveOrigin.mockClear();
+    mockExecuteTransition.mockReset();
   });
 
-  it("refuses service caller on transitions route with 403 TRANSITION_FORBIDDEN", async () => {
+  it("hands the service actor id to the engine and returns 403 when the transition is not service-permitted", async () => {
+    mockExecuteTransition.mockRejectedValueOnce(
+      new WorkflowError("TRANSITION_FORBIDDEN", {
+        reason: "SERVICE_NOT_PERMITTED",
+      }),
+    );
     const res = await makeApp().request(`/tickets/${TICKET_ID}/transitions`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -158,6 +189,27 @@ describe("third-party routes — service caller behavior (#1473 PR 2 / #1508)", 
     expect(res.status).toBe(403);
     const json = await res.json();
     expect(json.error).toBe("TRANSITION_FORBIDDEN");
+    expect(mockExecuteTransition).toHaveBeenCalledWith(
+      expect.anything(),
+      "t-1",
+      expect.objectContaining({
+        transitionId: TRANSITION_ID,
+        actorId: "service:svc-1",
+      }),
+    );
+  });
+
+  it("lets a service caller make a service-permitted transition (201)", async () => {
+    mockExecuteTransition.mockResolvedValueOnce({
+      id: "evt-1",
+      toState: "in_progress",
+    });
+    const res = await makeApp().request(`/tickets/${TICKET_ID}/transitions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ transitionId: TRANSITION_ID }),
+    });
+    expect(res.status).toBe(201);
   });
 
   it("requires Idempotency-Key header for service caller on ticket create (400)", async () => {

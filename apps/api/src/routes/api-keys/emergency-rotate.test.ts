@@ -455,7 +455,7 @@ describe("POST /api-keys/:id/emergency-rotate — #1473 service keys & apikey: r
     expect(mockInsertValues).not.toHaveBeenCalled();
   });
 
-  it("refuses emergency rotating a service key with entity:ticket:transition (422 SERVICE_VERB_NOT_YET_AVAILABLE, #1508)", async () => {
+  it("emergency-rotates a service key that holds entity:ticket:transition and keeps the scope (T20)", async () => {
     mockTargetRows = [
       {
         id: "10000000-0000-4000-8000-0000000000a1",
@@ -474,11 +474,10 @@ describe("POST /api-keys/:id/emergency-rotate — #1473 service keys & apikey: r
       "/10000000-0000-4000-8000-0000000000a1/emergency-rotate",
       { method: "POST" },
     );
-    expect(res.status).toBe(422);
-    const json = await res.json();
-    expect(json.error).toBe("SERVICE_VERB_NOT_YET_AVAILABLE");
-    expect(mockHashApiKeyArgon2).not.toHaveBeenCalled();
-    expect(mockInsertValues).not.toHaveBeenCalled();
+    expect(res.status).toBe(201);
+    const insertArg = mockInsertValues.mock.calls[0][0];
+    expect(insertArg.keyKind).toBe("service");
+    expect(insertArg.scopes).toContain("entity:ticket:transition");
   });
 });
 

@@ -176,6 +176,7 @@ export interface TransitionDefinition {
   label: string | null;
   requiresComment: boolean;
   requiresFields: readonly string[];
+  servicePermitted: boolean;
 }
 
 function transitionSnapshot(t: TransitionDefinition): Record<string, unknown> {
@@ -185,7 +186,52 @@ function transitionSnapshot(t: TransitionDefinition): Record<string, unknown> {
     label: t.label,
     requiresComment: t.requiresComment,
     requiresFields: [...t.requiresFields],
+    servicePermitted: t.servicePermitted,
   };
+}
+
+export interface ServicePermittedChange {
+  transitionId: string;
+  fromState: string;
+  toState: string;
+  before: boolean;
+  after: boolean;
+}
+
+/**
+ * Integration contract R17: setting or clearing `servicePermitted` on an existing transition is
+ * in the workflow's audit history. One entry per save; unchanged flags are left out.
+ */
+export async function auditServicePermittedChanges(
+  tx: AuditDb,
+  input: Actor & {
+    workflowId: string;
+    changes: readonly ServicePermittedChange[];
+  },
+): Promise<void> {
+  const changed = input.changes.filter((ch) => ch.before !== ch.after);
+  if (changed.length === 0) return;
+  await writeAuditEntry(tx, {
+    tenantId: input.tenantId,
+    actorId: input.actorId,
+    actorType: "user",
+    resourceType: "workflow",
+    resourceId: input.workflowId,
+    action: "workflow.transition_service_permitted_updated",
+    beforeSnapshot: Object.fromEntries(
+      changed.map((ch) => [ch.transitionId, { servicePermitted: ch.before }]),
+    ),
+    afterSnapshot: Object.fromEntries(
+      changed.map((ch) => [ch.transitionId, { servicePermitted: ch.after }]),
+    ),
+    metadata: {
+      transitions: changed.map((ch) => ({
+        transitionId: ch.transitionId,
+        fromState: ch.fromState,
+        toState: ch.toState,
+      })),
+    },
+  });
 }
 
 async function auditTransitions(

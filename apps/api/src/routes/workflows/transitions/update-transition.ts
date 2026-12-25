@@ -22,6 +22,7 @@ import {
   sameJson,
   sameMembers,
 } from "../../../lib/audit-workflow-access.js";
+import { auditServicePermittedChanges } from "../../../lib/audit-definition-edits.js";
 
 const UpdateTransitionSchema = z.object({
   label: z.string().max(200).nullable().optional(),
@@ -29,6 +30,7 @@ const UpdateTransitionSchema = z.object({
   conditions: TransitionConditionsSchema.nullable().optional(),
   requiresComment: z.boolean().optional(),
   requiresFields: z.array(z.string()).optional(),
+  servicePermitted: z.boolean().optional(),
 });
 
 export const updateTransitionHandler = factory.createHandlers(
@@ -96,6 +98,23 @@ export const updateTransitionHandler = factory.createHandlers(
             );
           }
         }
+        // Read before the write so the audit entry has the old value; ownership is asserted by
+        // updateWorkflowTransition, and nothing read here is returned to the caller.
+        let priorServicePermitted: boolean | undefined;
+        if (input.servicePermitted !== undefined) {
+          const [prior] = await tx
+            .select({ servicePermitted: workflowTransitions.servicePermitted })
+            .from(workflowTransitions)
+            .where(
+              and(
+                eq(workflowTransitions.id, transitionId),
+                eq(workflowTransitions.workflowId, workflowId),
+                eq(workflowTransitions.tenantId, tenantId),
+              ),
+            )
+            .limit(1);
+          priorServicePermitted = prior?.servicePermitted;
+        }
         const updated = await updateWorkflowTransition(
           tx,
           tenantId,
@@ -108,6 +127,7 @@ export const updateTransitionHandler = factory.createHandlers(
             conditions: input.conditions,
             requiresComment: input.requiresComment,
             requiresFields: input.requiresFields,
+            servicePermitted: input.servicePermitted,
           },
         );
         if (before) {
@@ -122,6 +142,22 @@ export const updateTransitionHandler = factory.createHandlers(
                 toState: updated.toState,
                 before: before.allowedRoles,
                 after: updated.allowedRoles,
+              },
+            ],
+          });
+        }
+        if (priorServicePermitted !== undefined) {
+          await auditServicePermittedChanges(tx, {
+            tenantId,
+            actorId: auth.userId,
+            workflowId,
+            changes: [
+              {
+                transitionId,
+                fromState: updated.fromState,
+                toState: updated.toState,
+                before: priorServicePermitted,
+                after: updated.servicePermitted,
               },
             ],
           });
