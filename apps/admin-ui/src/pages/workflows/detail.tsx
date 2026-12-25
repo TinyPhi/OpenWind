@@ -138,6 +138,7 @@ type WorkflowTransition = {
   allowedRoles: string[];
   requiresComment: boolean;
   requiresFields: string[];
+  servicePermitted?: boolean;
   sortOrder: number;
 };
 
@@ -225,6 +226,7 @@ type AddTransitionForm = {
   label: string;
   allowedRoles: string[];
   requiresComment: boolean;
+  servicePermitted: boolean;
 };
 
 interface FieldModalState {
@@ -275,7 +277,42 @@ const EMPTY_TRANSITION: AddTransitionForm = {
   label: "",
   allowedRoles: [],
   requiresComment: false,
+  servicePermitted: false,
 };
+
+/**
+ * Integration contract T20 (D9): whether a registered service may make this transition. Off by
+ * default, and never on a transition into a final step; the API refuses that with a 422 too.
+ */
+export function ServicePermittedCheckbox({
+  checked,
+  targetIsTerminal,
+  onChange,
+}: {
+  checked: boolean;
+  targetIsTerminal: boolean;
+  onChange: (checked: boolean) => void;
+}): React.ReactElement {
+  const { t } = useTranslation();
+  return (
+    <label className="form-checkbox">
+      <input
+        type="checkbox"
+        checked={checked && !targetIsTerminal}
+        disabled={targetIsTerminal}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      <span>
+        {t("workflows.servicePermitted")}
+        <span className="form-hint">
+          {targetIsTerminal
+            ? t("workflows.servicePermittedFinalStep")
+            : t("workflows.servicePermittedHint")}
+        </span>
+      </span>
+    </label>
+  );
+}
 
 function StateDot({ color }: { color: string | null }): React.ReactElement {
   return (
@@ -1399,6 +1436,7 @@ export function WorkflowDetail(): React.ReactElement {
             label: editing.label,
             allowedRoles: editing.allowedRoles,
             requiresComment: editing.requiresComment,
+            servicePermitted: editing.servicePermitted ?? false,
           }
         : EMPTY_TRANSITION,
     }));
@@ -1942,6 +1980,11 @@ export function WorkflowDetail(): React.ReactElement {
               ? transForm.allowedRoles
               : undefined,
           requiresComment: transForm.requiresComment,
+          // A switch disabled for a final step shows off; send what it shows.
+          servicePermitted:
+            transForm.servicePermitted &&
+            workflow?.states.find((st) => st.name === transForm.toState)
+              ?.isTerminal !== true,
         }),
       });
       setShowAddTransition(false);
@@ -1989,6 +2032,11 @@ export function WorkflowDetail(): React.ReactElement {
             label: transForm.label.trim() || null,
             allowedRoles: transForm.allowedRoles,
             requiresComment: transForm.requiresComment,
+            // A switch disabled for a final step shows off; send what it shows.
+            servicePermitted:
+              transForm.servicePermitted &&
+              workflow?.states.find((st) => st.name === transForm.toState)
+                ?.isTerminal !== true,
           }),
         },
       );
@@ -3024,6 +3072,7 @@ export function WorkflowDetail(): React.ReactElement {
                               label: trans.label,
                               allowedRoles: [...trans.allowedRoles],
                               requiresComment: trans.requiresComment,
+                              servicePermitted: trans.servicePermitted ?? false,
                             });
                             setTransError(null);
                           }}
@@ -4258,6 +4307,16 @@ export function WorkflowDetail(): React.ReactElement {
                 />
                 <span>{t("workflows.requiresComment")}</span>
               </label>
+              <ServicePermittedCheckbox
+                checked={transForm.servicePermitted}
+                targetIsTerminal={
+                  workflow.states.find((st) => st.name === transForm.toState)
+                    ?.isTerminal === true
+                }
+                onChange={(checked) =>
+                  setTransForm((f) => ({ ...f, servicePermitted: checked }))
+                }
+              />
             </div>
             <div className="modal-footer">
               <Button
@@ -4717,6 +4776,16 @@ export function WorkflowDetail(): React.ReactElement {
                 />
                 <span>{t("workflows.requiresComment")}</span>
               </label>
+              <ServicePermittedCheckbox
+                checked={transForm.servicePermitted}
+                targetIsTerminal={
+                  workflow.states.find((st) => st.name === transForm.toState)
+                    ?.isTerminal === true
+                }
+                onChange={(checked) =>
+                  setTransForm((f) => ({ ...f, servicePermitted: checked }))
+                }
+              />
             </div>
             <div className="modal-footer">
               <Button

@@ -181,6 +181,7 @@ vi.mock("@platform/db", () => {
   };
 });
 
+import { WorkflowError } from "@platform/workflow-engine";
 import { listThirdPartyWorkflowsHandler } from "./workflows.js";
 import { getThirdPartyWorkflowFieldsHandler } from "./workflow-fields.js";
 import {
@@ -416,7 +417,16 @@ describe("third-party audit attribution for a service key (#1473)", () => {
     });
   });
 
-  it("POST /tickets/:id/transitions: the T20 gate still refuses a service and writes no api_key row", async () => {
+  // T20 (#1505): the route passes a service to the engine, which refuses an
+  // unflagged transition and allows a flagged one.
+  it("POST /tickets/:id/transitions: an unflagged transition refuses a service and writes no api_key row", async () => {
+    workflowEngine.executeTransition.mockRejectedValueOnce(
+      new WorkflowError("TRANSITION_FORBIDDEN", {
+        transitionId: TRANSITION_ID,
+        reason: "SERVICE_NOT_PERMITTED",
+      }),
+    );
+    dbResults.queue.push([ticketInstance]);
     const res = await makeApp().request(`/tickets/${TICKET_ID}/transitions`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -425,6 +435,28 @@ describe("third-party audit attribution for a service key (#1473)", () => {
     expect(res.status).toBe(403);
     const rows = writeAuditEntry.mock.calls as unknown as [unknown, AuditRow][];
     expect(rows.filter(([, r]) => r.actorType === "api_key")).toHaveLength(0);
+  });
+
+  it("POST /tickets/:id/transitions: transition.executed is written as the service", async () => {
+    workflowEngine.executeTransition.mockResolvedValueOnce({ id: "event-1" });
+    dbResults.queue.push([ticketInstance]);
+    const res = await makeApp().request(`/tickets/${TICKET_ID}/transitions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ transitionId: TRANSITION_ID }),
+    });
+    expect(res.status).toBe(201);
+    expect(workflowEngine.executeTransition.mock.lastCall?.[2]).toMatchObject({
+      actorId: SERVICE_ACTOR,
+    });
+    expect(auditRow("transition.executed")).toMatchObject({
+      ...SERVICE_ACTOR_FIELDS,
+      metadata: {
+        transitionId: TRANSITION_ID,
+        eventId: "event-1",
+        apiKeyId: KEY_ID,
+      },
+    });
   });
 
   it("GET /attachments/:id/download: attachment.downloaded and download_denied are written as the service", async () => {

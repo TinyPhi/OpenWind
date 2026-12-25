@@ -193,18 +193,6 @@ export const createApiKeyHandler = factory.createHandlers(
           422,
         );
       }
-      if (scopes.includes("entity:ticket:transition")) {
-        // #1508 / #1484 D9: keep entity:ticket:transition gated until contract
-        // T20 adds servicePermitted on workflow transitions.
-        return c.json(
-          {
-            error: "SERVICE_VERB_NOT_YET_AVAILABLE",
-            message:
-              "entity:ticket:transition is not yet available on service keys until workflow transitions support servicePermitted.",
-          },
-          422,
-        );
-      }
       const hasInlineService =
         serviceName !== undefined ||
         serviceContactEmail !== undefined ||

@@ -83,11 +83,6 @@ export const emergencyRotateApiKeyHandler = factory.createHandlers(
       if (!target) return { error: "not_found" as const };
 
       if (target.keyKind === "service") {
-        // #1508 / #1484 D9: refuse emergency-rotating a service key with
-        // transition scope until contract T20 adds servicePermitted.
-        if (target.scopes.includes("entity:ticket:transition")) {
-          return { error: "transition_verb_unavailable" as const };
-        }
         if (!target.serviceId) {
           return { error: "service_not_found" as const };
         }
@@ -262,16 +257,6 @@ export const emergencyRotateApiKeyHandler = factory.createHandlers(
           {
             error: "SERVICE_DISABLED",
             message: "Cannot rotate a key for a disabled service",
-          },
-          422,
-        );
-      }
-      if (result.error === "transition_verb_unavailable") {
-        return c.json(
-          {
-            error: "SERVICE_VERB_NOT_YET_AVAILABLE",
-            message:
-              "entity:ticket:transition is not yet available on service keys until workflow transitions support servicePermitted.",
           },
           422,
         );

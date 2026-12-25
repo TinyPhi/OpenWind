@@ -22,6 +22,7 @@ const mockUpdateTransitions = vi.fn().mockResolvedValue([]);
 const mockDeleteTransitions = vi.fn().mockResolvedValue([]);
 const mockDeleteStates = vi.fn().mockResolvedValue([]);
 const mockWriteAuditEntry = vi.fn();
+const mockUpdateSetValues = vi.fn();
 let mockInsertedTransitions: Array<{
   id: string;
   fromState: string;
@@ -63,7 +64,10 @@ vi.mock("@platform/auth", () => ({
 
 const chainable = {
   where: () => chainable,
-  set: () => chainable,
+  set: (v: unknown) => {
+    mockUpdateSetValues(v);
+    return chainable;
+  },
   values: () => chainable,
   returning: () => Promise.resolve([]),
 };
@@ -77,6 +81,8 @@ vi.mock("@platform/db", () => ({
             orderBy: () => Promise.resolve([]),
             limit: () =>
               Promise.resolve(mockWorkflowRow ? [mockWorkflowRow] : []),
+            // The workflow row lock the save takes before reading (integration contract V6).
+            for: () => ({ limit: () => Promise.resolve([]) }),
           }),
         }),
       }),
@@ -1106,5 +1112,177 @@ describe("PUT /workflows/:id/canvas role check", () => {
 
     expect(res.status).toBe(200);
     expect(mockListProjectRoles).not.toHaveBeenCalled();
+  });
+});
+
+// ── servicePermitted (integration contract T20, D9 / V6) ───────────────────────
+
+describe("PUT /workflows/:id/canvas — servicePermitted (T20)", () => {
+  const MID_WORKFLOW = {
+    ...BASE_WORKFLOW,
+    states: [
+      ...BASE_WORKFLOW.states,
+      {
+        id: "s-mid",
+        name: "waiting",
+        label: "Waiting",
+        color: null,
+        isTerminal: false,
+        slaHours: null,
+        sortOrder: 2,
+      },
+    ],
+    transitions: [
+      { ...BASE_WORKFLOW.transitions[0], servicePermitted: false },
+      {
+        id: "t-2",
+        fromState: "open",
+        toState: "waiting",
+        label: "Wait",
+        allowedRoles: [],
+        requiresComment: false,
+        requiresFields: [],
+        conditions: null,
+        workflowId: WF_ID,
+        servicePermitted: false,
+      },
+    ],
+  };
+  const payloadTransitions = [
+    {
+      id: "t-1",
+      fromState: "open",
+      toState: "closed",
+      label: "Close",
+      allowedRoles: [],
+      requiresComment: false,
+      requiresFields: [],
+    },
+    {
+      id: "t-2",
+      fromState: "open",
+      toState: "waiting",
+      label: "Wait",
+      allowedRoles: [],
+      requiresComment: false,
+      requiresFields: [],
+    },
+  ];
+
+  function save(body: unknown): Promise<Response> {
+    return makeApp().request(`/${WF_ID}/canvas`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockIsWorkflowAdmin.mockReturnValue(true);
+    mockWorkflowRow = null;
+    mockInsertedTransitions = [];
+    mockInsertedStates = [];
+    mockWriteAuditEntry.mockResolvedValue(undefined);
+    mockAuthCtx = {
+      tenantId: "t-aaa",
+      userId: "u-bbb",
+      roles: ["admin"],
+      email: "test@example.com",
+    };
+  });
+
+  it("returns 422 naming the transition when a save marks a transition into a final step as service-permitted, and writes nothing", async () => {
+    mockGetWorkflow.mockResolvedValue(MID_WORKFLOW);
+    const res = await save({
+      states: MID_WORKFLOW.states,
+      transitions: [
+        { ...payloadTransitions[0], servicePermitted: true },
+        payloadTransitions[1],
+      ],
+    });
+    expect(res.status).toBe(422);
+    const body = (await res.json()) as {
+      error: string;
+      meta: { transitions: Array<{ id: string }> };
+    };
+    expect(body.error).toBe("SERVICE_PERMITTED_TERMINAL");
+    expect(body.meta.transitions.map((t) => t.id)).toEqual(["t-1"]);
+    expect(mockUpdateTransitions).not.toHaveBeenCalled();
+    expect(mockUpdateStates).not.toHaveBeenCalled();
+    expect(mockDeleteTransitions).not.toHaveBeenCalled();
+    expect(mockWriteAuditEntry).not.toHaveBeenCalled();
+  });
+
+  it("returns 422 when a save makes a step final while a service-permitted transition still leads into it", async () => {
+    mockGetWorkflow.mockResolvedValue({
+      ...MID_WORKFLOW,
+      transitions: [
+        MID_WORKFLOW.transitions[0],
+        { ...MID_WORKFLOW.transitions[1], servicePermitted: true },
+      ],
+    });
+    const res = await save({
+      states: MID_WORKFLOW.states.map((st) =>
+        st.id === "s-mid" ? { ...st, isTerminal: true } : st,
+      ),
+      // the flag is left out, so the stored true is what the check sees
+      transitions: payloadTransitions,
+    });
+    expect(res.status).toBe(422);
+    const body = (await res.json()) as {
+      meta: { transitions: Array<{ id: string }> };
+    };
+    expect(body.meta.transitions.map((t) => t.id)).toEqual(["t-2"]);
+    expect(mockUpdateStates).not.toHaveBeenCalled();
+  });
+
+  it("keeps a stored flag when the save leaves servicePermitted out", async () => {
+    mockGetWorkflow.mockResolvedValue({
+      ...MID_WORKFLOW,
+      transitions: [
+        MID_WORKFLOW.transitions[0],
+        { ...MID_WORKFLOW.transitions[1], servicePermitted: true },
+      ],
+    });
+    const res = await save({
+      states: MID_WORKFLOW.states,
+      transitions: payloadTransitions,
+    });
+    expect(res.status).toBe(200);
+    const transitionSets = mockUpdateSetValues.mock.calls
+      .map((c) => c[0] as Record<string, unknown>)
+      .filter((v) => "servicePermitted" in v);
+    expect(transitionSets).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ toState: "waiting", servicePermitted: true }),
+        expect.objectContaining({ toState: "closed", servicePermitted: false }),
+      ]),
+    );
+    expect(
+      auditEntries("workflow.transition_service_permitted_updated"),
+    ).toHaveLength(0);
+  });
+
+  it("audits a flag set on an existing transition with its old and new value", async () => {
+    mockGetWorkflow.mockResolvedValue(MID_WORKFLOW);
+    const res = await save({
+      states: MID_WORKFLOW.states,
+      transitions: [
+        payloadTransitions[0],
+        { ...payloadTransitions[1], servicePermitted: true },
+      ],
+    });
+    expect(res.status).toBe(200);
+    const entries = auditEntries(
+      "workflow.transition_service_permitted_updated",
+    );
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      resourceType: "workflow",
+      resourceId: WF_ID,
+      beforeSnapshot: { "t-2": { servicePermitted: false } },
+      afterSnapshot: { "t-2": { servicePermitted: true } },
+    });
   });
 });

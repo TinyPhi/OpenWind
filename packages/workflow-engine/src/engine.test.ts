@@ -245,6 +245,84 @@ describe("executeTransition", () => {
     ).rejects.toMatchObject({ code: "TRANSITION_FORBIDDEN" });
   });
 
+  describe("servicePermitted (integration contract D9)", () => {
+    it("throws TRANSITION_FORBIDDEN for a service actor on a transition that is not service-permitted", async () => {
+      selectResults = [
+        () => [fakeInstance],
+        () => [fakeWorkflow],
+        () => [{ ...fakeTransition, servicePermitted: false }],
+      ];
+      mockInsertValues.mockClear();
+
+      await expect(
+        executeTransition(dbMock as never, TENANT_ID, {
+          instanceId: INSTANCE_ID,
+          transitionId: TRANSITION_ID,
+          actorId: "service:svc-1",
+          actorRoles: ["user"],
+        }),
+      ).rejects.toMatchObject({ code: "TRANSITION_FORBIDDEN" });
+      expect(mockInsertValues).not.toHaveBeenCalled();
+    });
+
+    it("lets a service actor make a transition that is service-permitted", async () => {
+      selectResults = [
+        () => [fakeInstance],
+        () => [fakeWorkflow],
+        () => [{ ...fakeTransition, servicePermitted: true }],
+        () => [{ isTerminal: false }],
+        () => [],
+      ];
+
+      const event = await executeTransition(dbMock as never, TENANT_ID, {
+        instanceId: INSTANCE_ID,
+        transitionId: TRANSITION_ID,
+        actorId: "service:svc-1",
+        actorRoles: ["user"],
+      });
+      expect(event.toState).toBe("in_progress");
+    });
+
+    it("throws TRANSITION_FORBIDDEN for a service actor on a flagged transition into a final step", async () => {
+      selectResults = [
+        () => [fakeInstance],
+        () => [fakeWorkflow],
+        () => [{ ...fakeTransition, servicePermitted: true }],
+        () => [{ isTerminal: true }],
+      ];
+      mockInsertValues.mockClear();
+
+      await expect(
+        executeTransition(dbMock as never, TENANT_ID, {
+          instanceId: INSTANCE_ID,
+          transitionId: TRANSITION_ID,
+          actorId: "service:svc-1",
+          actorRoles: ["user"],
+        }),
+      ).rejects.toMatchObject({
+        code: "TRANSITION_FORBIDDEN",
+        meta: { reason: "SERVICE_NOT_PERMITTED_TERMINAL" },
+      });
+      expect(mockInsertValues).not.toHaveBeenCalled();
+    });
+
+    it("lets a person make a transition that is not service-permitted", async () => {
+      selectResults = [
+        () => [fakeInstance],
+        () => [fakeWorkflow],
+        () => [{ ...fakeTransition, servicePermitted: false }],
+        () => [],
+      ];
+
+      const event = await executeTransition(dbMock as never, TENANT_ID, {
+        instanceId: INSTANCE_ID,
+        transitionId: TRANSITION_ID,
+        actorId: "user-aaa",
+      });
+      expect(event.toState).toBe("in_progress");
+    });
+  });
+
   it("allows transition when actor has one of the allowed roles", async () => {
     const restrictedTransition = {
       ...fakeTransition,

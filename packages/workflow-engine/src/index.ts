@@ -32,7 +32,13 @@ export {
   deleteWorkflowTransition,
   assertWorkflowOwned,
   assertStateNotNamedByRule,
+  assertServicePermittedValid,
 } from "./workflow-crud.js";
+export {
+  findServicePermittedTerminal,
+  throwServicePermittedTerminal,
+  type ServicePermittedCandidate,
+} from "./service-permitted.js";
 export {
   hasEntityReadAccess,
   explicitAccessListUserIds,

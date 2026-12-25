@@ -388,6 +388,7 @@ describe("transition edits are audited (#1248)", () => {
         label: "Finish",
         requiresComment: true,
         requiresFields: ["title"],
+        servicePermitted: false,
       },
     });
 
