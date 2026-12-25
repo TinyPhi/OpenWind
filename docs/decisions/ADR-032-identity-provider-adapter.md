@@ -27,8 +27,9 @@ Today the provider shows through in three places (read from `main` at 3b370b23, 
   accept a second organisation claim name (`org_id`) for an external issuer (`packages/auth/src/dual-identity.ts`,
   `docs/specs/third-party-key-external-org-mapping.md`), which is the one existing step toward a neutral shape.
 - **The management layer.** `packages/auth/src/zitadel-management.ts` holds the calls: create and delete users and
-  organisations, grant roles, read and write organisation metadata, list machine keys. 17 non-test source files in
-  `apps/api`, `apps/worker` and the packages import it directly (counted 2026-12-25), from request-time lookups to the
+  organisations, grant roles, read and write organisation metadata, list machine keys. About 30 non-test source files in
+  `apps/api`, `apps/worker` and the packages call it (17 import the module by name, the rest through the `@platform/auth`
+  re-export; counted 2026-12-25 on `main`), from request-time lookups to the
   sandbox, erasure and identity-cleanup workers. The first build pull request lists every caller, so the slice plan has a
   fixed scope.
 - **ADR text.** ADR-012, ADR-019 and ADR-022 name Zitadel in their decisions, and ADR-029 describes the org
@@ -39,10 +40,10 @@ The org directory has already done this once. `packages/org-directory/src/zitade
 
 ### Options
 
-|             | A. Leave as it is                                                                | B. A thin adapter in `packages/auth`, Zitadel as the implementation | C. Move to another provider                                         |
-| ----------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| In one line | Every caller imports the Zitadel functions                                       | Callers use one interface; Zitadel sits behind it                   | Replace Zitadel                                                     |
-| Cost        | A customer who needs another provider means changing the 17 files that import it | A migration of the callers, in slices, with no behaviour change     | A migration and a new provider to run; the owner decided against it |
+|             | A. Leave as it is                                                               | B. A thin adapter in `packages/auth`, Zitadel as the implementation | C. Move to another provider                                         |
+| ----------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| In one line | Every caller imports the Zitadel functions                                      | Callers use one interface; Zitadel sits behind it                   | Replace Zitadel                                                     |
+| Cost        | A customer who needs another provider means changing the ~30 files that call it | A migration of the callers, in slices, with no behaviour change     | A migration and a new provider to run; the owner decided against it |
 
 ## Decision
 
@@ -121,7 +122,7 @@ the existing auth and isolation tests unchanged. The pull requests that move a c
 - Under federation, erasing a person deletes their Zitadel account, but not their account in the customer's own identity
   provider. That is correct and outside OpenWind's control. The erasure documentation must say so before federation is offered
   to a customer; no runbook mentions federation today.
-- Stage 1 changes no behaviour and no schema. Its cost is the migration of the callers (17 files today).
+- Stage 1 changes no behaviour and no schema. Its cost is the migration of the callers (about 30 files today).
 - The `api_keys` field that holds the partner application's Zitadel client id (ADR-012) keeps its name until Stage 2.
 
 ## Risks
