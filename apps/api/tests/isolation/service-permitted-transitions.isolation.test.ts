@@ -219,6 +219,13 @@ describe("servicePermitted on workflow transitions (T20)", () => {
   });
 
   it("refuses a service on a transition that is not service-permitted, and records no transition", async () => {
+    // Creating the work item already wrote its own event, so count what the refused call adds.
+    const eventsOf = () =>
+      db
+        .select({ id: workflowEvents.id })
+        .from(workflowEvents)
+        .where(eq(workflowEvents.instanceId, svcUnflaggedTicket));
+    const before = (await eventsOf()).length;
     const res = await postTransition(
       makeApp(SERVICE),
       svcUnflaggedTicket,
@@ -228,11 +235,7 @@ describe("servicePermitted on workflow transitions (T20)", () => {
     const json = (await res.json()) as { error: string };
     expect(json.error).toBe("TRANSITION_FORBIDDEN");
     expect(await stateOf(svcUnflaggedTicket)).toBe("open");
-    const events = await db
-      .select({ id: workflowEvents.id })
-      .from(workflowEvents)
-      .where(eq(workflowEvents.instanceId, svcUnflaggedTicket));
-    expect(events).toHaveLength(0);
+    expect(await eventsOf()).toHaveLength(before);
   });
 
   it("lets a service make a service-permitted transition", async () => {
