@@ -74,6 +74,7 @@ The routing table `CLAUDE.md` points at. Find the area you are about to change, 
 | Reporting over item lines (projection table)                                                         | ADR-027, ADR-019                                                                     |
 | Editing workflow or entity-type definitions, field deletion, module upgrades                         | ADR-028, ADR-004                                                                     |
 | Anything under `modules/`                                                                            | ADR-004 (config-first)                                                               |
+| Identity provider calls, `zitadel-management`, claims mapping (`packages/auth`)                      | ADR-032, ADR-012                                                                     |
 | Module category / auto-provisioning (`tender`, `optional`), the module catalog                       | ADR-005                                                                              |
 | Workflow ownership / access grants (accepted limitation: transition guards ignore `__accessUsers`)   | ADR-006                                                                              |
 | RLS on entity_types/workflows/workflow_states/workflow_transitions, `tenant-purge.ts` state deletion | ADR-007                                                                              |

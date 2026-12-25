@@ -14,7 +14,7 @@ contract tests first, a generic OpenID Connect adapter on a trigger; erasure fai
 
 ## Verified
 
-- About 30 non-test files in `apps/api`, `apps/worker` and the packages call the management layer (counted on `main`, 3b370b23).
+- 17 non-test source files in `apps/api`, `apps/worker` and the packages import the management module directly (counted on `main`, 3b370b23, and confirmed in the review on #1573).
 - The role and organisation claims, the second organisation claim name for partner keys, and the org directory's importer
   boundary were read in `packages/auth/src/claims.ts`, `packages/auth/src/dual-identity.ts` and
   `packages/org-directory/src/zitadel-importer.ts`.
