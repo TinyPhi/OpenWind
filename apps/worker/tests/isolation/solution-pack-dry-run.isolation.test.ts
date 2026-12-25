@@ -22,6 +22,7 @@ vi.mock("@platform/auth", () => ({
     rolesByUserId: new Map([[OWNER, ["admin"]]]),
     complete: true,
   }),
+  readUserState: async () => ({ complete: true, state: "USER_STATE_ACTIVE" }),
 }));
 
 const CONFIG_SQL = `

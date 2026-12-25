@@ -57,13 +57,14 @@ function userActorId(actorId: string | null | undefined): string | null {
 async function loadActorContext(
   db: DbOrTx,
   tenantId: string,
-  instance: { id: string; createdBy: string | null },
+  instance: { id: string; createdBy: string | null; assignedTo: string | null },
   actorId: string | null | undefined,
   trees: ReadonlyArray<TransitionConditionTree | null>,
 ): Promise<ActorContext> {
   const context: ActorContext = {
     actorId: userActorId(actorId),
     createdBy: instance.createdBy,
+    assignedTo: instance.assignedTo,
   };
   if (!trees.some(treeNeedsPriorActors)) return context;
 

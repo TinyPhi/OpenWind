@@ -9,6 +9,7 @@ describe("TransitionConditionsSchema", () => {
     expect(ok({ op: "eq", field: "status", value: "open" })).toBe(true);
     expect(ok({ op: "actor_not_creator" })).toBe(true);
     expect(ok({ op: "actor_is_creator" })).toBe(true);
+    expect(ok({ op: "actor_is_assignee" })).toBe(true);
     expect(ok({ op: "actor_not_prior_actor" })).toBe(true);
     expect(
       ok({ op: "actor_not_prior_actor", states: ["review", "legal"] }),
@@ -29,6 +30,7 @@ describe("TransitionConditionsSchema", () => {
     for (const child of [
       { op: "actor_not_creator" },
       { op: "actor_is_creator" },
+      { op: "actor_is_assignee" },
       { op: "actor_not_prior_actor" },
       { op: "and", children: [{ op: "actor_not_creator" }] },
     ]) {
@@ -40,6 +42,10 @@ describe("TransitionConditionsSchema", () => {
       child: { op: "actor_not_creator" },
     });
     expect(JSON.stringify(r)).toContain("actor_is_creator");
+  });
+
+  it("rejects an actor_is_assignee rule that carries extra keys", () => {
+    expect(ok({ op: "actor_is_assignee", user: "u-1" })).toBe(false);
   });
 
   it("accepts a tree exactly at the depth limit and rejects one level deeper", () => {
