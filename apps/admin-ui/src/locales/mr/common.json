@@ -2304,5 +2304,35 @@
     "installUnverified": "Installed. The roles could not be checked against the identity provider.",
     "saveHeldByNobody": "Saved. No one holds these roles yet: {{roles}}.",
     "saveUnverified": "Saved. The roles could not be checked against the identity provider."
+  },
+  "nextSteps": {
+    "loading": "Loading actions…",
+    "loadFailed": "Couldn't load the actions for this record.",
+    "retry": "Try again",
+    "complete": "This record is complete. Nothing more to do.",
+    "nothingYou": "There is nothing you can do on this record right now.",
+    "waitingOnRoles": "Waiting on {{roles}}.",
+    "waitingOnSomeone": "Waiting on someone else.",
+    "waitingForScan": "Waiting for the file scan to finish.",
+    "needs": "Needs: {{what}}",
+    "comment": "a comment",
+    "commentRequired": "Comment (required)",
+    "dialogTitle": "{{name}}",
+    "confirm": "{{name}}",
+    "cancel": "Cancel",
+    "close": "Close",
+    "working": "Working…",
+    "changed": "This record changed while you were looking. The actions below are up to date.",
+    "stepFailed": "That action could not be completed.",
+    "reason": {
+      "ROLE_MISSING": "Your role can't take this step.",
+      "CREATOR_RULE": "You created this record, so someone else has to do this.",
+      "ASSIGNEE_RULE": "Only the assignee can take this step.",
+      "PRIOR_ACTOR_RULE": "You already acted on this record, so someone else has to do this.",
+      "CONDITION_NOT_MET": "This step isn't available for this record right now.",
+      "SERVICE_NOT_PERMITTED": "This step isn't open to integrations.",
+      "SERVICE_NOT_PERMITTED_TERMINAL": "This step isn't open to integrations.",
+      "UNKNOWN": "This step isn't available right now."
+    }
   }
 }

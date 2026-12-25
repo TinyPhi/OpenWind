@@ -3,6 +3,13 @@ import { useParams, Link, useNavigate, useLocation } from "react-router-dom";
 import { useTranslation, Trans } from "react-i18next";
 import type { TFunction } from "i18next";
 import { fetchWithAuth, API_URL } from "../../lib/api.js";
+import { NextSteps } from "../../components/next-steps.js";
+import { NextStepDialog } from "../../components/next-step-dialog.js";
+import {
+  fetchNextSteps,
+  type NextStep,
+  type NextStepsAnswer,
+} from "../../lib/next-steps.js";
 import { fetchUsersShared } from "../../lib/use-users.js";
 import { CoverageGapBadge } from "../../components/coverage-gap-badge.js";
 import { NotificationFailureBadge } from "../../components/notification-failure-badge.js";
@@ -1395,6 +1402,14 @@ export function CustomerRecordDetail(): React.ReactElement {
   const [stateModal, setStateModal] = useState<Transition | null>(null);
   const [comment, setComment] = useState("");
   const [transError, setTransError] = useState<string | null>(null);
+  // ADR-033: what the caller can do next, from GET /entities/:id/next-steps.
+  const [nextSteps, setNextSteps] = useState<NextStepsAnswer | null>(null);
+  const [nextStepsLoading, setNextStepsLoading] = useState(false);
+  const [nextStepsError, setNextStepsError] = useState(false);
+  const [nextStepsNotice, setNextStepsNotice] = useState<string | null>(null);
+  const [activeStep, setActiveStep] = useState<NextStep | null>(null);
+  const [stepBusy, setStepBusy] = useState(false);
+  const [stepError, setStepError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [editValues, setEditValues] = useState<Record<string, unknown>>({});
   const [editAssignedTo, setEditAssignedTo] = useState("");
@@ -1862,6 +1877,90 @@ export function CustomerRecordDetail(): React.ReactElement {
   const effectiveTransitions = isChildTicket
     ? CHILD_TICKET_TRANSITIONS
     : (permittedTransitions ?? transitions);
+
+  // ADR-033: the answer replaces the state menu for a workflow record, so a step that needs a file or a
+  // comment is never started without it. A child ticket has no workflow and keeps its own actions.
+  const usesNextSteps = !isChildTicket && !!record?.workflowId;
+
+  // Only the latest request may write state: a slower, older answer (the record changed state, or another
+  // record was opened) must not overwrite a newer one.
+  const nextStepsSeq = useRef(0);
+
+  async function refreshNextSteps(): Promise<NextStepsAnswer | null> {
+    if (!id || !usesNextSteps) return null;
+    const seq = ++nextStepsSeq.current;
+    setNextStepsLoading(true);
+    setNextStepsError(false);
+    try {
+      const answer = await fetchNextSteps(id);
+      if (seq === nextStepsSeq.current) setNextSteps(answer);
+      return answer;
+    } catch {
+      if (seq === nextStepsSeq.current) setNextStepsError(true);
+      return null;
+    } finally {
+      if (seq === nextStepsSeq.current) setNextStepsLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    setNextStepsNotice(null);
+    void refreshNextSteps();
+  }, [id, usesNextSteps, record?.currentState]);
+
+  async function takeStep(
+    step: NextStep,
+    values: Record<string, unknown>,
+    userComment: string,
+  ): Promise<void> {
+    if (!id) return;
+    const fromDialog = activeStep !== null;
+    setStepBusy(true);
+    setStepError(null);
+    setTransError(null);
+    try {
+      if (Object.keys(values).length > 0) {
+        await fetchWithAuth(`${API_URL}/entities/${id}`, {
+          method: "PATCH",
+          body: JSON.stringify({ fields: values }),
+        });
+        const fresh = await refreshNextSteps();
+        // Without a fresh answer the page cannot tell whether a file passed its scan: stop, do not guess.
+        if (fresh === null) throw new Error(t("nextSteps.loadFailed"));
+        const again = fresh.steps.find(
+          (s) => s.transitionId === step.transitionId,
+        );
+        // A file still being scanned is not yet filled: the dialog stays open and says so.
+        if (
+          again?.requirements.some((r) => r.kind === "field" && !r.satisfied)
+        ) {
+          setActiveStep(again);
+          return;
+        }
+      }
+      await fetchWithAuth(`${API_URL}/entities/${id}/transitions`, {
+        method: "POST",
+        body: JSON.stringify({
+          transitionId: step.transitionId,
+          ...(userComment ? { comment: userComment } : {}),
+        }),
+      });
+      setActiveStep(null);
+      setNextStepsNotice(null);
+      setLoading(true);
+      void loadRecord();
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : t("nextSteps.stepFailed");
+      if (fromDialog) setStepError(message);
+      else setTransError(message);
+      // R12: say what changed, from a fresh answer, instead of leaving stale buttons.
+      await refreshNextSteps();
+      setNextStepsNotice(t("nextSteps.changed"));
+    } finally {
+      setStepBusy(false);
+    }
+  }
 
   // Access control — derived from accessList (loaded upfront, no history needed)
   const creatorId = accessList.find((e) => e.tag === "creator")?.userId ?? null;
@@ -4440,6 +4539,21 @@ export function CustomerRecordDetail(): React.ReactElement {
             </div>
           </div>
 
+          {usesNextSteps && (
+            <NextSteps
+              answer={nextSteps}
+              loading={nextStepsLoading}
+              error={nextStepsError}
+              busy={stepBusy}
+              notice={nextStepsNotice}
+              onRetry={() => void refreshNextSteps()}
+              onChoose={(step) => {
+                if (step.status === "ready") void takeStep(step, {}, "");
+                else setActiveStep(step);
+              }}
+            />
+          )}
+
           {/* Always-visible info strip */}
           <div className="rcd-info-strip">
             {/* State */}
@@ -4451,7 +4565,7 @@ export function CustomerRecordDetail(): React.ReactElement {
                 <StateDropdown
                   currentState={record.currentState}
                   allStates={effectiveStates}
-                  transitions={effectiveTransitions}
+                  transitions={usesNextSteps ? [] : effectiveTransitions}
                   disabled={!!transitioning || !canChangeState}
                   onTransition={(tr) => {
                     if (tr.requiresComment) {
@@ -6836,6 +6950,25 @@ export function CustomerRecordDetail(): React.ReactElement {
             </div>
           </div>
         </div>
+      )}
+
+      {/* ── Next-step requirements (ADR-033) ─────────────── */}
+      {usesNextSteps && id && (
+        <NextStepDialog
+          step={activeStep}
+          fieldDefs={fields}
+          moduleSlug={typeSlug ?? "unknown"}
+          entityId={id}
+          busy={stepBusy}
+          error={stepError}
+          onConfirm={(values, userComment) => {
+            if (activeStep) void takeStep(activeStep, values, userComment);
+          }}
+          onCancel={() => {
+            setActiveStep(null);
+            setStepError(null);
+          }}
+        />
       )}
 
       {/* ── Transition modal ─────────────────────────────── */}

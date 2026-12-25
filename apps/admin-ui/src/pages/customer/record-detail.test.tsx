@@ -2323,8 +2323,33 @@ describe("CustomerRecordDetail — only permitted transitions are offered (#1133
     },
   ];
 
-  function mockRoutes(permitted: "fail" | typeof workflowTransitions): void {
+  function nextStepsAnswer(
+    steps: Array<{ id: string; label: string }>,
+  ): Record<string, unknown> {
+    return {
+      state: { name: "open", label: "open", isFinal: false },
+      steps: steps.map((s) => ({
+        transitionId: s.id,
+        label: s.label,
+        toState: "approved",
+        status: "ready",
+        requirements: [],
+        blockedBy: [],
+      })),
+      waitingOn: null,
+    };
+  }
+
+  function mockRoutes(
+    permitted: "fail" | typeof workflowTransitions,
+    nextSteps: "fail" | Array<{ id: string; label: string }> = [],
+  ): void {
     mockFetchWithAuth.mockImplementation((url: string) => {
+      if (url === `/api/entities/${RECORD_ID}/next-steps`) {
+        return nextSteps === "fail"
+          ? Promise.reject(new Error("boom"))
+          : Promise.resolve({ data: nextStepsAnswer(nextSteps) });
+      }
       if (url === `/api/entities/${RECORD_ID}`) {
         return Promise.resolve({
           data: {
@@ -2360,18 +2385,66 @@ describe("CustomerRecordDetail — only permitted transitions are offered (#1133
     });
   }
 
-  async function openMenu(): Promise<void> {
-    fireEvent.click(await screen.findByTitle("Change state"));
+  // Wraps the routes so a POST to the transitions URL (the GET of the same URL is the permitted list) can be
+  // answered separately.
+  function withTransitionPost(
+    post: (body: string) => Promise<unknown>,
+  ): ReturnType<typeof vi.fn> {
+    const base = mockFetchWithAuth.getMockImplementation();
+    const posted = vi.fn(post);
+    mockFetchWithAuth.mockImplementation((url: string, init?: unknown) => {
+      const request = init as { method?: string; body?: string } | undefined;
+      if (
+        url === `/api/entities/${RECORD_ID}/transitions` &&
+        request?.method === "POST"
+      ) {
+        return posted(request.body ?? "");
+      }
+      return base ? base(url, init) : Promise.resolve({ data: [] });
+    });
+    return posted;
   }
 
-  it("lists only the transitions the role-aware endpoint returns", async () => {
+  it("takes a ready step with one click", async () => {
     const [approve] = workflowTransitions;
     if (!approve) throw new Error("fixture");
-    mockRoutes([approve]);
+    mockRoutes([approve], [{ id: "t-approve", label: "Approve" }]);
+    const posted = withTransitionPost(() => Promise.resolve({ data: {} }));
     renderRecordDetail();
-    await openMenu();
-    expect(await screen.findByText("Approve")).toBeTruthy();
-    expect(screen.queryByText("Reject")).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    await waitFor(() => {
+      expect(posted).toHaveBeenCalledTimes(1);
+    });
+    expect(JSON.parse(posted.mock.calls[0]?.[0] as string)).toEqual({
+      transitionId: "t-approve",
+    });
+  });
+
+  it("refetches the answer and says what changed when a step is refused", async () => {
+    const [approve] = workflowTransitions;
+    if (!approve) throw new Error("fixture");
+    mockRoutes([approve], [{ id: "t-approve", label: "Approve" }]);
+    withTransitionPost(() =>
+      Promise.reject(new Error("Transition conditions not met")),
+    );
+    renderRecordDetail();
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    expect(
+      await screen.findByText(/This record changed while you were looking/),
+    ).toBeTruthy();
+    const answerFetches = mockFetchWithAuth.mock.calls.filter(
+      (c) => c[0] === `/api/entities/${RECORD_ID}/next-steps`,
+    );
+    expect(answerFetches.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("shows only the steps the next-steps answer returns, as buttons", async () => {
+    const [approve] = workflowTransitions;
+    if (!approve) throw new Error("fixture");
+    mockRoutes([approve], [{ id: "t-approve", label: "Approve" }]);
+    renderRecordDetail();
+    expect(await screen.findByRole("button", { name: "Approve" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Reject" })).toBeNull();
   });
 
   it("shows none when the viewer is permitted none", async () => {
@@ -2380,12 +2453,15 @@ describe("CustomerRecordDetail — only permitted transitions are offered (#1133
     expect(await screen.findByTitle("No transitions available")).toBeTruthy();
   });
 
-  it("falls back to the workflow's list when the endpoint call fails", async () => {
-    mockRoutes("fail");
+  it("says it could not load the actions, with a retry, and offers no unfiltered list", async () => {
+    mockRoutes([], "fail");
     renderRecordDetail();
-    await openMenu();
-    expect(await screen.findByText("Approve")).toBeTruthy();
-    expect(screen.getByText("Reject")).toBeTruthy();
+    expect(
+      await screen.findByText("Couldn't load the actions for this record."),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reject" })).toBeNull();
   });
 });
 
