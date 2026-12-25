@@ -29,4 +29,15 @@
 
 ## Next
 
-- #1555 can rebase on this and keep its own audit-attribution test.
+- #1555 merges `main` after this lands and keeps both service-key tests in `third-party-ticket-create.isolation.test.ts`.
+
+## Review follow-up (re-review of `eaceef90`)
+
+- G-1: filed #1562. A partner key whose `oidcClientId` starts with `service:` can show a registered service's name
+  on its own records, within its tenant. Refusing that prefix changes the api-keys contract, so it waits for the
+  owner there.
+- G-2: the `origin_oidc_client_id` column comments in `entity-engine.ts` and `workflow-engine.ts` now say it holds
+  `service:<id>` for a service key, and that a join to `api_keys` skips those rows.
+- S-1: a unit test pins that `service:not-a-uuid` shows "Unknown application" with no database or Zitadel lookup.
+  S-2: the single-row service lookup drops a null performer instead of passing an empty string.
+- `pnpm typecheck` and `pnpm lint` are clean; the `resolve-origin-display` unit tests pass (5/5).

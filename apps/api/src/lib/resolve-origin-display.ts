@@ -79,10 +79,12 @@ export async function resolveOriginDisplay(
   if (!row.originMechanism || !row.originOidcClientId) return null;
 
   if (isServiceIdentity(row.originOidcClientId)) {
-    const names = await lookupServiceNames(tenantId, [
-      row.originOidcClientId,
-      row.originPerformerUserId ?? "",
-    ]);
+    const names = await lookupServiceNames(
+      tenantId,
+      [row.originOidcClientId, row.originPerformerUserId].filter(
+        (id): id is string => id !== null,
+      ),
+    );
     const performerUserId = row.originPerformerUserId ?? "";
     return {
       // Same reasoning as the cast below: migration 0091 allows only these.

@@ -5,8 +5,12 @@ vi.mock("./zitadel-management.js", () => ({
   getUserById: (...args: unknown[]) => getUserByIdMock(...args),
 }));
 
-const { batchLookupPerformerNames, toOriginDisplay } =
-  await import("./resolve-origin-display.js");
+const {
+  batchLookupApplicationNames,
+  batchLookupPerformerNames,
+  resolveOriginDisplay,
+  toOriginDisplay,
+} = await import("./resolve-origin-display.js");
 
 const SERVICE_ACTOR = "service:88888888-8888-4888-8888-888888881558";
 
@@ -96,5 +100,27 @@ describe("origin display for a service identity (#1558)", () => {
       performerUserId: "person-1",
       performerDisplayName: "person-1",
     });
+  });
+
+  // The id is parsed with z.guid() before any lookup, so a malformed one never
+  // reaches the database (with no database here, a query would fail the test)
+  // or Zitadel.
+  it("shows a malformed service id as an unknown application without any lookup", async () => {
+    const MALFORMED = "service:not-a-uuid";
+    const row = {
+      originMechanism: "api",
+      originOidcClientId: MALFORMED,
+      originPerformerUserId: MALFORMED,
+    };
+    expect(await resolveOriginDisplay("tenant-1", row)).toEqual({
+      mechanism: "api",
+      appName: "Unknown application",
+      performerUserId: MALFORMED,
+      performerDisplayName: MALFORMED,
+    });
+    expect(await batchLookupApplicationNames("tenant-1", [row])).toEqual(
+      new Map(),
+    );
+    expect(getUserByIdMock).not.toHaveBeenCalled();
   });
 });
