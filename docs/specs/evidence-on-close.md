@@ -83,11 +83,14 @@ they neither uploaded nor accepted unchanged; their references in the audit trai
 ✓ If the erased person is the one who accepted the evidence, the tombstone's "accepted by" is
 pseudonymised as ADR-015 pseudonymises every other actor reference, not kept as their id.
 ✓ A link that is erased is removed outright; nothing of it is kept, since its URL is the content.
+✓ A platform operator's removal of an item whose person was erased before it was flagged removes its content,
+keeps the same tombstone, and records the reason in the platform audit log.
 
 ## §V Invariants
 
 - V1: Accepted evidence is immutable to users and services; only erasure and purge remove content,
-  and a tombstone never holds the erased person's identity.
+  where erasure includes a platform operator's removal of an item whose person was erased before it
+  was flagged (R3), and a tombstone never holds the erased person's identity.
 - V2: OpenWind never requests a link given as evidence.
 
 ## Questions
