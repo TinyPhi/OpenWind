@@ -18,8 +18,8 @@
   service-created ticket the create event's `actor_id` and the assignment event's `assignedBy` are now `service:<id>`,
   as they already were for a service's sub-tickets.
 - `admin/third-party-access-logs.ts`: `applicationKeyId` is `metadata.apiKeyId` on a service row, and an `application`
-  (key id) filter also matches `service:<id>` for the services those keys belong to, so the API key page's panel still
-  lists a service key's calls.
+  (key id) filter matches `actor_id` or `metadata.apiKeyId` (new `actorOrApiKeyId` option on `queryAuditLog`), so the
+  API key page's panel lists a service key's calls and only that key's.
 - Runbook "Auditing service actions" updated; changelog fragment added.
 
 ## Tests
@@ -50,3 +50,12 @@
   unchanged. An origin tag for services, if wanted, belongs to the integration contract.
 - `third-party-service-origin.isolation.test.ts` creates a ticket, a comment and a sub-ticket with a service key and
   checks all three origin columns are null; the unit route test checks the create input for both key kinds.
+
+## Review follow-up (PR 1555)
+
+- G-1: the first version widened a key filter to `service:<id>`, which also returned the service's other keys' rows
+  (for example the key that replaced it at rotation). `queryAuditLog` now takes `actorOrApiKeyId`, matching `actor_id`
+  or `metadata->>'apiKeyId'`, and the Access Log uses it instead of looking up the service. The isolation suite adds a
+  second key of the same service and checks a filter on the first key leaves its rows out.
+- S-2 was already covered (`audit-actor.test.ts` passes a spoofed `apiKeyId`). S-1: isolation runs in CI only here
+  (Windows, no WSL2 stack).

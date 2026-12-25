@@ -148,28 +148,18 @@ describe("GET /admin/third-party-access-logs — service actors (S4, #1473 PR 3)
     });
   });
 
-  it("widens a key-id filter to the service those keys belong to (#1473)", async () => {
+  it("filters by the key ids themselves, not the whole service (#1473, PR 1555 G-1)", async () => {
     mockQueryAuditLog.mockResolvedValue({ entries: [], nextCursor: null });
-    mockSelectResults.push([{ serviceId: SVC_ID }]);
 
     const res = await makeApp().request(
       `/third-party-access-logs?application=${KEY_ID}`,
     );
     expect(res.status).toBe(200);
-    expect(mockQueryAuditLog).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ actorId: [KEY_ID, `service:${SVC_ID}`] }),
-    );
-  });
-
-  it("keeps a key-id filter as sent when no key belongs to a service", async () => {
-    mockQueryAuditLog.mockResolvedValue({ entries: [], nextCursor: null });
-    mockSelectResults.push([]);
-
-    await makeApp().request(`/third-party-access-logs?application=${KEY_ID}`);
-    expect(mockQueryAuditLog).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ actorId: [KEY_ID] }),
-    );
+    const input = mockQueryAuditLog.mock.lastCall?.[1] as Record<
+      string,
+      unknown
+    >;
+    expect(input).toMatchObject({ actorOrApiKeyId: [KEY_ID] });
+    expect(input["actorId"]).toBeUndefined();
   });
 });

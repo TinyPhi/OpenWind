@@ -8,7 +8,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { Hono } from "hono";
 import type { Context, Next } from "hono";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import {
   db,
   tenants,
@@ -25,6 +25,8 @@ const TENANT = "eeeeeeee-1473-4000-e000-000000000011";
 const OTHER_TENANT = "eeeeeeee-1473-4000-e000-000000000012";
 const SERVICE_ID = "eeeeeeee-1473-4000-e000-0000000000a1";
 const KEY_ID = "eeeeeeee-1473-4000-e000-0000000000b1";
+// A second key of the same service, as after a rotation.
+const KEY_2_ID = "eeeeeeee-1473-4000-e000-0000000000b2";
 const SERVICE_NAME = "AssetFlow maintenance";
 const SERVICE_ACTOR = `service:${SERVICE_ID}`;
 
@@ -45,17 +47,30 @@ beforeAll(async () => {
     status: "active",
     createdBy: "u-1473-minter",
   });
-  await db.insert(apiKeys).values({
-    id: KEY_ID,
-    tenantId: TENANT,
-    name: "AssetFlow service key",
-    keyHash: hashApiKey(`sk_service_audit_${TENANT}`),
-    scopesFormat: "action",
-    scopes: ["entity:ticket:read"],
-    keyKind: "service",
-    serviceId: SERVICE_ID,
-    createdBy: "u-1473-minter",
-  });
+  await db.insert(apiKeys).values([
+    {
+      id: KEY_ID,
+      tenantId: TENANT,
+      name: "AssetFlow service key",
+      keyHash: hashApiKey(`sk_service_audit_${TENANT}`),
+      scopesFormat: "action",
+      scopes: ["entity:ticket:read"],
+      keyKind: "service",
+      serviceId: SERVICE_ID,
+      createdBy: "u-1473-minter",
+    },
+    {
+      id: KEY_2_ID,
+      tenantId: TENANT,
+      name: "AssetFlow service key 2",
+      keyHash: hashApiKey(`sk_service_audit_2_${TENANT}`),
+      scopesFormat: "action",
+      scopes: ["entity:ticket:read"],
+      keyKind: "service",
+      serviceId: SERVICE_ID,
+      createdBy: "u-1473-minter",
+    },
+  ]);
 });
 
 afterAll(async () => {
@@ -73,11 +88,11 @@ type Vars = {
   Variables: { auth: AuthContext; actingPerson: ActingPersonContext };
 };
 
-function makeServiceApp(): Hono<Vars> {
+function makeServiceApp(keyId: string = KEY_ID): Hono<Vars> {
   const app = new Hono<Vars>();
   app.use("*", async (c: Context<Vars>, next: Next) => {
     c.set("auth", {
-      userId: `apikey:${KEY_ID}`,
+      userId: `apikey:${keyId}`,
       tenantId: TENANT,
       roles: ["entity:ticket:read"],
       email: "",
@@ -127,6 +142,20 @@ describe("service key calls are audited as the registered service (#1473)", () =
     expect(res.status).toBe(200);
   });
 
+  async function listedRowsFor(keyId: string): Promise<number> {
+    const rows = await db
+      .select()
+      .from(adminAuditLog)
+      .where(
+        and(
+          eq(adminAuditLog.tenantId, TENANT),
+          eq(adminAuditLog.action, "workflow.listed"),
+          sql`${adminAuditLog.metadata} ->> 'apiKeyId' = ${keyId}`,
+        ),
+      );
+    return rows.length;
+  }
+
   it("stores actor_type 'service', actor_id 'service:<id>', no acting person and the key id in metadata", async () => {
     const rows = await db
       .select()
@@ -135,6 +164,7 @@ describe("service key calls are audited as the registered service (#1473)", () =
         and(
           eq(adminAuditLog.tenantId, TENANT),
           eq(adminAuditLog.action, "workflow.listed"),
+          sql`${adminAuditLog.metadata} ->> 'apiKeyId' = ${KEY_ID}`,
         ),
       );
     expect(rows).toHaveLength(1);
@@ -167,6 +197,22 @@ describe("service key calls are audited as the registered service (#1473)", () =
     expect(res.status).toBe(200);
     const body = (await res.json()) as { data: AccessLogRow[] };
     expect(body.data.map((r) => r.action)).toContain("workflow.listed");
+  });
+
+  it("does not return the rows of the service's other key when filtered by one key (PR 1555 G-1)", async () => {
+    const res2 = await makeServiceApp(KEY_2_ID).request("/workflows");
+    expect(res2.status).toBe(200);
+    expect(await listedRowsFor(KEY_2_ID)).toBe(1);
+
+    const res = await makeAdminApp(TENANT).request(
+      `/admin/third-party-access-logs?application=${KEY_ID}`,
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { data: AccessLogRow[] };
+    const keyIds = body.data
+      .filter((r) => r.action === "workflow.listed")
+      .map((r) => r.applicationKeyId);
+    expect(keyIds).toEqual([KEY_ID]);
   });
 
   it("does not show the service's rows to another tenant's admin, even filtered by the key id", async () => {

@@ -51,7 +51,7 @@ All mutating operations require a signed-in tenant admin (`apikey:` callers are 
   covers every third-party route and the "created" row the entity engine writes for a ticket a service creates. A
   person-backed key's rows are unchanged: `actor_type = 'api_key'`, the key's id, and the person in `acting_person_id`.
   The Admin Third-Party Access Log (`GET /admin/third-party-access-logs`) shows the registered service's name, reports
-  `metadata.apiKeyId` as `applicationKeyId`, and a filter on a key's id also finds the rows of that key's service.
+  `metadata.apiKeyId` as `applicationKeyId`, and a filter on a key's id finds that key's rows only, not those of the service's other keys.
 - User erasure (`anonymizeAuditLogForTenant`) keys strictly on `actor_type = 'user'`, so `actor_id` on `actor_type = 'service'` rows is never overwritten.
 - **All actions by one service in the last 30 days.** Calls made before the routes wrote `service` rows are stored as
   the service's keys' rows (`actor_type = 'api_key'`, `actor_id` = the key's id), so the query covers both forms. It

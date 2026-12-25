@@ -15,7 +15,7 @@ import {
   classifyOutcome,
   classifyRequestKind,
 } from "@platform/audit";
-import { and, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { factory } from "./factory.js";
 
 const AccessLogsQuerySchema = z.object({
@@ -67,32 +67,12 @@ export const getThirdPartyAccessLogsHandler = factory.createHandlers(
     const q = c.req.valid("query");
 
     const result = await withTenantContext(tenantId, async (tx) => {
-      // A service key's rows carry the service as actor_id (#1473), so a
-      // filter on key ids also matches `service:<id>` for the services those
-      // keys belong to.
-      let actorIdFilter = q.application;
-      if (q.application !== undefined) {
-        const keyServices = await tx
-          .select({ serviceId: apiKeys.serviceId })
-          .from(apiKeys)
-          .where(
-            and(
-              inArray(apiKeys.id, q.application),
-              eq(apiKeys.tenantId, tenantId),
-              isNotNull(apiKeys.serviceId),
-            ),
-          );
-        actorIdFilter = [
-          ...new Set([
-            ...q.application,
-            ...keyServices.map((k) => `service:${k.serviceId ?? ""}`),
-          ]),
-        ];
-      }
       const logResult = await queryAuditLog(tx, {
         tenantId,
         actorType: ["api_key", "service"],
-        actorId: actorIdFilter,
+        // A service key's rows carry the service as actor_id and the key in
+        // metadata.apiKeyId (#1473), so a key filter matches either column.
+        actorOrApiKeyId: q.application,
         actingPersonId: q.personId,
         // resourceType is only pinned to "ticket" when filtering by a
         // specific ticketId (so that id can't coincidentally match a
