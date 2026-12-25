@@ -17,6 +17,9 @@ rest.
   `SERVICE_VERB_NOT_YET_AVAILABLE` is out of the error-code list (it is no longer in the code).
 - **ADR-012 Amendment 1:** the status line and the Consequences "Build work" bullet no longer call the service key
   unbuilt (#1588).
+- **Review fixes on PR #1614:** the 2026-12-23 update in ADR-012's Deferred Decisions gets a dated note that
+  Amendment 1 was accepted and built (G-1). The "Order" paragraph names the engine's run-time refusal of a marked
+  transition into a terminal state (`SERVICE_NOT_PERMITTED_TERMINAL`) beside the route check (S-1).
 - **ADR-010:** a dated note under Decision 3 says Amendment 2 lets a service key register one subscription and makes
   #1237 a prerequisite of the contract's event phase.
 - **`docs/decisions/README.md`:** ADR-010's **Amended by** is `ADR-012 Amendment 2 (Proposed)`, ADR-012's is

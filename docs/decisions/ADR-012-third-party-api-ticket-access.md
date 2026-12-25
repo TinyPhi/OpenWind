@@ -229,7 +229,7 @@ annotations and change log — not reproduced here.
 | Field-level read redaction beyond existing workflow RBAC                                              | A partner integration needing partial field masking within a ticket it can otherwise fully read                                                    | Existing workflow RBAC + the sensitivity redactor (ADR-009 Decision #10) already governs what a read-scoped key sees, matching an equivalent-role human — sufficient for v1.                       |
 | Active outbound notification to a third party when its own uploaded attachment fails an async AV scan | A general-purpose outbound webhook/callback channel exists for this API (would ride on the separate connector/webhook-gateway initiative, ADR-009) | Building a one-off notification channel for this single case is disproportionate; the third party can already see the failure by reading the ticket/comment back through the API it already uses.  |
 
-> **Update (2026-12-23).** The first row's trigger has fired for single-tenant use. AssetFlow and FieldFlow are in-house sibling products that need non-interactive calls inside one tenant, for example a maintenance plan coming due and creating a task, and Decision 1's person token cannot be present there. The owner chose to build this as an in-tenant service key, with the audit log naming the service. It is not cross-tenant, so ADR-010's Tier 2 stays deferred. The amendment is drafted as Amendment 1 (Proposed, at the end of this document) and carries its own credential lifecycle (rotation, revocation, monitoring), as ADR-010's deferred row requires.
+> **Update (2026-12-23).** The first row's trigger has fired for single-tenant use. AssetFlow and FieldFlow are in-house sibling products that need non-interactive calls inside one tenant, for example a maintenance plan coming due and creating a task, and Decision 1's person token cannot be present there. The owner chose to build this as an in-tenant service key, with the audit log naming the service. It is not cross-tenant, so ADR-010's Tier 2 stays deferred. The amendment is drafted as Amendment 1 (Proposed, at the end of this document) and carries its own credential lifecycle (rotation, revocation, monitoring), as ADR-010's deferred row requires. (Note, 2026-12-25: Amendment 1 was accepted on 2026-12-23 and has since been built; see its status line.)
 
 ---
 
@@ -442,8 +442,10 @@ applies only where there is one. It does not apply to a person acting through a 
 `servicePermitted` existed. From #1524 until the spec's T20 merged, mint and rotate refused
 `entity:ticket:transition` on a service key (422 `SERVICE_VERB_NOT_YET_AVAILABLE`), and the
 third-party transitions route refused a service caller (403). T20 (#1567, merged 2026-12-25) lifted
-both: a service key may now hold `transition`, and the route refuses a service only on a transition
-that is not marked `servicePermitted`.
+both: a service key may now hold `transition`, and the route refuses a service on a transition that is
+not marked `servicePermitted`. Behind the 422 on save, the engine also refuses a service a marked
+transition into a terminal state at run time (403 `TRANSITION_FORBIDDEN`, reason
+`SERVICE_NOT_PERMITTED_TERMINAL`).
 
 **Residual, accepted by the reviewer (abmish) 2026-12-24** ([PR #1484 comment](https://github.com/TinyPhi/OpenWind/pull/1484#issuecomment-8030024402), point 3): before outcomes exist, an admin could flag a
 non-terminal step that is really an approval. It is off by default, per transition and audited. When
