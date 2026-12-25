@@ -119,7 +119,8 @@ the existing auth and isolation tests unchanged. The pull requests that move a c
 - The contract tests give a second adapter a pass or fail, and give the role-claim mapping one place where both
   claim shapes go through the same guards.
 - Under federation, erasing a person deletes their Zitadel account, but not their account in the customer's own identity
-  provider. That is correct and outside OpenWind's control; the erasure runbook says so.
+  provider. That is correct and outside OpenWind's control. The erasure documentation must say so before federation is offered
+  to a customer; no runbook mentions federation today.
 - Stage 1 changes no behaviour and no schema. Its cost is the migration of the callers (17 files today).
 - The `api_keys` field that holds the partner application's Zitadel client id (ADR-012) keeps its name until Stage 2.
 
