@@ -233,7 +233,7 @@ Removed 2026-12-23. This list was written when the ADR was accepted and was neve
 
 ## Addendum 2026-11-30 — Retention of `schedule_executions`
 
-**Status:** Accepted 2026-11-30 by PrabhuVijit (owner): Decision A1 unconditionally; Decision A2 with the two conditions recorded under it. Source: #1044 (split out of #636); `docs/specs/retention-classes.md` item 7.
+**Status:** Accepted 2026-11-30 by the owner: Decision A1 unconditionally; Decision A2 with the two conditions recorded under it. Source: #1044 (split out of #636); `docs/specs/retention-classes.md` item 7.
 
 ### Context
 
@@ -301,7 +301,7 @@ consistent with Decision 4's stance.
   slow tick) can still run two slots closer together in real time, and catch-up already caps that
   burst at `SCHEDULE_CATCH_UP_MAX`. A resume or a timezone change computes the next fire from now and
   is not spaced from the rule's last fire; the tick thins every fire after it.
-- **Accepted with conditions** (PrabhuVijit, 2026-11-30; the default stays at 60):
+- **Accepted with conditions** (the owner, 2026-11-30; the default stays at 60):
   - **C1, thinning is visible.** Whenever the floor holds a rule back, the tick logs a warning with
     `tenantId`, `ruleId` and the floor, and increments `openwind_schedule_fires_thinned_total` (live,
     and catch-up when missed fires are dropped). The runbook
