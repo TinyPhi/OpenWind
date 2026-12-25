@@ -313,6 +313,37 @@ describe("updateWorkflowState — rename cascade", () => {
     // No writes should happen once the duplicate check fails.
     expect(updateCalls).toHaveLength(0);
   });
+
+  it("refuses renaming a final step onto a name a service-permitted transition already leads into", async () => {
+    selectQueue = [
+      () => [ownedWorkflowRow], // assertWorkflowOwned
+      () => [{ ...currentStateRow, name: "done", isTerminal: true }], // load current state
+      () => [], // duplicate-name check — no conflict
+      () => [], // no automation rule names the step
+      () => [], // workflow row lock
+      () => [
+        {
+          id: "t-flagged",
+          fromState: "open",
+          toState: "closed",
+          label: "Close",
+          servicePermitted: true,
+        },
+      ], // flagged transitions into the new name
+    ];
+
+    await expect(
+      updateWorkflowState(
+        dbMock as never,
+        TENANT_ID,
+        WORKFLOW_ID,
+        STATE_ID,
+        CALLER,
+        { name: "closed" },
+      ),
+    ).rejects.toMatchObject({ code: "SERVICE_PERMITTED_TERMINAL" });
+    expect(updateCalls).toHaveLength(0);
+  });
 });
 
 describe("listWorkflows / listWorkflowsSummary — tenant-wide visibility", () => {

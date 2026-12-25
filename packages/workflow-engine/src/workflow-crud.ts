@@ -744,6 +744,11 @@ export async function updateWorkflowState(
   if (input.isTerminal === true && !current.isTerminal) {
     await assertNoServicePermittedInto(db, tenantId, workflowId, current.name);
   }
+  // A final state renamed onto a name that flagged transitions already point at would make them
+  // lead into a final step without either save check seeing it.
+  if (newName !== undefined && (input.isTerminal ?? current.isTerminal)) {
+    await assertNoServicePermittedInto(db, tenantId, workflowId, newName);
+  }
 
   const updates: Partial<typeof workflowStates.$inferInsert> = {};
   if (newName !== undefined) updates.name = newName;
@@ -995,6 +1000,8 @@ export async function assertStateNotNamedByRule(
  * V6 compares a transition's flag with its target state's isTerminal, which two different rows
  * hold. Both edit paths take this lock first, so a state turning terminal and a transition into it
  * being flagged cannot commit side by side. `db` must be a transaction for the lock to hold.
+ * NO KEY UPDATE, so inserts that only reference the workflow (workflow_events) are not held back;
+ * the canvas save takes the same mode.
  */
 async function lockWorkflowForServicePermitted(
   db: DbOrTx,
@@ -1005,7 +1012,7 @@ async function lockWorkflowForServicePermitted(
     .select({ id: workflows.id })
     .from(workflows)
     .where(and(eq(workflows.id, workflowId), eq(workflows.tenantId, tenantId)))
-    .for("update")
+    .for("no key update")
     .limit(1);
 }
 

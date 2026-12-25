@@ -136,7 +136,7 @@ export const canvasSaveHandler = factory.createHandlers(
           .where(
             and(eq(workflows.id, workflowId), eq(workflows.tenantId, tenantId)),
           )
-          .for("update")
+          .for("no key update")
           .limit(1);
         const current = await getWorkflow(tx, tenantId, workflowId, caller);
 

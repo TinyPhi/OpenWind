@@ -16,9 +16,10 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { Hono } from "hono";
 import type { Context, Next } from "hono";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import {
   db,
+  adminAuditLog,
   tenants,
   entityInstances,
   workflowEvents,
@@ -41,6 +42,7 @@ const TENANT = "aaaaaaaa-0020-4000-a000-000000000020";
 const OTHER_TENANT = "bbbbbbbb-0020-4000-b000-000000000020";
 const SERVICE = "service:5e5e5e5e-0020-4000-8000-000000000020";
 const PERSON = "service-permitted-person";
+const KEY_ID = "77777777-0020-4000-8000-000000000020";
 const caller = { userId: "test-actor", isGlobalAdmin: true };
 
 let workflowId = "";
@@ -172,7 +174,7 @@ function makeApp(actingPersonId: string, tenantId: string = TENANT) {
   const isService = actingPersonId.startsWith("service:");
   app.use("*", async (c: Context<Vars>, next: Next) => {
     c.set("auth", {
-      userId: "apikey:77777777-0020-4000-8000-000000000020",
+      userId: `apikey:${KEY_ID}`,
       tenantId,
       roles: ["entity:ticket:transition"],
       email: "",
@@ -266,6 +268,28 @@ describe("servicePermitted on workflow transitions (T20)", () => {
     );
     expect(res.status).toBe(201);
     expect(await stateOf(svcFlaggedTicket)).toBe("waiting");
+  });
+
+  // #1473: the transition is audited as the registered service, with the key id in metadata.
+  it("audits a service's service-permitted transition as the service, with the key id", async () => {
+    const rows = await db
+      .select()
+      .from(adminAuditLog)
+      .where(
+        and(
+          eq(adminAuditLog.tenantId, TENANT),
+          eq(adminAuditLog.action, "transition.executed"),
+          eq(adminAuditLog.resourceId, svcFlaggedTicket),
+          sql`${adminAuditLog.metadata} ->> 'apiKeyId' = ${KEY_ID}`,
+        ),
+      );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      actorType: "service",
+      actorId: SERVICE,
+      actingPersonId: null,
+      metadata: { transitionId: flaggedToWaitingId, apiKeyId: KEY_ID },
+    });
   });
 
   it("leaves a person's transition unaffected by the flag", async () => {

@@ -23,11 +23,13 @@
   the admin switch ships in this change. The switch is in the transition add and edit dialogs of
   `pages/workflows/detail.tsx`, off by default and disabled for a final step; strings in all 11 locales.
 - Docs: `third-party-api-design.md`, the service keys runbook, the contract's §T row and the tracker's 3A row.
+- Review follow-ups: renaming a final step onto a name a flagged transition already leads into is refused,
+  and the V6 workflow lock is `FOR NO KEY UPDATE`, so new `workflow_events` rows are not held back. A
+  service's `transition.executed` audit row is written as the service (#1555); the isolation test checks it.
 
 ## Not done
 
 - The isolation test (`service-permitted-transitions.isolation.test.ts`) needs Postgres and runs in CI;
   local credentials fail on Windows.
-- The third-party transitions route still writes `actorType: "api_key"` for a service; #1555 handles it.
 - Until transition-outcomes lands, an admin can flag a non-terminal transition that is in fact an
   approval; the reviewer accepted that risk on PR #1484.
