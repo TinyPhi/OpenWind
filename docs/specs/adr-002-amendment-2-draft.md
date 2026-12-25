@@ -5,8 +5,8 @@
 > agent edits, so the text lives here until then. Delete this file in the PR that places it.
 
 status: draft. **Do not place yet.** It is placed as Proposed once the owner has signed off
-[evidence-on-close](evidence-on-close.md) and answered its Q-3 to Q-6. Where an answer differs from
-the proposed one, change the decision below to match before placing it.
+[evidence-on-close](evidence-on-close.md). Its Q-3 to Q-6 were decided by the owner on 2026-12-25,
+and the decisions below match those answers.
 created: 2026-12-25
 updated: 2026-12-25
 spec: [evidence-on-close](evidence-on-close.md) (#1593, part of #1505)
@@ -62,8 +62,8 @@ transition, which evidence it requires: none, any one kind, or one named kind (`
 sequence, inside the transition lock, after the conditions. A call that does not meet it returns 422
 and changes nothing. `getAvailableTransitions` reports the rule, so the UI can ask for it first.
 
-- A `file` must be a clean-scanned attachment of the same tenant and work item. (A file whose scan has
-  not finished: spec Q-3, proposed refused with 422.)
+- A `file` must be a clean-scanned attachment of the same tenant and work item. A file whose scan has not
+  finished is refused with 422 (spec Q-3).
 - A `link` is an `https://` URL that OpenWind stores and never requests. A rule can require a file
   copy with it; only the copy captures the page.
 - A `reference` is a string of at most 256 characters.
@@ -88,8 +88,8 @@ evidence content in the tenant.
 
 The admin flag must be set before the person is erased; once they are erased nothing links the item
 to them. For an item found later, a platform operator removes it by hand, with the same tombstone and
-the reason in the platform audit log. (Who may set the flag: spec Q-4, proposed a person with the
-admin role only, never an API key.)
+the reason in the platform audit log. Only a person with the
+admin role may set or clear the flag, never an API key, and each change is audited (spec Q-4).
 
 **The trade-off, recorded on purpose.** Evidence on work a person was merely assigned to or performed
 is kept as the tenant's business record, often under a retention duty. The cost is that such evidence
@@ -104,3 +104,4 @@ dispute evidence included.
 - Negative: erasure depends on an admin flagging evidence in time; the operator path is manual.
 - Neutral: WE-02's append-only guarantee is unchanged. Evidence is not part of `workflow_events`
   history; a reopen by the Amendment 1 override does not remove it (spec Q-6).
+- Evidence given where the rule requires none is kept under the same rules (spec Q-5).

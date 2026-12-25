@@ -5,8 +5,8 @@
 > agent edits, so the text lives here until then. Delete this file in the PR that places it.
 
 status: draft. **Do not place yet.** It is placed as Proposed once the owner has signed off
-[sla-warning-point](sla-warning-point.md) and answered its Q-1 to Q-4. Where an answer differs from
-the proposed one, change the decision below to match before placing it.
+[sla-warning-point](sla-warning-point.md). Its Q-1 to Q-4 were decided by the owner on 2026-12-25,
+and the decisions below match those answers.
 created: 2026-12-25
 updated: 2026-12-25
 spec: [sla-warning-point](sla-warning-point.md) (#1596, part of #1505)
@@ -35,7 +35,7 @@ amendment is placed first, renumber both and their references.
 built.
 
 **Amends:** "SLA timer management" (a second timer per SLA-tracked state entry). It does not change
-the breach flow, except as the spec's Q-1 decides.
+the breach flow.
 
 ### Context
 
@@ -47,9 +47,9 @@ the breach, and an edit to `sla_hours` changes only later entries. The integrati
 
 ### Decision W1 — a state's SLA can carry one warning point
 
-A state with `sla_hours` may set a warning point, a duration before the due time (unit: spec Q-2,
-proposed minutes). A point at or after the due time, or on a state with no `sla_hours`, is refused
-with 422.
+A state with `sla_hours` may set a warning point, a whole percentage of `sla_hours` elapsed, from 1
+to 99 (spec Q-2); the warning is due at entry + `sla_hours` × percentage / 100. Any other value, or a
+point on a state with no `sla_hours`, is refused with 422.
 
 ### Decision W2 — the warning uses the breach timer's path
 
@@ -62,11 +62,11 @@ including by the Amendment 1 override, cancels it by the same `cancelPendingSlaT
 - At most one warning per state entry.
 - The event type is added to the outbox poller's allowlist, or the SLA worker claims its own rows, so
   no other consumer claims and drops it (the `workflow.sla_scheduled` bug, see the poller's comment).
-  Whether it is an automation trigger: spec Q-4, proposed yes.
-- An edit to `sla_hours` or the warning point applies to later entries, as for breaches (spec Q-1,
-  proposed).
+  It is an automation trigger, so tenants notify or escalate on it through rules; there is no fixed
+  notification (spec Q-4).
+- An edit to `sla_hours` or the warning point applies to later entries, as for breaches (spec Q-1).
 - Recovery after downtime: a warning whose breach time has passed is skipped; otherwise the breach
-  rule applies (fire within 48 h, dead-letter older) (spec Q-3, proposed).
+  rule applies (fire within 48 h, dead-letter older) (spec Q-3).
 
 ### Consequences
 

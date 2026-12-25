@@ -23,3 +23,16 @@
   (evidence-on-close V3).
 - **trust-levels is not an ADR-002 amendment.** It adds no transition rule; whether it needs any ADR text is its Q-1.
 - ADR-002 Amendment numbers 2 and 3 are claimed here; another bucket that needs an ADR-002 amendment takes 4.
+
+### Owner decisions (2026-12-25, in conversation)
+
+- evidence-on-close Q-3 to Q-6: an unscanned file is refused with 422; only an admin person sets the erasure flag;
+  evidence given where none is required is kept but does not make a close `evidenced`; a reopen keeps the first
+  close's evidence.
+- trust-levels Q-1 to Q-5: no ADR text; `trustLevel` plus `sourceConfirmed: boolean`; automation and override
+  closes are `self-reported`; a reopen keeps the level.
+- sla-warning-point Q-1 to Q-4: warnings follow breaches on an edit; the warning point is a percentage of
+  `sla_hours` (1 to 99), not minutes; a late warning is skipped once its breach time has passed; it is an automation
+  trigger, with notifications through rules.
+- Still open: evidence-on-close Q-2 and sla-warning-point Q-5 (ADR-level, drafted as Amendments 2 and 3), and the
+  sign-off of each spec.
