@@ -84,6 +84,6 @@ flagged service-permitted, and those cleared, with when and by whom.
 - Positive: reports, events and decision rules can rely on what a transition means instead of on state
   names; a workflow that declares nothing stays safe, because an unlabelled terminal move is deciding.
 - Negative: labelling a terminal transition `completed` or `cancelled` takes it out of the version check
-  for source-linked work items. One admin label decides that; it is audited, and the reviewer accepts it
-  as a residual on PR #1615, as for non-terminal steps before.
+  for source-linked work items. One admin label decides that; it is audited, and the reviewer (abmish)
+  accepted it as a residual on 2026-12-25 ([PR #1615 comment](https://github.com/TinyPhi/OpenWind/pull/1615#issuecomment-8070311971)), as for non-terminal steps before.
 - Neutral: WE-02's append-only history is unchanged; the outcome is a new field on new events.

@@ -35,10 +35,12 @@
 
 - Corrected the notice recipients in R6, Q-8 and Amendment 4 D3 to match the expiry worker: the key's creator, and
   the tenant's current admins only when the creator is no longer an admin. The Q-8 decision is unchanged.
-- R6's cleared-flag list is for tenant admins. Q-1's residual still waits for abmish's acceptance.
+- R6's cleared-flag list is for tenant admins.
+- abmish accepted Q-1's residual on 2026-12-25 ([PR #1615 comment](https://github.com/TinyPhi/OpenWind/pull/1615#issuecomment-8070311971)); recorded in Q-1 and in Amendment 4's
+  Consequences.
 
 ## Not done
 
 - A human places ADR-002 Amendment 4 and adds the matching lines to ADR-012 Amendment 2 C2 and the contract's
-  R6 and V6 (Q-1, Q-7). The reviewer (abmish) is asked to accept Q-1's `completed`/`cancelled` opt-out as a residual.
+  R6 and V6 (Q-1, Q-7).
 - `integration-contract.md` and `docs/decisions/` are unchanged.
