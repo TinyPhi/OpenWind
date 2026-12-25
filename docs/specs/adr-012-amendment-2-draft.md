@@ -18,7 +18,7 @@ spec: [integration-contract](integration-contract.md) (#1472, PR #1484)
 2. In ADR-012's header, change **Amended by:** to
    `Amendment 1 (2026-12-23, accepted 2026-12-23); Amendment 2 (<date>, Proposed), at the end of this document`.
 3. In `docs/decisions/README.md`, set ADR-012's **Amended by** cell to `Amendments 1, 2 (2 Proposed)`
-   (it reads `—` today, which already misses Amendment 1), and ADR-010's to
+   (it reads `Amendment 1` today), and ADR-010's to
    `ADR-012 Amendment 2 (Proposed)`.
 4. Add a one-line note under ADR-010 Decision 3 (after its 2026-12-23 status note):
    `> **Note (<date>).** ADR-012 Amendment 2 (Proposed) lets a service key register one subscription in its own tenant, and makes this decision's build (#1237) a prerequisite of the integration contract's event phase.`
