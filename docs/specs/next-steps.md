@@ -1,0 +1,149 @@
+# Next Steps
+
+> For one record and one person, the workflow engine answers: what must happen next, who can do it, and what is
+> stopping me. Every client shows that one answer.
+
+status: draft
+created: 2026-12-25
+updated: 2026-12-25
+
+Tracking issue: #1582 (claims ADR-033). Found in the #691 walk-through on 2026-12-25. Builds on
+[segregation-of-duties](segregation-of-duties.md), [integration-contract](integration-contract.md) and
+[workflow-ownership-admin](workflow-ownership-admin.md); closes #1580 in phase 3.
+
+---
+
+## §G Goal
+
+A person who opens a record sees, without reading a manual or trying things: where the record is, who it is waiting on,
+what they can do now, what they must provide first, and, for anything they cannot do, why. The engine computes this
+once. The record page, the board, notifications, the partner API and the mobile client show the same answer, so a
+new workflow or module needs no screen code to be understandable.
+
+## §C Constraints
+
+| constraint   | value                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| stack        | `packages/workflow-engine` computes it; one Hono route in `apps/api`; one shared component in `packages/ui` used by `apps/admin-ui`. TypeScript, Zod schemas, no `any`.                                                                                                                                                                                                                 |
+| contract     | Additive. `GET /entities/:id/transitions` and `executeTransition` keep their behaviour and shape. A new endpoint and new fields only (ADR-033, amending ADR-006).                                                                                                                                                                                                                       |
+| auth         | `requireAuth()`. Same read gate as the transitions list (`hasEntityAccess`): a person who cannot read the record gets 404, not 403.                                                                                                                                                                                                                                                     |
+| visibility   | The answer is always for the caller: no parameter asks on behalf of another person, and the `roles` override of the existing endpoint is not carried over. A reader sees who it is waiting on and what is missing. The reasons a transition is blocked are the caller's own and never describe another person. No condition tree, rule text or role list beyond the roles that can act. |
+| rate limit   | The default per-tenant limiter applies (ADR-013); no new limit.                                                                                                                                                                                                                                                                                                                         |
+| modules      | No module-specific code (ADR-004). It reads the workflow definition and field types, so it serves every template (ADR-031 Decision 2).                                                                                                                                                                                                                                                  |
+| i18n         | Every string in the UI is a translation key (ADR-024). The API returns codes, never sentences.                                                                                                                                                                                                                                                                                          |
+| out of scope | Changing what a transition allows; parallel approval (#65); the workflow canvas; admin "Override state"; building the mobile client (it receives the contract only); wording of email, SMS or WhatsApp messages.                                                                                                                                                                        |
+
+## §I Interfaces
+
+`GET /entities/:id/next-steps` returns `{ data }`:
+
+```
+state:     { name, label, isFinal }
+waitingOn: { roles: string[], assignee: { userId, displayName } | null } | null   (null when final)
+steps: [
+  { transitionId, label, toState,
+    status: "ready" | "needs_input" | "blocked",
+    requirements: [ { kind: "field" | "comment", name?, label?, fieldType?, satisfied } ],
+    blockedBy: [ { code } ] } ]
+```
+
+- `ready`: the person may take it now. `needs_input`: they may take it, but a requirement is unsatisfied. `blocked`:
+  they may not, and `blockedBy` says why.
+- Reason codes (stable, also used in refusals and in the partner API as `meta.reason`): `ROLE_MISSING`,
+  `CREATOR_RULE`, `ASSIGNEE_RULE`, `PRIOR_ACTOR_RULE`, `CONDITION_NOT_MET` (a field condition, no detail),
+  `SERVICE_NOT_PERMITTED`, `SERVICE_NOT_PERMITTED_TERMINAL`. A reason code always describes the caller (for
+  example `CREATOR_RULE` means the caller created the record); the answer cannot be computed for anyone else.
+- `satisfied(fieldType, value, context)` lives in `packages/entity-engine`. It is the only rule for "this required
+  field is filled", used by both this answer and `executeTransition`.
+
+## §R Requirements
+
+R1: every outgoing transition of the current state is described for the caller as `ready`, `needs_input` or `blocked`.
+✓ A record at a state with three transitions returns three steps. A transition the caller's role cannot take is `blocked` with `ROLE_MISSING`, not left out.
+✓ A transition with an unfilled required field is `needs_input`, with that field listed unsatisfied, not `blocked`.
+
+R2: reasons are typed and the same everywhere.
+✓ Each refusal in `executeTransition` carries the same code the next-steps answer gives for that transition. `CONDITION_NOT_MET` no longer hides which segregation rule failed.
+✓ The partner API returns the code as `meta.reason` for a service caller; a person or partner keeps today's response.
+
+R3: the answer says who the record is waiting on.
+✓ `waitingOn.roles` is the union of roles on the state's outgoing transitions, and `assignee` is the record's assignee. A final state returns `null`.
+
+R4: visibility is least-needed.
+✓ A caller who cannot read the record gets 404 with the same body as a missing record.
+✓ The response never contains a condition tree or a rule's operator name.
+✓ No request parameter computes the answer for another person, so a caller cannot learn why someone else is blocked.
+
+R5: "required field is filled" depends on the field type.
+✓ A `file` or `files` field is filled only by a file that belongs to this record and is in an openable state (see O1). A comment attachment does not fill it.
+✓ Other field types keep today's rule (null, undefined or empty string is missing); no behaviour change for them.
+
+R6: the answer and the execution never disagree.
+✓ Over a table of workflows and actors, `ready` and `needs_input` transitions are accepted by `executeTransition` once the requirements are met, and every `blocked` one is refused with the same code.
+
+R7: the record page shows the answer as actions, not a menu.
+✓ Ready actions are visible buttons next to the state. A `needs_input` button says what it needs. A blocked action is shown disabled with its reason as text.
+✓ Choosing a `needs_input` action opens a dialog that asks for each missing requirement with that field's own editor (a file picker for a file field) and the comment, and completes the transition on one confirm.
+
+R8: the page is never blank.
+✓ Loading shows a placeholder. A failed request shows "couldn't load actions" with a retry. An empty answer says who the record is waiting on, or that it is complete.
+
+R9: the history says what happened.
+✓ Attaching, viewing and downloading a file are three typed events with three lines; an upload by a person never reads as a download, and an upload writes an attached line whether or not a scan runs. The fix for #1580 may ship earlier on its own; this requirement adopts it.
+
+R10: other clients read the same answer.
+✓ The board card shows a "needs <field>" or "waiting on <role>" badge from it; a notification about a record carries the reason code; the integration contract documents the endpoint for the mobile client.
+
+R11: the answer is cheap.
+✓ A test shows the number of queries does not grow with the number of transitions.
+✓ The endpoint's p95 latency is within 1.5× of `GET /entities/:id/transitions` on the same record.
+
+R12: a stale answer is handled.
+✓ When `executeTransition` refuses a step the page offered (the record moved or the rules changed), the page refetches, shows the current answer and says what changed; it never goes blank.
+
+## §V Invariants
+
+- V1: the next-steps answer and `executeTransition` evaluate the same rules in one place; neither has its own copy.
+- V2: nothing in the answer lets a caller learn a record, a rule or a person they could not read already.
+- V3: a required file field is never satisfied by a file from another record, another tenant, or one that is infected or failed its scan.
+- V4: the existing transitions endpoint and the engine's refusals keep their current shape.
+- V5: no module-specific code anywhere in this feature.
+- V6: the answer is a snapshot; `executeTransition` re-evaluates every rule under its lock, so a stale answer can only cause a refusal, never a wrong approval.
+
+## §T Tasks
+
+| id  | task                                                                                                                                                                     | phase | status | depends |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----- | ------ | ------- |
+| T0  | ADR-033, written by the owner (amends ADR-006): the answer, the reason codes, the visibility rule                                                                        | 0     | todo   | —       |
+| T1  | Reason codes as a type; the condition evaluator returns the failing rule's code, not a bare false                                                                        | 1     | todo   | T0      |
+| T2  | `satisfied(fieldType, value, context)` in `packages/entity-engine`, with the file rule; `executeTransition` uses it                                                      | 1     | todo   | T0      |
+| T3  | `getNextSteps` in `packages/workflow-engine`; no query per transition                                                                                                    | 1     | todo   | T1,T2   |
+| T4  | Route, Zod schema and tests: reader and non-reader, cross-tenant 404, no on-behalf-of parameter, list/execute agreement table (R6), query-count and latency checks (R11) | 1     | todo   | T3      |
+| T5  | `/security-review` of T1 to T4 (it discloses authorization state)                                                                                                        | 1     | todo   | T4      |
+| T6  | Refusals carry the codes; partner API returns `meta.reason` for a service caller (with #1505)                                                                            | 1     | todo   | T1      |
+| T7  | Shared next-step component in `packages/ui`; record page shows buttons, reasons and the three states (R7, R8)                                                            | 2     | todo   | T4      |
+| T8  | Requirement dialog uses `FieldInput` for each missing field, including the existing file picker, and the comment                                                         | 2     | todo   | T7      |
+| T9  | Translation keys for the component and the reasons (ADR-024); phone width and keyboard checks                                                                            | 2     | todo   | T7      |
+| T10 | History lines for the typed file events attached, viewed and downloaded, from one vocabulary (R9); the #1580 fix itself ships first on its own track                     | 3     | todo   | T4      |
+| T11 | Board badge, notification text, integration-contract section for the mobile client (R10)                                                                                 | 3     | todo   | T4      |
+| T12 | Scripted walk-through of vendor approval per role (the #691 steps) as the acceptance check                                                                               | 4     | todo   | T8,T10  |
+| T13 | Page handles a refused step by refetching and saying what changed (R12); documents the endpoint in the integration contract and `docs/third-party-api-design.md`         | 2     | todo   | T7      |
+| O1  | Open: does a file still being scanned satisfy a required file field? Recommended: no; `clean` yes; `unscanned` only where the deployment skips scanning (dev)            | —     | open   | T0      |
+| O2  | Open: does a required line-items field need at least one row? Recommended: yes, decided with ADR-026                                                                     | —     | open   | T0      |
+| O3  | Open: should `waitingOn` name people or only roles and the assignee? Recommended: roles and assignee only                                                                | —     | open   | T0      |
+| O4  | Open: where the admin "Override state" control sits once buttons are visible. Recommended: a secondary menu, unchanged                                                   | —     | open   | T7      |
+
+phase gate: all unit and integration tests pass before the next phase starts. Phase 1 is deployable alone: nothing calls the new endpoint yet.
+
+## §B Bugs / Backprop Log
+
+| id  | what failed                                                                    | root cause                                                                                                                          | promoted to §V? |
+| --- | ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| B1  | A person who cannot take a transition sees nothing and learns no reason (#691) | `getAvailableTransitions` filters by role and conditions and returns no reason; a failed rule is refused as `CONDITION_NOT_MET`     | V1              |
+| B2  | A required file field was never filled by the person's upload                  | the engine checks a required field by presence of any value; the dialog collects every required field as text                       | V3              |
+| B3  | A failed actions request showed an empty page                                  | the record page has no error state for the transitions request                                                                      | R8              |
+| B4  | An upload showed as two "downloaded" lines and no attached line (#1580)        | the download route logs every file fetch, including the preview fetches after an upload, and the attach step waits for a clean scan | R9              |
+
+---
+
+_spec is source of truth — update as decisions are made_
