@@ -36,6 +36,7 @@ All mutating operations require a signed-in tenant admin (`apikey:` callers are 
 - Disable immediately via `PATCH /api-keys/services/:id` with `{ "status": "disabled" }`.
 - Every key linked to the service is rejected with `401` on auth lookup immediately, and its `source_slug` stays reserved.
 - **Warning:** re-enabling a disabled service (`status: "active"`) **brings its same existing keys back to life**. For a suspected key compromise, always use `POST /api-keys/:id/emergency-rotate` (zero grace) instead of relying on disable/re-enable.
+- Re-enabling asks for confirmation (G-3, #1473). If the service has any unrevoked, unexpired key, `PATCH` with `{ "status": "active" }` returns `409 REACTIVATION_CONFIRMATION_REQUIRED` with `keyCount` and changes nothing. Revoke any key you do not trust first (`DELETE /api-keys/:id`; emergency-rotate refuses a disabled service), then resend with `{ "status": "active", "confirmReactivateKeys": true }`. The response's `reactivatedKeyCount` and the audit entry's `metadata.reactivatedKeyCount` record how many keys came back.
 
 ### Transferring a `source_slug` to a successor service
 
