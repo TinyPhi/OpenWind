@@ -6,7 +6,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { db, tenants, tenantUsers } from "@platform/db";
-import { applyPack } from "../../src/demo-pack/apply.js";
+import { applyPack, recordPackAppliedOnce } from "../../src/demo-pack/apply.js";
 import {
   PackApplyError,
   automationRuleContentHash,
@@ -328,10 +328,8 @@ describe("solution pack lifecycle against real Postgres (#1500)", () => {
 
     const counts = await auditCounts(3);
     expect(counts.tenant).toBe(1);
-    // #1526: the winner writes the platform entry after its transaction commits, and the waiter runs
-    // the missing-entry backfill as soon as the lock is released, so both can write one. Pinned as a
-    // todo below rather than asserted here.
-    expect(counts.platform).toBeGreaterThanOrEqual(1);
+    // #1526: the winner's post-commit write and the waiter's backfill share one locked check.
+    expect(counts.platform).toBe(1);
   });
 
   it("names the stored owner, not this run's --owner, when it backfills a missing platform entry", async () => {
@@ -361,11 +359,40 @@ describe("solution pack lifecycle against real Postgres (#1500)", () => {
     expect([...entries]).toEqual([{ owner: OWNER, by: ACTOR }]);
   });
 
-  // #1526. Not it.fails: the race is rare, so the "exactly one" assertion passes on most runs and
-  // it.fails would turn CI red at random. Make this a real test when #1526 is fixed.
-  it.todo(
-    "leaves exactly one platform pack.applied entry after two concurrent applies of one version (#1526)",
-  );
+  it("leaves exactly one platform pack.applied entry when the winner's write and a backfill race (#1526)", async () => {
+    // The race window itself is too narrow to hit on demand, so this runs the two writers it is
+    // between, the applying run's write and the waiter's backfill, at the same moment, several times.
+    const racedPack = `${PACK_ID}-raced`;
+    const writes = await Promise.all(
+      Array.from({ length: 6 }, (_, i) =>
+        recordPackAppliedOnce({
+          tenantId: TENANT,
+          packId: racedPack,
+          version: 1,
+          actorSub: ACTOR,
+          metadata:
+            i % 2 === 0
+              ? { packId: racedPack, version: 1, mode: "solution" }
+              : {
+                  packId: racedPack,
+                  version: 1,
+                  mode: "solution",
+                  ownerUserId: OWNER,
+                  backfilled: true,
+                  backfilledBy: ACTOR,
+                },
+        }),
+      ),
+    );
+
+    expect(writes.filter(Boolean)).toHaveLength(1);
+    const entries = await db.execute<{ n: number }>(
+      sql`SELECT count(*)::int AS n FROM platform_admin_audit_log
+          WHERE target_tenant_id = ${TENANT} AND action = 'pack.applied'
+            AND metadata ->> 'packId' = ${racedPack} AND metadata ->> 'version' = '1'`,
+    );
+    expect(Number(entries[0]?.n ?? 0)).toBe(1);
+  });
 
   it("refuses to apply to a tenant that has become a sandbox, and changes nothing", async () => {
     await db
