@@ -81,7 +81,10 @@ export const entityInstances = pgTable(
     // "api" | "handoff" at the app layer; originOidcClientId is deliberately
     // NOT a FK (see the migration's own comment) — the live application name is
     // resolved by joining to whichever api_keys row is currently active for
-    // that client id, never pinned to one historical key row.
+    // that client id, never pinned to one historical key row. A service key has
+    // no OIDC client, so its rows hold `service:<registered service id>` here and
+    // in originPerformerUserId (#1558), named from registered_services; a join to
+    // api_keys on this column skips those rows.
     originMechanism: text("origin_mechanism"),
     originOidcClientId: text("origin_oidc_client_id"),
     originPerformerUserId: text("origin_performer_user_id"),

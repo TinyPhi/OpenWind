@@ -104,10 +104,11 @@ export const createThirdPartyChildHandler = factory.createHandlers(
 
     // docs/specs/third-party-api-origin-tagging.md R4/§V -- sub-tickets follow
     // the exact same tagging rules as top-level tickets (see tickets.ts's
-    // identical check for the full rationale).
+    // identical check for the full rationale, and for a service's identity
+    // standing in as the client, #1558).
     const originOidcClientId =
       isService === true
-        ? null
+        ? actingPersonId
         : await resolveOriginOidcClientId(tenantId, applicationActorId);
     if (isService !== true && !originOidcClientId) {
       return c.json({ error: "UNAUTHORIZED", message: "Invalid API key" }, 401);

@@ -396,4 +396,50 @@ describe("POST /api/v1/tickets/:id/comments", () => {
     const body = (await res.json()) as { error: string; message: string };
     expect(body).toEqual({ error: "NOT_FOUND", message: "Record not found" });
   });
+
+  // #1558: a service key has no OIDC client, so its own identity stands in as
+  // the origin client. Before the fix the comment's workflow_events insert
+  // failed migration 0091's all-or-nothing CHECK (a 500).
+  it("posts a comment for a service key, with the service as origin client and performer (#1558)", async () => {
+    const serviceActor = "service:66666666-6666-4666-8666-666666661558";
+    // A service reaches only tickets it created (integration contract D3).
+    const serviceTicket = await createEntity(db, TENANT, {
+      entityTypeId,
+      fields: {},
+      createdBy: serviceActor,
+      workflowId,
+      currentState: "open",
+    });
+    const app = makeApp(apiKeyAuth(), {
+      userId: serviceActor,
+      email: "",
+      displayName: "Service",
+      orgId: "org-eee",
+      isService: true,
+    });
+    const res = await app.request(`/${serviceTicket.id}/comments`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "Idempotency-Key": `svc-comment-origin-${Date.now()}`,
+      },
+      body: JSON.stringify({ text: "hello from a service" }),
+    });
+    expect(res.status).toBe(201);
+    const { data } = (await res.json()) as { data: { id: string } };
+
+    const [event] = await db
+      .select({
+        originMechanism: workflowEvents.originMechanism,
+        originOidcClientId: workflowEvents.originOidcClientId,
+        originPerformerUserId: workflowEvents.originPerformerUserId,
+      })
+      .from(workflowEvents)
+      .where(eq(workflowEvents.id, data.id));
+    expect(event).toEqual({
+      originMechanism: "api",
+      originOidcClientId: serviceActor,
+      originPerformerUserId: serviceActor,
+    });
+  });
 });

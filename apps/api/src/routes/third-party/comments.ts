@@ -114,10 +114,11 @@ export const createThirdPartyCommentHandler = factory.createHandlers(
 
     // docs/specs/third-party-api-origin-tagging.md §V -- same fail-closed
     // rationale as tickets.ts's identical check (the key just authenticated
-    // this request; a null here means it was revoked/deleted in between).
+    // this request; a null here means it was revoked/deleted in between). A
+    // service's `service:<id>` identity stands in as the client (#1558).
     const originOidcClientId =
       isService === true
-        ? null
+        ? actingPersonId
         : await resolveOriginOidcClientId(tenantId, applicationActorId);
     if (isService !== true && !originOidcClientId) {
       return c.json({ error: "UNAUTHORIZED", message: "Invalid API key" }, 401);

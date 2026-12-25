@@ -236,9 +236,11 @@ export const createThirdPartyTicketHandler = factory.createHandlers(
     // ran), so a null here means it was revoked/deleted in the moment
     // between auth and this line -- treat as unauthorized, not a 500, since
     // the caller's credential is what actually became invalid.
+    // A service key has no OIDC client, so its `service:<id>` identity stands
+    // in: migration 0091's CHECK needs all three origin columns or none (#1558).
     const originOidcClientId =
       isService === true
-        ? null
+        ? actingPersonId
         : await resolveOriginOidcClientId(tenantId, applicationActorId);
     if (isService !== true && !originOidcClientId) {
       return c.json({ error: "UNAUTHORIZED", message: "Invalid API key" }, 401);

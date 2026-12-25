@@ -19,6 +19,7 @@ import {
   workflowStates,
   adminAuditLog,
   apiKeys,
+  entityInstances,
   workflowEvents,
   outboxEvents,
   withTenantContext,
@@ -451,6 +452,52 @@ describe("POST /api/v1/tickets", () => {
     // actor_type and acting_person_id above.
     expect(entry?.actorId).toBe("33333333-3333-3333-3333-333333333333");
     expect(entry?.actorId).not.toBe(ACTING_PERSON.userId);
+  });
+
+  // #1558: a service key has no OIDC client. Migration 0091's CHECK needs all
+  // three origin columns or none, so the service's own identity stands in as
+  // the client. Before the fix this insert failed the CHECK (a 500).
+  it("creates a ticket for a service key, with the service as origin client and performer (#1558)", async () => {
+    const serviceActor = "service:44444444-4444-4444-8444-444444444558";
+    const app = makeApp(apiKeyAuth(), {
+      userId: serviceActor,
+      email: "",
+      displayName: "Service",
+      orgId: "org-121",
+      isService: true,
+    });
+    const res = await app.request("/", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": `svc-origin-${Date.now()}`,
+      },
+      body: ticketBody(),
+    });
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as { data: { id: string } };
+    createdInstanceIds.push(body.data.id);
+
+    const [row] = await withTenantContext(TENANT, (tx) =>
+      tx
+        .select({
+          originMechanism: entityInstances.originMechanism,
+          originOidcClientId: entityInstances.originOidcClientId,
+          originPerformerUserId: entityInstances.originPerformerUserId,
+        })
+        .from(entityInstances)
+        .where(
+          and(
+            eq(entityInstances.tenantId, TENANT),
+            eq(entityInstances.id, body.data.id),
+          ),
+        ),
+    );
+    expect(row).toEqual({
+      originMechanism: "api",
+      originOidcClientId: serviceActor,
+      originPerformerUserId: serviceActor,
+    });
   });
 
   it("rejects a key without the entity:ticket:create scope", async () => {
