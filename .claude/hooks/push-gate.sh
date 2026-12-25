@@ -28,7 +28,8 @@ function gitSub(c, s) {
   const re = /\bgit\b((?:\s+(?:-C\s+\S+|-c\s+\S+|--[\w-]+(?:=\S+)?|-[A-Za-z]+))*)\s+([a-z][a-z-]*)/g;
   let m; while ((m = re.exec(c)) !== null) { if (m[2] === s) return true; } return false;
 }
-const noStr = cmd.replace(/"[^"]*"/g, " ").replace(/\x27[^\x27]*\x27/g, " ");
+// A placeholder word, not a space, so a quoted -C or -c argument still takes its place (see commit-gate.sh, #1492).
+const noStr = cmd.replace(/"[^"]*"/g, "_Q_").replace(/\x27[^\x27]*\x27/g, "_Q_");
 // Judge each command of a chain on its own: a -n or -d that belongs to `tail -n 5` or `ls -d` is not a push flag.
 const segs = noStr.split(/&&|\|\||[;|\n]/);
 const pushSegs = segs.filter((sg) => gitSub(sg, "push"));

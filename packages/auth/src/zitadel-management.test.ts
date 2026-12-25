@@ -90,6 +90,7 @@ const {
   readUserRoles,
   invalidateUserCache,
   getUserById,
+  readUserState,
   deleteUser,
 } = await import("./zitadel-management.js");
 
@@ -1252,6 +1253,120 @@ describe("getUserById", () => {
       zitadel.status = 200;
       mockHttpRequest.mockReset();
     }
+  });
+});
+
+describe("readUserState", () => {
+  // A fake Zitadel: the token exchange always works; GetUserByID answers with `reply`.
+  const reply: {
+    status: number;
+    body: unknown;
+    throws: boolean;
+    calls: number;
+  } = {
+    status: 200,
+    body: {},
+    throws: false,
+    calls: 0,
+  };
+  function serveZitadel(): void {
+    mockEnv.ZITADEL_SERVICE_ACCOUNT_KEY = JSON.stringify({
+      type: "serviceaccount",
+      keyId: "key-1",
+      key: "-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----",
+      userId: "service-user-1",
+    });
+    mockHttpRequest.mockImplementation(
+      (
+        options: { path?: string },
+        callback?: (res: IncomingMessage) => void,
+      ) => {
+        const path = options.path ?? "";
+        if (path.includes("GetUserByID")) {
+          reply.calls++;
+          if (reply.throws) throw new Error("connect ECONNREFUSED");
+        }
+        const req: Partial<ClientRequest> = {
+          setTimeout: vi.fn() as unknown as ClientRequest["setTimeout"],
+          on: vi.fn() as unknown as ClientRequest["on"],
+          write: vi.fn() as unknown as ClientRequest["write"],
+          end: vi.fn() as unknown as ClientRequest["end"],
+        };
+        const isToken = path.includes("/oauth/v2/token");
+        const response = new EventEmitter() as EventEmitter & {
+          statusCode: number;
+        };
+        response.statusCode = isToken ? 200 : reply.status;
+        const body = isToken
+          ? { access_token: "read-token", expires_in: 60 }
+          : reply.body;
+        queueMicrotask(() => {
+          callback?.(response as IncomingMessage);
+          response.emit("data", Buffer.from(JSON.stringify(body)));
+          response.emit("end");
+        });
+        return req as ClientRequest;
+      },
+    );
+  }
+
+  afterEach(() => {
+    mockHttpRequest.mockReset();
+    Object.assign(reply, { status: 200, body: {}, throws: false, calls: 0 });
+  });
+
+  it("returns the user's state", async () => {
+    serveZitadel();
+    reply.body = { user: { userId: "u-1", state: "USER_STATE_INACTIVE" } };
+    expect(await readUserState("u-1")).toEqual({
+      complete: true,
+      state: "USER_STATE_INACTIVE",
+    });
+  });
+
+  it("reads Zitadel every time instead of caching", async () => {
+    serveZitadel();
+    reply.body = { user: { userId: "u-1", state: "USER_STATE_ACTIVE" } };
+    await readUserState("u-1");
+    reply.body = { user: { userId: "u-1", state: "USER_STATE_LOCKED" } };
+    expect(await readUserState("u-1")).toEqual({
+      complete: true,
+      state: "USER_STATE_LOCKED",
+    });
+    expect(reply.calls).toBe(2);
+  });
+
+  it("reports a user Zitadel does not know as complete with no state", async () => {
+    serveZitadel();
+    reply.status = 404;
+    expect(await readUserState("u-1")).toEqual({ complete: true, state: null });
+  });
+
+  it.each([500, 429, 403])(
+    "reports an unknown state when Zitadel answers %i",
+    async (status) => {
+      serveZitadel();
+      reply.status = status;
+      expect(await readUserState("u-1")).toEqual({ complete: false });
+    },
+  );
+
+  it("reports an unknown state when the response carries no state", async () => {
+    serveZitadel();
+    reply.body = { user: { userId: "u-1" } };
+    expect(await readUserState("u-1")).toEqual({ complete: false });
+  });
+
+  it("reports an unknown state when the request fails", async () => {
+    serveZitadel();
+    reply.throws = true;
+    expect(await readUserState("u-1")).toEqual({ complete: false });
+  });
+
+  it("reports an unknown state for an empty user id without calling Zitadel", async () => {
+    serveZitadel();
+    expect(await readUserState("")).toEqual({ complete: false });
+    expect(reply.calls).toBe(0);
   });
 });
 

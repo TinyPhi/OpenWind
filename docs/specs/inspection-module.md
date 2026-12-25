@@ -4,7 +4,7 @@
 
 status: review
 created: 2026-12-22
-updated: 2026-12-24
+updated: 2026-12-25
 
 ---
 
@@ -41,14 +41,16 @@ Reshaped on 2026-12-24 after the line decision (option B, recorded on #1465): Op
 | --------------------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | title                       | text, system          | for example "{subject} — fortnightly"                                                                                                           |
 | due date, remark, severity  | engine columns        | the four mandatory fields apply ([mandatory-ticket-fields](mandatory-ticket-fields.md))                                                         |
-| subject_title, subject_code | text, copied          | what was checked, as the product names it; `subject_code` is indexed so a person can find the item from a code                                  |
+| subject_title, subject_code | text, copied          | what was checked, as the product names it; `subject_code` is indexed so a person can find the item from a code; `subject_title` is tagged `pii` |
 | template_key, period_key    | text, copied, indexed | which check and which cycle, for example "stm-fortnightly" and "2026-W52"                                                                       |
 | overall_result              | select, copied        | pass, pass_with_remarks, fail                                                                                                                   |
 | failed_items                | number, copied        | how many checklist rows failed; the rows stay in the product                                                                                    |
-| findings                    | longtext, copied      | a short text, at most 4000 characters                                                                                                           |
+| findings                    | longtext, copied, pii | a short text, at most 4000 characters                                                                                                           |
 | source block                | contract              | `externalRef`, `sourceUrl` (the deep link to the full checklist and photos in the product), `sourceVersion`, `sourceRevision`; returned on read |
 
 The "copied" fields are the workflow's declared copied-fields list (contract R3): only a source update writes them, and a user or an automation cannot. An item made by hand has no source block and leaves them empty.
+
+`findings` and `subject_title` are tagged `pii` (owner decision 2026-12-25, Q-4): the integration contract redacts a `pii` field in every third-party read and outbound event, so the product does not get its own finding text back from an event. A pack that knows its text is clean may clear the tag.
 
 ### Workflow `inspection_flow`
 
@@ -87,6 +89,7 @@ R3: The workflow enforces who does what.
 R4: A decision keeps what it was made on.
 ✓ approve and return record the item's `sourceVersion`, `sourceRevision` and a snapshot of its summary, and a later source update does not change that snapshot (contract R6).
 ✓ a copied field that changes after the decision is flagged on the item (contract R7).
+✓ approving records, through `evidence-on-close`, the SHA-256 of each file the reviewer accepted, who accepted it and when, as immutable evidence with erasure tombstones; this waits for that spec to be built (Q-1).
 
 R5: The outcome goes back.
 ✓ approving or returning sends `work_item.transitioned` with `decidedOnVersion` to the product, in sequence order (contract R9).
@@ -104,6 +107,7 @@ R7: The module is generic.
 R8: The module works without a capture product.
 ✓ a supervisor or admin can create an item, and people can move it through every state, with no source block and no contract call.
 ✓ such an item carries no result, so no follow-up is created from one; a person creates a follow-up by hand.
+✓ the review screen says the result is empty because no product sent it, so a reviewer does not read the gap as a pass.
 
 R9: Tenant isolation holds.
 ✓ every query carries the tenant filter; the isolation suite covers the new entity type.
@@ -137,18 +141,18 @@ R9: Tenant isolation holds.
 | T9  | two private solution packs (railway, telecom) that install with data only; the genericity test (R7)                                                                                    | 3     | todo   | T5, #1474                                   |
 | T10 | docs for the gate: week-log entry, roadmap row, changelog fragment                                                                                                                     | 1     | todo   | T5                                          |
 | T11 | owner: reword ADR-020 Amendment 1's inspection row to the review-pack scope, and write the line ADR                                                                                    | —     | owner  | —                                           |
-| T12 | seed: service-permitted flags on start and submit, and deciding outcomes on approve and return                                                                                         | 2     | todo   | T3, the contract build, transition-outcomes |
+| T12 | seed: service-permitted flags on start and submit, and deciding outcomes on approve and return; needs contract T20 and #1473's verb gate                                               | 2     | todo   | T3, the contract build, transition-outcomes |
 
 phase gate: all unit and isolation tests pass before the next phase. Phase 1 needs no contract build. Phase 2 needs the integration contract's build (its §T) and transition-outcomes. Phase 3 needs #1474. Nothing here is scheduled: this spec is for review before any task plan or implementation, as at #1442.
 
 ## Questions
 
-| id  | question                                                                                                                                                                                                                                                     | who   |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----- |
-| Q-1 | Does OpenWind keep a copy or a hash of the evidence it accepts (a few key photos sent as attachments with the item), or only the link to the product? A copy brings back a retention and erasure question, and counsel's opinion on keeping worker location. | owner |
-| Q-2 | The module's name and slug (`inspection`) are provisional; the product names are open.                                                                                                                                                                       | owner |
-| Q-3 | When does capture inside OpenWind return? The line decision says only for a customer with no source system, or a second pack that needs it. Until one exists, it does not.                                                                                   | owner |
-| Q-4 | Do `findings` and `subject_title` carry personal data? If so the seed tags them `pii`, and the contract redacts them in every third-party read and outbound event, so the product would not get its own finding text back from an event.                     | owner |
+| id  | question                                                                                                                                                                                                                        | who   |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| Q-1 | Answered 2026-12-25 (owner): OpenWind uses `evidence-on-close` on approve: the hash of each accepted file, who accepted it and when, never a copy of the product's checklist or photos.                                         | owner |
+| Q-2 | The module's name and slug (`inspection`) are provisional; the product names are open.                                                                                                                                          | owner |
+| Q-3 | When does capture inside OpenWind return? The line decision says only for a customer with no source system, or a second pack that needs it. Until one exists, it does not.                                                      | owner |
+| Q-4 | Answered 2026-12-25 (owner): yes. `findings` and `subject_title` are tagged `pii` by default, so the contract redacts them in every third-party read and outbound event; a pack that knows its text is clean may clear the tag. | owner |
 
 ## M What moved out
 
@@ -162,7 +166,7 @@ Each item of the first version, and where it went. The ids are the first version
 | G15 an assignee condition (D15)                                                                                                              | stays, generic: #1516. Not needed by this module, whose start and submit are service-permitted.                                                                                         |
 | G2, G3, G11, G18 group-schedule fan-out, checklist authoring on the rule, one inspection per cycle (D2, D13, D18, P2, T9)                    | not built in OpenWind. The capture product's plan creates the task; the contract's one open item per source record covers items it creates. The ADR-017 addendum was withdrawn (#1478). |
 | G8, G10 locked column and every-row condition (D6, P3, T17)                                                                                  | not built. The capture product validates its own checklist. The ADR-026 Amendment 2 was withdrawn (#1478).                                                                              |
-| G1, G16, G17, G19 file metadata, evidence policy, who may see capture details, forensic retention (D1, D8, D16, D17, D19, P1, T13, T19, T21) | not built in OpenWind. The product keeps its evidence. If Q-1 is answered "keep a copy", the retention and counsel questions return with it.                                            |
+| G1, G16, G17, G19 file metadata, evidence policy, who may see capture details, forensic retention (D1, D8, D16, D17, D19, P1, T13, T19, T21) | not built in OpenWind. The product keeps its evidence and its files. On approve OpenWind keeps only what `evidence-on-close` defines (hash, who accepted, when), per Q-1.               |
 | G4 to G7, G9 offline pull, definition versions, retries, resumable upload, row comparisons (D3 to D5, D8, T10, T14)                          | the capture product and its client. The mobile code comparison of 2026-12-27 judges the team's code as a possible shared kit.                                                           |
 | entity `inspection_subject`, subject lookup and loading (R2, D7, T12, T18)                                                                   | gone. The subject is the product's record; the item carries its title and code as copied fields and the link back.                                                                      |
 | checklist, photo, offline and conflict requirements (first R6 to R8, R12 to R14)                                                             | the capture product. The item holds only the summary.                                                                                                                                   |

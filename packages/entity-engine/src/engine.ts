@@ -292,6 +292,11 @@ function validateDueDateAfterCreation(
 // without letting a ticket start with its SLA clock visibly in the past.
 const CREATE_DUE_DATE_GRACE_MS = 15_000;
 
+// A due date more than this far in the past is never scheduled on create, and the worker's
+// scheduler drops a row this late as stale. One value, so the two cannot drift apart
+// (docs/specs/due-date.md R4).
+export const STALE_DUE_DATE_THRESHOLD_MS = 48 * 60 * 60 * 1000;
+
 // Create-path counterpart of validateDueDateAfterCreation: the entity is
 // being created now, so "after creation" means "not in the past", with the
 // grace margin above.
@@ -1152,11 +1157,11 @@ export async function updateEntity(
         });
       }
 
-      // ui-feature-checklist-and-rules.md §2.5 — a genuine custom-field edit
-      // notifies creator + assignedTo. Deliberately excludes the case where
-      // `changed` contains ONLY the synthetic "assignedTo"/"state" pseudo-keys
-      // above — those are entity.assigned's and workflow.transitioned's jobs
-      // respectively (§2.4), and firing both here too would double-notify.
+      // A genuine custom-field edit notifies creator + assignedTo. Deliberately
+      // excludes the case where `changed` contains ONLY the synthetic
+      // "assignedTo"/"state" pseudo-keys above — those are entity.assigned's and
+      // workflow.transitioned's jobs respectively, and firing both here too would
+      // double-notify.
       const realFieldKeys = Object.keys(changed).filter(
         (k) => k !== "assignedTo" && k !== "state",
       );

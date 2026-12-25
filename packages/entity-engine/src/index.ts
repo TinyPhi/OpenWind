@@ -27,6 +27,7 @@ export {
   removeEntityInstanceTag,
   listEntityInstanceTags,
   shapeFieldsForList,
+  STALE_DUE_DATE_THRESHOLD_MS,
 } from "./engine.js";
 export {
   registerEntityAuditHook,
