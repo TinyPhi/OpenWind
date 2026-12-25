@@ -148,8 +148,9 @@ describe("user erasure redacts a partner key's personal contact email (#1561)", 
     });
     app.post("/:id/rotate", ...rotateApiKeyHandler);
 
-    // An sk_ bearer token skips introspection, as in api-key-rotate.isolation.test.ts.
-    const res = await app.request(`/${CASE_KEY}/rotate`, {
+    // An sk_ bearer token skips introspection, as in api-key-rotate.isolation.test.ts. Rotation
+    // carries the contact forward only for an action-scoped (partner) key, so rotate that one.
+    const res = await app.request(`/${PARTNER_KEY}/rotate`, {
       method: "POST",
       headers: { Authorization: "Bearer sk_isolation_test_bypass" },
     });
