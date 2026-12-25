@@ -1,13 +1,17 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const { mockOutbound } = vi.hoisted(() => ({
+  mockOutbound: vi.fn(() => Promise.resolve(false)),
+}));
 
 vi.mock("@platform/db", () => ({
   db: {},
   withTenantContext: vi.fn(),
   apiKeys: {},
   tenants: {},
-  notifications: {},
-  notificationRecipients: {},
-  isOutboundNotificationsEnabled: () => Promise.resolve(false),
+  notifications: { __table: "notifications" },
+  notificationRecipients: { __table: "notification_recipients" },
+  isOutboundNotificationsEnabled: mockOutbound,
 }));
 vi.mock("@platform/auth", () => ({
   isTenantTrialActive: () => true,
@@ -22,8 +26,16 @@ vi.mock("@platform/redis", () => ({
 }));
 vi.mock("./queues.js", () => ({ notifyOutboundQueue: { add: vi.fn() } }));
 
-const { pickNoticeDays, chooseRecipients, NOTICE_THRESHOLD_DAYS } =
-  await import("./api-key-expiry-worker.js");
+const {
+  pickNoticeDays,
+  chooseRecipients,
+  outboundJobData,
+  sendOneNotice,
+  NOTICE_THRESHOLD_DAYS,
+} = await import("./api-key-expiry-worker.js");
+const { withTenantContext } = await import("@platform/db");
+const { getRedis } = await import("@platform/redis");
+const { notifyOutboundQueue } = await import("./queues.js");
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = new Date("2031-03-10T12:00:00Z");
@@ -89,5 +101,94 @@ describe("chooseRecipients (#1311)", () => {
     const chosen = chooseRecipients("gone", admins);
     expect(chosen).toHaveLength(10);
     expect(chosen[0]).toBe("a00");
+  });
+});
+
+describe("outboundJobData (#1473, Q-A2)", () => {
+  it("is unchanged for a person key", () => {
+    expect(outboundJobData("n1", "t1", null)).toEqual({
+      notificationId: "n1",
+      tenantId: "t1",
+    });
+    expect(outboundJobData("n1", "t1", undefined)).toEqual({
+      notificationId: "n1",
+      tenantId: "t1",
+    });
+  });
+
+  it("carries the service id for a service key, never the contact address", () => {
+    expect(outboundJobData("n1", "t1", "svc-1")).toEqual({
+      notificationId: "n1",
+      tenantId: "t1",
+      serviceId: "svc-1",
+    });
+  });
+});
+
+describe("sendOneNotice: who gets a service key's notice (#1473, Q-A2)", () => {
+  let insertedRecipients: Array<{ userId: string }>;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    insertedRecipients = [];
+    mockOutbound.mockResolvedValue(true);
+    vi.mocked(getRedis).mockReturnValue({
+      publish: () => Promise.resolve(1),
+    } as unknown as ReturnType<typeof getRedis>); // only publish is used
+    vi.mocked(notifyOutboundQueue.add).mockResolvedValue(
+      undefined as never, // the job handle is not read
+    );
+    const tx = {
+      update: () => ({
+        set: () => ({
+          where: () => ({ returning: () => Promise.resolve([{ id: "k1" }]) }),
+        }),
+      }),
+      insert: (table: { __table: string }) => ({
+        values: (v: unknown) => {
+          if (table.__table === "notification_recipients") {
+            insertedRecipients = v as Array<{ userId: string }>; // the rows the worker built
+            return Promise.resolve();
+          }
+          return {
+            returning: () => Promise.resolve([{ id: "n1", createdAt: NOW }]),
+          };
+        },
+      }),
+    };
+    vi.mocked(withTenantContext).mockImplementation(
+      ((_t: string, fn: (t: unknown) => unknown) => fn(tx)) as never, // the fake tx stands in for drizzle's
+    );
+  });
+
+  const key = (serviceId: string | null) => ({
+    id: "k1",
+    name: "Billing sync",
+    createdBy: "u-creator",
+    expiresAt: expiresIn(10),
+    expiryNoticeDays: null,
+    serviceId,
+  });
+
+  it("tells the creator in-app and hands the service id to the e-mail job", async () => {
+    expect(await sendOneNotice("t1", key("svc-1"), 14, NOW)).toBe(true);
+
+    expect(insertedRecipients.map((r) => r.userId)).toEqual(["u-creator"]);
+    expect(notifyOutboundQueue.add).toHaveBeenCalledWith(
+      "dispatch",
+      { notificationId: "n1", tenantId: "t1", serviceId: "svc-1" },
+      { jobId: "n1" },
+    );
+  });
+
+  it("is unchanged for a person key", async () => {
+    expect(await sendOneNotice("t1", key(null), 14, NOW)).toBe(true);
+
+    expect(insertedRecipients.map((r) => r.userId)).toEqual(["u-creator"]);
+    expect(notifyOutboundQueue.add).toHaveBeenCalledWith(
+      "dispatch",
+      { notificationId: "n1", tenantId: "t1" },
+      { jobId: "n1" },
+    );
   });
 });

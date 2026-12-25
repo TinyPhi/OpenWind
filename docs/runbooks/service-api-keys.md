@@ -23,7 +23,7 @@ All mutating operations require a signed-in tenant admin (`apikey:` callers are 
   - an existing active `serviceId`, or
   - inline `serviceName`, `serviceContactEmail` (role mailbox), and optional `sourceSlug` (`^[a-z0-9-]{1,64}$`).
 - Service keys have a 365-day lifetime (`API_KEY_SERVICE_TTL_DAYS` in `@platform/auth`).
-- The existing `api-key-expiry-worker` sends expiry notices at 14 days and 3 days before expiration **to the key's creator** (or current tenant admins if the creator is gone). Emailing `registered_services.contact_email` directly (Q-A2) is tracked as a follow-up on `#1473`.
+- The `api-key-expiry-worker` sends expiry notices at 14 days and 3 days before expiration **to the key's creator** (or current tenant admins if the creator is gone), in-app and by e-mail. For a service key it also e-mails `registered_services.contact_email` (Q-A2, `#1473`). The contact is read when the e-mail goes out, gets the e-mail only (no in-app notice), is skipped when it is an address one of those people already receives, and is skipped while the service is `disabled` or when the stored value is not an e-mail address (an erased contact); the creator or admins are still told. With outbound e-mail switched off, the contact gets nothing.
 
 ### Rotating keys
 

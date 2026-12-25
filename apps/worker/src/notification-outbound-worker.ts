@@ -6,10 +6,12 @@ import {
   notifications,
   notificationRecipients,
   outboxEvents,
+  registeredServices,
 } from "@platform/db";
 import { getUserById } from "@platform/auth";
 import { env } from "@platform/config";
 import { logger } from "@platform/logger";
+import { z } from "zod";
 import { connection } from "./queues.js";
 import { getNotificationOutboundToken } from "./notification-outbound-auth.js";
 import { validateActiveTenant } from "./tenant-guard.js";
@@ -19,6 +21,59 @@ const LOOKUP_CONCURRENCY = 5;
 interface OutboundJobData {
   notificationId: string;
   tenantId: string;
+  /** A service key's expiry notice (#1473, Q-A2): also e-mail this registered service's contact_email. */
+  serviceId?: string;
+}
+
+type OutboundRecipient = { userId: string; email: string | null };
+
+/** A service's contact and status, read as the tenant and filtered by it, or undefined if not found. */
+export async function readServiceContact(
+  tenantId: string,
+  serviceId: string,
+): Promise<{ contactEmail: string; status: string } | undefined> {
+  const [service] = await withTenantContext(tenantId, (tx) =>
+    tx
+      .select({
+        contactEmail: registeredServices.contactEmail,
+        status: registeredServices.status,
+      })
+      .from(registeredServices)
+      .where(
+        and(
+          eq(registeredServices.tenantId, tenantId),
+          eq(registeredServices.id, serviceId),
+        ),
+      ),
+  );
+  return service;
+}
+
+// Same rule as serviceContactEmail at mint. User erasure (G-1) overwrites a personal contact with a
+// placeholder that is not an address, and that must never be handed to the e-mail service.
+const ContactEmailSchema = z.string().trim().email().max(320);
+
+/**
+ * Adds a registered service's contact_email as an e-mail-only recipient, `service:<id>` (there is no
+ * user behind it, so it never gets an in-app row). Left out when the service is gone or disabled: a
+ * switched-off service's outside mailbox is not told, while the key's people still are. Left out too
+ * when the address is already one of the resolved recipients', so no address is sent twice, and when
+ * the stored value is not an e-mail address (an erased contact): the key's people are still told.
+ */
+export function addServiceContact(
+  recipients: readonly OutboundRecipient[],
+  serviceId: string,
+  service: { contactEmail: string; status: string } | undefined,
+): OutboundRecipient[] {
+  const list = [...recipients];
+  if (service?.status !== "active") return list;
+  const parsed = ContactEmailSchema.safeParse(service.contactEmail);
+  if (!parsed.success) return list;
+  const email = parsed.data;
+  const key = email.toLowerCase();
+  if (list.some((r) => r.email?.trim().toLowerCase() === key)) return list;
+  list.push({ userId: `service:${serviceId}`, email });
+  return list;
 }
 
 interface OutboundPayload {
@@ -118,7 +173,7 @@ async function dispatchOutbound(payload: OutboundPayload): Promise<void> {
 export const notificationOutboundWorker = new Worker<OutboundJobData>(
   "notify-outbound",
   async (job) => {
-    const { notificationId, tenantId } = job.data;
+    const { notificationId, tenantId, serviceId } = job.data;
 
     const active = await validateActiveTenant(tenantId, "Outbound dispatch", {
       notificationId,
@@ -180,7 +235,7 @@ export const notificationOutboundWorker = new Worker<OutboundJobData>(
     // used right away. getUserById falls back to the cached value if Zitadel is unreachable.
     // A bounded number at a time: a notification with many recipients must not fire one
     // uncached Zitadel lookup per recipient at once (a 429 falls back to the cached profile).
-    const recipients: { userId: string; email: string | null }[] = [];
+    const recipients: OutboundRecipient[] = [];
     for (let i = 0; i < recipientRows.length; i += LOOKUP_CONCURRENCY) {
       const batch = recipientRows.slice(i, i + LOOKUP_CONCURRENCY);
       recipients.push(
@@ -225,6 +280,46 @@ export const notificationOutboundWorker = new Worker<OutboundJobData>(
           ),
         ),
     );
+
+    // A service key's contact (#1473, Q-A2) is sent separately, after the people's e-mail has gone
+    // and been marked sent: its recipient is not a user, and the outbound contract is unsettled, so a
+    // rejection or a failed lookup here must never cost the creator or admins their copy. Best-effort,
+    // with no retry (a retry would resend to the people). Read at send time, so an edited contact or
+    // a disable since the notice was written counts.
+    if (serviceId) {
+      try {
+        const contact = addServiceContact(
+          recipients,
+          serviceId,
+          await readServiceContact(tenantId, serviceId),
+        ).slice(recipients.length);
+        if (contact.length > 0) {
+          await dispatchOutbound({
+            notificationId,
+            tenantId,
+            title: notification.title,
+            body: notification.body,
+            link: toAbsoluteLink(notification.link),
+            recipients: contact,
+            channels: { email: true, sms: false, whatsapp: false },
+          });
+          logger.info(
+            {
+              tenantId,
+              notificationId,
+              serviceId,
+              email: maskEmail(contact[0]?.email ?? null),
+            },
+            "Notification outbound: service contact e-mailed",
+          );
+        }
+      } catch (err) {
+        logger.error(
+          { err, tenantId, notificationId, serviceId },
+          "Notification outbound: service contact e-mail failed; the key's people were told",
+        );
+      }
+    }
   },
   { connection },
 );
