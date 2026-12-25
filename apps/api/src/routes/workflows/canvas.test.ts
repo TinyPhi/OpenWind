@@ -81,6 +81,8 @@ vi.mock("@platform/db", () => ({
             orderBy: () => Promise.resolve([]),
             limit: () =>
               Promise.resolve(mockWorkflowRow ? [mockWorkflowRow] : []),
+            // The workflow row lock the save takes before reading (integration contract V6).
+            for: () => ({ limit: () => Promise.resolve([]) }),
           }),
         }),
       }),

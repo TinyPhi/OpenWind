@@ -127,6 +127,17 @@ export const canvasSaveHandler = factory.createHandlers(
       let roleCheck: RoleCheckOutcome = { verified: true, warnings: [] };
 
       const updated = await withTenantContext(tenantId, async (tx) => {
+        // Integration contract V6: the same workflow row lock the state and transition routes take,
+        // so a concurrent edit cannot turn a step final under a flagged transition this save keeps.
+        // Taken before the read, so the checks below see the graph this save will change.
+        await tx
+          .select({ id: workflows.id })
+          .from(workflows)
+          .where(
+            and(eq(workflows.id, workflowId), eq(workflows.tenantId, tenantId)),
+          )
+          .for("update")
+          .limit(1);
         const current = await getWorkflow(tx, tenantId, workflowId, caller);
 
         const currentStateIds = new Set(current.states.map((s) => s.id));

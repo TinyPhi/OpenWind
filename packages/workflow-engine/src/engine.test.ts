@@ -270,6 +270,7 @@ describe("executeTransition", () => {
         () => [fakeInstance],
         () => [fakeWorkflow],
         () => [{ ...fakeTransition, servicePermitted: true }],
+        () => [{ isTerminal: false }],
         () => [],
       ];
 
@@ -280,6 +281,29 @@ describe("executeTransition", () => {
         actorRoles: ["user"],
       });
       expect(event.toState).toBe("in_progress");
+    });
+
+    it("throws TRANSITION_FORBIDDEN for a service actor on a flagged transition into a final step", async () => {
+      selectResults = [
+        () => [fakeInstance],
+        () => [fakeWorkflow],
+        () => [{ ...fakeTransition, servicePermitted: true }],
+        () => [{ isTerminal: true }],
+      ];
+      mockInsertValues.mockClear();
+
+      await expect(
+        executeTransition(dbMock as never, TENANT_ID, {
+          instanceId: INSTANCE_ID,
+          transitionId: TRANSITION_ID,
+          actorId: "service:svc-1",
+          actorRoles: ["user"],
+        }),
+      ).rejects.toMatchObject({
+        code: "TRANSITION_FORBIDDEN",
+        meta: { reason: "SERVICE_NOT_PERMITTED_TERMINAL" },
+      });
+      expect(mockInsertValues).not.toHaveBeenCalled();
     });
 
     it("lets a person make a transition that is not service-permitted", async () => {

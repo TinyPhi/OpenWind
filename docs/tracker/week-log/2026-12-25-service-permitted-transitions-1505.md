@@ -13,6 +13,9 @@
   terminal, and the canvas save return `422 SERVICE_PERMITTED_TERMINAL` naming each offending transition.
   The canvas save keeps the stored flag when a client leaves the field out, so an older client cannot
   clear it.
+- Review on PR #1567 (abmish): adding a final step that a flagged transition already leads into is refused too (a
+  transition may name a state before it exists); the engine refuses a service on any transition into a final step
+  at run time; the canvas save locks the workflow row before reading it.
 - Flag changes are audited, and the flag is in the transition snapshot of the workflow audit history.
 - The service-key `transition` gate from #1524 is lifted: mint, rotate and emergency rotate accept
   `entity:ticket:transition`, and the third-party transitions route no longer refuses every service.

@@ -626,6 +626,11 @@ export async function addWorkflowState(
   input: CreateWorkflowStateInput,
 ): Promise<WorkflowState> {
   await assertWorkflowOwned(db, tenantId, workflowId, caller);
+  // A transition may name a state before it exists, so a flagged transition can already lead to
+  // the name of a final state being added now.
+  if (input.isTerminal === true) {
+    await assertNoServicePermittedInto(db, tenantId, workflowId, input.name);
+  }
 
   // createWorkflow sets initialState to a guessed slug before any states
   // exist (see apps/admin-ui create.tsx) — nothing renames a state to match
@@ -737,25 +742,7 @@ export async function updateWorkflowState(
   }
 
   if (input.isTerminal === true && !current.isTerminal) {
-    await lockWorkflowForServicePermitted(db, tenantId, workflowId);
-    const flagged = await db
-      .select({
-        id: workflowTransitions.id,
-        fromState: workflowTransitions.fromState,
-        toState: workflowTransitions.toState,
-        label: workflowTransitions.label,
-        servicePermitted: workflowTransitions.servicePermitted,
-      })
-      .from(workflowTransitions)
-      .where(
-        and(
-          eq(workflowTransitions.workflowId, workflowId),
-          eq(workflowTransitions.tenantId, tenantId),
-          eq(workflowTransitions.toState, current.name),
-          eq(workflowTransitions.servicePermitted, true),
-        ),
-      );
-    if (flagged.length > 0) throwServicePermittedTerminal(flagged);
+    await assertNoServicePermittedInto(db, tenantId, workflowId, current.name);
   }
 
   const updates: Partial<typeof workflowStates.$inferInsert> = {};
@@ -1020,6 +1007,34 @@ async function lockWorkflowForServicePermitted(
     .where(and(eq(workflows.id, workflowId), eq(workflows.tenantId, tenantId)))
     .for("update")
     .limit(1);
+}
+
+/** V6: a state about to be final may have no service-permitted transition leading into it. */
+async function assertNoServicePermittedInto(
+  db: DbOrTx,
+  tenantId: string,
+  workflowId: string,
+  stateName: string,
+): Promise<void> {
+  await lockWorkflowForServicePermitted(db, tenantId, workflowId);
+  const flagged = await db
+    .select({
+      id: workflowTransitions.id,
+      fromState: workflowTransitions.fromState,
+      toState: workflowTransitions.toState,
+      label: workflowTransitions.label,
+      servicePermitted: workflowTransitions.servicePermitted,
+    })
+    .from(workflowTransitions)
+    .where(
+      and(
+        eq(workflowTransitions.workflowId, workflowId),
+        eq(workflowTransitions.tenantId, tenantId),
+        eq(workflowTransitions.toState, stateName),
+        eq(workflowTransitions.servicePermitted, true),
+      ),
+    );
+  if (flagged.length > 0) throwServicePermittedTerminal(flagged);
 }
 
 export async function assertServicePermittedValid(

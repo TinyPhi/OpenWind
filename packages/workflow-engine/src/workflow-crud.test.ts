@@ -15,6 +15,7 @@ function makeSelectBuilder(results: () => unknown[]) {
   q["where"] = () => q;
   q["orderBy"] = () => q;
   q["limit"] = () => q;
+  q["for"] = () => q;
   q["offset"] = () => Promise.resolve(results());
   q["then"] = (resolve: (v: unknown[]) => void) =>
     Promise.resolve(results()).then(resolve);
@@ -428,6 +429,8 @@ describe("addWorkflowState — initialState auto-heal", () => {
   it("does not heal when the first state created is terminal", async () => {
     selectQueue = [
       () => [ownedWorkflowRow], // assertWorkflowOwned
+      () => [], // workflow row lock (integration contract V6)
+      () => [], // no service-permitted transition leads into it
       () => [{ value: 0 }], // existing state count — none yet
     ];
     insertReturnRow = {
@@ -450,6 +453,47 @@ describe("addWorkflowState — initialState auto-heal", () => {
 
     const healUpdate = updateCalls.find((c) => c.table === "workflows_mock");
     expect(healUpdate).toBeUndefined();
+  });
+
+  it("refuses to add a final state that a service-permitted transition already leads into (integration contract V6)", async () => {
+    // A transition may name a state before it exists: open -> done is flagged first, then "done"
+    // is added as a final step.
+    selectQueue = [
+      () => [ownedWorkflowRow], // assertWorkflowOwned
+      () => [], // workflow row lock
+      () => [
+        {
+          id: "t-open-done",
+          fromState: "open",
+          toState: "done",
+          label: "Finish",
+          servicePermitted: true,
+        },
+      ],
+    ];
+    insertCalls = [];
+
+    await expect(
+      addWorkflowState(dbMock as never, TENANT_ID, WORKFLOW_ID, CALLER, {
+        name: "done",
+        label: "Done",
+        color: "#888",
+        isTerminal: true,
+      }),
+    ).rejects.toMatchObject({
+      code: "SERVICE_PERMITTED_TERMINAL",
+      meta: {
+        transitions: [
+          {
+            id: "t-open-done",
+            fromState: "open",
+            toState: "done",
+            label: "Finish",
+          },
+        ],
+      },
+    });
+    expect(insertCalls).toHaveLength(0);
   });
 
   it("does not heal when a state already exists on the workflow", async () => {

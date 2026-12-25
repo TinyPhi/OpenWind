@@ -9,6 +9,8 @@
  *   - a service in another tenant gets 404 for this tenant's ticket
  *   - the save checks refuse the flag on a transition into a final step, and refuse making a step
  *     final while a flagged transition leads into it
+ *   - adding a final step that a flagged transition already leads into is refused, and a service is
+ *     refused at run time on a flagged transition into a final step
  *   - another tenant cannot read or change the column under RLS
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
@@ -50,6 +52,8 @@ let svcUnflaggedTicket = "";
 let svcFlaggedTicket = "";
 let personTicket = "";
 let crossTenantTicket = "";
+let legacyFlaggedToClosedId = "";
+let svcTerminalTicket = "";
 
 beforeAll(async () => {
   await db.insert(tenants).values([
@@ -137,6 +141,22 @@ beforeAll(async () => {
   svcFlaggedTicket = await ticket(SERVICE);
   personTicket = await ticket(PERSON);
   crossTenantTicket = await ticket(SERVICE);
+
+  // A flagged transition into a final step, written straight to the table as data from before a save
+  // check existed could look. Only the run-time guard in executeTransition stands in its way.
+  const [legacy] = await db
+    .insert(workflowTransitions)
+    .values({
+      tenantId: TENANT,
+      workflowId,
+      fromState: "open",
+      toState: "closed",
+      label: "Legacy close",
+      servicePermitted: true,
+    })
+    .returning({ id: workflowTransitions.id });
+  legacyFlaggedToClosedId = legacy?.id ?? "";
+  svcTerminalTicket = await ticket(SERVICE);
 });
 
 afterAll(async () => {
@@ -318,6 +338,46 @@ describe("servicePermitted on workflow transitions (T20)", () => {
       .from(workflowStates)
       .where(eq(workflowStates.id, waitingStateId));
     expect(row?.isTerminal).toBe(false);
+  });
+
+  it("refuses adding a final step that a service-permitted transition already leads into", async () => {
+    // A transition may name a state before it exists: flag open -> done first, then add "done" as final.
+    const early = await addWorkflowTransition(db, TENANT, workflowId, caller, {
+      fromState: "open",
+      toState: "done",
+      servicePermitted: true,
+    });
+    expect(early.servicePermitted).toBe(true);
+    await expect(
+      addWorkflowState(db, TENANT, workflowId, caller, {
+        name: "done",
+        label: "Done",
+        color: "#888",
+        isTerminal: true,
+      }),
+    ).rejects.toMatchObject({ code: "SERVICE_PERMITTED_TERMINAL" });
+    const states = await db
+      .select({ id: workflowStates.id })
+      .from(workflowStates)
+      .where(
+        and(
+          eq(workflowStates.workflowId, workflowId),
+          eq(workflowStates.name, "done"),
+        ),
+      );
+    expect(states).toHaveLength(0);
+  });
+
+  it("refuses a service on a flagged transition into a final step at run time, whatever the stored flag", async () => {
+    const res = await postTransition(
+      makeApp(SERVICE),
+      svcTerminalTicket,
+      legacyFlaggedToClosedId,
+    );
+    expect(res.status).toBe(403);
+    const json = (await res.json()) as { error: string };
+    expect(json.error).toBe("TRANSITION_FORBIDDEN");
+    expect(await stateOf(svcTerminalTicket)).toBe("open");
   });
 
   it("does not let another tenant read or change the flag under RLS", async () => {

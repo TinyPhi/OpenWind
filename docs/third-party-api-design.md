@@ -35,8 +35,9 @@ updated: 2026-08-31
     `POST /api/v1/tickets/:id/transitions` lets a `service:<id>` caller make only a flagged
     transition; any other returns `403 TRANSITION_FORBIDDEN`. A person, including one acting through
     a partner key, is unaffected. A transition into a final (terminal) state can never be flagged:
-    transition create and update, marking a state terminal, and the canvas save all return
-    `422 SERVICE_PERMITTED_TERMINAL` naming each offending transition. A workflow admin sets the flag
+    transition create and update, adding or marking a state terminal, and the canvas save all return
+    `422 SERVICE_PERMITTED_TERMINAL` naming each offending transition, and the engine also refuses a
+    service at run time (`403 TRANSITION_FORBIDDEN`) on any transition whose target is a final step. A workflow admin sets the flag
     through the API or the switch in the workflow editor; changes are audited as
     `workflow.transition_service_permitted_updated`, and module packs cannot set it (the pack lint
     refuses any pack SQL that names `service_permitted`).
