@@ -10,8 +10,9 @@
 
 Why this matters (ADR-012 Amendment 1 S7):
 
-- `contact_email` is intentionally **excluded from user data exports** and user erasure because it is operational contact metadata for the service, not a person's profile record.
+- `contact_email` is intentionally **excluded from user data exports** because it is operational contact metadata for the service, not a person's profile record.
 - If a personal email address were entered by mistake, update it immediately via `PATCH /api-keys/services/:id` to a shared team/role alias.
+- **On user erasure** (G-1, #1473), a `contact_email` equal to the erased member's email (case and surrounding spaces ignored) is replaced with `[REDACTED]`, and the audit log gets a `registered_service` `updated` entry with `reason: "contact_email_erased"` for each such service. Search the Access Log for that reason and set a role mailbox on each service. Only a member's address is matched: a person with no membership in the organisation has no email on record there.
 
 ## Day-to-Day Operations
 

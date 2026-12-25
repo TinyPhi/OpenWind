@@ -219,6 +219,7 @@ describe("GET /users", () => {
       vi.clearAllMocks();
       mockEraseUserFromTenant.mockResolvedValue({
         rotatedApiKeys: [],
+        redactedServiceContacts: [],
         wasMember: true,
         reportingAuditRowsPseudonymised: 3,
         whatsappPhone: null,
@@ -346,6 +347,7 @@ describe("GET /users", () => {
     it("passes the membership it read to the Superset step, and replies with what happened (#728)", async () => {
       mockEraseUserFromTenant.mockResolvedValueOnce({
         rotatedApiKeys: [],
+        redactedServiceContacts: [],
         wasMember: false,
         reportingAuditRowsPseudonymised: 0,
       });
@@ -395,6 +397,7 @@ describe("GET /users", () => {
           { id: "key-1", expiresAt: rotateBy },
           { id: "key-2", expiresAt: rotateBy },
         ],
+        redactedServiceContacts: [],
         wasMember: true,
         reportingAuditRowsPseudonymised: 0,
       });
@@ -424,6 +427,37 @@ describe("GET /users", () => {
           },
         }),
         expect.objectContaining({ resourceId: "key-2" }),
+      ]);
+    });
+
+    it("audits each service whose personal contact email was redacted (#1473 G-1)", async () => {
+      mockEraseUserFromTenant.mockResolvedValueOnce({
+        rotatedApiKeys: [],
+        redactedServiceContacts: [{ id: "svc-1" }, { id: "svc-2" }],
+        wasMember: true,
+        reportingAuditRowsPseudonymised: 0,
+      });
+      mockWithTenantContext.mockImplementationOnce((_tenantId, cb) => cb({}));
+
+      const res = await makeApp().request("/users/target-user-123", {
+        method: "DELETE",
+      });
+      expect(res.status).toBe(200);
+      const serviceEntries = mockWriteAuditEntry.mock.calls
+        // second argument is writeAuditEntry's AuditEntryInput
+        .map((c) => c[1] as { resourceType: string })
+        .filter((e) => e.resourceType === "registered_service");
+      expect(serviceEntries).toEqual([
+        expect.objectContaining({
+          resourceId: "svc-1",
+          action: "updated",
+          actorType: "user",
+          metadata: { reason: "contact_email_erased" },
+        }),
+        expect.objectContaining({
+          resourceId: "svc-2",
+          metadata: { reason: "contact_email_erased" },
+        }),
       ]);
     });
 
@@ -480,6 +514,7 @@ describe("GET /users", () => {
       const erase = (wasMember: boolean) => {
         mockEraseUserFromTenant.mockResolvedValueOnce({
           rotatedApiKeys: [],
+          redactedServiceContacts: [],
           wasMember,
           reportingAuditRowsPseudonymised: 0,
         });
@@ -573,6 +608,7 @@ describe("GET /users", () => {
     it("opts the erased user's WhatsApp number out after the erasure commits (ADR-025 Decision 5)", async () => {
       mockEraseUserFromTenant.mockResolvedValueOnce({
         rotatedApiKeys: [],
+        redactedServiceContacts: [],
         wasMember: true,
         reportingAuditRowsPseudonymised: 0,
         whatsappPhone: "+919876543210",

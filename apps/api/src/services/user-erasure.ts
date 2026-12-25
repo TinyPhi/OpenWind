@@ -154,6 +154,11 @@ export type UserErasureResult = {
   /** Keys the target created, now on a forced rotation window. */
   rotatedApiKeys: Array<{ id: string; expiresAt: Date | null }>;
   /**
+   * Registered services whose contact_email was the target's own address,
+   * now redacted (G-1, #1473). The caller audits each so an admin sets a new contact.
+   */
+  redactedServiceContacts: Array<{ id: string }>;
+  /**
    * Whether the target was a member of this tenant (had a tenant_users row) before the erasure.
    * The route erases their Superset account only then (#728), so an admin cannot reach a person
    * outside their organisation through Superset.
@@ -329,6 +334,24 @@ export async function eraseUserFromTenant(
         eq(registeredServices.createdBy, targetUserId),
       ),
     );
+  // G-1 (#1473): contact_email should be a role mailbox, but nothing enforces
+  // it, so a contact equal to the erased member's address is redacted (the
+  // column is NOT NULL) and returned for the caller to audit, so an admin sets
+  // a new contact. Only a member's address is known here.
+  const memberEmail = member?.email?.trim() ?? "";
+  const redactedServiceContacts =
+    memberEmail === ""
+      ? []
+      : await tx
+          .update(registeredServices)
+          .set({ contactEmail: REDACTED })
+          .where(
+            and(
+              eq(registeredServices.tenantId, tenantId),
+              sql`lower(btrim(${registeredServices.contactEmail})) = lower(${memberEmail}::text)`,
+            ),
+          )
+          .returning({ id: registeredServices.id });
 
   await tx
     .update(entityInstances)
@@ -776,6 +799,7 @@ export async function eraseUserFromTenant(
 
   return {
     rotatedApiKeys,
+    redactedServiceContacts,
     wasMember: member !== undefined,
     reportingAuditRowsPseudonymised,
     whatsappPhone,

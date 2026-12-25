@@ -6,6 +6,9 @@
  * and minted its key removes only that person's link (registered_services
  * created_by, api_keys created_by), never the service's own rows. Runs the
  * real eraseUserFromTenant in the route's context (withTenantContext).
+ *
+ * G-1: a service whose contact_email is the erased person's own address has
+ * it redacted and is returned for the route to audit; a role mailbox stays.
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { eq, sql } from "drizzle-orm";
@@ -23,7 +26,10 @@ import {
   withTenantContext,
 } from "@platform/db";
 import { hashApiKey } from "@platform/auth";
-import { eraseUserFromTenant } from "../../src/services/user-erasure.js";
+import {
+  eraseUserFromTenant,
+  type UserErasureResult,
+} from "../../src/services/user-erasure.js";
 
 const TENANT = "dddddddd-1473-4000-d000-000000000004";
 const SERVICE_ID = "dddddddd-1473-4000-d000-0000000000a1";
@@ -32,6 +38,11 @@ const MINTER = "u-1473-minter";
 const SERVICE_ACTOR = `service:${SERVICE_ID}`;
 const SERVICE_NAME = "AssetFlow maintenance";
 const CONTACT = "assetflow-ops@example.com";
+const PERSONAL_SERVICE_ID = "dddddddd-1473-4000-d000-0000000000a2";
+const OTHER_TENANT = "dddddddd-1473-4000-d000-000000000005";
+const OTHER_SERVICE_ID = "dddddddd-1473-4000-d000-0000000000a3";
+
+let erased: UserErasureResult;
 
 let ticketId: string;
 let commentId: string;
@@ -57,6 +68,28 @@ beforeAll(async () => {
     contactEmail: CONTACT,
     status: "active",
     createdBy: MINTER,
+  });
+  await db.insert(registeredServices).values({
+    id: PERSONAL_SERVICE_ID,
+    tenantId: TENANT,
+    name: "Pump telemetry",
+    // The minter's own address, in another case and with spaces.
+    contactEmail: "  Minter@Example.COM ",
+    status: "active",
+    createdBy: MINTER,
+  });
+  // Another tenant's service with the same address is out of reach.
+  await db.insert(tenants).values({
+    id: OTHER_TENANT,
+    name: "#1473 service erasure (other tenant)",
+    slug: `service-erasure-${OTHER_TENANT}`,
+  });
+  await db.insert(registeredServices).values({
+    id: OTHER_SERVICE_ID,
+    tenantId: OTHER_TENANT,
+    name: "Pump telemetry",
+    contactEmail: "minter@example.com",
+    status: "active",
   });
   await db.insert(apiKeys).values({
     id: KEY_ID,
@@ -146,7 +179,7 @@ beforeAll(async () => {
   createdAuditId = audit[0]!.id;
   commentAuditId = audit[1]!.id;
 
-  await withTenantContext(TENANT, (tx) =>
+  erased = await withTenantContext(TENANT, (tx) =>
     eraseUserFromTenant(tx, TENANT, MINTER),
   );
 });
@@ -164,7 +197,11 @@ afterAll(async () => {
     .delete(registeredServices)
     .where(eq(registeredServices.tenantId, TENANT));
   await db.delete(tenantUsers).where(eq(tenantUsers.tenantId, TENANT));
+  await db
+    .delete(registeredServices)
+    .where(eq(registeredServices.tenantId, OTHER_TENANT));
   await db.execute(sql`DELETE FROM tenants WHERE id = ${TENANT}`);
+  await db.execute(sql`DELETE FROM tenants WHERE id = ${OTHER_TENANT}`);
 });
 
 describe("user erasure leaves a service's rows untouched (#1473)", () => {
@@ -180,6 +217,29 @@ describe("user erasure leaves a service's rows untouched (#1473)", () => {
       status: "active",
       createdBy: null,
     });
+  });
+
+  it("redacts a contact_email equal to the erased person's address and returns that service (G-1)", async () => {
+    const [svc] = await db
+      .select()
+      .from(registeredServices)
+      .where(eq(registeredServices.id, PERSONAL_SERVICE_ID));
+    expect(svc).toMatchObject({
+      contactEmail: "[REDACTED]",
+      status: "active",
+      createdBy: null,
+    });
+    expect(erased.redactedServiceContacts).toEqual([
+      { id: PERSONAL_SERVICE_ID },
+    ]);
+  });
+
+  it("leaves another tenant's service with the same contact_email untouched", async () => {
+    const [svc] = await db
+      .select({ contactEmail: registeredServices.contactEmail })
+      .from(registeredServices)
+      .where(eq(registeredServices.id, OTHER_SERVICE_ID));
+    expect(svc?.contactEmail).toBe("minter@example.com");
   });
 
   it("keeps the service key bound to the same service", async () => {
