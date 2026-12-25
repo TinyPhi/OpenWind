@@ -38,3 +38,15 @@
   its audit row is wired anyway. Mounting it is a separate change.
 - The 3A row in `roadmap-tracker.md` is left for the last of the four parallel #1473 follow-up PRs to merge, to avoid
   four PRs editing the same line.
+
+## CI follow-up: service creates returned 500
+
+- The new service-create isolation test was the first to create a ticket with a service key against a real database.
+  It failed on `entity_instances_origin_all_or_nothing`: since #1524, `tickets.ts`, `children.ts` and `comments.ts`
+  set `origin_mechanism = 'api'` and a performer for a service but no OIDC client id, and migration 0091 needs all
+  three or none. `service-caller.test.ts` mocks the database, so it never saw this.
+- Owner's decision: a service-created record carries no origin tag. The three routes now set the origin fields only
+  when there is an OIDC client id, which every partner key has (they return 401 otherwise), so partner records are
+  unchanged. An origin tag for services, if wanted, belongs to the integration contract.
+- `third-party-service-origin.isolation.test.ts` creates a ticket, a comment and a sub-ticket with a service key and
+  checks all three origin columns are null; the unit route test checks the create input for both key kinds.

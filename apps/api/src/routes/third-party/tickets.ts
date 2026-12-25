@@ -339,9 +339,15 @@ export const createThirdPartyTicketHandler = factory.createHandlers(
               actorType: createAuditActor.actorType,
               actingPersonId: createAuditActor.actingPersonId,
               auditMetadata: createAuditActor.metadata,
-              originMechanism: "api",
-              originOidcClientId: originOidcClientId ?? undefined,
-              originPerformerUserId: actingPersonId,
+              // All three origin fields or none (entity_instances_origin_all_or_nothing).
+              // A service key has no OIDC client, so a service-created record is untagged (#1473).
+              ...(originOidcClientId
+                ? {
+                    originMechanism: "api" as const,
+                    originOidcClientId,
+                    originPerformerUserId: actingPersonId,
+                  }
+                : {}),
               // docs/specs/ticket-severity-and-tags.md R1 — the third-party
               // API always creates at Medium, unconditionally; no request
               // param can set this (out of scope for this feature's v1).

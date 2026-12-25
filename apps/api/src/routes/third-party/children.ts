@@ -246,9 +246,15 @@ export const createThirdPartyChildHandler = factory.createHandlers(
               actorType: "api_key",
               actingPersonId,
               maxAncestorDepth: 1,
-              originMechanism: "api",
-              originOidcClientId: originOidcClientId ?? undefined,
-              originPerformerUserId: actingPersonId,
+              // All three origin fields or none (entity_instances_origin_all_or_nothing).
+              // A service key has no OIDC client, so a service-created record is untagged (#1473).
+              ...(originOidcClientId
+                ? {
+                    originMechanism: "api" as const,
+                    originOidcClientId,
+                    originPerformerUserId: actingPersonId,
+                  }
+                : {}),
             });
             await writeAuditEntry(tx, {
               tenantId,

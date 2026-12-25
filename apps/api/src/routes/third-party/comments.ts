@@ -237,9 +237,11 @@ export const createThirdPartyCommentHandler = factory.createHandlers(
                 actorType: "api_key",
                 actingPersonId,
               },
-              originMechanism: "api",
+              // All three origin fields or none (workflow_events_origin_all_or_nothing).
+              // A service key has no OIDC client, so its comment is untagged (#1473).
+              originMechanism: originOidcClientId ? "api" : null,
               originOidcClientId,
-              originPerformerUserId: actingPersonId,
+              originPerformerUserId: originOidcClientId ? actingPersonId : null,
             })
             .returning();
           if (inserted) {
