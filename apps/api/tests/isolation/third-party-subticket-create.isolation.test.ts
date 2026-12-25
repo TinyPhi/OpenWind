@@ -10,7 +10,7 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { Hono } from "hono";
 import type { Context, Next } from "hono";
-import { inArray, eq, sql } from "drizzle-orm";
+import { and, inArray, isNotNull, eq, sql } from "drizzle-orm";
 import {
   db,
   tenants,
@@ -526,6 +526,82 @@ describe("POST /api/v1/tickets/:id/children", () => {
       data: { assignedTo: string | null };
     };
     expect(data.assignedTo).toBeNull();
+  });
+
+  // #1558: a service key has no OIDC client, so its own identity stands in as
+  // the origin client. Before the fix the child insert failed migration
+  // 0091's all-or-nothing CHECK (a 500).
+  it("creates a sub-ticket for a service key, with the service as origin client and performer on the child and its events (#1558)", async () => {
+    const serviceActor = "service:55555555-5555-4555-8555-555555551558";
+    // A service reaches only tickets it created (integration contract D3).
+    const parent = await createEntity(db, TENANT, {
+      entityTypeId,
+      workflowId,
+      fields: {},
+      createdBy: serviceActor,
+      currentState: "open",
+    });
+    const app = makeApp(apiKeyAuth(), {
+      userId: serviceActor,
+      email: "",
+      displayName: "Service",
+      orgId: "org-eee",
+      isService: true,
+    });
+    const res = await app.request(`/${parent.id}/children`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "Idempotency-Key": `svc-child-origin-${Date.now()}`,
+      },
+      body: JSON.stringify({
+        entityTypeId,
+        fields: { title: "service child" },
+        assignedTo: "some-assignee",
+        dueDate: DUE_DATE,
+        remark: "service sub-ticket",
+      }),
+    });
+    expect(res.status).toBe(201);
+    const { data } = (await res.json()) as { data: { id: string } };
+
+    const [child] = await withTenantContext(TENANT, (tx) =>
+      tx
+        .select({
+          originMechanism: entityInstances.originMechanism,
+          originOidcClientId: entityInstances.originOidcClientId,
+          originPerformerUserId: entityInstances.originPerformerUserId,
+        })
+        .from(entityInstances)
+        .where(eq(entityInstances.id, data.id)),
+    );
+    expect(child).toEqual({
+      originMechanism: "api",
+      originOidcClientId: serviceActor,
+      originPerformerUserId: serviceActor,
+    });
+
+    const events = await withTenantContext(TENANT, (tx) =>
+      tx
+        .select({
+          originOidcClientId: workflowEvents.originOidcClientId,
+          originPerformerUserId: workflowEvents.originPerformerUserId,
+        })
+        .from(workflowEvents)
+        .where(
+          and(
+            inArray(workflowEvents.instanceId, [parent.id, data.id]),
+            isNotNull(workflowEvents.originMechanism),
+          ),
+        ),
+    );
+    expect(events.length).toBeGreaterThan(0);
+    for (const e of events) {
+      expect(e).toEqual({
+        originOidcClientId: serviceActor,
+        originPerformerUserId: serviceActor,
+      });
+    }
   });
 
   it("still stores a person's assignedTo verbatim on a sub-ticket without an org mapping", async () => {

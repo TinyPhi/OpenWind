@@ -1,6 +1,50 @@
 import { inArray, eq, desc, sql, and } from "drizzle-orm";
-import { apiKeys, withTenantContext } from "@platform/db";
+import { z } from "zod";
+import { apiKeys, registeredServices, withTenantContext } from "@platform/db";
 import { getUserById } from "./zitadel-management.js";
+
+// A service key has no OIDC client, so its row stores the service's own
+// identity, `service:<registered service id>`, as both the client and the
+// performer (#1558). Such an id names a registered service, never a Zitadel
+// user or an api_keys client.
+const SERVICE_PREFIX = "service:";
+const ServiceIdSchema = z.guid();
+
+function serviceIdOf(id: string | null): string | null {
+  if (!id?.startsWith(SERVICE_PREFIX)) return null;
+  const parsed = ServiceIdSchema.safeParse(id.slice(SERVICE_PREFIX.length));
+  return parsed.success ? parsed.data : null;
+}
+
+function isServiceIdentity(id: string | null): boolean {
+  return id?.startsWith(SERVICE_PREFIX) ?? false;
+}
+
+// Tenant-filtered and under withTenantContext, for the same reasons as
+// lookupApplicationName below. Returns `service:<id>` -> name.
+async function lookupServiceNames(
+  tenantId: string,
+  identities: readonly string[],
+): Promise<Map<string, string>> {
+  const ids = [
+    ...new Set(
+      identities.map(serviceIdOf).filter((id): id is string => id !== null),
+    ),
+  ];
+  if (ids.length === 0) return new Map();
+  const rows = await withTenantContext(tenantId, (tx) =>
+    tx
+      .select({ id: registeredServices.id, name: registeredServices.name })
+      .from(registeredServices)
+      .where(
+        and(
+          eq(registeredServices.tenantId, tenantId),
+          inArray(registeredServices.id, ids),
+        ),
+      ),
+  );
+  return new Map(rows.map((r) => [`${SERVICE_PREFIX}${r.id}`, r.name]));
+}
 
 export type OriginDisplay = {
   mechanism: "api" | "handoff";
@@ -34,6 +78,21 @@ export async function resolveOriginDisplay(
 ): Promise<OriginDisplay> {
   if (!row.originMechanism || !row.originOidcClientId) return null;
 
+  if (isServiceIdentity(row.originOidcClientId)) {
+    const names = await lookupServiceNames(tenantId, [
+      row.originOidcClientId,
+      row.originPerformerUserId ?? "",
+    ]);
+    const performerUserId = row.originPerformerUserId ?? "";
+    return {
+      // Same reasoning as the cast below: migration 0091 allows only these.
+      mechanism: row.originMechanism as "api" | "handoff",
+      appName: names.get(row.originOidcClientId) ?? "Unknown application",
+      performerUserId,
+      performerDisplayName: names.get(performerUserId) ?? performerUserId,
+    };
+  }
+
   const [appName, performerDisplayName] = await Promise.all([
     lookupApplicationName(tenantId, row.originOidcClientId),
     lookupPerformerDisplayName(row.originPerformerUserId),
@@ -59,6 +118,8 @@ async function lookupPerformerDisplayName(
   performerUserId: string | null,
 ): Promise<string> {
   if (!performerUserId) return "";
+  // Never ask Zitadel about a service identity (#1558).
+  if (isServiceIdentity(performerUserId)) return performerUserId;
   const user = await getUserById(performerUserId);
   if (!user) return performerUserId;
   const name = user.displayName !== user.userId ? user.displayName : null;
@@ -126,6 +187,14 @@ export async function batchLookupApplicationNames(
   ];
   if (clientIds.length === 0) return new Map();
 
+  // A service's identity names a registered service, not an api_keys client
+  // (#1558); it maps to the service's name, which also serves as the
+  // performer's name in toOriginDisplay.
+  const serviceClientIds = clientIds.filter(isServiceIdentity);
+  const keyClientIds = clientIds.filter((id) => !isServiceIdentity(id));
+  const nameByClientId = await lookupServiceNames(tenantId, serviceClientIds);
+  if (keyClientIds.length === 0) return nameByClientId;
+
   // Same active-row-first, most-recent-fallback ordering as
   // lookupApplicationName above — first-wins below only picks the "best"
   // row per client id because this order guarantees it arrives first.
@@ -142,13 +211,12 @@ export async function batchLookupApplicationNames(
       .where(
         and(
           eq(apiKeys.tenantId, tenantId),
-          inArray(apiKeys.oidcClientId, clientIds),
+          inArray(apiKeys.oidcClientId, keyClientIds),
         ),
       )
       .orderBy(sql`${apiKeys.revokedAt} IS NULL DESC`, desc(apiKeys.createdAt)),
   );
 
-  const nameByClientId = new Map<string, string>();
   for (const k of keys) {
     if (!k.oidcClientId) continue;
     if (!nameByClientId.has(k.oidcClientId) && k.applicationName) {
@@ -169,7 +237,9 @@ export async function batchLookupPerformerNames(
     ...new Set(
       rows
         .filter((r) => r.originMechanism && r.originPerformerUserId)
-        .map((r) => r.originPerformerUserId as string),
+        .map((r) => r.originPerformerUserId as string)
+        // A service is named from batchLookupApplicationNames (#1558).
+        .filter((id) => !isServiceIdentity(id)),
     ),
   ];
   if (performerIds.length === 0) return new Map();
@@ -201,6 +271,11 @@ export function toOriginDisplay(
       nameByClientId.get(row.originOidcClientId) ?? "Unknown application",
     performerUserId,
     performerDisplayName:
-      performerNameByUserId.get(performerUserId) ?? performerUserId,
+      performerNameByUserId.get(performerUserId) ??
+      // A service performer's name comes from the client map (#1558).
+      (isServiceIdentity(performerUserId)
+        ? nameByClientId.get(performerUserId)
+        : undefined) ??
+      performerUserId,
   };
 }
