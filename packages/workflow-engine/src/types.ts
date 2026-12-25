@@ -129,6 +129,23 @@ export type TransitionConditionTree =
   | ActorCondition;
 
 /** What the actor rules are evaluated against; loaded inside the transition lock. */
+/**
+ * Why a person cannot take a transition (ADR-033 Decision 2). The same codes appear in the
+ * next-steps answer and in the engine's refusals, so a client never has to guess. A code always
+ * describes the caller: `CREATOR_RULE` means the creator rule is what stands in this caller's way.
+ */
+export const TRANSITION_REASON_CODES = [
+  "ROLE_MISSING",
+  "CREATOR_RULE",
+  "ASSIGNEE_RULE",
+  "PRIOR_ACTOR_RULE",
+  "CONDITION_NOT_MET",
+  "SERVICE_NOT_PERMITTED",
+  "SERVICE_NOT_PERMITTED_TERMINAL",
+] as const;
+
+export type TransitionReasonCode = (typeof TRANSITION_REASON_CODES)[number];
+
 export interface ActorContext {
   /** The acting user, or null when unidentified (automation, system). */
   actorId: string | null;
@@ -172,6 +189,12 @@ export interface TransitionRequest {
   // the outbox event so the automation worker resumes MAX_DEPTH counting from
   // here instead of resetting to 0 — see issue #120.
   depth?: number;
+  /**
+   * True on a stack that stores uploads without scanning them (SKIP_AV_SCAN). Only then does an
+   * `unscanned` file fill a required file field (ADR-033 Decision 4). The engine never reads the
+   * environment itself, so the caller says; the default is the strict reading.
+   */
+  skipAvScan?: boolean;
 }
 
 export interface StateOverrideRequest {
@@ -288,4 +311,52 @@ export interface WorkflowSlaBreachedEvent {
   state: string;
   slaHours: number;
   breachedAt: string;
+}
+
+// ── The next-steps answer (ADR-033) ───────────────────────────────────────────
+
+export type NextStepStatus = "ready" | "needs_input" | "blocked";
+
+export interface NextStepRequirement {
+  kind: "field" | "comment";
+  name?: string;
+  label?: string;
+  fieldType?: string;
+  satisfied: boolean;
+  /** A file is uploaded but still being scanned: a requirement that fixes itself, not a block. */
+  waitingForScan?: boolean;
+}
+
+/** A step the caller's role can take. A step it cannot take is never listed (ADR-033 Decision 3). */
+export interface NextStep {
+  transitionId: string;
+  label: string | null;
+  toState: string;
+  status: NextStepStatus;
+  requirements: NextStepRequirement[];
+  blockedBy: Array<{ code: TransitionReasonCode }>;
+}
+
+export interface NextStepsAnswer {
+  state: { name: string; label: string; isFinal: boolean };
+  steps: NextStep[];
+  /** Null when the state is final. */
+  waitingOn: {
+    /** The roles that can act: shown only to a caller who can take a step, else null. */
+    roles: string[] | null;
+    /** True when some step has no role restriction. */
+    anyone: boolean;
+    /** The record's assignee: shown only to a caller who can take a step. */
+    assigneeUserId: string | null;
+    /** True when a step exists that this caller's role cannot take: "waiting on someone else". */
+    someoneElse: boolean;
+  } | null;
+}
+
+export interface NextStepsCaller {
+  actorId: string | null | undefined;
+  roles: string[];
+  /** Fields this caller cannot read. A condition that reads one has one fixed answer (V7). */
+  unreadableFields?: ReadonlySet<string>;
+  skipAvScan?: boolean;
 }

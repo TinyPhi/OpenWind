@@ -82,6 +82,9 @@ const SITES: Record<string, Verdict> = {
     "audited", // reads `team_id`
   // Evaluates transition conditions against the stored fields; never returns them.
   "packages/workflow-engine/src/engine.ts": "audited",
+  // Judges conditions and required fields against the stored fields; the answer carries field names and
+  // labels and never a value, a table or the __rev key.
+  "packages/workflow-engine/src/next-steps.ts": "audited",
   // An operator demo script reading `external_ref` and two keys for existence; its output is its own log.
   "apps/api/src/scripts/vendor-approval-demo.ts": "audited",
   // Copies one named field of the referenced record, and never an engine key or a table (see lookupValue).
