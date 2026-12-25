@@ -13,6 +13,8 @@ spec: [sla-warning-point](sla-warning-point.md) (#1596, part of #1505)
 Numbering: Amendment 2 is evidence on a closing transition
 ([adr-002-amendment-2-draft](adr-002-amendment-2-draft.md)). This is Amendment 3. If another
 amendment is placed first, renumber both and their references.
+Amendment 4 is transition outcomes (`adr-002-amendment-4-draft.md`, PR #1615). Place 2, 3 and 4 together in one
+PR, in that order, so the numbers cannot collide.
 
 ## How to place it (once decided)
 

@@ -51,3 +51,13 @@
 - G-3 and G-4: a reopened work item keeps its level but leaves the closed-work count; a `sourceDone: false` after close
   shows in the timeline (owner, trust-levels Q-6).
 - S-1 and S-3: Amendment 3 computes the warning time with the breach's function; both drafts gain a placement check.
+
+### Second-round review fixes (abmish, and the re-review of `60f250d2`)
+
+- The evidence rule can no longer be gone around: a workflow with one refuses direct state writes (bulk state), an
+  automation's transition is held to it, and the admin override is the one audited exception, closing as
+  `self-reported` (owner, evidence-on-close Q-9 to Q-11).
+- "Gave" is defined: a file's giver is its uploader, a link's or reference's giver is the closer (owner, Q-12).
+- The scan check uses `isServableScanStatus`, with a `deleted` fixture; Q-3's wording matches Q-8.
+- The drafts say Amendments 2, 3 and 4 (#1615) are placed together in one PR. Repointing the ADR-012 Amendment 2
+  draft references waits for #1614 to merge.
