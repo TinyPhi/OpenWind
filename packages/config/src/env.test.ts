@@ -24,6 +24,27 @@ const MINIMAL_VALID_ENV = {
   OPENBAO_TOKEN: "dev-root-token",
 };
 
+describe("IDENTITY_PROVIDER (ADR-032 Decision 6)", () => {
+  it("defaults to zitadel, so an existing deployment keeps working", () => {
+    expect(EnvSchema.parse(MINIMAL_VALID_ENV).IDENTITY_PROVIDER).toBe(
+      "zitadel",
+    );
+  });
+
+  it("accepts zitadel and refuses any other value instead of falling back", () => {
+    expect(
+      EnvSchema.parse({ ...MINIMAL_VALID_ENV, IDENTITY_PROVIDER: "zitadel" })
+        .IDENTITY_PROVIDER,
+    ).toBe("zitadel");
+    for (const bad of ["", "oidc", "Zitadel", "none"]) {
+      expect(
+        EnvSchema.safeParse({ ...MINIMAL_VALID_ENV, IDENTITY_PROVIDER: bad })
+          .success,
+      ).toBe(false);
+    }
+  });
+});
+
 describe("SUPERSET_REDIS_URL (#728)", () => {
   it("is optional, so the cache flush is off unless configured", () => {
     expect(
