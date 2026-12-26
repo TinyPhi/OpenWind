@@ -75,6 +75,7 @@ export function AutomationWizard(): React.ReactElement {
     data.actions.some((a) => a.type === "transition"),
   );
   const [loading, setLoading] = useState(isEdit);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
@@ -107,13 +108,7 @@ export function AutomationWizard(): React.ReactElement {
           isEnabled: (rule.isEnabled as boolean | undefined) ?? true,
         });
       })
-      .catch(() => {
-        setSaveError(
-          t("automations.failedToLoadRule", {
-            defaultValue: "Failed to load rule",
-          }),
-        );
-      })
+      .catch(() => setLoadFailed(true))
       .finally(() => setLoading(false));
   }, [id, isEdit]);
 
@@ -188,6 +183,26 @@ export function AutomationWizard(): React.ReactElement {
         <p className="loader-text">
           {t("automations.loadingRule", { defaultValue: "Loading rule…" })}
         </p>
+      </div>
+    );
+  }
+
+  // Never the wizard here: it would be empty, and saving it would overwrite the real rule.
+  if (loadFailed) {
+    return (
+      <div style={{ padding: "32px 36px", maxWidth: "760px" }}>
+        <div className="alert alert-error" role="alert">
+          {t("automations.failedToLoadRule", {
+            defaultValue: "Failed to load rule",
+          })}
+        </div>
+        <Button
+          variant="secondary"
+          onClick={() => void navigate("/automations")}
+          style={{ marginTop: "16px" }}
+        >
+          ← {t("automations.back", { defaultValue: "Back" })}
+        </Button>
       </div>
     );
   }
