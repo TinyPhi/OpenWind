@@ -116,7 +116,9 @@ paused (subscription or service disabled) stays `active`, because held data is s
 
 One row per flow and category an admin was told about (R3): `tenant_id` (RLS), `flow_kind`, `flow_id`,
 `category`, `notified_at`; unique on `(tenant_id, flow_kind, flow_id, category)`. It holds no user id.
-An admin's "include" of that category, or the flow's deletion, deletes the row.
+The row is deleted in exactly two cases, each in the same transaction as the change: an admin's
+"include" of that category writes the new version (R3), or the flow's entry is retired (R4). Nothing
+else deletes it, so a notice cannot be re-armed or its sending hidden; the purge removes the rest.
 
 ### Routes (internal API; person with the `admin` role)
 
@@ -172,8 +174,11 @@ withholds the new values for that subscription.
 ✓ The tenant's admins get one in-app notice per flow and added category, the first time a payload of
 that flow carries a category its entry lacks: "new data available for <recipient>: <category>". A second
 such payload adds no notice: the first notice writes an `outbound_data_register_notices` row, and a
-notice is sent only where none exists. The admin's "include" writes a new version with the added category (R4); until then
-nothing of that category is sent.
+notice is sent only where none exists. The admin's "include" writes a new version with the added category (R4)
+and deletes that row in the same transaction; until then nothing of that category is sent.
+✓ A notice row is deleted only by that "include" or by the retirement of the flow's entry (R4). A test
+shows each case deletes the row, that no other change does, and that after an "include" a later
+release adding a further category notifies again for that category only.
 ✓ A new subscription made after the release lists every category of its event types from the start.
 
 R4: A change to what is sent or to whom writes a new version; ending a flow retires its entry.
@@ -231,8 +236,12 @@ with no tenant context a read returns nothing.
 ✓ `app_user` has SELECT and INSERT, UPDATE only on the retire columns (`status`, `retired_by`,
 `retired_by_kind`, `retired_at`, `retire_reason`), and no DELETE. The FK columns are cleared only by the
 FKs' own `ON DELETE SET NULL (column)` (Postgres 16), so `app_user` needs no UPDATE on them. An UPDATE of
-a row already `retired` is refused, except that FK clearing.
-✓ `outbound_data_register_notices` has the same RLS; `app_user` has SELECT, INSERT and DELETE on it.
+a row already `retired` is refused, except that FK clearing: the rule compares the old and new row column
+by column and allows a change only where `event_subscription_id` or `connector_installation_id` goes to
+null and every other column is unchanged. A test deletes a flow that has retired versions and finds the
+delete succeeds, every version kept, and an ordinary UPDATE of a retired row still refused.
+✓ `outbound_data_register_notices` has the same RLS; `app_user` has SELECT, INSERT and DELETE on it, the
+DELETE used only in the two cases §I names (R3).
 ✓ Both tables are in `PURGED_TENANT_TABLES` and the purge deletes its rows in `withTenantPurgeContext`;
 it deletes them before the flow rows they reference; the seed fixture has a row in each; the coverage
 guard and the full-coverage test pass. A purge of
@@ -328,16 +337,16 @@ admin recorded a country.
 
 ## §T Tasks
 
-| id  | task                                                                                                                                                                                                                                                                                                                                                                        | phase | status | depends  |
-| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ------ | -------- |
-| RG1 | Owner sign-off on Q-1 to Q-10 (done 2026-12-26, all as proposed); `/spec-review` (done 2026-12-25, blockers fixed); the owner places the ADR-015 note (Q-9 accepted)                                                                                                                                                                                                        | 0     | done   | —        |
-| RG2 | Migration: both tables (no FK to `event_subscriptions` yet), the `outbound_data_register_one_active` partial unique index, `ON DELETE SET NULL (column)` FKs, RLS, grants, the retired-row rule, analytics annotations; purge list and order, seed fixture, user-column handling; isolation tests (R7, R8)                                                                  | 1     | todo   | RG1      |
-| RG3 | Category catalog and the contract test over outbound payload schemas (V3, R2)                                                                                                                                                                                                                                                                                               | 1     | todo   | RG1      |
-| RG4 | The register's write, version and retire operations, atomic with a caller's change, with the 409 on a concurrent change and audit; tested on a fixture flow (R2, R4)                                                                                                                                                                                                        | 1     | todo   | RG2, RG3 |
-| RG5 | The send-time coverage check, null-and-record, and the "new data available" notice (with its marker row) and "include", tested on a fixture payload (R1, R3)                                                                                                                                                                                                                | 1     | todo   | RG4      |
-| RG6 | Read, details and export routes; admin-ui screen; role and isolation tests (R5, R6)                                                                                                                                                                                                                                                                                         | 1     | todo   | RG2      |
-| RG7 | `client-onboarding.md` §6.1 and §6.4 text; erasure runbook line (R8, R9)                                                                                                                                                                                                                                                                                                    | 1     | todo   | RG4      |
-| —   | Not T21: the event-subscriptions build (ES5, ES7; contract T7) adds the `event_subscription_id` FK, calls RG4 from create, update, approve and delete, and calls RG5 at each attempt. The write-back build (contract T19, #368) does the same for connector installations. The event-subscriptions spec's R9 list points at the RG3 catalog (an edit for that spec's owner) | —     | —      | RG4, RG5 |
+| id  | task                                                                                                                                                                                                                                                                                                                                                                                                                                          | phase | status | depends  |
+| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ------ | -------- |
+| RG1 | Owner sign-off on Q-1 to Q-10 (done 2026-12-26, all as proposed); `/spec-review` (done 2026-12-25, blockers fixed); the owner places the ADR-015 note (Q-9 accepted)                                                                                                                                                                                                                                                                          | 0     | done   | —        |
+| RG2 | Migration: both tables (no FK to `event_subscriptions` yet), the `outbound_data_register_one_active` partial unique index, `ON DELETE SET NULL (column)` FKs, RLS, grants, the retired-row rule (allows only the two FK columns to change to null, comparing the old and new row, so a flow delete with retired versions succeeds), analytics annotations; purge list and order, seed fixture, user-column handling; isolation tests (R7, R8) | 1     | todo   | RG1      |
+| RG3 | Category catalog and the contract test over outbound payload schemas (V3, R2)                                                                                                                                                                                                                                                                                                                                                                 | 1     | todo   | RG1      |
+| RG4 | The register's write, version and retire operations, atomic with a caller's change, with the 409 on a concurrent change and audit; tested on a fixture flow (R2, R4)                                                                                                                                                                                                                                                                          | 1     | todo   | RG2, RG3 |
+| RG5 | The send-time coverage check, null-and-record, and the "new data available" notice (with its marker row) and "include", tested on a fixture payload (R1, R3)                                                                                                                                                                                                                                                                                  | 1     | todo   | RG4      |
+| RG6 | Read, details and export routes; admin-ui screen; role and isolation tests (R5, R6)                                                                                                                                                                                                                                                                                                                                                           | 1     | todo   | RG2      |
+| RG7 | `client-onboarding.md` §6.1 and §6.4 text; erasure runbook line (R8, R9)                                                                                                                                                                                                                                                                                                                                                                      | 1     | todo   | RG4      |
+| —   | Not T21: the event-subscriptions build (ES5, ES7; contract T7) adds the `event_subscription_id` FK, calls RG4 from create, update, approve and delete, and calls RG5 at each attempt. The write-back build (contract T19, #368) does the same for connector installations. The event-subscriptions spec's R9 already points at the RG3 catalog (done in #1618)                                                                                | —     | —      | RG4, RG5 |
 
 phase gate: all unit, integration and isolation tests pass before advancing to the next phase. The
 build gets `/security-review` (#1599).
