@@ -24,6 +24,10 @@ function text(value: unknown): string | null {
   return typeof value === "string" && value !== "" ? value : null;
 }
 
+function anyText(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
+}
+
 function stringList(value: unknown): string[] {
   if (typeof value === "string") return value === "" ? [] : [value];
   if (!Array.isArray(value)) return [];
@@ -51,7 +55,12 @@ export function identityFromZitadelClaims(
     roles: roleKeysFromClaims(claims),
     audience: stringList(claims["aud"]),
     email,
-    displayName: text(claims["name"]) ?? (joined || null) ?? email ?? subject,
+    // An empty `name` or `email` claim is kept, not skipped, as the context extractors in jwks.ts do.
+    displayName:
+      anyText(claims["name"]) ??
+      (joined || null) ??
+      anyText(claims["email"]) ??
+      subject,
     authenticationMethods: stringList(claims["amr"]),
   };
 }
