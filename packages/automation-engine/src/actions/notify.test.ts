@@ -114,6 +114,25 @@ describe("executeNotifyAction", () => {
     );
   });
 
+  it("keeps the id of a rule's first action what it was before the position was part of it", async () => {
+    await executeNotifyAction(
+      dbMock as never,
+      "t-1",
+      RULE_ID,
+      EXEC_ID,
+      EVENT,
+      { recipientId: "u-target" } as never,
+      undefined,
+      "outbox-1",
+      0,
+    );
+    // sha256("t-1:rule-aaa:outbox-1:u-target"), shaped as a UUID. A retry that spans an upgrade must
+    // find the notification the first attempt saved.
+    expect((insertedRows[0]?.values as { id?: string })?.id).toBe(
+      "f90a3426-db53-4da5-87ea-ca7e2eb12088",
+    );
+  });
+
   it("falls back to execId when no outboxEventId — same execId still stable", async () => {
     await executeNotifyAction(dbMock as never, "t-1", RULE_ID, EXEC_ID, EVENT, {
       recipientId: "u-target",

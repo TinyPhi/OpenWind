@@ -183,7 +183,9 @@ export async function executeAutomationRules(
 
       try {
         await txDb.transaction(async (ruleTx) => {
-          for (const action of rule.actions as ActionConfig[]) {
+          for (const [actionIndex, action] of (
+            rule.actions as ActionConfig[]
+          ).entries()) {
             const skipped = await runAction(
               ruleTx,
               tenantId,
@@ -192,6 +194,7 @@ export async function executeAutomationRules(
               execRow.id,
               event,
               action,
+              actionIndex,
               depth,
               redis,
               outboxEventId,
@@ -317,6 +320,7 @@ async function runAction(
   execId: string,
   event: TriggerEvent,
   action: ActionConfig,
+  actionIndex: number,
   depth: number,
   redis?: Redis,
   outboxEventId?: string,
@@ -345,6 +349,7 @@ async function runAction(
           event,
           action.config,
           outboxEventId,
+          actionIndex,
         );
         break;
       case "set_field":
