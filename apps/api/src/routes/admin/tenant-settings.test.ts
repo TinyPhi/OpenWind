@@ -64,8 +64,11 @@ vi.mock("@platform/audit", () => ({
   writeAuditEntry: (...args: unknown[]) => mockAudit(...args),
 }));
 
-const { getTenantSettingsHandler, updateTenantSettingsHandler } =
-  await import("./tenant-settings.js");
+const {
+  canonicalizeTimezone,
+  getTenantSettingsHandler,
+  updateTenantSettingsHandler,
+} = await import("./tenant-settings.js");
 
 function makeApp() {
   const app = new Hono<{ Variables: { auth: AuthContext } }>();
@@ -262,6 +265,38 @@ describe("PATCH /admin/tenant-settings", () => {
         data: { defaultTimezone: tz, memberDetailsVisible: true },
       });
     }
+  });
+
+  it.each([
+    "America/Port-au-Prince",
+    "Africa/Dar_es_Salaam",
+    "Antarctica/McMurdo",
+    "Antarctica/DumontDUrville",
+    "Europe/Isle_of_Man",
+  ])("keeps the spelling of %s, whatever case it is sent in", async (zone) => {
+    for (const sent of [zone, zone.toLowerCase(), zone.toUpperCase()]) {
+      storedSetting = { defaultTimezone: null };
+      const res = await makeApp().request("/admin/tenant-settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ defaultTimezone: sent }),
+      });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ data: { defaultTimezone: zone } });
+    }
+  });
+
+  it("never swaps a zone's name for another one", () => {
+    const names = [
+      ...Intl.supportedValuesOf("timeZone"),
+      "Asia/Kolkata",
+      "Asia/Calcutta",
+      "Europe/Kyiv",
+      "America/Argentina/Buenos_Aires",
+    ];
+    expect(names.map((n) => canonicalizeTimezone(n.toLowerCase()))).toEqual(
+      names,
+    );
   });
 
   it("rejects inverted Etc/GMT timezone identifiers", async () => {
