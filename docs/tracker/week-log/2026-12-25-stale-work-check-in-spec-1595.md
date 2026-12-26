@@ -42,6 +42,9 @@
   - owner's decision (2026-12-25): creation, a bulk state change and an admin override each set
     `last_activity_at` and clear the flag (R1, Q-8).
 - Merged main; the specs README conflict kept main's rows and this spec's `approved` row.
+- Follow-up after PR #1617 merged (round-8 review, G-1): the "half the SLA" default could fall under the
+  1-hour minimum. Owner's decision (2026-12-25): a computed default under 1 hour is raised to 1 hour; a new R1
+  criterion covers it.
 
 ## Not done
 
