@@ -66,6 +66,22 @@ describe("TicketLabelsPanel", () => {
     expect(screen.queryAllByText("Urgent")).toHaveLength(1);
   });
 
+  it("offers labels after the first page of the label list too", async () => {
+    mockFetchWithAuth.mockImplementation((...args: unknown[]) => {
+      const url = String(args[0]);
+      if (!url.includes("/admin/labels")) return Promise.resolve({ data: [] });
+      return Promise.resolve(
+        url.includes("cursor=label-2")
+          ? { data: [{ id: "label-3", name: "Newest", color: "#16a34a" }] }
+          : { data: AVAILABLE_LABELS, meta: { nextCursor: "label-2" } },
+      );
+    });
+    render(<TicketLabelsPanel ticketId="ticket-1" />);
+
+    fireEvent.click(screen.getByText("+ Add label"));
+    expect(await screen.findByText("Newest")).toBeTruthy();
+  });
+
   it("assigns a label and refreshes the list", async () => {
     mockFetchWithAuth.mockResolvedValueOnce({ data: [] });
     mockFetchWithAuth.mockResolvedValueOnce({ data: AVAILABLE_LABELS });

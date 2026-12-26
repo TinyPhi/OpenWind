@@ -22,6 +22,7 @@ import {
 } from "@platform/ui";
 import { useTranslation } from "react-i18next";
 import { fetchWithAuth, API_URL } from "../../lib/api.js";
+import { fetchAllPages } from "../../lib/fetch-all-pages.js";
 import { showAlert } from "../../components/global-alert-dialog.js";
 import { SearchableMultiSelect } from "../../components/searchable-multi-select.js";
 import { useModal } from "../../hooks/use-modal.js";
@@ -64,8 +65,8 @@ export function TeamsPage(): React.ReactElement {
 
   const refresh = useCallback((): void => {
     setLoading(true);
-    fetchWithAuth(`${API_URL}/admin/teams`)
-      .then((res) => setTeams((res as { data: Team[] }).data))
+    fetchAllPages<Team>("/admin/teams")
+      .then(setTeams)
       .catch(() => showAlert(t("teams.failedToLoad")))
       .finally(() => setLoading(false));
   }, []);

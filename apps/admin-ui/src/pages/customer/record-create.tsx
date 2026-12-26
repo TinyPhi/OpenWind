@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { fetchWithAuth, API_URL } from "../../lib/api.js";
+import { fetchAllPages } from "../../lib/fetch-all-pages.js";
 import { FieldInput } from "../../components/field-input.js";
 import { useEntityTypes } from "../../entity-type-context.js";
 import { useFileUpload } from "../../hooks/use-file-upload.js";
@@ -620,9 +621,9 @@ export function CustomerRecordCreate(): React.ReactElement {
         `${API_URL}/workflows?${new URLSearchParams({ entityTypeId }).toString()}`,
       ),
       fetchWithAuth(`${API_URL}/users`),
-      fetchWithAuth(`${API_URL}/admin/teams`),
+      fetchAllPages<TeamOption>("/admin/teams"),
     ])
-      .then(([fieldsRes, wfRes, usersRes, teamsRes]) => {
+      .then(([fieldsRes, wfRes, usersRes, allTeams]) => {
         if (cancelled) return;
         // Engine-written fields are never filled in by hand, and virtual fields (helpdesk's
         // severity) have their own built-in control.
@@ -652,8 +653,7 @@ export function CustomerRecordCreate(): React.ReactElement {
         }
         const usrs = (usersRes as { data?: UserOption[] }).data ?? [];
         setUsers(usrs);
-        const tms = (teamsRes as { data?: TeamOption[] }).data ?? [];
-        setTeams(tms);
+        setTeams(allTeams);
       })
       .catch((err: unknown) => {
         if (!cancelled)

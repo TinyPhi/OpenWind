@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { fetchWithAuth, API_URL } from "../lib/api.js";
+import { fetchAllPages } from "../lib/fetch-all-pages.js";
 import { showAlert } from "./global-alert-dialog.js";
 import { useOutsideClick } from "../hooks/use-outside-click.js";
 
@@ -51,10 +52,10 @@ export function TicketLabelsPanel({
     refresh();
     if (!canManage) return;
     const requestId = requestIdRef.current;
-    fetchWithAuth(`${API_URL}/admin/labels`)
-      .then((res) => {
+    fetchAllPages<AvailableLabel>("/admin/labels")
+      .then((rows) => {
         if (requestId !== requestIdRef.current) return;
-        setAvailable((res as { data: AvailableLabel[] }).data);
+        setAvailable(rows);
       })
       .catch(() => undefined);
   }, [refresh, canManage]);

@@ -145,7 +145,7 @@ describe("RosterPage schedule modal — team first, members only", () => {
   function routeFetch(): void {
     mockFetchWithAuth.mockImplementation((...args: unknown[]) => {
       const url = String(args[0]);
-      if (url.endsWith("/admin/teams"))
+      if (url.includes("/admin/teams?"))
         return Promise.resolve({ data: [TEAM_WITH_MEMBERS, TEAM_EMPTY] });
       if (url.endsWith("/admin/members"))
         return Promise.resolve({ data: [ADA, BEN, CARA] });
@@ -268,7 +268,7 @@ describe("RosterPage repeating roster (oncall-team-rotation R4, R9)", () => {
   function routeFetch(): void {
     mockFetchWithAuth.mockImplementation((...args: unknown[]) => {
       const url = String(args[0]);
-      if (url.endsWith("/admin/teams"))
+      if (url.includes("/admin/teams?"))
         return Promise.resolve({ data: [TEAM_WITH_MEMBERS, TEAM_EMPTY] });
       if (url.endsWith("/admin/members"))
         return Promise.resolve({ data: [ADA, BEN] });

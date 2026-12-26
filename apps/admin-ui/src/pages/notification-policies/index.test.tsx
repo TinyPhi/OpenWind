@@ -69,6 +69,36 @@ describe("NotificationPoliciesPage", () => {
     ).toBe(true);
   });
 
+  it("lists policies, and names their teams, after the first page too", async () => {
+    mockFetchWithAuth.mockImplementation((...args: unknown[]) => {
+      const url = String(args[0]);
+      if (url.includes("cursor=policy-1"))
+        return Promise.resolve({
+          data: [{ ...POLICY_A, id: "policy-2", teamId: "t2" }],
+        });
+      if (url.includes("cursor=team-1"))
+        return Promise.resolve({ data: [{ id: "t2", name: "Late Team" }] });
+      if (url.includes("/admin/notification-policies"))
+        return Promise.resolve({
+          data: [POLICY_A],
+          meta: { nextCursor: "policy-1" },
+        });
+      if (url.includes("/admin/teams"))
+        return Promise.resolve({
+          data: [TEAM_A],
+          meta: { nextCursor: "team-1" },
+        });
+      return Promise.resolve({ data: [WORKFLOW_A] });
+    });
+    renderPage();
+
+    await waitFor(() =>
+      expect(
+        screen.getAllByText("Late Team").some((el) => el.tagName === "TD"),
+      ).toBe(true),
+    );
+  });
+
   it("shows an empty state when there are no policies", async () => {
     mockFetchWithAuth.mockResolvedValueOnce({ data: [] });
     mockFetchWithAuth.mockResolvedValueOnce({ data: [] });

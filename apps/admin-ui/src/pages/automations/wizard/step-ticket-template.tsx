@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { fetchWithAuth, API_URL } from "../../../lib/api.js";
+import { fetchAllPages } from "../../../lib/fetch-all-pages.js";
 import { useUsers } from "../../../lib/use-users.js";
 import {
   MAX_DUE_DAYS,
@@ -16,18 +17,30 @@ type AssignMode = "owner" | "user" | "team";
 
 type LoadState = "loading" | "ready" | "failed";
 
-function useOptions<T>(path: string | null): { items: T[]; state: LoadState } {
+async function loadActiveWorkflows(): Promise<WorkflowOption[]> {
+  const res = await fetchWithAuth(`${API_URL}/workflows?activeOnly=true`);
+  return (res as { data: WorkflowOption[] }).data;
+}
+
+function loadTeams(): Promise<TeamOption[]> {
+  return fetchAllPages<TeamOption>("/admin/teams");
+}
+
+/** `load` must be a stable function: a new one on each render would load again each time. */
+function useOptions<T>(load: (() => Promise<T[]>) | null): {
+  items: T[];
+  state: LoadState;
+} {
   const [items, setItems] = useState<T[]>([]);
   const [state, setState] = useState<LoadState>("loading");
   useEffect(() => {
-    if (!path) return;
+    if (!load) return;
     let cancelled = false;
     setState("loading");
-    fetchWithAuth(`${API_URL}${path}`).then(
-      (res) => {
+    load().then(
+      (rows) => {
         if (cancelled) return;
-        // Every list route answers with the { data: T[] } envelope.
-        setItems((res as { data: T[] }).data);
+        setItems(rows);
         setState("ready");
       },
       () => {
@@ -39,7 +52,7 @@ function useOptions<T>(path: string | null): { items: T[]; state: LoadState } {
     return () => {
       cancelled = true;
     };
-  }, [path]);
+  }, [load]);
   return { items, state };
 }
 
@@ -76,12 +89,10 @@ export function TicketTemplateConfig({
   onChange: (patch: Record<string, unknown>) => void;
 }): React.ReactElement {
   const { t } = useTranslation();
-  const { items: workflows, state: workflowsState } =
-    useOptions<WorkflowOption>(
-      type === "create_entity" ? "/workflows?activeOnly=true" : null,
-    );
-  const { items: teams, state: teamsState } =
-    useOptions<TeamOption>("/admin/teams");
+  const { items: workflows, state: workflowsState } = useOptions(
+    type === "create_entity" ? loadActiveWorkflows : null,
+  );
+  const { items: teams, state: teamsState } = useOptions(loadTeams);
   const { users, loading: usersLoading, error: usersError } = useUsers();
 
   const template = templateOf(config);

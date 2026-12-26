@@ -428,13 +428,13 @@ export function ScheduleRulesPage(): React.ReactElement {
       fetchAllPages<ScheduleRule>("/admin/schedule-rules"),
       fetchWithAuth(`${API_URL}/workflows`),
       fetchWithAuth(`${API_URL}/users`),
-      fetchWithAuth(`${API_URL}/admin/teams`),
+      fetchAllPages<TeamOption>("/admin/teams"),
     ])
-      .then(([allRules, workflowsRes, usersRes, teamsRes]) => {
+      .then(([allRules, workflowsRes, usersRes, allTeams]) => {
         setRules(allRules);
         setWorkflows((workflowsRes as { data?: WorkflowOption[] }).data ?? []);
         setUsers((usersRes as { data?: UserOption[] }).data ?? []);
-        setTeams((teamsRes as { data?: TeamOption[] }).data ?? []);
+        setTeams(allTeams);
       })
       .catch(() => showAlert(t("scheduleRules.failedToLoad")))
       .finally(() => setLoading(false));

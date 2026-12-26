@@ -21,6 +21,7 @@ import {
   AlertDialogCancel,
 } from "@platform/ui";
 import { fetchWithAuth, API_URL } from "../../lib/api.js";
+import { fetchAllPages } from "../../lib/fetch-all-pages.js";
 import { showAlert } from "../../components/global-alert-dialog.js";
 import {
   CircleActionButton,
@@ -141,14 +142,13 @@ export function RosterPage(): React.ReactElement {
 
   useEffect(() => {
     Promise.all([
-      fetchWithAuth(`${API_URL}/admin/teams`),
+      fetchAllPages<Team>("/admin/teams"),
       // Admin-only endpoint for on-call assignee pickers (PR #602 review,
       // BLOCKER-1) -- separate from GET /users, the @mention picker. Returns
       // admin, agent and "user" (employee) members.
       fetchWithAuth(`${API_URL}/admin/members`),
     ])
-      .then(([teamsRes, usersRes]) => {
-        const teamRows = (teamsRes as { data: Team[] }).data;
+      .then(([teamRows, usersRes]) => {
         setTeams(teamRows);
         setUsers((usersRes as { data: TenantUser[] }).data);
         setSelectedTeamId((prev) => prev || (teamRows[0]?.id ?? ""));
