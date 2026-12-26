@@ -17,15 +17,17 @@ one and its references here, in the spec and in `docs/specs/README.md`.
 
 ## How to place it (once decided)
 
-1. Append the section below to the end of ADR-002, after the last placed amendment.
-2. In ADR-002's header, add `Amendment 4 (<date>, Proposed)` to **Amended by:**.
-3. In `docs/decisions/README.md`, add 4 to ADR-002's **Amended by** cell (marked Proposed), and add a row to
+1. Settle the spec's Q-9 first (who is told when a flag is cleared for a key with no recorded creator).
+   If the answer adds recipients for that case, add them to D3's notice sentence before placing.
+2. Append the section below to the end of ADR-002, after the last placed amendment.
+3. In ADR-002's header, add `Amendment 4 (<date>, Proposed)` to **Amended by:**.
+4. In `docs/decisions/README.md`, add 4 to ADR-002's **Amended by** cell (marked Proposed), and add a row to
    the decisions log for the placement.
-4. Nothing to change outside ADR-002: ADR-012 Amendment 2 C2 and the integration contract's D9, R6 and V6
+5. Nothing to change outside ADR-002: ADR-012 Amendment 2 C2 and the integration contract's D9, R6 and V6
    already say that an unlabelled transition into a terminal state is deciding (D2 below) and that no
    transition into a terminal state is service-permitted, whatever its outcome (D3) (placed in #1614).
-5. Run `pnpm check-adr-references`.
-6. Change the spec's `adr:` line and Q-6 to point at the placed amendment, and delete this file.
+6. Run `pnpm check-adr-references`.
+7. Change the spec's `adr:` line and Q-6 to point at the placed amendment, and delete this file.
 
 ---
 
@@ -73,7 +75,7 @@ No transition into a terminal state is ever service-permitted, whatever its outc
 transition is either. A save that sets a deciding outcome on a flagged transition clears the flag, is
 audited, and notifies the API key expiry notice's recipients for each service key that holds
 `transition` (the key's creator, and the tenant's current admins only when the creator is no longer an
-admin; for a key with no recorded creator, spec Q-9 is open); a save that sets a
+admin); a save that sets a
 deciding outcome and the flag together is refused with 422. Each tenant's admins can list the transitions
 flagged service-permitted, and those cleared, with when and by whom.
 

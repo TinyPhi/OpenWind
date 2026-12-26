@@ -45,6 +45,8 @@
   Amendment 4 draft and this log said 2026-12-26 by mistake. Corrected.
 - New owner question Q-9: who is told when a flag is cleared for a service key with no recorded creator (the
   expiry worker skips those). Proposed: the tenant's current admins. It gates T4's notice only.
+- Review of #1650: the Amendment 4 draft no longer points at the open Q-9; its placing steps say to settle Q-9
+  first. The specs README row says Q-9 is open.
 
 ## Not done
 
