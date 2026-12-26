@@ -48,6 +48,8 @@
   scheduler check, and half the SLA is clock time.
   abmish's optional point on approval: owner's decision (2026-12-26) that a stale item back inside its interval
   after a longer SLA or `staleAfter` is cleared at the next check, with the reason in the timeline.
+  abmish's re-review: the tick also reads rows already flagged stale (Q-8, T2), so that flag can clear. A
+  shortened SLA can flag many items at once; owner's decision (2026-12-26) that the burst of check-ins is intended.
 
 ## Not done
 
