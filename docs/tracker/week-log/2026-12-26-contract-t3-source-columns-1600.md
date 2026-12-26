@@ -20,6 +20,10 @@
   carry, as the canvas save and module seeds do when they delete and re-add a step. Deleting a step leaves its items'
   `closed_at` unchanged, because reopening them there would make a delete-and-re-add-as-final save collide on the
   unique index, which cannot be deferred.
+- Principal review (#1656): isolation tests for a bulk state move and a restore that would reopen a pair (both refused
+  whole, nothing changed); the bulk route's all-or-nothing 409 and the approximate backfilled `closed_at` are stated in
+  T17; the Locking note counts the 0121 reporting trigger the backfill runs per row; PR B's T3i now decides which roles
+  read `external_ref` and `source_url`.
 - Tests: isolation test `source-block-closed-at.isolation.test.ts` (every state path, the index, RLS, the CHECK);
   unit tests for the engine error and the three handlers.
 

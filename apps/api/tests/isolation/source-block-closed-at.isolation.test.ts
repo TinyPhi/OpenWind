@@ -18,6 +18,7 @@ import {
   createEntityType,
   createEntity,
   bulkSetState,
+  restoreEntity,
 } from "@platform/entity-engine";
 import {
   createWorkflow,
@@ -395,6 +396,52 @@ describe("one open work item per source pair (V3, R2)", () => {
       ),
     ).toBe("SOURCE_REF_OPEN");
     expect((await row(TENANT, closed))?.closedAt).toBeInstanceOf(Date);
+  });
+});
+
+describe("other state writes that can reopen a pair", () => {
+  it("refuses a whole bulk state move when one item in it would reopen a pair, and moves none", async () => {
+    const pair = { system: "svc-bulk", ref: REF };
+    const colliding = await workItem(TENANT, wf, pair, "closed");
+    await workItem(TENANT, wf, pair);
+    const bystander = await workItem(TENANT, wf, null, "closed");
+
+    expect(
+      await codeOf(
+        withTenantContext(TENANT, (tx) =>
+          bulkSetState(
+            tx,
+            TENANT,
+            [
+              { id: bystander, state: "open" },
+              { id: colliding, state: "open" },
+            ],
+            caller.userId,
+          ),
+        ),
+      ),
+    ).toBe("23505");
+    expect((await row(TENANT, colliding))?.currentState).toBe("closed");
+    expect((await row(TENANT, bystander))?.currentState).toBe("closed");
+  });
+
+  it("refuses restoring an archived open item whose pair has another open item, and leaves it archived", async () => {
+    const pair = { system: "svc-restore", ref: REF };
+    const archived = await workItem(TENANT, wf, pair);
+    await withTenantContext(TENANT, (tx) =>
+      tx
+        .update(entityInstances)
+        .set({ deletedAt: new Date() })
+        .where(eq(entityInstances.id, archived)),
+    );
+    await workItem(TENANT, wf, pair);
+
+    expect(
+      await codeOf(
+        withTenantContext(TENANT, (tx) => restoreEntity(tx, TENANT, archived)),
+      ),
+    ).toBe("23505");
+    expect((await row(TENANT, archived))?.deletedAt).toBeInstanceOf(Date);
   });
 });
 

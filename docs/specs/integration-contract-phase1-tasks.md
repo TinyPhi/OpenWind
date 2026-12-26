@@ -41,7 +41,7 @@ is a database constraint.
 | T3f  | `source` block on `POST /api/v1/tickets` (Zod, §I shapes); `sourceSystem` from the caller's `source_slug`, a different one sent is 422 naming it; partner key with a block, or a service with no slug, 422 `SOURCE_NOT_REGISTERED`; a service create without a block 422 naming `source` | R1          | todo   |
 | T3g  | `contractVersion` check, 422 `CONTRACT_VERSION_UNSUPPORTED` naming the supported versions                                                                                                                                                                                                | R11         | todo   |
 | T3h  | Duplicate open pair: 409 `SOURCE_REF_OPEN` with the existing id, scoped to the caller's own source, tenant and workflow; idempotent retries unchanged                                                                                                                                    | R2          | todo   |
-| T3i  | Read returns the source block on the ticket read and list routes; error codes in the error handler; isolation tests for the routes                                                                                                                                                       | R1, R15     | todo   |
+| T3i  | Read returns the source block on the ticket read and list routes; error codes in the error handler; isolation tests for the routes. Decide and test which roles (customer, agent, partner) may read `external_ref` and `source_url`, rather than inheriting PR A's search select         | R1, R15     | todo   |
 
 `summary` is accepted on create only once PR D lands; until then a create that sends one is 422.
 

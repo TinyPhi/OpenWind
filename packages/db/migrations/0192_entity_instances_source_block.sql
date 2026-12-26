@@ -55,7 +55,11 @@
 --   - ADD CONSTRAINT ... CHECK takes ACCESS EXCLUSIVE and scans the table to validate; every existing
 --     row has all seven columns NULL, so it passes. The runner applies every pending file in one
 --     transaction, so NOT VALID + VALIDATE would not shorten the hold.
---   - The backfill UPDATE takes row locks on the items in a terminal state only (it has a WHERE).
+--   - The backfill UPDATE takes row locks on the items in a terminal state only (it has a WHERE). Each
+--     row it writes also runs entity_instances_set_reporting_projections (0121, BEFORE INSERT OR UPDATE
+--     with no column list), so its time grows with the number of closed items, all inside the run's
+--     hold of ACCESS EXCLUSIVE from ADD COLUMN. If a deployment has many closed items, check the count
+--     first (SELECT count(*) of the backfill's WHERE) and deploy at a quiet time.
 --   - CREATE TRIGGER takes SHARE ROW EXCLUSIVE, catalogue only.
 --   - CREATE UNIQUE INDEX takes SHARE (writes wait, reads do not) while it builds; the predicate
 --     excludes every existing row (source_system IS NULL), but the build still scans the table.
