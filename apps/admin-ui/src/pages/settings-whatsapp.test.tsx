@@ -6,6 +6,7 @@ import {
   fireEvent,
   cleanup,
 } from "@testing-library/react";
+import { i18n } from "../i18n.js";
 
 /**
  * Settings → Notifications: the admin's WhatsApp switch for the whole
@@ -16,6 +17,7 @@ const state = vi.hoisted(() => ({
   roles: ["admin"] as string[],
   orgEnabled: true,
   hasCredentials: true,
+  serverAvailable: true,
   ticketName: false,
   puts: [] as unknown[],
   ticketNamePuts: [] as unknown[],
@@ -55,7 +57,7 @@ vi.mock("../lib/api.js", () => ({
       return Promise.resolve({
         data: {
           enabled: state.orgEnabled && state.hasCredentials,
-          serverAvailable: true,
+          serverAvailable: state.serverAvailable,
           credentials: state.hasCredentials
             ? {
                 provider: "nms",
@@ -90,6 +92,7 @@ beforeEach(() => {
   state.roles = ["admin"];
   state.orgEnabled = true;
   state.hasCredentials = true;
+  state.serverAvailable = true;
   state.ticketName = false;
   state.puts = [];
   state.ticketNamePuts = [];
@@ -204,5 +207,66 @@ describe("Settings → Notifications: ticket name in WhatsApp alerts (ADR-025 OQ
     expect(
       screen.queryByLabelText("Include the ticket name in WhatsApp alerts"),
     ).toBeNull();
+  });
+});
+
+describe("Settings → Notifications: WhatsApp rows in another language (#1412)", () => {
+  beforeEach(async () => {
+    i18n.addResourceBundle("de", "common", {
+      whatsappSettings: {
+        orgTitle: "[orgTitle]",
+        orgServerUnavailable: "[orgServerUnavailable]",
+        orgNeedsProvider: "[orgNeedsProvider]",
+        orgOn: "[orgOn]",
+        orgOff: "[orgOff]",
+        orgSaveFailed: "[orgSaveFailed]",
+        ticketName: "[ticketName]",
+        ticketNameOn: "[ticketNameOn]",
+        ticketNameOff: "[ticketNameOff]",
+      },
+    });
+    await i18n.changeLanguage("de");
+  });
+
+  afterEach(async () => {
+    cleanup();
+    await i18n.changeLanguage("en");
+    i18n.removeResourceBundle("de", "common");
+  });
+
+  it("shows the switch rows from the translations, on and off", async () => {
+    await openNotifications();
+    const org = await screen.findByLabelText("[orgTitle]");
+    expect(screen.getByText("[orgTitle]")).toBeTruthy();
+    expect(screen.getByText("[orgOn]")).toBeTruthy();
+
+    const ticketName = await screen.findByLabelText("[ticketName]");
+    expect(screen.getByText("[ticketName]")).toBeTruthy();
+    expect(screen.getByText("[ticketNameOff]")).toBeTruthy();
+    fireEvent.click(ticketName);
+    expect(await screen.findByText("[ticketNameOn]")).toBeTruthy();
+
+    fireEvent.click(org);
+    expect(await screen.findByText("[orgOff]")).toBeTruthy();
+  });
+
+  it("says from the translations that saving failed when the API gives no message", async () => {
+    state.putError = "";
+    await openNotifications();
+    fireEvent.click(await screen.findByLabelText("[orgTitle]"));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "[orgSaveFailed]",
+    );
+  });
+
+  it("says from the translations why the organisation switch is unavailable", async () => {
+    state.hasCredentials = false;
+    await openNotifications();
+    expect(await screen.findByText("[orgNeedsProvider]")).toBeTruthy();
+    cleanup();
+
+    state.serverAvailable = false;
+    await openNotifications();
+    expect(await screen.findByText("[orgServerUnavailable]")).toBeTruthy();
   });
 });
