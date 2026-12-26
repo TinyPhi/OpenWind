@@ -129,19 +129,33 @@ export function NotificationBell(): React.ReactElement {
     }
   }, [nextCursor, loadingMore]);
 
-  async function handleMarkAllRead(): Promise<void> {
-    setItems((prev) => prev.map((n) => ({ ...n, read: true })));
-    await markAllNotificationsRead();
+  // Shown as read at once; when the server refuses, they go back to unread so the bell never
+  // claims something the next page load would undo.
+  async function markRead(
+    unread: NotificationItem[],
+    save: () => Promise<void>,
+  ): Promise<void> {
+    const ids = new Set(unread.map((n) => n.id));
+    const setRead = (read: boolean): void =>
+      setItems((prev) => prev.map((n) => (ids.has(n.id) ? { ...n, read } : n)));
+    setRead(true);
+    try {
+      await save();
+    } catch {
+      setRead(false);
+    }
   }
 
-  async function handleClick(n: NotificationItem): Promise<void> {
+  function handleMarkAllRead(): void {
+    void markRead(
+      items.filter((n) => !n.read),
+      markAllNotificationsRead,
+    );
+  }
+
+  function handleClick(n: NotificationItem): void {
     setOpen(false);
-    if (!n.read) {
-      setItems((prev) =>
-        prev.map((x) => (x.id === n.id ? { ...x, read: true } : x)),
-      );
-      await markNotificationRead(n.id);
-    }
+    if (!n.read) void markRead([n], () => markNotificationRead(n.id));
     if (n.link) void navigate(n.link);
   }
 
@@ -222,7 +236,7 @@ export function NotificationBell(): React.ReactElement {
               {t("notificationBell.notifications")}
             </span>
             <button
-              onClick={() => void handleMarkAllRead()}
+              onClick={handleMarkAllRead}
               style={{
                 fontSize: "12px",
                 color: "var(--accent-primary)",
@@ -254,7 +268,7 @@ export function NotificationBell(): React.ReactElement {
               return (
                 <button
                   key={n.id}
-                  onClick={() => void handleClick(n)}
+                  onClick={() => handleClick(n)}
                   style={{
                     display: "block",
                     width: "100%",
