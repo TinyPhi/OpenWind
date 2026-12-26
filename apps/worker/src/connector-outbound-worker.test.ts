@@ -291,7 +291,7 @@ function baseJob(overrides: Record<string, unknown> = {}) {
   return {
     id: "job-1",
     attemptsMade: 0,
-    opts: { attempts: 11 },
+    opts: { attempts: 12 },
     data: {
       tenantId: "tenant-1",
       connectorId: CONNECTOR_ID,
@@ -458,7 +458,7 @@ describe("connector-outbound-worker: kill switch (issue #367)", () => {
     installationRows = [{ disabledAt: new Date() }];
     entityFieldRows = [{ name: "email", sensitivity: "pii" }];
     const job = baseJob({ entityTypeId: "ticket-type-1" });
-    job.attemptsMade = 10; // attempt 11 of 11 (opts.attempts = 11) — the last one.
+    job.attemptsMade = 11; // attempt 12 of 12 (opts.attempts = 12) — the last one.
 
     await expect(capturedProcessor!(job)).rejects.toThrow(/disabled/);
 
@@ -541,7 +541,7 @@ describe("connector-outbound-worker: retry vs exhaustion", () => {
     // deterministic failure to exercise the non-final-attempt path.
     await expect(capturedProcessor!(baseJob())).rejects.toThrow();
 
-    // attemptsMade: 0 means this is attempt 1 of 11 — not the last attempt.
+    // attemptsMade: 0 means this is attempt 1 of 12 — not the last attempt.
     expect(mockUpdateSet).toHaveBeenCalledWith(
       expect.objectContaining({ status: "failed" }),
     );
@@ -552,7 +552,7 @@ describe("connector-outbound-worker: retry vs exhaustion", () => {
 
   it("marks the final attempt as 'exhausted' and writes a dead_letter_events row", async () => {
     const job = baseJob();
-    job.attemptsMade = 10; // attempt 11 of 11 (opts.attempts = 11) — the last one.
+    job.attemptsMade = 11; // attempt 12 of 12 (opts.attempts = 12) — the last one.
 
     await expect(capturedProcessor!(job)).rejects.toThrow();
 
@@ -564,7 +564,7 @@ describe("connector-outbound-worker: retry vs exhaustion", () => {
       expect.objectContaining({
         tenantId: "tenant-1",
         eventType: "connector.ticket.created",
-        attemptCount: 11,
+        attemptCount: 12,
       }),
     );
   });
@@ -575,7 +575,7 @@ describe("connector-outbound-worker: retry vs exhaustion", () => {
     responseStatus = 500; // non-2xx — fails at the deliver() step, i.e. AFTER Step 4 (redact) ran
 
     const job = baseJob({ entityTypeId: "entity-type-1" });
-    job.attemptsMade = 10; // last attempt
+    job.attemptsMade = 11; // last attempt
 
     await expect(capturedProcessor!(job)).rejects.toThrow(/non-2xx/);
 
@@ -589,7 +589,7 @@ describe("connector-outbound-worker: retry vs exhaustion", () => {
 
   it("dead-letters withTenantContext (RLS-scoped), not a bare superuser insert", async () => {
     const job = baseJob();
-    job.attemptsMade = 10;
+    job.attemptsMade = 11;
 
     await expect(capturedProcessor!(job)).rejects.toThrow();
 
