@@ -44,7 +44,8 @@
 - Merged main; the specs README conflict kept main's rows and this spec's `approved` row.
 - Follow-up after PR #1617 merged (round-8 review, G-1): the "half the SLA" default could fall under the
   1-hour minimum. Owner's decision (2026-12-25): a computed default under 1 hour is raised to 1 hour; a new R1
-  criterion covers it.
+  criterion covers it. Review of PR #1648 (S-1, S-2): the default is worked out from the current SLA at each
+  scheduler check, and half the SLA is clock time.
 
 ## Not done
 
