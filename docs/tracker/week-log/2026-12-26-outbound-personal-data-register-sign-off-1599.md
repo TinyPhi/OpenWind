@@ -20,6 +20,11 @@
   on a concurrent change. A flow with no entry whose event types first gain a category gets a notice, and "include"
   writes its first entry (R3, §I, RG5, RG6, notices test). No owner decision changed: both follow Q-3 and V5.
 
+## Re-review (07:08) S-1
+
+- The spec says "redacts" (`[REDACTED]`, no pseudonym kept) for the register's actor columns, not "pseudonymises". The
+  same word in the ADR-015 note is the owner's to change; a patch is ready for them.
+
 ## Next
 
 - abmish re-reviews PR #1649.
