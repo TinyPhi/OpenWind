@@ -119,6 +119,9 @@ table's `connector_id` points at the connector catalogue.
 marker beside `delivered_at`, which stays the automations' marker. Fan-out sets it in the same transaction
 that writes the event's delivery rows; a row with it empty is picked up again. A partial index on rows where
 it is empty keeps the scan cheap. Outbox retention does not delete a row before both markers are set.
+Fan-out sets the marker on **every** row it handles, whether or not any subscription matched (a tenant
+with no subscriptions has its rows marked as soon as fan-out sees them), and the migration that adds the
+column sets it on every existing row, so the index starts empty and history is never fanned out.
 
 **`work_item_event_sequences`**, `-- analytics: excluded (delivery bookkeeping)`: `tenant_id`, `work_item_id` (PK together),
 `last_sequence` bigint.
@@ -221,7 +224,9 @@ returns 201 with the secret; a later read never contains it. Status is `active`.
 contract version gets 422 `CONTRACT_VERSION_UNSUPPORTED`.
 ✓ An admin subscription with no `registeredServiceId` receives matching events for every work item
 in the tenant; one with a workflow list receives only those workflows' items (Q-2). A workflow id of
-another tenant, or one that does not exist, returns 422 and stores nothing.
+another tenant, or one that does not exist, returns 422 and stores nothing, on create and on every update
+(`PATCH`) that sets the list. A workflow deleted later stays in the list and matches nothing; the
+subscription's read shows it as a deleted workflow so an admin can remove it.
 ✓ An admin may create the one subscription of a registered service by naming it; it is then scoped as
 in R3. A second one for the same service returns 409 `SUBSCRIPTION_LIMIT_REACHED`.
 ✓ A tenant has at most 10 subscriptions without a registered service (a fixed limit in code); the 11th
@@ -269,7 +274,11 @@ unchanged).
 retried, and an outbox event is never marked done for subscriptions until its delivery rows exist. The
 automations' and the subscriptions' progress are recorded separately: when automations succeed and the
 fan-out fails, the outbox row is still not done for subscriptions, and automations are not delayed by a
-slow fan-out. A
+slow fan-out.
+✓ An outbox row with no matching subscription is still marked done for subscriptions, and rows that
+existed before the column was added are marked done by its migration: a tenant with no subscriptions
+still has its outbox rows deleted by retention (test), and no event raised before the migration is ever
+delivered. A
 fan-out that still fails after its retries is recorded where an admin sees it (R12) and logged with
 `tenantId` and the outbox id; it is never silently skipped (V7).
 
@@ -319,7 +328,8 @@ record, so erasure has one place to look.
 row): an erasure between two attempts is reflected in the next attempt's body.
 
 R9: Erasure and retention reach every stored payload.
-✓ Every value in `data` that is personal data about a user is listed by its event type: today the
+✓ Every value in `data` that is personal data about a user is listed by its event type, in the one
+category catalog the [outbound personal-data register](outbound-personal-data-register.md) keeps (#1628, its RG3), not in a second list here: today the
 assignee's email; when evidence-on-close (#1616) lands, the evidence link's URL and a reference's string
 on `work_item.transitioned`, attributed to the user who supplied them. An event type that adds such a
 field lists it in the same change, and the delivery row records that user in `subject_user_ids`.
@@ -462,18 +472,18 @@ to place; the decision is also recorded on #1598.
 
 ## §T Tasks
 
-| id   | task                                                                                                                                                                                                                                                                                                         | phase | status | depends                 |
-| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----- | ------ | ----------------------- |
-| ES1  | `/spec-review`; the owner answers Q-1 to Q-7 and signs the spec off as a spec only (2026-12-25); Q-8 still open                                                                                                                                                                                              | 0     | done   | —                       |
-| ES2  | A human places [adr-010-edits-draft](adr-010-edits-draft.md) in ADR-010 (OQ-5 closed, signing note) and signs off the #1237 build (3A scope call)                                                                                                                                                            | 0     | todo   | ES1                     |
-| ES3  | Migration: the four tables, the `outbox_events.subscriptions_fanned_out_at` column and its index, RLS, grants, analytics lines, purge and erasure coverage entries; isolation tests for the tables (R1, R13)                                                                                                 | 1     | todo   | ES2                     |
-| ES4  | Sequence assigned in the producer transaction for published outbox events (workflow-engine and entity-engine writers) (R5); a test times a 1,000-item bulk transition with and without the sequence write and records both                                                                                   | 1     | todo   | ES3                     |
-| ES5  | Admin routes, error codes, audit, limits, register entry; route isolation tests (R2, R6, R10, R11, R13)                                                                                                                                                                                                      | 1     | todo   | ES3, contract T21       |
-| ES6  | Service routes, approval, the C1 scope check at store and send; service-route isolation tests (R3, R13)                                                                                                                                                                                                      | 2     | todo   | ES5, contract T3, #1473 |
-| ES7  | Fan-out from the outbox poller on its own marker (automations unchanged; test: automations succeed, fan-out fails, the row stays not done for subscriptions), its own queue and worker: signing with rotation, pinned delivery, retries, attempts, held events, pause, platform switch (R4, R6–R8, R10, R11) | 2     | todo   | ES4, ES5                |
-| ES8  | Erasure, purge and retention sweep for the new rows; runbook line (R9)                                                                                                                                                                                                                                       | 2     | todo   | ES7                     |
-| ES9  | Delivery list and the health inputs contract R14 reads (R12); the per-path attempt and outcome counter from Q-1's decision, live before the first subscriber                                                                                                                                                 | 2     | todo   | ES7                     |
-| ES10 | `docs/third-party-api-design.md`: subscriptions, the envelope, signature verification, receiver rules (dedupe on delivery id, ±5 min on `t`, order by `sequence`), the catalogue (contract T17)                                                                                                              | 2     | todo   | ES6                     |
+| id   | task                                                                                                                                                                                                                                                                                                         | phase | status | depends                      |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----- | ------ | ---------------------------- |
+| ES1  | `/spec-review`; the owner answers Q-1 to Q-7 and signs the spec off as a spec only (2026-12-25); Q-8 still open                                                                                                                                                                                              | 0     | done   | —                            |
+| ES2  | A human places [adr-010-edits-draft](adr-010-edits-draft.md) in ADR-010 (OQ-5 closed, signing note) and signs off the #1237 build (3A scope call)                                                                                                                                                            | 0     | todo   | ES1                          |
+| ES3  | Migration: the four tables, the `outbox_events.subscriptions_fanned_out_at` column, its index and the backfill of existing rows, RLS, grants, analytics lines, purge and erasure coverage entries; isolation tests for the tables (R1, R13)                                                                  | 1     | todo   | ES2                          |
+| ES4  | Sequence assigned in the producer transaction for published outbox events (workflow-engine and entity-engine writers) (R5); a test times a 1,000-item bulk transition with and without the sequence write and records both                                                                                   | 1     | todo   | ES3                          |
+| ES5  | Admin routes, error codes, audit, limits, register entry; route isolation tests (R2, R6, R10, R11, R13)                                                                                                                                                                                                      | 1     | todo   | ES3, contract T21            |
+| ES6  | Service routes, approval, the C1 scope check at store and send; service-route isolation tests (R3, R13)                                                                                                                                                                                                      | 2     | todo   | ES5, contract T3, #1473, Q-8 |
+| ES7  | Fan-out from the outbox poller on its own marker (automations unchanged; test: automations succeed, fan-out fails, the row stays not done for subscriptions), its own queue and worker: signing with rotation, pinned delivery, retries, attempts, held events, pause, platform switch (R4, R6–R8, R10, R11) | 2     | todo   | ES4, ES5                     |
+| ES8  | Erasure, purge and retention sweep for the new rows; runbook line (R9)                                                                                                                                                                                                                                       | 2     | todo   | ES7                          |
+| ES9  | Delivery list and the health inputs contract R14 reads (R12); the per-path attempt and outcome counter from Q-1's decision, live before the first subscriber                                                                                                                                                 | 2     | todo   | ES7                          |
+| ES10 | `docs/third-party-api-design.md`: subscriptions, the envelope, signature verification, receiver rules (dedupe on delivery id, ±5 min on `t`, order by `sequence`), the catalogue (contract T17)                                                                                                              | 2     | todo   | ES6                          |
 
 phase gate: all unit, integration and isolation tests pass before the next phase. Every phase touches
 tables, routes, auth or outbound egress, so every phase gets `/security-review`.

@@ -6,7 +6,7 @@
 **Related to:** ADR-001 (multitenancy/RLS), ADR-002 (workflow engine).  
 **Supersedes:** —  
 **Superseded by:** —
-**Amended by:** Amendment 1 (2026-12-08), at the end of this document
+**Amended by:** Amendment 1 (2026-12-08) and Amendment 2 (2026-12-25), at the end of this document; ADR-033
 
 > **Status of the gaps (2026-12-23).** Known gaps 2 and 3, and Decision 6, are closed: see Amendment 1 at the end (ADR-007 and migration 0037 for gap 2, PR #172 for gap 3). In WA-02, ADR-007 has since been written and accepted.
 >
@@ -301,3 +301,18 @@ Yes. Issue #167 (`gh issue view 167`) closed 2026-07-24 via PR #179 ("allow work
 | 3. `createWorkflow` does not check the entity type is not already governed | **Closed** by PR #172 (#168). Decision 6 above calls it unresolved; it is resolved.                                                                                                                                                                                                                                                                                                                              |
 
 Creator-based gating on transitions now exists in a different form: the actor-aware conditions of ADR-002 Amendment 1 (`actor_is_creator`, `actor_not_creator`). They read the record's `created_by`, not ownership or `__accessUsers`, so gap 1 is unchanged.
+
+---
+
+## Amendment 2 (2026-12-25): the next-steps answer reports this model, it does not change it
+
+**Status:** Accepted with ADR-033 (owner, 2026-12-25).
+
+**Amends:** Known gap 1 and Decision 3 only in what a client can see. Nothing the engine allows changes.
+
+ADR-033 adds `GET /entities/:id/next-steps`, which tells the caller which transitions they may take, which need input and which
+are blocked, with a reason code. It reads access the way the transitions list does (`hasEntityAccess`) and reports the guards as
+they are. Known gap 1 therefore stays an accepted limitation: a person who holds an access grant but not a role the transition
+lists is not offered that step, because the guards still ignore `__accessUsers`; it is folded into "waiting on someone else", and
+a refusal carries `ROLE_MISSING`. An ownership or access
+grant changes who can read a record and who may be waited on, not which transitions are open.

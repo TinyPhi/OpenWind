@@ -23,6 +23,9 @@
 - Owner answers (PrabhuVijit, 2026-12-25): Q-2 to Q-7 as recommended, recorded in the spec; status `approved`, as a spec only.
 - abmish's review (2026-12-25): `subject_user_ids` is text[]; a service cannot delete an admin-disabled subscription; erasure
   covers every listed personal-data field, including #1616's evidence values; R8 asks for 12 attempts (about 25.6 h).
+- Round-8 review (2026-12-26): the outbox marker is backfilled and set on every row, so retention keeps working for tenants
+  with no subscriptions; deleted workflows in `workflow_ids` show to the admin; ES6 waits on Q-8; personal-data fields come from
+  the register's catalog (#1628).
 
 ## Not done
 

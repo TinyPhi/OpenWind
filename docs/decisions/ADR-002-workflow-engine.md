@@ -6,7 +6,7 @@
 **Related to:** —  
 **Supersedes:** —  
 **Superseded by:** —
-**Amended by:** Amendment 1 (2026-12-08), at the end of this document
+**Amended by:** Amendment 1 (2026-12-08); Amendment 2 (2026-12-25, Proposed); Amendment 3 (2026-12-25, Proposed), at the end of this document
 
 ---
 
@@ -349,6 +349,8 @@ SLA timers are managed through the outbox pattern rather than direct BullMQ sche
 
 On worker restart, the scheduler re-polls all undelivered `workflow.sla_scheduled` events. Past-due events (within 48 h of `fireAt`) are enqueued with `delay=0` so they fire immediately. Events older than 48 h are written to `dead_letter_events` for operator inspection rather than causing a flood of stale breach notifications. The breacher logs a late-firing warning (`LATE_WARNING_THRESHOLD_MS = 15 min`) when a job fires significantly after its scheduled time.
 
+> **Note (2026-12-25).** Amendment 3 (Proposed) adds an optional warning before the breach, on the same timer path.
+
 #### Parallel approval pattern
 
 Parallel approval (multiple approvers required) is modeled without modifying the core state machine:
@@ -508,3 +510,148 @@ Specified in `docs/specs/segregation-of-duties.md`. Three operators extend `cond
 
 - WE-02: the answer becomes "irreversible for transitions; reversible only through the guarded override above".
 - WE-04: the operator set had no owner or process. **This amendment sets one:** an operator is added when a shipped module needs one (segregation of duties was driven by `vendor-approval`), through a spec that cites this ADR, and the operator is recorded here. Accepted by the owner on 2026-12-08.
+
+---
+
+## Amendment 2 (2026-12-25): evidence on a closing transition
+
+**Status:** Proposed. Drafted from the evidence-on-close spec (#1593, part of #1505). Nothing here is
+built. The build touches routes, files and erasure, so it gets `/security-review`.
+
+**Amends:** the transition execution model (a new guard: a closing transition can require evidence),
+and adds a rule to how user erasure treats one kind of record. It depends on the work item's
+`closed_at` from ADR-012 Amendment 2 C1 and does not change ADR-015's erasure policy (30 days) or its
+pseudonymisation of actor references.
+
+### Context
+
+The integration contract (`docs/specs/integration-contract.md`) puts "evidence accepted" on the
+OpenWind side of the boundary: OpenWind holds the decision and what it was made on. Today a
+transition can require a comment and can be gated by conditions, but nothing lets a workflow ask for
+proof before a work item closes, and nothing keeps that proof with the decision. Facts checked on
+2026-12-25:
+
+- A terminal state is `workflow_states.is_terminal`.
+- Files go through `@platform/files`: tenant-scoped local storage with an asynchronous ClamAV scan.
+- `workflow_events` is append-only (WE-02, Amendment 1); the audit log is append-only.
+- A service key cannot make a transition into a final step (PR #1567), so today the person making a
+  closing transition is always a person.
+
+### Decision E1 — a closing transition can require evidence
+
+A closing transition is any transition into a terminal state. A workflow declares, per closing
+transition, which evidence it requires: none, any one kind, or one named kind (`file`, `link`,
+`reference`), and whether a link needs a file copy. The rule is checked in the transition's guard
+sequence, inside the transition lock, after the conditions. A call that does not meet it returns 422
+and changes nothing. `getAvailableTransitions` reports the rule, so the UI can ask for it first.
+
+The rule cannot be gone around. A workflow whose closing transitions carry an evidence rule refuses a
+direct state write, as a workflow with an actor rule does today (`state-write-lock.ts`), so its records
+move only by a transition or the override. An automation's `transition` action is held to the rule like
+any other call: without evidence it fails, and the failure is in the rule's run history. The admin
+state override of Amendment 1 does not run the rule: it stays the one audited exception path, made by
+an admin person with a reason, and such a close is self-reported, not evidenced (spec Q-9 to Q-11).
+
+- A `file` must be an attachment of the same tenant and work item that `isServableScanStatus`
+  (`@platform/files`) accepts: `clean`, or `unscanned` where the deployment has scanning off (spec Q-8).
+  A file whose scan has not finished, failed or was deleted is refused with 422 (spec Q-3).
+- A `link` is an `https://` URL that OpenWind stores and never requests. A rule can require a file
+  copy with it; only the copy captures the page.
+- A `reference` is a string of at most 256 characters.
+
+Each accepted item records who gave it, who accepted it (the actor of the transition, so the acceptor
+is always the person who closed the work item: a service cannot close and an automation cannot pass
+the rule), when, and on which transition; a file also records its SHA-256. The transition's audit entry carries the item's
+id, kind, hash and who and when, never a link's URL or a reference's string, so the append-only audit
+log never needs an edit for erasure. The outbound `work_item.transitioned` does carry them, so they
+are listed in the tenant's outbound personal-data register (integration contract T21) before it is
+sent, and a delivered copy cannot be recalled.
+
+### Decision E2 — evidence is immutable, and erasure removes it by a narrow rule
+
+Accepted evidence cannot be edited or removed by a user or a service through any API, the file
+delete route included. Only user erasure, tenant purge and one operator path remove its content.
+
+OpenWind cannot read a file to tell whether it shows a person, so a user erasure removes the content
+of an evidence item only where the erased person gave it or an admin flagged the item as holding that
+person's data. Being the work item's assignee, the closing transition's actor or the item's acceptor
+does not remove it; those references are pseudonymised as ADR-015 already does (spec Q-7). A file's giver is the person who uploaded it, not whoever passes its
+id; a link's or reference's giver is the person who closed, since they are given in that call. So
+erasing a closer removes the links and references they typed at close, which is intended, and keeps
+files that others uploaded (spec Q-12). Each removed item keeps a tombstone (hash, accepted time, transition, "erased
+on 2026-12-25") that never names the erased person. A link is removed outright. A tenant purge removes all
+evidence content in the tenant.
+
+The admin flag must be set before the person is erased; once they are erased nothing links the item
+to them. The erasure runbook makes flagging a step before erasure, and the erasure screen asks for
+it. For an item found later, a platform operator removes it by hand, with the same tombstone and
+the reason in the platform audit log. Only a person with the
+admin role may set or clear the flag, never an API key, and each change is audited (spec Q-4).
+
+**The trade-off, recorded on purpose.** Evidence on work a person was merely assigned to, performed or closed
+is kept as the tenant's business record, often under a retention duty. The cost is that such evidence
+can still show the person (a photo, a signature) until an admin flags it. The gain is that one
+erasure request cannot wipe the records of every job the person held, other people's data and
+dispute evidence included.
+
+### Consequences
+
+- Positive: outside the audited admin override, a workflow can close only with proof, and the proof
+  stays with the decision; the
+  trust-levels spec can tell an evidenced close from a self-reported one.
+- Negative: erasure depends on an admin flagging evidence in time; the operator path is manual.
+- Neutral: WE-02's append-only guarantee is unchanged. Evidence is not part of `workflow_events`
+  history; a reopen by the Amendment 1 override does not remove it (spec Q-6).
+- Evidence given where the rule requires none is kept under the same rules (spec Q-5).
+
+---
+
+## Amendment 3 (2026-12-25): an SLA warning point
+
+**Status:** Proposed. Drafted from the sla-warning-point spec (#1596, part of #1505). Nothing here is
+built.
+
+**Amends:** "SLA timer management" (a second timer per SLA-tracked state entry). It does not change
+the breach flow.
+
+### Context
+
+Today an SLA is a state's `sla_hours`, counted from entry. On entry `executeTransition` writes a
+`workflow.sla_scheduled` outbox row; the SLA scheduler turns it into a BullMQ delayed job; the
+breacher writes `workflow.sla_breached` if the instance is still in the state. Nothing warns before
+the breach, and an edit to `sla_hours` changes only later entries. The integration contract lists
+`work_item.sla_warning` as an outbound event (`docs/specs/integration-contract.md`).
+
+### Decision W1 — a state's SLA can carry one warning point
+
+A state with `sla_hours` may set a warning point, a whole percentage of `sla_hours` elapsed, from 1
+to 99 (spec Q-2); the warning is due at entry + `sla_hours` × percentage / 100. Any other value, or a
+point on a state with no `sla_hours`, is refused with 422.
+
+### Decision W2 — the warning uses the breach timer's path
+
+The warning time is computed by the same function as the breach time, so if the SLA later gains a
+working calendar and pause (ADR-031 Decision 7, Proposed, names that as engine work), the warning
+follows it.
+
+On entry into such a state, the engine schedules the warning the same way as the breach: an outbox
+row in the transition's transaction, a delayed job with a deterministic job id, and a check inside a
+transaction when it fires. If the instance is still in the state, it writes one `workflow.sla_warning`
+outbox event with the due time and the time left; otherwise it is a no-op. Leaving the state,
+including by the Amendment 1 override, cancels it by the same `cancelPendingSlaTimers` path.
+
+- At most one warning per state entry.
+- The event type is added to the outbox poller's allowlist, or the SLA worker claims its own rows, so
+  no other consumer claims and drops it (the `workflow.sla_scheduled` bug, see the poller's comment).
+  It is an automation trigger, so tenants notify or escalate on it through rules; there is no fixed
+  notification (spec Q-4).
+- An edit to `sla_hours` or the warning point applies to later entries, as for breaches (spec Q-1).
+- Recovery after downtime: a warning whose breach time has passed is skipped; otherwise the breach
+  rule applies (fire within 48 h, dead-letter older) (spec Q-3).
+
+### Consequences
+
+- Positive: a team hears before a breach, not only after; the contract's `work_item.sla_warning`
+  has a source.
+- Negative: one more delayed job per SLA-tracked entry that sets a warning.
+- Neutral: the breach flow and its recovery are unchanged.
