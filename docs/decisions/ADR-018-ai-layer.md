@@ -1,6 +1,6 @@
 # ADR-018: AI Layer (Phase 3C) — Assistive Generation Behind a Single Metered Gateway
 
-**Status:** Accepted (owner, 2026-12-21, as written; drafted 2026-09-28). Accepting it does not start 3C: that remains a separate human scope decision. OQ-1, OQ-2 and OQ-6 below stay open and must be settled before the first slice.  
+**Status:** Accepted (owner, 2026-12-21, as written; drafted 2026-09-28). Accepting it does not start 3C: that remains a separate human scope decision. OQ-1 and OQ-2 were accepted by the owner on 2026-12-26 and do not start 3C either. OQ-6 stays open and must be settled before the first slice; starting 3C remains a human scope decision.  
 **Date:** 2026-09-28.  
 **Deciders:** Engineering Lead; accepted by the project owner on 2026-12-21.  
 **Related to:** ADR-004 (config-first module design — automation rules are data), ADR-006
@@ -295,15 +295,15 @@ OQ-4 and OQ-8 were resolved and folded into the Decisions; see _Resolved open qu
 
 ### OQ-1: Should the AI gateway's rate-limit/budget check fail **closed**, unlike ADR-013's fail-open primitive?
 
-**Status:** Accepted (owner decision 2026-12-25)
+**Status:** Accepted (owner decision 2026-12-26, [comment on #1629](https://github.com/TinyPhi/OpenWind/pull/1629#issuecomment-8090516928))
 
-**Proposed:** the AI gateway's rate-limit and budget checks fail closed. On a Redis error or timeout it returns a typed `AI_UNAVAILABLE` result, and the UI hides the affordance just as it does under plan-cap degrade. Ordinary API rate limits keep ADR-013's fail-open behaviour. Why: ADR-013 fails open (`rate-limit.ts:48–51`) because a Redis outage shouldn't block core API traffic. The AI checks are a cost-exposure control on a non-essential feature. Failing closed only hides an assistive button, while failing open leaves spend bounded only by ADR-015's daily-lagged cap. The second failure mode is the same one Decision 3 already requires for plan-cap degrade. Mechanism: `checkRateLimit` swallows errors and returns `allowed: true`, so it can't be told apart from a real allow. The gateway needs an opt-in failure signal from `packages/redis` (e.g. a `failMode: "closed"` option). That is an additive API change to a shared package, so it gets its own review. Confirmed by the owner on 2026-12-25.
+**Proposed:** the AI gateway's rate-limit and budget checks fail closed. On a Redis error or timeout it returns a typed `AI_UNAVAILABLE` result, and the UI hides the affordance just as it does under plan-cap degrade. Ordinary API rate limits keep ADR-013's fail-open behaviour. Why: ADR-013 fails open (`rate-limit.ts:48–51`) because a Redis outage shouldn't block core API traffic. The AI checks are a cost-exposure control on a non-essential feature. Failing closed only hides an assistive button, while failing open leaves spend bounded only by ADR-015's daily-lagged cap. The second failure mode is the same one Decision 3 already requires for plan-cap degrade. Mechanism: `checkRateLimit` swallows errors and returns `allowed: true`, so it can't be told apart from a real allow. The gateway needs an opt-in failure signal from `packages/redis` (e.g. a `failMode: "closed"` option). That is an additive API change to a shared package, so it gets its own review. Confirmed by the owner on 2026-12-26.
 
 ### OQ-2: Where do per-feature attribution and estimated cost live: extra `metric` values in `tenant_usage_daily` (e.g. `ai_tokens:<feature>`), or a separate table?
 
-**Status:** Accepted (owner decision 2026-12-25)
+**Status:** Accepted (owner decision 2026-12-26, [comment on #1629](https://github.com/TinyPhi/OpenWind/pull/1629#issuecomment-8090516928))
 
-**Proposed:** use `tenant_usage_daily` with no new table. Keep the aggregate `ai_tokens` metric, which ADR-015 Decision #5's degrade and the plan cap read. Add `ai_tokens:<featureId>` for attribution and `ai_cost_micro:<featureId>` for estimated cost as an integer in micro-units of the configured currency (the `value` column is `bigint`, so fractional cost can't be stored directly). The price table is config (`@platform/config`), keyed by the Decision 7 model config id. Cost is computed at call time from that table and the provider-reported usage, so a later price change doesn't rewrite history. Why: ADR-015 Decision #3 chose the narrow `metric` column precisely so new billable metrics need no migration. The table already has RLS, isolation tests and a purge path. #618 asks for "tenant_id, token count, estimated cost", which daily granularity meets. Per-call rows would duplicate the metadata-only log in Decision 4. Confirmed by the owner on 2026-12-25, with the metric names and the currency unit as proposed.
+**Proposed:** use `tenant_usage_daily` with no new table. Keep the aggregate `ai_tokens` metric, which ADR-015 Decision #5's degrade and the plan cap read. Add `ai_tokens:<featureId>` for attribution and `ai_cost_micro:<featureId>` for estimated cost as an integer in micro-units of the configured currency (the `value` column is `bigint`, so fractional cost can't be stored directly). The price table is config (`@platform/config`), keyed by the Decision 7 model config id. Cost is computed at call time from that table and the provider-reported usage, so a later price change doesn't rewrite history. Why: ADR-015 Decision #3 chose the narrow `metric` column precisely so new billable metrics need no migration. The table already has RLS, isolation tests and a purge path. #618 asks for "tenant_id, token count, estimated cost", which daily granularity meets. Per-call rows would duplicate the metadata-only log in Decision 4. Confirmed by the owner on 2026-12-26, with the metric names and the currency unit as proposed.
 
 ### OQ-3: Should a model-reported confidence be shown to users at all, or only deterministic coverage counts?
 
@@ -349,7 +349,7 @@ OQ-4 and OQ-8 were resolved and folded into the Decisions; see _Resolved open qu
 
 Not started. No 3C feature is authorised by this ADR (see Status). When a human starts 3C:
 
-1. Close OQ-6 (the ADR itself was accepted on 2026-12-21; OQ-1 and OQ-2 on 2026-12-25). It blocks the
+1. Close OQ-6 (the ADR itself was accepted on 2026-12-21; OQ-1 and OQ-2 on 2026-12-26). It blocks the
    first slice. OQ-8 is already resolved.
 2. Pick the first slice (Decision 6, step 1). Write its spec under `docs/specs/`, covering
    Decisions 2–5 plus #618 metering in the same plan-lock.

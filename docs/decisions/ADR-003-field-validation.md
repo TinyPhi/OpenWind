@@ -620,11 +620,11 @@ Target phase: 2. Still open (confirmed 2026-08-24): `formula-evaluator.ts`'s `ev
 
 ### EV-04: Is there a cap on field count per entity type (`MAX_FIELD_COUNT`)?
 
-**Status:** Resolved (owner decision 2026-12-25): no cap in v1
+**Status:** Resolved (owner decision 2026-12-26, [comment on #1629](https://github.com/TinyPhi/OpenWind/pull/1629#issuecomment-8090516928)): no cap in v1
 
 Target phase: 2. Still open (confirmed 2026-08-24): `MAX_FIELD_COUNT` is only the naming-convention example in `code-style.md` — grepping the actual codebase for it (or `maxFieldCount`/`max_field_count`) returns nothing. No cap, no benchmark at any field-count tier. Needs both a policy decision (should there be a cap) and real measurement. **Recommended (2026-09-28):** defer a hard cap until a concrete performance complaint exists (consistent with ADR-009/010's deferred rate ceilings); if closed now, close as "no cap, revisit on perf signal," not silently.
 
-**Owner decision (2026-12-25, in conversation; linked from the index):** the recommendation is accepted. There is no cap on fields per entity type in v1 (checked: no such constant or check in the code). Revisit on a measured performance signal, or when an entity type reaches a size the owner names.
+**Owner decision (2026-12-26, [comment on #1629](https://github.com/TinyPhi/OpenWind/pull/1629#issuecomment-8090516928)):** the recommendation is accepted. There is no cap on fields per entity type in v1 (checked: no such constant or check in the code). Revisit on a measured performance signal, or when an entity type reaches a size the owner names.
 
 ### EV-05: Should cross-field validators be data-driven / no-code registrable rather than an in-memory `Map`?
 
@@ -632,9 +632,9 @@ Target phase: 2. Still open (confirmed 2026-08-24): `MAX_FIELD_COUNT` is only th
 
 Target phase: 3. Still open (confirmed 2026-08-24): `crossFieldValidators` (`packages/entity-engine/src/engine.ts`) is still an in-memory `Map` populated by module/engine code at startup — data-driven, no-code registration doesn't exist. No admin-ui builder or DB-backed rule table was found. Unchanged since the ADR, still an explicit no-code gap. **Recommended (2026-09-28):** scope as its own `/spec` when Phase 3's no-code builder work is picked up, not ad hoc.
 
-**Owner decision (2026-12-25, in conversation; linked from the index):** the recommendation is accepted. The question stays open with the trigger above; ADR-004 already forbids module-side validators.
+**Owner decision (2026-12-26, [comment on #1629](https://github.com/TinyPhi/OpenWind/pull/1629#issuecomment-8090516928)):** the recommendation is accepted. The question stays open with the trigger above; ADR-004 already forbids module-side validators.
 
-**Status update (2026-12-08):** EV-01 and EV-02 are resolved by ADR-028 Decision 2, accepted by the owner (a field's type does not change; deleting a referenced field is refused; the refusal itself is tracked in #1247). EV-03 is answered by Amendment 1 (the evaluator returns a value, an empty result or an error). EV-04 and EV-05 were decided on 2026-12-25 (see their blocks).
+**Status update (2026-12-08):** EV-01 and EV-02 are resolved by ADR-028 Decision 2, accepted by the owner (a field's type does not change; deleting a referenced field is refused; the refusal itself is tracked in #1247). EV-03 is answered by Amendment 1 (the evaluator returns a value, an empty result or an error). EV-04 and EV-05 were decided on 2026-12-26 (see their blocks).
 
 ---
 
