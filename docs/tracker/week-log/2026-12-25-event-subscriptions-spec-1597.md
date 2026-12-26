@@ -15,7 +15,7 @@
 - Ran `/spec-review` and fixed its three blockers: a fan-out failure could lose an event silently, the register-entry rule did
   not match the task plan, and two requirements said how instead of what.
 - ADR-010 OQ-5: the owner decided on 2026-12-25 to keep the 2026-12-23 answer (no combined cap) and close OQ-5. Recorded in the
-  spec's Q-1 and on #1598. The two ADR-010 edits (OQ-5 closed, a signing note) are drafted in `adr-010-edits-draft.md` for a human.
+  spec's Q-1 and on #1598. The two ADR-010 edits (OQ-5 closed, a signing note) were drafted for a human.
 
 - PR #1618 review (2026-12-25): a service adding `work_item.assigned` now needs admin approval again; the outbox fan-out has
   its own marker column; the sequence write cost is stated and timed; the C7 link and the order with #1614 are explained;
@@ -26,6 +26,8 @@
 - Round-8 review (2026-12-26): the outbox marker is backfilled and set on every row, so retention keeps working for tenants
   with no subscriptions; deleted workflows in `workflow_ids` show to the admin; ES6 waits on Q-8; personal-data fields come from
   the register's catalog (#1628).
+- ADR-010 edits (2026-12-26): the owner applied the drafted patch (OQ-5 closed, a signing note under Decision 3); the draft and
+  its links are removed, and the decisions index lists it under "Form-only edits".
 
 ## Not done
 
