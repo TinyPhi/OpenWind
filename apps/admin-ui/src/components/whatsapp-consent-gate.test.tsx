@@ -254,7 +254,9 @@ describe("WhatsAppConsentGate in another language (#1412)", () => {
     async (profilePhone, senderNumber, text) => {
       pref = { ...pref, profilePhone, senderNumber };
       renderGate();
-      expect(await screen.findByText(new RegExp(escaped(text)))).toBeTruthy();
+      expect(
+        await screen.findByText((shown) => shown.includes(text)),
+      ).toBeTruthy();
       await switchToBracketedLanguage();
       expect(untranslated(["OpenWind app"])).toEqual([]);
     },
@@ -271,7 +273,3 @@ describe("WhatsAppConsentGate in another language (#1412)", () => {
     ).toBeTruthy();
   });
 });
-
-function escaped(text: string): string {
-  return text.replace(/[.+]/g, "\\$&");
-}
