@@ -31,6 +31,9 @@
 - Q-8 (2026-12-26): the owner kept `entity:ticket:read` for registering, as recommended; ES6 no longer waits on it.
 - Round-9 review (2026-12-26): #1635 merged, so the spec now gives the connector queue's tail as 12 attempts, about 25.6 h;
   closing ADR-010 OQ-5 is recorded under the decisions index's "Owner decisions recorded", and the form-only row keeps the note.
+- abmish's re-review of 0c68fd69 (2026-12-26): the spec now names both existing outbox consumers (automations and
+  notifications) and makes fan-out a third marker that retention also waits for; R2's register line covers admin changes and
+  approvals only, matching R3.
 
 ## Not done
 
