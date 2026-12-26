@@ -891,6 +891,8 @@ function ScheduleFormModal({
       const path = schedule
         ? `${API_URL}/admin/on-call-schedules/${schedule.id}`
         : `${API_URL}/admin/on-call-schedules`;
+      // JSON drops undefined, so on an edit it would leave the old person on call; null clears.
+      const noPerson = schedule ? null : undefined;
       await fetchWithAuth(path, {
         method: schedule ? "PATCH" : "POST",
         body: JSON.stringify({
@@ -906,12 +908,12 @@ function ScheduleFormModal({
             ? { primaryUserId }
             : {}),
           ...(!schedule || backupUserId !== (schedule.backupUserId ?? "")
-            ? { backupUserId: backupUserId || undefined }
+            ? { backupUserId: backupUserId || noPerson }
             : {}),
           ...(!schedule ||
           escalationManagerUserId !== (schedule.escalationManagerUserId ?? "")
             ? {
-                escalationManagerUserId: escalationManagerUserId || undefined,
+                escalationManagerUserId: escalationManagerUserId || noPerson,
               }
             : {}),
           ...(!schedule && repeating
