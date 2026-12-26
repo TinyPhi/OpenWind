@@ -88,6 +88,7 @@ let resolvedTicketEntityTypeId: string | null = mockRuleRow.entityTypeId;
 // found," which falls through to the ticket-type fallback above.
 let resolvedWorkflowEntityTypeId: string | null = null;
 let lastSetValues: Record<string, unknown> | null = null;
+let lastWhere: unknown = null;
 
 vi.mock("@platform/db", () => ({
   db: {},
@@ -134,7 +135,10 @@ vi.mock("@platform/db", () => ({
         return tx;
       },
       leftJoin: () => tx,
-      where: () => tx,
+      where: (condition: unknown) => {
+        lastWhere = condition;
+        return tx;
+      },
       orderBy: () => tx,
       limit: () => {
         if (lastTable === scheduleRulesTable) {
@@ -255,6 +259,26 @@ beforeEach(() => {
   resolvedTicketEntityTypeId = mockRuleRow.entityTypeId;
   resolvedWorkflowEntityTypeId = null;
   lastSetValues = null;
+});
+
+describe("GET /admin/schedule-rules — includeDeleted", () => {
+  it.each([
+    ["", false],
+    ["?includeDeleted=false", false],
+    ["?includeDeleted=true", true],
+  ])("with '%s', deleted rules are listed: %s", async (query, listed) => {
+    const res = await makeApp().request(`/admin/schedule-rules${query}`);
+    expect(res.status).toBe(200);
+    const { args } = lastWhere as { args: { op: string }[] };
+    expect(args.some((a) => a.op === "isNull")).toBe(!listed);
+  });
+
+  it("refuses a value that is neither true nor false", async () => {
+    const res = await makeApp().request(
+      "/admin/schedule-rules?includeDeleted=yes",
+    );
+    expect(res.status).toBe(400);
+  });
 });
 
 describe("GET /admin/schedule-rules — role enforcement", () => {

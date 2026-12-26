@@ -64,7 +64,10 @@ const RuleIdParamSchema = z.object({ id: z.guid() });
 
 const ListRulesQuerySchema = z.object({
   status: z.enum(["active", "paused", "archived"]).optional(),
-  includeDeleted: z.coerce.boolean().default(false),
+  includeDeleted: z
+    .enum(["true", "false"])
+    .transform((v) => v === "true")
+    .optional(),
   cursor: z.guid().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });

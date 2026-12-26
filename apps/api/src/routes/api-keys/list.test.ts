@@ -179,6 +179,19 @@ describe("GET /api-keys — includeRevoked opt-in (ADR-012 Phase A, PR A5)", () 
     expect(eqCall.op).toBe("eq");
   });
 
+  it("keeps revoked keys out when includeRevoked=false", async () => {
+    const res = await makeApp().request("/?includeRevoked=false");
+    expect(res.status).toBe(200);
+    const [andCall] = mockWhere.mock.calls[0];
+    expect(andCall.op).toBe("and");
+  });
+
+  it("refuses an includeRevoked that is neither true nor false", async () => {
+    const res = await makeApp().request("/?includeRevoked=yes");
+    expect(res.status).toBe(400);
+    expect(mockWhere).not.toHaveBeenCalled();
+  });
+
   it("surfaces applicationName, rotatedFrom, and revokedAt for each row", async () => {
     mockSelectRows.push({
       id: "key-1",
