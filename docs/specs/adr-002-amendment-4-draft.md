@@ -5,15 +5,15 @@
 > agent edits, so the text lives here until then. Delete this file in the PR that places it.
 
 status: draft, **ready to place as Proposed.** The owner signed off [transition-outcomes](transition-outcomes.md)
-on 2026-12-25 and 2026-12-26, decided it is ADR-level (its Q-6) and answered Q-1 to Q-8; the decisions below
+on 2026-12-25, decided it is ADR-level (its Q-6) and answered Q-1 to Q-8; the decisions below
 match those answers.
-created: 2026-12-26
+created: 2026-12-25
 updated: 2026-12-26
 spec: [transition-outcomes](transition-outcomes.md) (#1592, part of #1505)
 
-Numbering: ADR-002 has Amendment 1 (2026-12-08). Amendments 2 (evidence on close) and 3 (SLA warning point)
-are drafted in #1616. This is Amendment 4. If the amendments are placed in another order, renumber them and
-their references here, in the spec and in `docs/specs/README.md`.
+Numbering: ADR-002 has Amendment 1 (2026-12-08), and Amendments 2 (evidence on close) and 3 (SLA warning
+point), placed as Proposed in #1627. This is Amendment 4. If another amendment is placed first, renumber this
+one and its references here, in the spec and in `docs/specs/README.md`.
 
 ## How to place it (once decided)
 
@@ -43,7 +43,7 @@ append-only history.
 
 A transition is a move between two states; nothing says that a move into `rejected` is a rejection. The
 integration contract (R6, R7, D9, R17) and ADR-012 Amendment 2 C2 need to tell a decision from any
-other move, and until now they read "into a terminal state" as a stand-in. Facts checked on 2026-12-26:
+other move, and until now they read "into a terminal state" as a stand-in. Facts checked on 2026-12-25:
 
 - A terminal state is `workflow_states.is_terminal`.
 - `workflow_transitions.service_permitted` (migration 0191, PR #1567) is false by default, and the engine
@@ -73,7 +73,7 @@ No transition into a terminal state is ever service-permitted, whatever its outc
 transition is either. A save that sets a deciding outcome on a flagged transition clears the flag, is
 audited, and notifies the API key expiry notice's recipients for each service key that holds
 `transition` (the key's creator, and the tenant's current admins only when the creator is no longer an
-admin); a save that sets a
+admin; for a key with no recorded creator, spec Q-9 is open); a save that sets a
 deciding outcome and the flag together is refused with 422. Each tenant's admins can list the transitions
 flagged service-permitted, and those cleared, with when and by whom.
 

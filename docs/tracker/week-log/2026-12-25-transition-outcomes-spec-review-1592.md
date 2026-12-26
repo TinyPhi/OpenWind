@@ -13,7 +13,7 @@
 - A recorded transition keeps the outcome it ran with; outcome edits are audited (R2, R3, V3). `deciding` is read
   from one place (R4, V2). Added §I and Questions.
 
-## Review round 1 (PR #1615, 2026-12-26)
+## Review round 1 (PR #1615, 2026-12-25)
 
 - M-1: a save that sets a deciding outcome and `servicePermitted: true` together returns 422; a cleared flag is
   listed with when and by whom, and notifies the expiry notice's recipients (proposed, Q-8).
@@ -21,23 +21,30 @@
   contract's V6 and ADR-012 Amendment 2 C2 (Q-7). Q-1's opt-out is flagged as a residual needing sign-off.
 - G-1 tie-break, G-2 migration number and lock, S-1 bulk and override test, S-2 optional editor hint.
 
-## Owner sign-off (2026-12-26)
+## Owner sign-off (2026-12-25)
 
 - The owner (PrabhuVijit) answered Q-1 to Q-6 on 2026-12-25 (relayed from the #1473 session) and Q-7, Q-8 on
-  2026-12-26, each time choosing the proposed answer. The spec records each answer, T1 is done and the status
+  2026-12-25, each time choosing the proposed answer. The spec records each answer, T1 is done and the status
   is `approved`.
 - Q-1 widens "deciding" to an unlabelled transition into a terminal state, so R4 and V2 now read the target
   state too.
 - Drafted ADR-002 Amendment 4 (`docs/specs/adr-002-amendment-4-draft.md`) with steps for a human to place it,
   and a row for it in `docs/specs/README.md`.
 
-## Review round 2 (abmish, 2026-12-26)
+## Review round 2 (abmish, 2026-12-25)
 
 - Corrected the notice recipients in R6, Q-8 and Amendment 4 D3 to match the expiry worker: the key's creator, and
   the tenant's current admins only when the creator is no longer an admin. The Q-8 decision is unchanged.
 - R6's cleared-flag list is for tenant admins.
 - abmish accepted Q-1's residual on 2026-12-25 ([PR #1615 comment](https://github.com/TinyPhi/OpenWind/pull/1615#issuecomment-8070311971)); recorded in Q-1 and in Amendment 4's
   Consequences.
+
+## Review round 3 (2026-12-26)
+
+- Dates: the owner answered Q-7 and Q-8, and review rounds 1 and 2 happened, on 2026-12-25; the spec, the
+  Amendment 4 draft and this log said 2026-12-26 by mistake. Corrected.
+- New owner question Q-9: who is told when a flag is cleared for a service key with no recorded creator (the
+  expiry worker skips those). Proposed: the tenant's current admins. It gates T4's notice only.
 
 ## Not done
 
