@@ -1,8 +1,7 @@
 # Plugin SDK: versioning and deprecation policy
 
-**Status:** Proposed. Written for issue #1448 (ADR-011 OQ-2, owner decision of 2026-12-23). The owner confirms or changes the choices
-marked **Owner**; until then the document describes what the code does today and what is proposed. It binds nobody before the trigger
-below.
+**Status:** Accepted (abmish, 2026-12-27). Written for issue #1448 (ADR-011 OQ-2, owner decision of 2026-12-23). It binds nobody before
+the trigger below; until then it describes what the code does today and the rules that will apply.
 
 **Trigger:** before a second external consumer is built against the SDK. Today every plugin is first-party, so nothing is blocked.
 
@@ -46,10 +45,10 @@ A security fix may break a plugin when the alternative is leaving the hole open;
 
 - **Platform versions are what plugins compile against**, because a plugin declares `platformVersion`, not an SDK version. A plugin
   author reads one number.
-- **Owner:** proposed rule: the SDK's public surface changes only in a platform **major** release; a **minor** release may add to it; a
+- **Rule:** the SDK's public surface changes only in a platform **major** release; a **minor** release may add to it; a
   **patch** release never touches it. Plugins should declare `^X.Y.Z` (same major, at least this minor and patch). `>=` is allowed for a
   plugin that accepts the risk, and an exact version for one that must not move.
-- Before platform `1.0.0`, **Owner:** proposed rule: breaking changes are allowed in a minor release but follow the deprecation steps
+- **Rule:** before platform `1.0.0`, breaking changes are allowed in a minor release but follow the deprecation steps
   below, so a plugin author always gets one release of notice.
 
 ## Deprecation
@@ -63,9 +62,9 @@ A security fix may break a plugin when the alternative is leaving the hole open;
 - **How it is removed.** The removal pull request links the deprecation entry, and goes in a major release.
 - **Exception.** A security fix (above).
 
-## Open points for the owner
+## Decided, and left for later
 
-- **Owner:** confirm the numbering rule above, in particular that the SDK has no version of its own until it is published.
-- **Owner:** when the SDK is published (`docs/platform-vision.md` lists npm), decide whether it then takes its own semver, and how
-  `platformVersion` relates to it.
-- ADR-011 OQ-2 and the item on #6 should point here once this is accepted. ADR files are the owner's to edit.
+- The SDK has no version of its own until it is published; the numbering rules above are accepted (2026-12-27).
+- **Open until publication:** when the SDK is published (`docs/platform-vision.md` lists npm), decide whether it then takes its own
+  semver, and how `platformVersion` relates to it.
+- ADR-011 OQ-2 and the item on #6 should point here. ADR files are the owner's to edit.
