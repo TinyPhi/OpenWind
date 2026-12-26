@@ -157,15 +157,12 @@ export function RosterPage(): React.ReactElement {
   }, []);
 
   const weekEnd = useMemo(
-    () => new Date(weekStart.getTime() + 7 * DAY_MS),
+    () => addCalendarDaysLocal(weekStart, 7),
     [weekStart],
   );
   const days = useMemo(
     () =>
-      Array.from(
-        { length: 7 },
-        (_, i) => new Date(weekStart.getTime() + i * DAY_MS),
-      ),
+      Array.from({ length: 7 }, (_, i) => addCalendarDaysLocal(weekStart, i)),
     [weekStart],
   );
 
@@ -308,9 +305,7 @@ export function RosterPage(): React.ReactElement {
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <Button
             variant="secondary"
-            onClick={() =>
-              setWeekStart((d) => new Date(d.getTime() - 7 * DAY_MS))
-            }
+            onClick={() => setWeekStart((d) => addCalendarDaysLocal(d, -7))}
           >
             {t("roster.prevWeek")}
           </Button>
@@ -320,19 +315,14 @@ export function RosterPage(): React.ReactElement {
               day: "numeric",
             })}
             {" – "}
-            {new Date(weekEnd.getTime() - DAY_MS).toLocaleDateString(
-              undefined,
-              {
-                month: "short",
-                day: "numeric",
-              },
-            )}
+            {addCalendarDaysLocal(weekEnd, -1).toLocaleDateString(undefined, {
+              month: "short",
+              day: "numeric",
+            })}
           </span>
           <Button
             variant="secondary"
-            onClick={() =>
-              setWeekStart((d) => new Date(d.getTime() + 7 * DAY_MS))
-            }
+            onClick={() => setWeekStart((d) => addCalendarDaysLocal(d, 7))}
           >
             {t("roster.nextWeek")}
           </Button>

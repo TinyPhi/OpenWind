@@ -123,6 +123,84 @@ describe("RosterPage", () => {
   });
 });
 
+describe("RosterPage week across a clock change", () => {
+  beforeEach(() => {
+    vi.stubEnv("TZ", "Europe/Berlin");
+    // Clocks go back on Sunday 25 October 2026, so that week is 169 hours long.
+    vi.useFakeTimers({
+      toFake: ["Date"],
+      now: new Date("2026-10-21T10:00:00Z"),
+    });
+    mockFetchWithAuth.mockReset();
+    mockFetchWithAuth.mockImplementation((...args: unknown[]) =>
+      Promise.resolve({
+        data: String(args[0]).includes("/admin/teams") ? [TEAM_A] : [],
+      }),
+    );
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  function lastRequestedWeek(): (string | null)[] {
+    const url = mockFetchWithAuth.mock.calls
+      .map((c) => String(c[0]))
+      .filter((u) => u.includes("/admin/on-call-schedules?"))
+      .at(-1);
+    const params = new URL(url ?? "", "http://x").searchParams;
+    return [params.get("from"), params.get("to")];
+  }
+
+  const dayName = (day: number): string =>
+    new Date(2026, 9, day).toLocaleDateString(undefined, {
+      weekday: "short",
+      day: "numeric",
+    });
+  const monthDay = (month: number, day: number): string =>
+    new Date(2026, month, day).toLocaleDateString(undefined, {
+      month: "short",
+      day: "numeric",
+    });
+
+  it("runs from Monday to Monday, midnight to midnight, in every week", async () => {
+    expect(new Date(2026, 9, 26).getTimezoneOffset()).toBe(-60); // the zone took effect
+    renderPage();
+
+    await waitFor(() =>
+      expect(lastRequestedWeek()).toEqual([
+        "2026-10-18T22:00:00.000Z",
+        "2026-10-25T23:00:00.000Z",
+      ]),
+    );
+    expect(
+      screen.getByText(`${monthDay(9, 19)} – ${monthDay(9, 25)}`),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByText("Next week →"));
+    await waitFor(() =>
+      expect(lastRequestedWeek()).toEqual([
+        "2026-10-25T23:00:00.000Z",
+        "2026-11-01T23:00:00.000Z",
+      ]),
+    );
+    expect(await screen.findByText(dayName(26))).toBeTruthy();
+    expect(
+      screen.getByText(`${monthDay(9, 26)} – ${monthDay(10, 1)}`),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByText("← Prev week"));
+    await waitFor(() =>
+      expect(lastRequestedWeek()).toEqual([
+        "2026-10-18T22:00:00.000Z",
+        "2026-10-25T23:00:00.000Z",
+      ]),
+    );
+  });
+});
+
 describe("RosterPage schedule modal — team first, members only", () => {
   const ADA = { userId: "u-1", displayName: "Ada Lovelace", email: "a@x.io" };
   const BEN = { userId: "u-2", displayName: "Ben Cole", email: "b@x.io" };
