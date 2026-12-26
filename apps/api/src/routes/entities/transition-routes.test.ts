@@ -179,6 +179,7 @@ describe("POST /:id/transitions", () => {
       actorId: ACTOR,
       actorRoles: ["agent"],
       triggeredBy: "user",
+      skipAvScan: expect.any(Boolean),
       comment: "moving on",
     });
   });

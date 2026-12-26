@@ -144,6 +144,8 @@ under-privilege sibling products:
 
    > **Note (2026-12-25).** ADR-012 Amendment 2 (accepted 2026-12-25) lets a service key register one subscription in its own tenant, and makes this decision's build (#1237) a prerequisite of the integration contract's event phase.
 
+   > **Note (2026-12-25).** The signature is HMAC-SHA256 over `deliveryId.timestamp.body`, not `timestamp + body`: the delivery id is inside the signed text so a captured delivery cannot be replayed under a new id (`packages/connector-sdk/src/outbound-envelope.ts`, from #364's security review). Event subscriptions sign the same way (`docs/specs/event-subscriptions.md`).
+
 4. **Public API versioning is decided now, before Tier 1 has a live external consumer.**
    URL-path versioning (`/v1/...`) for any endpoint intended for Tier 1 consumption — the same
    "decide while it's free" principle ADR-009 applied to `connector-sdk`'s types. Internal-only
@@ -246,7 +248,7 @@ re-asking whenever Tier 2's trigger fires, not answering now.)_
 
 ### OQ-5: Monitoring-and-react vs. proactive cap on connector/subscription aggregate count (Decision #6).
 
-**Status:** Open (accepted default). Trigger: ADR-013 tier assignment is wired and real per-tenant traffic is observable
+**Status:** Closed (owner, 2026-12-25). Monitoring and react, no combined cap for v1, as decided on 2026-12-23. Event subscriptions rely on monitoring plus their own per-subscription limits (`docs/specs/event-subscriptions.md`, #1598).
 
 **Proposed default, not yet confirmed:** monitoring-and-react, no proactive cap for v1. Consistent with ADR-009's own precedent for deferring its fail-closed rate-limit tier — no live traffic on any of the three outbound mechanisms yet to size a limit against. Revisit if real usage approaches a level worth capping. As of 2026-08-24: the concrete near-term gate is ADR-012/Phase C (issues #467–#470) — still pre-launch, no real partner traffic exists yet, so the original "no live traffic to size against" premise still holds unchanged. 2026-09-28 review: proposed default still unconfirmed; still no live traffic on any outbound mechanism to size a cap against. **Recommended (2026-09-28), pending acceptance:** keep as monitoring-and-react for v1; revisit only once ADR-013's tier-assignment work (Decision #4) is wired up and real per-tenant traffic is observable.
 

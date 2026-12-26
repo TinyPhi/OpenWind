@@ -8,6 +8,7 @@ import { getWorkflow, isWorkflowAdmin } from "@platform/workflow-engine";
 import { factory } from "./factory.js";
 import { handleEntityError } from "../../lib/handle-entity-error.js";
 import { ensureUserRefsKnown } from "../../lib/ensure-user-refs.js";
+import { bindUploadedFiles } from "../../lib/bind-uploaded-files.js";
 
 const UpdateEntitySchema = z.object({
   fields: z.record(z.string(), z.unknown()).optional(),
@@ -139,12 +140,22 @@ export const updateEntityHandler = factory.createHandlers(
         }
       }
       const instance = await withTenantContext(tenantId, async (tx) => {
-        return updateEntity(tx, tenantId, id, {
+        const updated = await updateEntity(tx, tenantId, id, {
           ...input,
           actorId: userId,
           actorType: "user",
           actorName: actorName ?? undefined,
         });
+        // A file uploaded without an entityId is bound to this record in the same transaction, so it
+        // fills a required file field (ADR-033 Decision 4: only a file bound to this record counts).
+        await bindUploadedFiles(tx, {
+          tenantId,
+          userId,
+          entityId: id,
+          entityTypeId: updated.entityTypeId,
+          fields: input.fields,
+        });
+        return updated;
       });
       return c.json({ data: instance });
     } catch (err) {

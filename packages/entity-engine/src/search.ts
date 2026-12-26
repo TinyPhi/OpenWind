@@ -86,6 +86,13 @@ export async function searchEntities(
       originOidcClientId: entityInstances.originOidcClientId,
       originPerformerUserId: entityInstances.originPerformerUserId,
       severity: entityInstances.severity,
+      sourceSystem: entityInstances.sourceSystem,
+      externalRef: entityInstances.externalRef,
+      sourceUrl: entityInstances.sourceUrl,
+      sourceVersion: entityInstances.sourceVersion,
+      sourceRevision: entityInstances.sourceRevision,
+      sourceUpdatedAt: entityInstances.sourceUpdatedAt,
+      closedAt: entityInstances.closedAt,
       rank: rankExpr,
     })
     .from(entityInstances)

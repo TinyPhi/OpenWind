@@ -42,6 +42,13 @@ vi.mock("../../lib/ensure-user-refs.js", () => ({
 }));
 
 const mockPostRemarkComment = vi.fn().mockResolvedValue(undefined);
+// bindUploadedFiles is tested against the real database in
+// tests/isolation/bind-uploaded-files.isolation.test.ts; here we only confirm the route calls it.
+const mockBindUploadedFiles = vi.hoisted(() => vi.fn());
+vi.mock("../../lib/bind-uploaded-files.js", () => ({
+  bindUploadedFiles: (...args: unknown[]) => mockBindUploadedFiles(...args),
+}));
+
 vi.mock("../../lib/post-remark-comment.js", () => ({
   postRemarkComment: (...args: unknown[]) => mockPostRemarkComment(...args),
 }));
@@ -479,63 +486,52 @@ describe("POST /entities — assignedTo/teamId exactly-one-of (docs/specs/team-a
   });
 });
 
-describe("POST /entities — linking file/files custom-field values (#289 follow-up)", () => {
+describe("POST /entities — binding file/files custom-field uploads (#289 follow-up)", () => {
   const FILE_ID = "11111111-1111-1111-1111-111111111111";
 
   beforeEach(() => {
     vi.clearAllMocks();
     mockListUserIdsWithRole.mockResolvedValue(new Set(["u-target"]));
     mockCreateEntity.mockResolvedValue(fakeInstance);
+    mockBindUploadedFiles.mockResolvedValue(undefined);
     mockSelectLimitResult = [];
   });
 
-  it("links a file id from a single-value file field to the new entity", async () => {
-    await makeApp().request("/", {
+  it("binds the submitted fields to the new record, inside the create transaction", async () => {
+    let depthAtCall = -1;
+    mockBindUploadedFiles.mockImplementationOnce(() => {
+      depthAtCall = txDepth.current;
+      return Promise.resolve();
+    });
+
+    const res = await makeApp().request("/", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: validBody({ fields: { amendment_letter: FILE_ID } }),
     });
 
-    expect(mockUpdate).toHaveBeenCalled();
-    expect(mockUpdateSet).toHaveBeenCalledWith({ entityId: fakeInstance.id });
-    expect(mockUpdateWhere).toHaveBeenCalled();
+    expect(res.status).toBe(201);
+    expect(mockBindUploadedFiles).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        entityId: fakeInstance.id,
+        entityTypeId: fakeInstance.entityTypeId,
+        fields: { amendment_letter: FILE_ID },
+      }),
+    );
+    expect(depthAtCall).toBeGreaterThan(0);
   });
 
-  it("links every file id from a files-array field to the new entity", async () => {
-    const otherId = "22222222-2222-2222-2222-222222222222";
-    await makeApp().request("/", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: validBody({ fields: { compliance_docs: [FILE_ID, otherId] } }),
-    });
+  it("gives an error, not a created record, when the binding fails", async () => {
+    mockBindUploadedFiles.mockRejectedValueOnce(new Error("db down"));
 
-    expect(mockUpdate).toHaveBeenCalled();
-    expect(mockUpdateSet).toHaveBeenCalledWith({ entityId: fakeInstance.id });
-  });
-
-  it("does not touch the files table when no field value looks like a file id", async () => {
-    await makeApp().request("/", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: validBody({ fields: { subject: "just some text" } }),
-    });
-
-    expect(mockUpdate).not.toHaveBeenCalled();
-  });
-
-  // The actual safety guard - entity_id IS NULL / tenant_id match /
-  // uploaded_by match - is real Postgres behavior a mocked unit test can't
-  // exercise; that protection is covered by an integration/isolation test
-  // instead. This just confirms a WHERE condition is always passed, not a
-  // bare unconditional update.
-  it("passes a WHERE condition to the update (not an unconditional update)", async () => {
-    await makeApp().request("/", {
+    const res = await makeApp().request("/", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: validBody({ fields: { amendment_letter: FILE_ID } }),
     });
 
-    expect(mockUpdateWhere.mock.calls[0]?.[0]).toBeDefined();
+    expect(res.status).toBe(500);
   });
 });
 

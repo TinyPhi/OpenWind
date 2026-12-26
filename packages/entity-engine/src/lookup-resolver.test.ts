@@ -244,3 +244,59 @@ describe("resolveLookupFieldsBatch", () => {
     expect(result.get(FROM_ID)?.["parent_subject"]).toBe("first target");
   });
 });
+
+// ── line-items tables ─────────────────────────────────────────────────────────
+
+describe("a lookup that names a line-items table or an engine key (#1338)", () => {
+  const rows = [{ id: "r1", qty: 2 }];
+
+  it.each([
+    ["a table that was never written", "items", { subject: "s" }, null],
+    [
+      "a never-written table beside a written one",
+      "items",
+      { parts: rows, __rev: { parts: 1 } },
+      null,
+    ],
+    ["a written table", "items", { items: rows, __rev: { items: 3 } }, null],
+    ["an emptied table", "items", { items: null, __rev: { items: 4 } }, null],
+    ["the revision map", "__rev", { items: rows, __rev: { items: 3 } }, null],
+    [
+      "a plain field beside a written table",
+      "subject",
+      { subject: "s", items: rows, __rev: { items: 3 } },
+      "s",
+    ],
+  ])(
+    "copies the right value for %s",
+    async (_, targetField, fields, copied) => {
+      const lookup = {
+        name: "copy",
+        fieldType: "lookup",
+        config: { relationType: "parent_ticket", targetField },
+      };
+
+      const one = await resolveLookupFields(
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        makeDb([{ toInstanceId: TO_ID }], [{ fields }]) as any,
+        TENANT,
+        FROM_ID,
+        [lookup],
+        {},
+      );
+      const batch = await resolveLookupFieldsBatch(
+        makeBatchDb(
+          [{ fromInstanceId: FROM_ID, toInstanceId: TO_ID }],
+          [{ id: TO_ID, fields }],
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        ) as any,
+        TENANT,
+        [{ id: FROM_ID, fields: {} }],
+        [lookup],
+      );
+
+      expect(one).toEqual({ copy: copied });
+      expect(batch.get(FROM_ID)).toEqual({ copy: copied });
+    },
+  );
+});

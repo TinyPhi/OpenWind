@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import type { Context } from "hono";
 import type { WorkflowError } from "@platform/workflow-engine";
 import type { EntityError, ValidationError } from "@platform/entity-engine";
+import { isOpenSourceRefViolation } from "../lib/source-ref-violation.js";
 import { logger } from "@platform/logger";
 import { captureException, securityRlsDenialsTotal } from "@platform/telemetry";
 
@@ -47,6 +48,7 @@ const WORKFLOW_STATUS: Record<string, number> = {
   WORKFLOW_HAS_ACTIVE_INSTANCES: 409,
   WORKFLOW_STATE_IN_USE: 409,
   ENTITY_TYPE_ALREADY_GOVERNED: 409,
+  SOURCE_REF_OPEN: 409,
 };
 
 const WORKFLOW_MESSAGES: Record<string, string> = {
@@ -68,6 +70,8 @@ const WORKFLOW_MESSAGES: Record<string, string> = {
     "Cannot delete a state that is referenced by existing transitions or instances",
   ENTITY_TYPE_ALREADY_GOVERNED:
     "This entity type already has a workflow — a second workflow cannot be created for the same entity type",
+  SOURCE_REF_OPEN:
+    "Another open work item already carries this source reference in this workflow",
 };
 
 const ENTITY_STATUS: Record<string, number> = {
@@ -207,6 +211,16 @@ export function handleError(err: unknown, c: Context): Response {
 
   if (err instanceof HTTPException) {
     return c.json({ error: "HTTP_ERROR", message: err.message }, err.status);
+  }
+
+  if (isOpenSourceRefViolation(err)) {
+    return c.json(
+      {
+        error: "SOURCE_REF_OPEN",
+        message: WORKFLOW_MESSAGES["SOURCE_REF_OPEN"],
+      },
+      409,
+    );
   }
 
   const pgErr = extractPgError(err);

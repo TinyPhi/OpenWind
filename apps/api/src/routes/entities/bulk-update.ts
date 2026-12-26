@@ -5,6 +5,7 @@ import { withTenantContext } from "@platform/db";
 import { bulkUpdateEntities, BULK_MAX_ITEMS } from "@platform/entity-engine";
 import { factory } from "./factory.js";
 import { handleEntityError } from "../../lib/handle-entity-error.js";
+import { bindUploadedFiles } from "../../lib/bind-uploaded-files.js";
 
 const BulkUpdateSchema = z.object({
   items: z
@@ -26,7 +27,7 @@ export const bulkUpdateHandler = factory.createHandlers(
   requireRole("admin", "agent"),
   zValidator("json", BulkUpdateSchema),
   async (c) => {
-    const { tenantId } = c.get("auth");
+    const { tenantId, userId } = c.get("auth");
     const { items } = c.req.valid("json");
 
     try {
@@ -34,9 +35,22 @@ export const bulkUpdateHandler = factory.createHandlers(
         id,
         input: { fields, assignedTo, dueDate },
       }));
-      const result = await withTenantContext(tenantId, (tx) =>
-        bulkUpdateEntities(tx, tenantId, updates),
-      );
+      const result = await withTenantContext(tenantId, async (tx) => {
+        const outcome = await bulkUpdateEntities(tx, tenantId, updates);
+        // Same as a single update: a file uploaded without an entityId is bound to the record it was
+        // written into, in the same transaction, only for the items that were updated.
+        const fieldsOf = new Map(items.map((i) => [i.id, i.fields]));
+        for (const row of outcome.updated) {
+          await bindUploadedFiles(tx, {
+            tenantId,
+            userId,
+            entityId: row.id,
+            entityTypeId: row.entityTypeId,
+            fields: fieldsOf.get(row.id),
+          });
+        }
+        return outcome;
+      });
       return c.json({ data: result });
     } catch (err) {
       return handleEntityError(c, err);

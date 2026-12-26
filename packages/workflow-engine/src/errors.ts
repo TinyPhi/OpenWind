@@ -22,7 +22,8 @@ export type WorkflowErrorCode =
   | "OVERRIDE_NOT_ENABLED"
   | "OVERRIDE_FORBIDDEN"
   | "OVERRIDE_REASON_REQUIRED"
-  | "OVERRIDE_NO_CHANGE";
+  | "OVERRIDE_NO_CHANGE"
+  | "SOURCE_REF_OPEN";
 
 export class WorkflowError extends Error {
   constructor(

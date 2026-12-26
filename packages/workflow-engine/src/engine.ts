@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { eq, and, or, isNotNull, isNull, sql } from "drizzle-orm";
 import type { DbOrTx } from "@platform/db";
 import {
+  isOpenSourceRefViolation,
   entityInstances,
   entityFields,
   workflows,
@@ -13,8 +14,10 @@ import {
 import { redactMetadata, buildSensitivityMap } from "./redact.js";
 import { logger } from "@platform/logger";
 import { WorkflowError } from "./errors.js";
+import { fillStatus, loadFillContext } from "@platform/entity-engine";
 import {
   evaluateConditionTree,
+  explainConditionTree,
   treeNeedsPriorActors,
 } from "./condition-evaluator.js";
 import type {
@@ -25,6 +28,7 @@ import type {
   ActorContext,
   TransitionConditionTree,
   StateOverrideRequest,
+  TransitionReasonCode,
 } from "./types.js";
 import {
   OVERRIDE_REASON_MIN_LENGTH,
@@ -54,7 +58,7 @@ function userActorId(actorId: string | null | undefined): string | null {
  * set by the server, unlike metadata, which a caller can write (a transition sent with
  * metadata {"type":"comment"} must still count).
  */
-async function loadActorContext(
+export async function loadActorContext(
   db: DbOrTx,
   tenantId: string,
   instance: { id: string; createdBy: string | null; assignedTo: string | null },
@@ -189,15 +193,25 @@ async function commitStateChange(
   // Transitions are irreversible by design (ADR-002 WE-02). workflow_events is an
   // append-only audit log. If a rollback path is needed, define an explicit reverse
   // transition in the workflow definition — do not attempt to mutate past events.
-  await db
-    .update(entityInstances)
-    .set({ currentState: change.toState, updatedAt: occurredAt })
-    .where(
-      and(
-        eq(entityInstances.id, instance.id),
-        eq(entityInstances.tenantId, tenantId),
-      ),
-    );
+  // closed_at follows current_state in the entity_instances_set_closed_at trigger (migration 0192).
+  // Leaving a terminal state can reopen a source pair that already has another open work item;
+  // the partial unique index refuses that, and nothing is written.
+  try {
+    await db
+      .update(entityInstances)
+      .set({ currentState: change.toState, updatedAt: occurredAt })
+      .where(
+        and(
+          eq(entityInstances.id, instance.id),
+          eq(entityInstances.tenantId, tenantId),
+        ),
+      );
+  } catch (err) {
+    if (isOpenSourceRefViolation(err)) {
+      throw new WorkflowError("SOURCE_REF_OPEN", { instanceId: instance.id });
+    }
+    throw err;
+  }
 
   // Redact PII/financial field values from metadata before persisting.
   // workflow_events is an immutable audit log — redaction must happen here,
@@ -471,6 +485,7 @@ export async function executeTransition(
     throw new WorkflowError("TRANSITION_FORBIDDEN", {
       actorRoles: request.actorRoles,
       allowedRoles: transition.allowedRoles,
+      reason: "ROLE_MISSING" satisfies TransitionReasonCode,
     });
   }
 
@@ -519,13 +534,24 @@ export async function executeTransition(
   if (!evaluateConditionTree(conditions, fields, actorContext)) {
     throw new WorkflowError("CONDITION_NOT_MET", {
       transitionId: transition.id,
+      // Which rule stood in the way (ADR-033): the same code the next-steps answer gives.
+      reason: explainConditionTree(conditions, fields, actorContext),
     });
   }
 
   // 6. Guard: requires_fields
   if (transition.requiresFields.length > 0) {
+    // One rule for "filled", shared with the next-steps answer (ADR-033 Decision 4).
+    const { types, context } = await loadFillContext(
+      db,
+      tenantId,
+      instance,
+      transition.requiresFields,
+      request.skipAvScan,
+    );
     const missing = transition.requiresFields.filter(
-      (f) => fields[f] === null || fields[f] === undefined || fields[f] === "",
+      (f) =>
+        fillStatus(types.get(f) ?? "text", fields[f], context) !== "filled",
     );
     if (missing.length > 0) {
       throw new WorkflowError("REQUIRED_FIELDS_MISSING", { missing });
@@ -870,7 +896,7 @@ async function scheduleSlaIfNeeded(
 
 // ── Internal helpers ──────────────────────────────────────────────────────────
 
-function hasRequiredRole(
+export function hasRequiredRole(
   actorRoles: string[],
   allowedRoles: string[],
 ): boolean {

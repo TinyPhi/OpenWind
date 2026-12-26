@@ -334,6 +334,54 @@ describe("requireActingPerson", () => {
     expect(res.status).toBe(401);
   });
 
+  it.each([
+    "service:22222222-2222-4222-8222-222222222222",
+    "SERVICE:22222222-2222-4222-8222-222222222222",
+    "  Service:22222222-2222-4222-8222-222222222222",
+    "\tservice:x",
+    "service:",
+  ])(
+    "rejects a partner token whose sub uses the reserved service prefix (%j)",
+    async (sub) => {
+      mockVerifyJwtWithAudience.mockResolvedValue({
+        sub,
+        email: "person1@example.com",
+        iat: nowSeconds(),
+        "urn:zitadel:iam:user:resourceowner:id": "org-ccc",
+      });
+      const res = await get(makeApp(API_KEY_AUTH), "some-token");
+      expect(res.status).toBe(401);
+    },
+  );
+
+  it("rejects a service: sub on the external-issuer path too, with the same body as any other failure", async () => {
+    mockKeyRow = {
+      oidcClientId: "client-abc",
+      externalIssuer: "https://auth.external-idp.example",
+      externalOrgId: "ext-org-1",
+    };
+    mockVerifyJwtForIssuer.mockResolvedValue({
+      sub: "service:22222222-2222-4222-8222-222222222222",
+      iat: nowSeconds(),
+      org_id: "ext-org-1",
+    });
+    const res = await get(makeApp(API_KEY_AUTH), "some-token");
+    mockVerifyJwtForIssuer.mockResolvedValue(null);
+    const other = await get(makeApp(API_KEY_AUTH), "some-token");
+    expect(res.status).toBe(401);
+    expect(await res.text()).toBe(await other.text());
+  });
+
+  it("still accepts a sub that merely contains service: later in the string", async () => {
+    mockVerifyJwtWithAudience.mockResolvedValue({
+      sub: "person-service:1",
+      iat: nowSeconds(),
+      "urn:zitadel:iam:user:resourceowner:id": "org-ccc",
+    });
+    const res = await get(makeApp(API_KEY_AUTH), "some-token");
+    expect(res.status).toBe(200);
+  });
+
   it("sets actingPerson context on success, derived from the token's own claims", async () => {
     const res = await get(makeApp(API_KEY_AUTH), "some-token");
     expect(res.status).toBe(200);

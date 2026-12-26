@@ -6,6 +6,8 @@ import {
   fireEvent,
   cleanup,
 } from "@testing-library/react";
+import { i18n } from "../i18n.js";
+import en from "../locales/en/common.json";
 
 /**
  * Settings → Notifications (admin): the organisation's WhatsApp provider key
@@ -181,5 +183,79 @@ describe("WhatsAppCredentialsForm", () => {
     expect((await screen.findByRole("alert")).textContent).toContain(
       "must be an international number",
     );
+  });
+});
+
+/** The same texts, each wrapped in brackets, so a text still written in the code stands out. */
+function bracketed(texts: object): object {
+  return Object.fromEntries(
+    Object.entries(texts).map(([key, text]) => [
+      key,
+      typeof text === "string" ? `[${text}]` : bracketed(text as object),
+    ]),
+  );
+}
+
+/** Every text a person reads or hears in the form that does not come from the translations. */
+function untranslated(form: HTMLElement): string[] {
+  const found: string[] = [];
+  const walker = document.createTreeWalker(form, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) found.push(walker.currentNode.textContent ?? "");
+  for (const el of [form, ...form.querySelectorAll("*")]) {
+    for (const name of ["aria-label", "placeholder", "title", "alt"]) {
+      const value = el.getAttribute(name);
+      if (value) found.push(value);
+    }
+  }
+  return found.filter((text) => text.trim() && !/^\[.*\]$/s.test(text));
+}
+
+describe("WhatsAppCredentialsForm in another language (#1412)", () => {
+  beforeEach(async () => {
+    i18n.addResourceBundle("de", "common", {
+      whatsappSettings: bracketed(en.whatsappSettings),
+    });
+    await i18n.changeLanguage("de");
+  });
+
+  afterEach(async () => {
+    cleanup();
+    await i18n.changeLanguage("en");
+    i18n.removeResourceBundle("de", "common");
+  });
+
+  it("has no English text left in the code, before and after a key is saved", async () => {
+    render(<WhatsAppCredentialsForm credentials={null} onSaved={vi.fn()} />);
+    expect(untranslated(screen.getByRole("form"))).toEqual([]);
+    cleanup();
+
+    render(<WhatsAppCredentialsForm credentials={SAVED} onSaved={vi.fn()} />);
+    const form = screen.getByRole("form");
+    expect(untranslated(form)).toEqual([]);
+
+    fireEvent.click(screen.getByRole("button", { name: "[Save changes]" }));
+    expect(await screen.findByText("[Saved.]")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "[Remove…]" }));
+    expect(untranslated(form)).toEqual([]);
+    fireEvent.click(
+      screen.getByRole("button", { name: "[Remove key and settings]" }),
+    );
+    expect(
+      await screen.findByText(
+        "[Removed. WhatsApp is off for the organisation.]",
+      ),
+    ).toBeTruthy();
+  });
+});
+
+describe("WhatsAppCredentialsForm template hint (#1412)", () => {
+  it("still shows the {{1}} and {{2}} placeholders as they are", () => {
+    render(<WhatsAppCredentialsForm credentials={null} onSaved={vi.fn()} />);
+    expect(
+      screen.getByText(
+        "The approved template for each alert. Leave the name blank to not send that alert. Values fill {{1}}, {{2}}… in order.",
+      ),
+    ).toBeTruthy();
   });
 });

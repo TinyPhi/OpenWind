@@ -7,8 +7,11 @@ export {
   overrideWorkflowState,
   getWorkflowEventLog,
 } from "./engine.js";
+export { getNextSteps } from "./next-steps.js";
 export {
   evaluateConditionTree,
+  explainConditionTree,
+  conditionFieldsRead,
   treeNeedsPriorActors,
   treeUsesActorRule,
   collectRuleStates,
