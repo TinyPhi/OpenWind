@@ -294,6 +294,34 @@ describe("ScheduleRulesPage", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("sends null for a description and workflow that were cleared on an edit", async () => {
+    queueRefresh([{ ...RULE_A, description: "Every week" }]);
+    renderPage();
+    fireEvent.click(await screen.findByLabelText("Edit rule"));
+    fireEvent.change(await screen.findByDisplayValue("Every week"), {
+      target: { value: "" },
+    });
+    fireEvent.click(screen.getByTitle("Clear"));
+    fireEvent.click(screen.getByText("Next: Ticket template →"));
+    mockFetchWithAuth.mockResolvedValue({ data: [] });
+    fireEvent.click(await screen.findByText("Save changes"));
+
+    await waitFor(() =>
+      expect(
+        mockFetchWithAuth.mock.calls.some(
+          (c) => (c[1] as { method?: string } | undefined)?.method === "PATCH",
+        ),
+      ).toBe(true),
+    );
+    const call = mockFetchWithAuth.mock.calls.find(
+      (c) => (c[1] as { method?: string } | undefined)?.method === "PATCH",
+    );
+    expect(call?.[0]).toBe("/api/admin/schedule-rules/rule-1");
+    expect(
+      JSON.parse((call?.[1] as { body: string }).body) as unknown,
+    ).toMatchObject({ description: null, workflowId: null });
+  });
+
   it("computes a weekly cron expression from the frequency picker on save", async () => {
     queueRefresh([RULE_A]);
     renderPage();

@@ -341,8 +341,10 @@ function PolicyFormModal({
         method: policy ? "PATCH" : "POST",
         body: JSON.stringify({
           severity: formData.severity,
-          teamId: formData.teamId || undefined,
-          workflowTypeId: formData.workflowTypeId || undefined,
+          // JSON drops undefined, so an edit has to send null to go back to "any".
+          teamId: formData.teamId || (policy ? null : undefined),
+          workflowTypeId:
+            formData.workflowTypeId || (policy ? null : undefined),
           channels: formData.channels,
           notifyBackup: formData.notifyBackup,
           notifyEscalationManager: formData.notifyEscalationManager,

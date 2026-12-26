@@ -680,6 +680,41 @@ describe("PATCH /admin/schedule-rules/:id — status transitions", () => {
     expect(lastSetValues?.["entityTypeId"]).toBeUndefined();
   });
 
+  it("clears the description and the workflow, and goes back to the ticket entity type", async () => {
+    existingRuleOverride = {
+      ...mockRuleRow,
+      workflowId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    } as unknown as typeof mockRuleRow;
+    resolvedTicketEntityTypeId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    const res = await makeApp().request(
+      `/admin/schedule-rules/${mockRuleRow.id}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ description: null, workflowId: null }),
+      },
+    );
+    expect(res.status).toBe(200);
+    expect(lastSetValues).toMatchObject({
+      description: null,
+      workflowId: null,
+      entityTypeId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+    });
+  });
+
+  it("keeps the entity type of a rule that never had a workflow", async () => {
+    const res = await makeApp().request(
+      `/admin/schedule-rules/${mockRuleRow.id}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ workflowId: null }),
+      },
+    );
+    expect(res.status).toBe(200);
+    expect(lastSetValues?.["entityTypeId"]).toBeUndefined();
+  });
+
   it("archives a rule and audits schedule.rule_archived", async () => {
     const res = await makeApp().request(
       `/admin/schedule-rules/${mockRuleRow.id}`,

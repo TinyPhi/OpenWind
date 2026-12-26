@@ -71,6 +71,36 @@ describe("ServicesPage", () => {
     );
   });
 
+  it("sends null for a description and team that were cleared on an edit", async () => {
+    mockFetchWithAuth.mockResolvedValueOnce({ data: [SERVICE_A] });
+    mockFetchWithAuth.mockResolvedValueOnce({ data: [TEAM_A] });
+    renderPage();
+    fireEvent.click(await screen.findByLabelText("Edit Service"));
+    fireEvent.change(screen.getByPlaceholderText("What this service does"), {
+      target: { value: "" },
+    });
+    fireEvent.change(screen.getByDisplayValue("Platform On-Call"), {
+      target: { value: "" },
+    });
+    mockFetchWithAuth.mockResolvedValue({ data: [] });
+    fireEvent.click(screen.getByText("Save changes"));
+
+    await waitFor(() =>
+      expect(
+        mockFetchWithAuth.mock.calls.some(
+          (c) => (c[1] as { method?: string } | undefined)?.method === "PATCH",
+        ),
+      ).toBe(true),
+    );
+    const call = mockFetchWithAuth.mock.calls.find(
+      (c) => (c[1] as { method?: string } | undefined)?.method === "PATCH",
+    );
+    expect(call?.[0]).toBe("/api/admin/services/svc-1");
+    expect(
+      JSON.parse((call?.[1] as { body: string }).body) as unknown,
+    ).toMatchObject({ description: null, teamId: null });
+  });
+
   it("opens the create modal and posts a new service", async () => {
     mockFetchWithAuth.mockResolvedValueOnce({ data: [] });
     mockFetchWithAuth.mockResolvedValueOnce({ data: [TEAM_A] });

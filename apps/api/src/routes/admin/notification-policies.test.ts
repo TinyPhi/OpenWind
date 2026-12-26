@@ -58,6 +58,7 @@ let insertShouldConflict = false;
 let updateShouldConflict = false;
 let updateReturnsRow = true;
 let deleteReturnsRow = true;
+let lastSetValues: Record<string, unknown> | undefined;
 let resolveCandidates: (typeof mockPolicyRow)[] = [];
 let activeScheduleFixture: {
   backupUserId: string | null;
@@ -141,7 +142,10 @@ vi.mock("@platform/db", () => ({
       insert: () => tx,
       values: () => tx,
       update: () => tx,
-      set: () => tx,
+      set: (values: Record<string, unknown>) => {
+        lastSetValues = values;
+        return tx;
+      },
       returning: () => {
         if (insertShouldConflict || updateShouldConflict) {
           const err = new Error("duplicate key");
@@ -350,6 +354,21 @@ describe("PATCH /admin/notification-policies/:id", () => {
       },
     );
     expect(res.status).toBe(200);
+  });
+
+  it("widens a policy to any team and any workflow when both are null", async () => {
+    teamRefValid = false;
+    workflowRefValid = false;
+    const res = await makeApp().request(
+      `/admin/notification-policies/${mockPolicyRow.id}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ teamId: null, workflowTypeId: null }),
+      },
+    );
+    expect(res.status).toBe(200);
+    expect(lastSetValues).toMatchObject({ teamId: null, workflowTypeId: null });
   });
 
   it("returns 404 when the policy does not exist", async () => {

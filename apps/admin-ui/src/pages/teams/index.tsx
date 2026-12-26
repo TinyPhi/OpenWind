@@ -284,7 +284,8 @@ function TeamFormModal({
           method: team ? "PATCH" : "POST",
           body: JSON.stringify({
             name: name.trim(),
-            description: description.trim() || undefined,
+            // JSON drops undefined, so an edit has to send null to clear it.
+            description: description.trim() || (team ? null : undefined),
             ...(team ? {} : { memberUserIds: memberIds }),
           }),
         });

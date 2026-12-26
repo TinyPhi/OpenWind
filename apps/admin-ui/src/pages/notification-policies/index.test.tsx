@@ -80,6 +80,39 @@ describe("NotificationPoliciesPage", () => {
     );
   });
 
+  it("sends null for a team and workflow set back to any on an edit", async () => {
+    mockFetchWithAuth.mockResolvedValueOnce({
+      data: [{ ...POLICY_A, workflowTypeId: "wf-1" }],
+    });
+    mockFetchWithAuth.mockResolvedValueOnce({ data: [TEAM_A] });
+    mockFetchWithAuth.mockResolvedValueOnce({ data: [WORKFLOW_A] });
+    renderPage();
+    fireEvent.click(await screen.findByLabelText("Edit Policy"));
+    fireEvent.change(await screen.findByDisplayValue("Platform On-Call"), {
+      target: { value: "" },
+    });
+    fireEvent.change(screen.getByDisplayValue("Ticket Workflow"), {
+      target: { value: "" },
+    });
+    mockFetchWithAuth.mockResolvedValue({ data: [] });
+    fireEvent.click(screen.getByText("Save changes"));
+
+    await waitFor(() =>
+      expect(
+        mockFetchWithAuth.mock.calls.some(
+          (c) => (c[1] as { method?: string } | undefined)?.method === "PATCH",
+        ),
+      ).toBe(true),
+    );
+    const call = mockFetchWithAuth.mock.calls.find(
+      (c) => (c[1] as { method?: string } | undefined)?.method === "PATCH",
+    );
+    expect(call?.[0]).toBe("/api/admin/notification-policies/policy-1");
+    expect(
+      JSON.parse((call?.[1] as { body: string }).body) as unknown,
+    ).toMatchObject({ teamId: null, workflowTypeId: null });
+  });
+
   it("opens the create modal and posts a new policy", async () => {
     mockFetchWithAuth.mockResolvedValueOnce({ data: [] });
     mockFetchWithAuth.mockResolvedValueOnce({ data: [TEAM_A] });

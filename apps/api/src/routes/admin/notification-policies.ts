@@ -70,7 +70,11 @@ const CreatePolicySchema = z.object({
   notifyEscalationManager: z.boolean().default(false),
 });
 
-const UpdatePolicySchema = CreatePolicySchema.partial();
+// null means any team / any workflow; leaving it out keeps what is stored.
+const UpdatePolicySchema = CreatePolicySchema.partial().extend({
+  teamId: CreatePolicySchema.shape.teamId.nullable(),
+  workflowTypeId: CreatePolicySchema.shape.workflowTypeId.nullable(),
+});
 
 const ResolvePolicyQuerySchema = z.object({
   severity: z.enum(SEVERITIES),
@@ -96,7 +100,10 @@ function isUniqueViolation(err: unknown): boolean {
 async function validatePolicyRefs(
   tx: DbOrTx,
   tenantId: string,
-  input: { teamId?: string | undefined; workflowTypeId?: string | undefined },
+  input: {
+    teamId?: string | null | undefined;
+    workflowTypeId?: string | null | undefined;
+  },
 ): Promise<{ field: string; message: string }[]> {
   const errors: { field: string; message: string }[] = [];
 

@@ -38,7 +38,11 @@ const ListServicesQuerySchema = z.object({
 
 const CreateServiceSchema = ServiceFieldsSchema;
 
-const UpdateServiceSchema = CreateServiceSchema.partial();
+// null clears a field; leaving it out keeps what is stored.
+const UpdateServiceSchema = CreateServiceSchema.partial().extend({
+  description: CreateServiceSchema.shape.description.nullable(),
+  teamId: CreateServiceSchema.shape.teamId.nullable(),
+});
 
 // Runs under the caller's withTenantContext tx (not the raw db client) so
 // this lookup is defended by RLS as a second layer, not just the explicit
@@ -48,7 +52,7 @@ const UpdateServiceSchema = CreateServiceSchema.partial();
 async function validateTeamRef(
   tx: DbOrTx,
   tenantId: string,
-  teamId: string | undefined,
+  teamId: string | null | undefined,
 ): Promise<{ field: string; message: string }[]> {
   if (!teamId) return [];
   const lookup = lookupValidIdsInTable(
