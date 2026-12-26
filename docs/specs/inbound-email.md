@@ -1,0 +1,145 @@
+# Inbound email and signed confirm links (Integration Contract T15)
+
+> An email-only tool can feed work items through the integration contract without weakening approval
+> security: free-text replies never approve; approvals use a signed, single-use confirm link behind
+> a normal sign-in.
+
+status: draft
+created: 2026-12-26
+updated: 2026-12-26
+issue: #1611 (part of #1505, D12; depends on T14 #1609)
+security-review: [inbound-email-security-review-1611.md](../reviews/inbound-email-security-review-1611.md) (completed before this spec text, 2026-12-26)
+
+> **Hard blocker:** Do not start code implementation until **T14 (#1609)** and its upstream chain
+> (T3–T6, T21, T7/#1237, T10, T13) are merged, and a human signs off on this spec and its security
+> review. Re-run `/security-review` on the implementation PR diff before merge.
+
+---
+
+## §G Goal
+
+Let tenants whose external systems only send email (no API client, no webhook sender) create and
+update work items under the same integration contract rules as T14, and let approvers act on an
+email notification **only** through a signed, single-use confirm link bound to their signed-in
+session and the exact `source_version` they were shown.
+
+## §C Constraints
+
+| constraint         | value                                                                                                                                                                                                                             |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| prerequisite       | T14 (`#1609`, generic inbound webhook connection), ADR-009 email connector (`#368`) for IMAP polling                                                                                                                              |
+| identity (inbound) | acts as a registered service (`actor_type = 'service'`, `service:<id>`) using that service's `source_slug` (ADR-012 Amendments 1 & 2). Untrusted mail headers never set tenant or `sourceSystem`                                  |
+| identity (confirm) | requires a signed-in Zitadel JWT session whose `sub` matches `approval_confirm_tokens.recipient_user_id` and tenant matches `token.tenant_id` (owner decision 2026-12-26)                                                         |
+| approval rule      | **a free-text email reply never counts as an approval or deciding transition**                                                                                                                                                    |
+| config & secrets   | credentials in OpenBao Transit (`connector_credentials.secrets`, `@platform/secrets`). Token TTL, byte caps, attachment caps and rate limits read exclusively from `@platform/config` (no `process.env`, no hardcoded secrets)    |
+| tenant isolation   | two-layer mandatory: explicit `WHERE tenant_id = ?` + `withTenantContext` (`SET LOCAL ROLE app_user`). Cross-tenant lookups return `404` (confirm) or uniform `401` (webhook)                                                     |
+| data protection    | tokens stored as SHA-256 hash only; `pii`/`financial` redaction (ADR-009 Decision 10); attachments routed through `@platform/files` + ClamAV scan; `Referrer-Policy: no-referrer` and `Cache-Control: no-store` on confirm routes |
+| out of scope       | parallel approval (`#65`), Gmail/O365 OAuth IMAP (ADR-009 Decision 4), domain record capture (ADR-031), stale-work check-in email answers (`stale-work-check-in.md` §C)                                                           |
+
+## §I Interfaces
+
+### Inbound email ingestion
+
+Reuses the ADR-009 webhook gateway (`POST /webhooks/:connectorId/:tenantId`) for signed email-provider
+webhooks, or the `#368` IMAP polling worker for basic-auth mailboxes. Both publish to the
+dedicated `connector-inbound` BullMQ queue and run through T14's declarative field mapping:
+
+- `externalRef`: sanitized `Message-ID` / thread key (≤ 256 chars, body only, never in URL path).
+- `sourceRevision`: strictly monotonic integer or validated `Date` header epoch ms (clamped against
+  the fixed 5-minute future-clock limit in code, D5/R13).
+- `sourceVersion`: opaque hash/etag of normalized message content (≤ 128 chars).
+- `summary`: only keys on the workflow's declared copied-field list (R3; ≤ 4000 chars/value, ≤ 16 KB total).
+- Sender email: resolved only via R12 (verified org-directory email); misses go to the admin
+  unmatched-people list with no synchronous existence oracle.
+- Loop protection: messages with `Auto-Submitted` (other than `no`) or `Precedence: bulk` are
+  dropped and counted on connection health (R14).
+
+### Confirm link table (`approval_confirm_tokens`, new migration)
+
+- `id` UUID PK
+- `tenant_id` UUID NOT NULL REFERENCES `tenants(id)`
+- `instance_id` UUID NOT NULL REFERENCES `entity_instances(id)` (with `SET LOCAL lock_timeout = '5s'` + `-- Locking:` comment per `migration-lock-safety.ts`)
+- `transition_id` UUID NOT NULL REFERENCES `workflow_transitions(id)`
+- `recipient_user_id` TEXT NOT NULL
+- `token_hash` TEXT NOT NULL UNIQUE (SHA-256 hex of 256-bit CSPRNG token)
+- `source_version` TEXT (nullable only for non-source-linked items; required when source-linked)
+- `expires_at` TIMESTAMPTZ NOT NULL (`APPROVAL_CONFIRM_TOKEN_TTL_MINUTES` from `@platform/config`)
+- `used_at` TIMESTAMPTZ
+- `revoked_at` TIMESTAMPTZ
+- `created_at` TIMESTAMPTZ NOT NULL DEFAULT `now()`
+
+Indexes: `UNIQUE (token_hash)`, partial `(tenant_id, instance_id) WHERE used_at IS NULL AND revoked_at IS NULL`,
+partial `(expires_at) WHERE used_at IS NULL AND revoked_at IS NULL`.
+Migration annotations: down-migration comment block, `-- analytics: excluded (short-lived hashed approval confirm tokens)`,
+`ENABLE` + `FORCE ROW LEVEL SECURITY`, `app_user` grants (`SELECT`, `INSERT`, `UPDATE`, `DELETE`).
+GDPR: wired into `apps/worker/src/tenant-purge.ts` (`PURGED_TENANT_TABLES`),
+`apps/api/src/services/user-erasure.ts` (`USER_REFERENCE_COLUMNS_HANDLED`), and
+`apps/worker/tests/isolation/fixtures/seed-every-tenant-table.sql`.
+
+### Confirm link HTTP endpoints
+
+1. `GET /confirm/:token` — **read-only preview** (never mutates DB or consumes token; email-scanner
+   safe). Requires `Referrer-Policy: no-referrer`, `Cache-Control: no-store`, rate limit `10 req/min`.
+   Renders work item summary, copied fields, host beside `sourceUrl`, and confirmation button.
+2. `POST /api/v1/confirm/:token` — requires valid Zitadel JWT matching `recipient_user_id` and
+   `tenant_id` (404 otherwise), CSRF protection, and rate limit `10 req/min`. Atomically sets
+   `used_at` with `WHERE used_at IS NULL AND revoked_at IS NULL AND expires_at > now()`, verifies
+   `source_version` equality (`409 SOURCE_CHANGED` on mismatch), executes the single pinned
+   `transition_id` via `executeTransition`, and logs to `admin_audit_log`.
+
+## §R Requirements
+
+- **R1 (No free-text approvals):** An inbound email reply containing "approved", "rejected", or any
+  transition keyword never invokes `executeTransition` or changes `current_state`.
+- **R2 (Authenticated ingest):** Provider webhooks pass ADR-009 HMAC + `±5 min` + fail-closed Redis
+  replay dedupe (uniform `401`). IMAP polling requires verified DKIM + SPF + DMARC alignment;
+  failures are quarantined and counted on R14 health.
+- **R3 (Single source of truth for identity):** `tenantId` and `sourceSystem` derive only from the
+  authenticated connector installation and `registered_services.source_slug`; spoofed headers are
+  ignored.
+- **R4 (Scanner-safe preview):** `GET /confirm/:token` never sets `used_at` and never mutates state.
+- **R5 (Session-bound single-use confirm):** `POST /api/v1/confirm/:token` succeeds only once, only
+  before `expires_at`, only for the matching signed-in `recipient_user_id` in the same tenant, and
+  only for the pinned `(instance_id, transition_id)`.
+- **R6 (Version binding):** On a source-linked item, a stale `source_version` refuses with `409
+SOURCE_CHANGED`, revokes the token, and records nothing.
+- **R7 (Revocation & erasure):** Reassignment, any transition, user erasure, or tenant purge revokes
+  or deletes pending tokens.
+- **R8 (Tenant isolation):** Cross-tenant `GET` or `POST` on a confirm token returns `404` (never
+  `403`). Both tables pass real-Postgres RLS isolation tests and erasure coverage guards.
+- **R9 (Attachment & XSS hygiene):** HTML scripts/tracking pixels are stripped; attachments go
+  through `@platform/files` + ClamAV and are never served raw.
+- **R10 (No token leakage):** Raw tokens are never stored, logged, placed in error messages, or
+  leaked via `Referer`/`Cache-Control`.
+
+## §V Invariants
+
+- V1: A free-text email reply never triggers a transition or decision.
+- V2: `GET /confirm/:token` is side-effect free.
+- V3: Only SHA-256 token hashes exist at rest.
+- V4: Confirm execution is strictly atomic, single-use, session-bound, tenant-scoped, and
+  `source_version`-checked.
+- V5: Inbound email always acts as `service:<id>` and never bypasses D9 (`servicePermitted`).
+
+## §STRIDE Abuse cases
+
+Full threat model, abuse cases, findings (`SR-1`–`SR-7`), and residual risks live in
+[inbound-email-security-review-1611.md](../reviews/inbound-email-security-review-1611.md).
+
+## §T Tasks (gated on T14 `#1609`)
+
+| id    | task                                                                                                  | status | depends     |
+| ----- | ----------------------------------------------------------------------------------------------------- | ------ | ----------- |
+| T15.0 | Pre-spec `/security-review` ([review doc](../reviews/inbound-email-security-review-1611.md))          | done   | —           |
+| T15.1 | Spec review & human sign-off on `docs/specs/inbound-email.md`                                         | todo   | T15.0       |
+| T15.2 | Migration + Drizzle schema + `tenant-purge.ts` + `user-erasure.ts` + seed fixture + lock-safety tests | todo   | T14, T15.1  |
+| T15.3 | `@platform/config` vars + token mint/hash/revoke service + unit tests                                 | todo   | T15.2       |
+| T15.4 | `GET /confirm/:token` & `POST /api/v1/confirm/:token` routes + error handler mappings + rate limits   | todo   | T15.3       |
+| T15.5 | Inbound email webhook/polling processor reusing T14 mapping, DKIM/SPF/DMARC gate, loop drop, ClamAV   | todo   | T14, T15.3  |
+| T15.6 | Admin-UI confirm page + 11 locale files + host next to `sourceUrl`                                    | todo   | T15.4       |
+| T15.7 | Integration + real-Postgres RLS isolation tests (`tests/isolation/`) + PR `/security-review`          | todo   | T15.4–T15.6 |
+
+## §B Bugs / Backprop Log
+
+| id  | what failed | root cause | promoted to §V? |
+| --- | ----------- | ---------- | --------------- |
