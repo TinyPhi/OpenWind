@@ -24,6 +24,7 @@ import {
   type DbOrTx,
 } from "@platform/db";
 import { createEntity } from "@platform/entity-engine";
+import { env } from "@platform/config";
 import { executeTransition } from "@platform/workflow-engine";
 import { assertApplicableTenant } from "./apply.js";
 import { expandEntities } from "./expand.js";
@@ -464,6 +465,7 @@ async function scenarioChecks(
           actorId: "demo-verify",
           actorRoles: [roleOf.get(step.as) as string], // step.as is a manifest persona (loader checks)
           triggeredBy: "system",
+          skipAvScan: env.SKIP_AV_SCAN,
         });
       });
     } catch (err) {

@@ -189,6 +189,10 @@ export function handleWorkflowError(c: Context, err: unknown): Response {
           {
             error: err.code,
             message: "You do not have permission to perform this transition",
+            // The stable code (ADR-033 Decision 2), never the role lists in err.meta.
+            ...(typeof err.meta?.["reason"] === "string" && {
+              meta: { reason: err.meta["reason"] },
+            }),
           },
           403,
         ) as Response;
