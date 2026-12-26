@@ -41,7 +41,7 @@ export const deleteLabelHandler = factory.createHandlers(
             actorId: userId,
             actorType: "user",
             resourceType: "ticket_label",
-            resourceId: `${deleted.ticketInstanceId}:${deleted.labelId}`,
+            resourceId: deleted.ticketInstanceId,
             action: "label.removed",
             beforeSnapshot: {
               ticketInstanceId: deleted.ticketInstanceId,
