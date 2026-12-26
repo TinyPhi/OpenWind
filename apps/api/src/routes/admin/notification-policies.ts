@@ -16,7 +16,7 @@
 import { Hono } from "hono";
 import { zValidator } from "../../lib/validator.js";
 import { z } from "zod";
-import { and, eq, gt, lte, or, isNull, inArray } from "drizzle-orm";
+import { and, eq, gt, lte, or, isNull, inArray, sql } from "drizzle-orm";
 import type { AuthContext } from "@platform/auth";
 import { requireAuth, requireRole } from "@platform/auth";
 import {
@@ -180,9 +180,11 @@ router.get(
           conditions.push(eq(notificationPolicies.severity, severity));
         }
         if (cursor) {
+          // createdAt as text: a JS Date drops its microseconds, and the cursor's own row would
+          // then come after the cursor and be listed again.
           const [cursorRow] = await tx
             .select({
-              createdAt: notificationPolicies.createdAt,
+              createdAt: sql<string>`${notificationPolicies.createdAt}::text`,
               id: notificationPolicies.id,
             })
             .from(notificationPolicies)
@@ -194,14 +196,9 @@ router.get(
             )
             .limit(1);
           if (cursorRow) {
-            const cursorCondition = or(
-              gt(notificationPolicies.createdAt, cursorRow.createdAt),
-              and(
-                eq(notificationPolicies.createdAt, cursorRow.createdAt),
-                gt(notificationPolicies.id, cursorRow.id),
-              ),
+            conditions.push(
+              sql`(${notificationPolicies.createdAt}, ${notificationPolicies.id}) > (${cursorRow.createdAt}::timestamptz, ${cursorRow.id}::uuid)`,
             );
-            if (cursorCondition) conditions.push(cursorCondition);
           }
         }
         const rows = await tx

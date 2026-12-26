@@ -23,7 +23,7 @@
 import { Hono } from "hono";
 import { zValidator } from "../../lib/validator.js";
 import { z } from "zod";
-import { and, eq, gt, lt, or, isNull, desc } from "drizzle-orm";
+import { and, eq, lt, or, isNull, desc, sql } from "drizzle-orm";
 import type { AuthContext } from "@platform/auth";
 import { requireAuth, requireRole } from "@platform/auth";
 import {
@@ -205,9 +205,11 @@ router.get(
         if (!includeDeleted) conditions.push(isNull(scheduleRules.deletedAt));
         if (status) conditions.push(eq(scheduleRules.status, status));
         if (cursor) {
+          // createdAt as text: a JS Date drops its microseconds, and the cursor's own row would
+          // then come after the cursor and be listed again.
           const [cursorRow] = await tx
             .select({
-              createdAt: scheduleRules.createdAt,
+              createdAt: sql<string>`${scheduleRules.createdAt}::text`,
               id: scheduleRules.id,
             })
             .from(scheduleRules)
@@ -219,14 +221,9 @@ router.get(
             )
             .limit(1);
           if (cursorRow) {
-            const cursorCondition = or(
-              gt(scheduleRules.createdAt, cursorRow.createdAt),
-              and(
-                eq(scheduleRules.createdAt, cursorRow.createdAt),
-                gt(scheduleRules.id, cursorRow.id),
-              ),
+            conditions.push(
+              sql`(${scheduleRules.createdAt}, ${scheduleRules.id}) > (${cursorRow.createdAt}::timestamptz, ${cursorRow.id}::uuid)`,
             );
-            if (cursorCondition) conditions.push(cursorCondition);
           }
         }
         const rows = await tx

@@ -12,7 +12,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { zValidator } from "../../lib/validator.js";
 import { z } from "zod";
-import { and, asc, eq, gt, inArray, ne, or, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, ne, isNull, sql } from "drizzle-orm";
 import type { AuthContext } from "@platform/auth";
 import { requireAuth, requireRole } from "@platform/auth";
 import type { DbOrTx } from "@platform/db";
@@ -223,8 +223,13 @@ router.get(
           isNull(teams.deletedAt),
         ];
         if (cursor) {
+          // createdAt as text: a JS Date drops its microseconds, and the cursor's own row would
+          // then come after the cursor and be listed again.
           const [cursorRow] = await tx
-            .select({ createdAt: teams.createdAt, id: teams.id })
+            .select({
+              createdAt: sql<string>`${teams.createdAt}::text`,
+              id: teams.id,
+            })
             .from(teams)
             .where(and(eq(teams.id, cursor), eq(teams.tenantId, auth.tenantId)))
             .limit(1);
@@ -233,14 +238,9 @@ router.get(
             // unique -- two rows inserted in the same millisecond share an
             // identical createdAt, and a plain `gt(createdAt, cursor)` would
             // silently skip both on a burst insert.
-            const cursorCondition = or(
-              gt(teams.createdAt, cursorRow.createdAt),
-              and(
-                eq(teams.createdAt, cursorRow.createdAt),
-                gt(teams.id, cursorRow.id),
-              ),
+            conditions.push(
+              sql`(${teams.createdAt}, ${teams.id}) > (${cursorRow.createdAt}::timestamptz, ${cursorRow.id}::uuid)`,
             );
-            if (cursorCondition) conditions.push(cursorCondition);
           }
         }
         const rows = await tx
