@@ -2341,6 +2341,8 @@
     "templateButtonPlaceholder": "button value (optional)",
     "availableValues": "Values: {{values}}",
     "saved": "Saved.",
+    "keyChangedWarning_one": "{{count}} person turned WhatsApp alerts on earlier. If this key belongs to a different NMS project than before, they may not get alerts. To fix that, WhatsApp must first be on for the organisation; then each of them turns their alerts off and on again in Settings → Notifications.",
+    "keyChangedWarning_other": "{{count}} people turned WhatsApp alerts on earlier. If this key belongs to a different NMS project than before, they may not get alerts. To fix that, WhatsApp must first be on for the organisation; then each of them turns their alerts off and on again in Settings → Notifications.",
     "saveFailed": "Could not save.",
     "removed": "Removed. WhatsApp is off for the organisation.",
     "removeFailed": "Could not remove.",

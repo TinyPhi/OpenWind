@@ -34,6 +34,12 @@ export interface OrgWhatsAppSettings {
   credentials: OrgWhatsAppCredentials | null;
 }
 
+/** The answer to saving the credentials. */
+interface SavedCredentialsSettings extends OrgWhatsAppSettings {
+  /** Users who had WhatsApp on before the key just saved; 0 when none was sent. */
+  consentsBeforeKey?: number;
+}
+
 // The alerts an organisation can map, with the values each can use. The API
 // validates the mapping (packages/notifications whatsapp-credentials.ts); this
 // list only labels the form.
@@ -139,6 +145,8 @@ export function WhatsAppCredentialsForm({
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // Users opted in with an earlier key, to warn about after saving a new one.
+  const [earlierConsents, setEarlierConsents] = useState(0);
 
   function setRow(key: string, field: keyof TemplateRow, value: string): void {
     setRows((prev) => ({
@@ -152,6 +160,7 @@ export function WhatsAppCredentialsForm({
     setBusy(true);
     setError(null);
     setNotice(null);
+    setEarlierConsents(0);
     try {
       const res = (await fetchWithAuth(
         `${API_URL}/admin/whatsapp-settings/credentials`,
@@ -163,11 +172,12 @@ export function WhatsAppCredentialsForm({
             templates: fromRows(rows),
           }),
         },
-      )) as { data?: OrgWhatsAppSettings };
+      )) as { data?: SavedCredentialsSettings };
       // Never kept in the form after a save.
       setApiKey("");
       if (res.data) onSaved(res.data);
       setNotice(t("whatsappSettings.saved"));
+      setEarlierConsents(res.data?.consentsBeforeKey ?? 0);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : t("whatsappSettings.saveFailed"),
@@ -181,6 +191,7 @@ export function WhatsAppCredentialsForm({
     setBusy(true);
     setError(null);
     setNotice(null);
+    setEarlierConsents(0);
     try {
       const res = (await fetchWithAuth(
         `${API_URL}/admin/whatsapp-settings/credentials`,
@@ -313,6 +324,15 @@ export function WhatsAppCredentialsForm({
         </p>
       )}
       {notice && <p className="settings-field-hint">{notice}</p>}
+      {earlierConsents > 0 && (
+        // Numbers are opted in per NMS project, and turning alerts off and on
+        // again is what opts a number in with the key saved now. Turning on is refused while
+        // the organisation switch is off, as it is after a remove and add, so the text says
+        // which comes first (#1407).
+        <p role="alert" className="alert alert-warning">
+          {t("whatsappSettings.keyChangedWarning", { count: earlierConsents })}
+        </p>
+      )}
 
       {credentials && confirmRemove && (
         // Opt-outs need this key (ADR-025 Decision 5): after removing it, a
