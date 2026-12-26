@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { eq, and, isNull } from "drizzle-orm";
 import { requireAuth, requireActingPerson } from "@platform/auth";
+import { env } from "@platform/config";
 import { withTenantContext, db, entityInstances } from "@platform/db";
 import { getEntity, EntityError } from "@platform/entity-engine";
 import { executeTransition, WorkflowError } from "@platform/workflow-engine";
@@ -191,6 +192,7 @@ export const executeThirdPartyTransitionHandler = factory.createHandlers(
             // assignee/workflow-admin access -- see module doc comment.
             actorRoles: [...THIRD_PARTY_BASELINE_ACTOR_ROLES],
             triggeredBy: "api",
+            skipAvScan: env.SKIP_AV_SCAN,
             ...(comment !== undefined && { comment }),
             ...(idempotencyKey !== undefined && { idempotencyKey }),
             ...(metadata !== undefined && { metadata }),

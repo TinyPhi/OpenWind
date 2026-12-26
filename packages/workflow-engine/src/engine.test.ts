@@ -72,6 +72,22 @@ vi.mock("drizzle-orm", () => ({
   sql: vi.fn((..._args: unknown[]) => ({ op: "sql" })),
 }));
 
+// The real entity-engine pulls in @platform/config, which refuses to load without a full environment. The
+// shared fill rule is covered in entity-engine's own tests and the isolation suite; here it is the plain
+// "null, undefined or empty string is missing" rule these cases were written against.
+vi.mock("@platform/entity-engine", () => ({
+  loadFillContext: vi.fn(async () => ({
+    types: new Map<string, string>(),
+    labels: new Map<string, string>(),
+    context: { entityId: "", skipAvScan: false, files: new Map() },
+  })),
+  fillStatus: vi.fn((_type: string, value: unknown) =>
+    value === null || value === undefined || value === ""
+      ? "missing"
+      : "filled",
+  ),
+}));
+
 vi.mock("@platform/logger", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));

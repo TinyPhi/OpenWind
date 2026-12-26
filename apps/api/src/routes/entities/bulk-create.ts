@@ -9,6 +9,7 @@ import {
 } from "@platform/entity-engine";
 import { factory } from "./factory.js";
 import { handleEntityError } from "../../lib/handle-entity-error.js";
+import { bindUploadedFiles } from "../../lib/bind-uploaded-files.js";
 
 const BulkCreateSchema = z.object({
   items: z
@@ -44,9 +45,29 @@ export const bulkCreateHandler = factory.createHandlers(
         ...item,
         createdBy: userId,
       }));
-      const result = await withTenantContext(tenantId, (tx) =>
-        bulkCreateEntities(tx, tenantId, itemsWithCreator),
-      );
+      const result = await withTenantContext(tenantId, async (tx) => {
+        const outcome = await bulkCreateEntities(
+          tx,
+          tenantId,
+          itemsWithCreator,
+        );
+        // Same as a single create: a file uploaded before the record existed is bound to it in
+        // the same transaction. `created` holds the rows of the items that passed validation, in
+        // input order (the engine pairs rows with its audit metadata the same way), so the
+        // rejected indexes are skipped to find each row's own fields.
+        const rejected = new Set(outcome.errors.map((e) => e.index));
+        const accepted = items.filter((_, index) => !rejected.has(index));
+        for (const [position, row] of outcome.created.entries()) {
+          await bindUploadedFiles(tx, {
+            tenantId,
+            userId,
+            entityId: row.id,
+            entityTypeId: row.entityTypeId,
+            fields: accepted[position]?.fields,
+          });
+        }
+        return outcome;
+      });
       return c.json({ data: result }, 201);
     } catch (err) {
       return handleEntityError(c, err);

@@ -18,6 +18,7 @@ import { bulkUpdateHandler } from "./bulk-update.js";
 import { bulkSetStateHandler } from "./bulk-set-state.js";
 import { executeTransitionHandler } from "./execute-transition.js";
 import { listTransitionsHandler } from "./list-transitions.js";
+import { nextStepsHandler } from "./next-steps.js";
 import { listWorkflowEventsHandler } from "./list-workflow-events.js";
 import { listEventsHandler } from "./list-events.js";
 import { addCommentHandler } from "./add-comment.js";
@@ -75,6 +76,7 @@ router.post("/:id/override-state", ...overrideStateHandler);
 // "/:id/transitions/history" goes first so "/:id/transitions" can't shadow it.
 router.get("/:id/transitions/history", ...listWorkflowEventsHandler);
 router.get("/:id/transitions", ...listTransitionsHandler);
+router.get("/:id/next-steps", ...nextStepsHandler);
 router.post("/:id/transitions", ...executeTransitionHandler);
 
 router.get("/:id/events", ...listEventsHandler);
