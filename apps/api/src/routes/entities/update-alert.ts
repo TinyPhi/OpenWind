@@ -122,6 +122,13 @@ export const updateAlertHandler = factory.createHandlers(
         payload: { alertId, fireAt: nextFireAt.toISOString() },
       });
 
+      // Cancel any already-enqueued job only now that ownership+status passed: doing this before
+      // the authorization check would let anyone who merely knows/guesses an alertId cancel its
+      // scheduled job via Redis. It has to happen before the commit. Once the new outbox row is
+      // visible the scheduler may poll it at any moment; its add() is ignored while the old job
+      // exists, and removing the job after that would leave the alert with no job at all.
+      await ticketAlertsQueue.remove(ticketAlertJobId(alertId));
+
       return { status: 200 as const, alert: updated };
     });
 
@@ -143,15 +150,6 @@ export const updateAlertHandler = factory.createHandlers(
         409,
       );
     }
-
-    // Cancel any already-enqueued job only now that ownership+status passed
-    // — a no-op if the poller hasn't picked it up yet. Doing this before the
-    // authorization check would let anyone who merely knows/guesses an
-    // alertId cancel its scheduled job via Redis, without passing any of the
-    // above tenant/ownership checks. The fire-time worker's status='pending'
-    // guard (§R5) makes this best-effort, not load-bearing, but removing it
-    // keeps a stray job from sitting in Redis until it fires.
-    await ticketAlertsQueue.remove(ticketAlertJobId(alertId));
 
     return c.json({ data: result.alert });
   },
