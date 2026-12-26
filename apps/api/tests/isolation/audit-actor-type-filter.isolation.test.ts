@@ -3,7 +3,7 @@
  * and only the caller's tenant's.
  */
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import type { AuthContext } from "@platform/auth";
 import { db, adminAuditLog } from "@platform/db";
@@ -96,7 +96,19 @@ describe("GET /admin/audit actorType filter (#1576)", () => {
 
   // The route has two guards, and each hides the loss of the other, so check them one at a time (#1622).
   it("keeps tenants apart by the query's tenant filter alone, without RLS", async () => {
-    // `db` is the owner connection, which bypasses RLS.
+    // `db` is the owner connection. It must bypass RLS, or RLS could hide a lost tenant filter (#1653).
+    const serviceActors = [`service:${TENANT_A}`, `service:${TENANT_B}`];
+    const unfiltered = await db
+      .select({ actorId: adminAuditLog.actorId })
+      .from(adminAuditLog)
+      .where(inArray(adminAuditLog.actorId, serviceActors));
+    expect(unfiltered.map((r) => r.actorId).sort()).toEqual(serviceActors);
+    // The read alone would miss FORCE in CI, where the owner is a superuser and bypasses even that.
+    const [table] = await db.execute<{ forced: boolean }>(sql`
+      SELECT relforcerowsecurity AS forced
+      FROM pg_class WHERE oid = 'admin_audit_log'::regclass`);
+    expect(table).toEqual({ forced: false });
+
     const { entries } = await queryAuditLog(db, {
       tenantId: TENANT_B,
       actorType: "service",
