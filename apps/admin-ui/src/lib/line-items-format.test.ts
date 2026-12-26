@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ColumnDef } from "@platform/line-items";
-import { formatCellValue } from "./line-items-format.js";
+import { formatCellValue, sameAmount } from "./line-items-format.js";
 
 const price: ColumnDef = {
   key: "price",
@@ -45,4 +45,21 @@ describe("formatCellValue (#1338)", () => {
       expect(show(value)).toBe("—");
     },
   );
+});
+
+describe("sameAmount (#1338)", () => {
+  it.each<[number | string, number | string, boolean]>([
+    ["1234567890123456.78", "1234567890123456.79", false],
+    ["99999999999999999999.98", "99999999999999999999.99", false],
+    ["-5.50", "-5.5", true],
+    [9600, "9600.00", true],
+    ["-0.00", 0, true],
+    [1e21, 1e21, true],
+    // A currency field stores a number, which cannot hold these digits: not a difference.
+    ["99999999999999.99", Number("99999999999999.99"), true],
+    [Number("99999999999999.99"), "99999999999999.99", true],
+    ["99999999999999.99", 99999999999998, false],
+  ])("%s and %s: %s", (a, b, same) => {
+    expect(sameAmount(a, b)).toBe(same);
+  });
 });
