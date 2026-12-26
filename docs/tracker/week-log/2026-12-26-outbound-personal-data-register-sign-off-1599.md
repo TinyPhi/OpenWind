@@ -8,8 +8,8 @@
   [outbound-personal-data-register](../../specs/outbound-personal-data-register.md), all as proposed, and approved the
   spec: status `approved`, RG1 done.
 - Q-7: filed #1652 to decide whether the automation `webhook` action needs a register entry.
-- Q-9: the ADR-015 note is ready as a patch for the owner to apply (agents do not edit `docs/decisions/`). The draft
-  `docs/specs/adr-015-register-note-draft.md` is deleted in the same PR once the note is placed.
+- Q-9: the owner placed the ADR-015 note on the register from an agent-prepared patch (agents do not edit
+  `docs/decisions/`). The draft `docs/specs/adr-015-register-note-draft.md` is deleted.
 
 ## Next
 
