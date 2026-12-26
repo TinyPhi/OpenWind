@@ -162,6 +162,16 @@ describe("notification outbound worker: de-dupe gate", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("fails when the notification is not saved yet, so the job is retried", async () => {
+    claimedRows = [];
+    recipientRows = []; // the existence check finds nothing either
+
+    await expect(
+      capturedProcessor?.({ data: { notificationId: "n-1", tenantId: "t-1" } }),
+    ).rejects.toThrow("not found");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("still dispatches on retry when status is 'attempted' — must not be treated as a blocking state", async () => {
     // A prior attempt set outboundStatus to "attempted" (not "sent"), so a
     // BullMQ retry of the same job must still match ne(outboundStatus,"sent")
@@ -342,6 +352,21 @@ describe("notification outbound worker: system.error cascade prevention", () => 
         eventType: "system.error",
       }),
     );
+  });
+
+  it("reports nothing when the notification was never saved", async () => {
+    mockReturning.mockResolvedValueOnce([]);
+
+    await capturedFailedHandler?.(
+      {
+        data: { notificationId: "n-gone", tenantId: "t-1" },
+        attemptsMade: 3,
+        opts: { attempts: 3 },
+      },
+      new Error("not found"),
+    );
+
+    expect(mockInsert).not.toHaveBeenCalled();
   });
 
   it("does not act on a retry that hasn't exhausted its attempts yet", async () => {

@@ -233,6 +233,22 @@ export const notificationOutboundWorker = new Worker<OutboundJobData>(
     );
 
     if (claimed.length === 0) {
+      // No claim means "already sent" or "not there yet": automation actions queue this job
+      // inside a transaction that may still be open. Fail in the second case, so BullMQ retries.
+      const existing = await withTenantContext(tenantId, (tx) =>
+        tx
+          .select({ id: notifications.id })
+          .from(notifications)
+          .where(
+            and(
+              eq(notifications.id, notificationId),
+              eq(notifications.tenantId, tenantId),
+            ),
+          ),
+      );
+      if (existing.length === 0) {
+        throw new Error("Notification not found (not committed yet?)");
+      }
       logger.info(
         { notificationId },
         "Notification outbound: already sent — skipping",
@@ -383,11 +399,20 @@ async function handleFailedJob(
         .returning({ type: notifications.type }),
     );
 
+    // The transaction that queued this job was rolled back: nothing to deliver or report.
+    if (!failedNotification) {
+      logger.warn(
+        { notificationId },
+        "Notification outbound: notification was never saved — nothing to send",
+      );
+      return;
+    }
+
     // A system.error notification's own outbound handoff can fail too (the
     // external service being down affects every notification alike) — never
     // re-emit system.error for that, or a downed outbound service cascades
     // into an unbounded system.error -> outbound-fails -> system.error loop.
-    if (failedNotification?.type === "system.error") {
+    if (failedNotification.type === "system.error") {
       logger.warn(
         { notificationId },
         "Notification outbound: system.error's own outbound handoff failed — not re-reporting to avoid a feedback loop",

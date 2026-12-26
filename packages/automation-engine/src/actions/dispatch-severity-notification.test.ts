@@ -102,6 +102,11 @@ vi.mock("@platform/logger", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
+vi.mock("./record-link.js", () => ({
+  buildRecordLink: (_db: unknown, _tenantId: string, id: string) =>
+    Promise.resolve(`/records/ticket/${id}`),
+}));
+
 const { executeDispatchSeverityNotificationAction } =
   await import("./dispatch-severity-notification.js");
 
@@ -162,6 +167,15 @@ describe("executeDispatchSeverityNotificationAction", () => {
     );
     expect(notifRows).toHaveLength(1);
     expect((notifRows[0]?.values as { channel: string }).channel).toBe("email");
+    expect((notifRows[0]?.values as { link: string }).link).toBe(
+      `/records/ticket/${INSTANCE_ID}`,
+    );
+    // Retried: the worker may see the job before this transaction commits.
+    expect(mockQueueAdd).toHaveBeenCalledWith(
+      "dispatch",
+      expect.anything(),
+      expect.objectContaining({ attempts: 3 }),
+    );
 
     const recipientRows = insertedRows.filter(
       (r) => r.table === "notification_recipients_table",
