@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { eq, and, or, isNotNull, isNull, sql } from "drizzle-orm";
 import type { DbOrTx } from "@platform/db";
 import {
+  isOpenSourceRefViolation,
   entityInstances,
   entityFields,
   workflows,
@@ -192,15 +193,25 @@ async function commitStateChange(
   // Transitions are irreversible by design (ADR-002 WE-02). workflow_events is an
   // append-only audit log. If a rollback path is needed, define an explicit reverse
   // transition in the workflow definition — do not attempt to mutate past events.
-  await db
-    .update(entityInstances)
-    .set({ currentState: change.toState, updatedAt: occurredAt })
-    .where(
-      and(
-        eq(entityInstances.id, instance.id),
-        eq(entityInstances.tenantId, tenantId),
-      ),
-    );
+  // closed_at follows current_state in the entity_instances_set_closed_at trigger (migration 0192).
+  // Leaving a terminal state can reopen a source pair that already has another open work item;
+  // the partial unique index refuses that, and nothing is written.
+  try {
+    await db
+      .update(entityInstances)
+      .set({ currentState: change.toState, updatedAt: occurredAt })
+      .where(
+        and(
+          eq(entityInstances.id, instance.id),
+          eq(entityInstances.tenantId, tenantId),
+        ),
+      );
+  } catch (err) {
+    if (isOpenSourceRefViolation(err)) {
+      throw new WorkflowError("SOURCE_REF_OPEN", { instanceId: instance.id });
+    }
+    throw err;
+  }
 
   // Redact PII/financial field values from metadata before persisting.
   // workflow_events is an immutable audit log — redaction must happen here,

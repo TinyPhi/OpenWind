@@ -20,6 +20,19 @@ function makeApp(thrownError: unknown) {
   return app;
 }
 
+// What Drizzle throws when the one-open-work-item-per-source-pair index refuses a write: the
+// postgres-js error, with its code and constraint name, in .cause.
+function openSourceRefViolation(
+  constraint = "entity_instances_open_source_ref_uidx",
+): Error {
+  return new Error("Failed query", {
+    cause: Object.assign(new Error("duplicate key value"), {
+      code: "23505",
+      constraint_name: constraint,
+    }),
+  });
+}
+
 describe("handleEntityError", () => {
   it("returns 409 STATE_CHANGE_NOT_ALLOWED when a record's step is written directly", async () => {
     const res = await makeApp(
@@ -182,5 +195,27 @@ describe("handleEntityError", () => {
     expect(res.status).toBe(500);
     const json = await res.json();
     expect(json.error).toBe("INTERNAL_ERROR");
+  });
+
+  // Integration contract V3 (migration 0192): a direct or bulk state write that would give a
+  // source pair a second open work item.
+  it("returns 409 SOURCE_REF_OPEN for the index violation and the engine's error", async () => {
+    for (const err of [
+      openSourceRefViolation(),
+      new WorkflowError("SOURCE_REF_OPEN", { instanceId: "i-1" }),
+    ]) {
+      const res = await makeApp(err).request("/test");
+      expect(res.status).toBe(409);
+      const json = (await res.json()) as { error: string; message: string };
+      expect(json.error).toBe("SOURCE_REF_OPEN");
+      expect(json.message).not.toContain("i-1");
+    }
+  });
+
+  it("keeps another unique violation a generic 500", async () => {
+    const res = await makeApp(
+      openSourceRefViolation("some_other_uidx"),
+    ).request("/test");
+    expect(res.status).toBe(500);
   });
 });

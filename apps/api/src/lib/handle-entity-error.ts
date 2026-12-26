@@ -1,6 +1,7 @@
 import type { Context } from "hono";
 import type { EntityError, ValidationError } from "@platform/entity-engine";
 import type { WorkflowError } from "@platform/workflow-engine";
+import { isOpenSourceRefViolation } from "./source-ref-violation.js";
 import { logger } from "@platform/logger";
 
 function isValidationError(err: unknown): err is ValidationError {
@@ -230,6 +231,22 @@ export function handleEntityError(c: Context, err: unknown): Response {
   // below, same as before this case was added.
   if (isWorkflowError(err) && err.code === "WORKFLOW_NOT_FOUND") {
     return c.json({ error: err.code, message: "Not found" }, 404) as Response;
+  }
+
+  // A state write (direct write or bulk) that would give a source pair a second open work item in
+  // one workflow (integration contract V3); the whole statement was refused, nothing changed.
+  if (
+    isOpenSourceRefViolation(err) ||
+    (isWorkflowError(err) && err.code === "SOURCE_REF_OPEN")
+  ) {
+    return c.json(
+      {
+        error: "SOURCE_REF_OPEN",
+        message:
+          "Another open work item already carries this source reference in this workflow",
+      },
+      409,
+    ) as Response;
   }
 
   logger.error({ err }, "Unhandled error in entity route");

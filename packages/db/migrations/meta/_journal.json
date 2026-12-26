@@ -1345,6 +1345,13 @@
       "when": 1795996800000,
       "tag": "0191_workflow_transitions_service_permitted",
       "breakpoints": false
+    },
+    {
+      "idx": 192,
+      "version": "7",
+      "when": 1796083200000,
+      "tag": "0192_entity_instances_source_block",
+      "breakpoints": false
     }
   ]
 }
