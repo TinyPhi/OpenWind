@@ -1,3 +1,5 @@
+import { i18n } from "../i18n.js";
+
 /**
  * Shapes of GET /preferences/whatsapp — shared by the sign-in consent pop-up
  * and Settings → Notifications.
@@ -38,14 +40,15 @@ export interface WhatsAppPreference {
   summaryTimezone: string;
 }
 
-export const WEEKDAYS = [
-  "Sunday",
-  "Monday",
-  "Tuesday",
-  "Wednesday",
-  "Thursday",
-  "Friday",
-  "Saturday",
+/** Translation keys (whatsappAlerts.summary.weekdays.*), Sunday = 0 as in cron. */
+export const WEEKDAY_KEYS = [
+  "sunday",
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
 ] as const;
 
 function pad(n: number): string {
@@ -69,16 +72,34 @@ export function scheduleFromCron(cron: string): SummarySchedule | null {
   return null;
 }
 
-/** "every Monday at 10:00", "every day at 09:00", "on day 1 of each month at 09:00". */
+/**
+ * In the current language, e.g. "every Monday at 10:00", "every day at 09:00",
+ * "on day 1 of each month at 09:00".
+ */
 export function describeSchedule(schedule: SummarySchedule): string {
+  const { t } = i18n;
   switch (schedule.frequency) {
     case "off":
-      return "off";
+      return t("whatsappAlerts.summary.schedule.off");
     case "daily":
-      return `every day at ${schedule.time}`;
-    case "weekly":
-      return `every ${WEEKDAYS[schedule.dayOfWeek] ?? "week"} at ${schedule.time}`;
+      return t("whatsappAlerts.summary.schedule.daily", {
+        time: schedule.time,
+      });
+    case "weekly": {
+      const day = WEEKDAY_KEYS[schedule.dayOfWeek];
+      return day === undefined
+        ? t("whatsappAlerts.summary.schedule.weeklyAnyDay", {
+            time: schedule.time,
+          })
+        : t("whatsappAlerts.summary.schedule.weekly", {
+            day: t(`whatsappAlerts.summary.weekdays.${day}`),
+            time: schedule.time,
+          });
+    }
     case "monthly":
-      return `on day ${schedule.dayOfMonth} of each month at ${schedule.time}`;
+      return t("whatsappAlerts.summary.schedule.monthly", {
+        day: schedule.dayOfMonth,
+        time: schedule.time,
+      });
   }
 }

@@ -7,6 +7,11 @@ import {
   cleanup,
 } from "@testing-library/react";
 import type { WhatsAppPreference } from "../lib/whatsapp-preference.js";
+import {
+  restoreEnglish,
+  untranslated,
+  switchToBracketedLanguage,
+} from "./whatsapp-test-fixtures.js";
 
 const mockFetchWithAuth =
   vi.fn<(url: string, options?: RequestInit) => Promise<unknown>>();
@@ -194,3 +199,79 @@ describe("WhatsAppConsentGate", () => {
     );
   });
 });
+
+describe("WhatsAppConsentGate in another language (#1412)", () => {
+  afterEach(async () => {
+    cleanup();
+    await restoreEnglish();
+  });
+
+  it("changes the open pop-up when the language changes, and still sends only the answer and the policy version", async () => {
+    renderGate();
+    expect(
+      await screen.findByText(
+        "OpenWind sends ticket alerts and your ticket summary on WhatsApp to +918744810119, from +919217842375. It is your choice: you can say no, and you can turn WhatsApp alerts off at any time in Settings → Notifications. Your alerts in OpenWind and by email do not change.",
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByLabelText(
+        "I agree to receive OpenWind notifications on WhatsApp, as described in the company communication policy (version 1).",
+      ),
+    ).toBeTruthy();
+
+    await switchToBracketedLanguage();
+    expect(screen.getByText("[Communication consent]")).toBeTruthy();
+    expect(untranslated(["OpenWind app"])).toEqual([]);
+
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("button", { name: "[Continue]" }));
+    expect(untranslated(["OpenWind app"])).toEqual([]); // "Saving…"
+    await waitFor(() =>
+      expect(consentBodies).toEqual([{ agreed: true, policyVersion: "1" }]),
+    );
+  });
+
+  it("translates the texts around the policy, not the company's policy itself", async () => {
+    await switchToBracketedLanguage();
+    renderGate();
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "[Read the company communication policy]",
+      }),
+    );
+    expect(await screen.findByText("Company policy body text.")).toBeTruthy();
+    expect(untranslated(["OpenWind app", "Company policy body text."])).toEqual(
+      [],
+    );
+  });
+
+  it.each([
+    [null, null, "on WhatsApp. It"],
+    ["+918744810119", null, "on WhatsApp to +918744810119. It"],
+    [null, "+919217842375", "on WhatsApp, from +919217842375. It"],
+  ])(
+    "names only the numbers it knows (to %s, from %s)",
+    async (profilePhone, senderNumber, text) => {
+      pref = { ...pref, profilePhone, senderNumber };
+      renderGate();
+      expect(await screen.findByText(new RegExp(escaped(text)))).toBeTruthy();
+      await switchToBracketedLanguage();
+      expect(untranslated(["OpenWind app"])).toEqual([]);
+    },
+  );
+
+  it("translates the message for a save that fails without a reason", async () => {
+    await switchToBracketedLanguage();
+    renderGate();
+    fireEvent.click(await screen.findByRole("checkbox"));
+    mockFetchWithAuth.mockRejectedValueOnce("no reason");
+    fireEvent.click(screen.getByRole("button", { name: "[Continue]" }));
+    expect(
+      await screen.findByText("[Could not save. Please try again.]"),
+    ).toBeTruthy();
+  });
+});
+
+function escaped(text: string): string {
+  return text.replace(/[.+]/g, "\\$&");
+}
