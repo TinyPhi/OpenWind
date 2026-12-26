@@ -29,6 +29,8 @@
 - ADR-010 edits (2026-12-26): the owner applied the drafted patch (OQ-5 closed, a signing note under Decision 3); the draft and
   its links are removed, and the decisions index lists it under "Form-only edits".
 - Q-8 (2026-12-26): the owner kept `entity:ticket:read` for registering, as recommended; ES6 no longer waits on it.
+- Round-9 review (2026-12-26): #1635 merged, so the spec now gives the connector queue's tail as 12 attempts, about 25.6 h;
+  closing ADR-010 OQ-5 is recorded under the decisions index's "Owner decisions recorded", and the form-only row keeps the note.
 
 ## Not done
 

@@ -48,7 +48,7 @@ the contract's Phase 2 (contract Q-10); the owner decided it on 2026-12-25 (Q-1 
 | No `event_subscriptions` table, route or worker exists                                                                                                                                                                                                                                                                                                 | `packages/db/src/schema`, `apps/worker/src`                                                |
 | Signing is HMAC-SHA256 over `` `${deliveryId}.${timestamp}.${rawBody}` ``, header `X-OpenWind-Signature: t=<unix>,v1=<hex>`, plus `X-OpenWind-Delivery-Id`. The delivery id is inside the signed text (it closed a replay-relabel bypass found in #364's review). ADR-010's "`timestamp + body`" and the worker's own header comment are older wording | `packages/connector-sdk/src/outbound-envelope.ts` (`signOutboundPayload`)                  |
 | Envelope: `version` (1), `deliveryId`, `eventType`, `tenantId`, `connectorId`, `timestamp` (send time of the attempt), `data`                                                                                                                                                                                                                          | `buildOutboundEnvelope`, same file                                                         |
-| Connector outbound: 11 attempts, exponential from 45 s, so 10 waits, ≈ 12.8 h in total (the `queues.ts` comment says 25.6 h, which is wrong; #1626); 15 s timeout per attempt                                                                                                                                                                          | `apps/worker/src/queues.ts` (`connectorOutboundQueue`), `connector-outbound-worker.ts`     |
+| Connector outbound: 12 attempts, exponential from 45 s, so 11 waits, ≈ 25.6 h in total (it was 11 attempts, ≈ 12.8 h, until #1635 fixed #1626); 15 s timeout per attempt                                                                                                                                                                               | `apps/worker/src/queues.ts` (`connectorOutboundQueue`), `connector-outbound-worker.ts`     |
 | Per attempt the worker re-checks: tenant active, kill switch (`connector_credentials.disabled_at`, fail closed on a missing row), SSRF (`assertEgressAllowed`), then pins the TCP connection to the validated IP with `node:http(s).request`                                                                                                           | `apps/worker/src/connector-outbound-worker.ts`                                             |
 | One row per attempt in `connector_delivery_attempts` (pending, success, failed, exhausted); an exhausted delivery also writes `dead_letter_events` with the redacted payload                                                                                                                                                                           | same, and migration `0057_connector_delivery_attempts.sql`                                 |
 | The connector job carries the payload in its BullMQ job data                                                                                                                                                                                                                                                                                           | `ConnectorOutboundJobData.payload`                                                         |
@@ -317,8 +317,8 @@ R8: Failed deliveries retry on the ADR-009 tail, and a dead endpoint pauses.
 ✓ A non-2xx response, a timeout (15 s), a network error or a blocked egress check fails the attempt; a
 redirect is not followed and counts as a failure.
 ✓ A delivery is attempted at most 12 times, on an exponential schedule from 45 s: 11 waits, ≈ 25.6 h from
-the first attempt to the last, the Stripe/Svix-class tail ADR-009 Decision 9 asks for. (The connector
-queue's 11 attempts give about 12.8 h, not the 25.6 h its comment claims; #1626.) Each attempt writes one `event_subscription_attempts` row with its status, HTTP status,
+the first attempt to the last, the Stripe/Svix-class tail ADR-009 Decision 9 asks for. This is the
+connector queue's schedule since #1635 (#1626). Each attempt writes one `event_subscription_attempts` row with its status, HTTP status,
 latency and error; the last failure marks the delivery `exhausted`.
 ✓ An exhausted delivery is not copied to `dead_letter_events`: the delivery row is its one terminal
 record, so erasure has one place to look.
@@ -443,7 +443,7 @@ human to record the answer in the ADR.
 | path                       | retries                           | attempt record                | per-path bound today                         |
 | -------------------------- | --------------------------------- | ----------------------------- | -------------------------------------------- |
 | automation `webhook`       | none                              | none (logs only)              | automation circuit breaker and recursion cap |
-| connector outbound         | 11 attempts, ≈ 12.8 h (#1626)     | `connector_delivery_attempts` | one installation per (tenant, connector)     |
+| connector outbound         | 12 attempts, ≈ 25.6 h (#1635)     | `connector_delivery_attempts` | one installation per (tenant, connector)     |
 | event subscriptions (here) | 12 attempts, ≈ 25.6 h, then pause | `event_subscription_attempts` | R2's counts, R8's pause, R11's send rate     |
 
 **Options.**
