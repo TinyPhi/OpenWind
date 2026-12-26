@@ -24,7 +24,9 @@ import {
 import { logger } from "@platform/logger";
 import type { TriggerEvent } from "../event-schemas.js";
 import type { ResolveOncallConfig } from "../types.js";
+import { OUTBOUND_RETRY } from "./outbound-handoff.js";
 import { postOncallComment } from "./post-oncall-comment.js";
+import { buildRecordLink } from "./record-link.js";
 
 export type { ResolveOncallConfig };
 
@@ -447,7 +449,7 @@ export async function executeResolveOncallAction(
         type: "oncall.backup_tagged",
         title: "You're backup on-call for an assigned ticket",
         body: `Ticket assigned to the on-call ${resolved.tier} for your team.`,
-        link: `/tickets/${instanceId}`,
+        link: await buildRecordLink(db, tenantId, instanceId),
       })
       .onConflictDoNothing();
 
@@ -467,7 +469,7 @@ export async function executeResolveOncallAction(
           .add(
             "dispatch",
             { notificationId, tenantId },
-            { jobId: notificationId },
+            { jobId: notificationId, ...OUTBOUND_RETRY },
           )
           .catch((err: unknown) => {
             logger.error(

@@ -20,6 +20,8 @@ import {
 import { logger } from "@platform/logger";
 import type { TriggerEvent } from "../event-schemas.js";
 import type { DispatchSeverityNotificationConfig } from "../types.js";
+import { OUTBOUND_RETRY } from "./outbound-handoff.js";
+import { buildRecordLink } from "./record-link.js";
 
 export type { DispatchSeverityNotificationConfig };
 
@@ -269,6 +271,8 @@ export async function executeDispatchSeverityNotificationAction(
     return;
   }
 
+  const link = await buildRecordLink(db, tenantId, instanceId);
+
   // R16/design §3.2 idempotency — claimed as late as possible, right before
   // the first actual side effect (the dispatch loop below), rather than up
   // front. Everything above this point is a read with no side effect, so
@@ -346,7 +350,7 @@ export async function executeDispatchSeverityNotificationAction(
               channel,
               title: `Ticket severity: ${severity}`,
               body: `A ticket was set to ${severity} severity and requires attention.`,
-              link: `/tickets/${instanceId}`,
+              link,
             })
             .onConflictDoNothing();
 
@@ -364,7 +368,7 @@ export async function executeDispatchSeverityNotificationAction(
               .add(
                 "dispatch",
                 { notificationId, tenantId },
-                { jobId: notificationId },
+                { jobId: notificationId, ...OUTBOUND_RETRY },
               )
               .catch((err: unknown) => {
                 logger.error(

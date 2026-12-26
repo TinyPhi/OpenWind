@@ -13,6 +13,7 @@ import type { NotifyConfig } from "../types.js";
 import { validateWebhookUrl } from "../ssrf-guard.js";
 import { env } from "@platform/config";
 import { AutomationError } from "../types.js";
+import { OUTBOUND_RETRY } from "./outbound-handoff.js";
 
 export type { NotifyConfig };
 
@@ -185,7 +186,7 @@ export async function executeNotifyAction(
           .add(
             "dispatch",
             { notificationId, tenantId },
-            { jobId: notificationId },
+            { jobId: notificationId, ...OUTBOUND_RETRY },
           )
           .catch((err: unknown) => {
             logger.error(

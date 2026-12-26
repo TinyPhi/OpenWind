@@ -101,6 +101,11 @@ vi.mock("@platform/logger", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
+vi.mock("./record-link.js", () => ({
+  buildRecordLink: (_db: unknown, _tenantId: string, id: string) =>
+    Promise.resolve(`/records/ticket/${id}`),
+}));
+
 const { executeResolveOncallAction } = await import("./resolve-oncall.js");
 
 const SCHEDULE = {
@@ -191,6 +196,17 @@ describe("executeResolveOncallAction", () => {
     // the outbound handoff must be closed, or every execution reaching this
     // path leaks its subscriber/publisher IORedis clients.
     expect(mockQueueAdd).toHaveBeenCalledTimes(1);
+    expect(mockQueueAdd).toHaveBeenCalledWith(
+      "dispatch",
+      expect.anything(),
+      expect.objectContaining({ attempts: 3 }),
+    );
+    expect(insertedRows).toContainEqual({
+      table: "notifications_table",
+      values: expect.objectContaining({
+        link: expect.stringMatching(/^\/records\/ticket\//),
+      }),
+    });
     expect(mockQueueClose).toHaveBeenCalledTimes(1);
   });
 
