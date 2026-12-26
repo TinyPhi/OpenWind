@@ -295,13 +295,13 @@ OQ-4 and OQ-8 were resolved and folded into the Decisions; see _Resolved open qu
 
 ### OQ-1: Should the AI gateway's rate-limit/budget check fail **closed**, unlike ADR-013's fail-open primitive?
 
-**Status:** Accepted (owner decision 2026-12-26, [comment on #1629](https://github.com/TinyPhi/OpenWind/pull/1629#issuecomment-8090516928))
+**Status:** Accepted (owner decision 2026-12-26, [comment on #1629](https://github.com/TinyPhi/OpenWind/pull/1629#issuecomment-8098503715))
 
 **Proposed:** the AI gateway's rate-limit and budget checks fail closed. On a Redis error or timeout it returns a typed `AI_UNAVAILABLE` result, and the UI hides the affordance just as it does under plan-cap degrade. Ordinary API rate limits keep ADR-013's fail-open behaviour. Why: ADR-013 fails open (`rate-limit.ts:48–51`) because a Redis outage shouldn't block core API traffic. The AI checks are a cost-exposure control on a non-essential feature. Failing closed only hides an assistive button, while failing open leaves spend bounded only by ADR-015's daily-lagged cap. The second failure mode is the same one Decision 3 already requires for plan-cap degrade. Mechanism: `checkRateLimit` swallows errors and returns `allowed: true`, so it can't be told apart from a real allow. The gateway needs an opt-in failure signal from `packages/redis` (e.g. a `failMode: "closed"` option). That is an additive API change to a shared package, so it gets its own review. Confirmed by the owner on 2026-12-26.
 
 ### OQ-2: Where do per-feature attribution and estimated cost live: extra `metric` values in `tenant_usage_daily` (e.g. `ai_tokens:<feature>`), or a separate table?
 
-**Status:** Accepted (owner decision 2026-12-26, [comment on #1629](https://github.com/TinyPhi/OpenWind/pull/1629#issuecomment-8090516928))
+**Status:** Accepted (owner decision 2026-12-26, [comment on #1629](https://github.com/TinyPhi/OpenWind/pull/1629#issuecomment-8098503715))
 
 **Proposed:** use `tenant_usage_daily` with no new table. Keep the aggregate `ai_tokens` metric, which ADR-015 Decision #5's degrade and the plan cap read. Add `ai_tokens:<featureId>` for attribution and `ai_cost_micro:<featureId>` for estimated cost as an integer in micro-units of the configured currency (the `value` column is `bigint`, so fractional cost can't be stored directly). The price table is config (`@platform/config`), keyed by the Decision 7 model config id. Cost is computed at call time from that table and the provider-reported usage, so a later price change doesn't rewrite history. Why: ADR-015 Decision #3 chose the narrow `metric` column precisely so new billable metrics need no migration. The table already has RLS, isolation tests and a purge path. #618 asks for "tenant_id, token count, estimated cost", which daily granularity meets. Per-call rows would duplicate the metadata-only log in Decision 4. Confirmed by the owner on 2026-12-26, with the metric names and the currency unit as proposed.
 
