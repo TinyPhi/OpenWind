@@ -29,6 +29,7 @@ import {
   TrashIcon,
 } from "../../components/action-icons.js";
 import { fetchWithAuth, API_URL } from "../../lib/api.js";
+import { fetchAllPages } from "../../lib/fetch-all-pages.js";
 import { showAlert } from "../../components/global-alert-dialog.js";
 import { useOutsideClick } from "../../hooks/use-outside-click.js";
 
@@ -424,13 +425,13 @@ export function ScheduleRulesPage(): React.ReactElement {
   const refresh = useCallback((): void => {
     setLoading(true);
     Promise.all([
-      fetchWithAuth(`${API_URL}/admin/schedule-rules`),
+      fetchAllPages<ScheduleRule>("/admin/schedule-rules"),
       fetchWithAuth(`${API_URL}/workflows`),
       fetchWithAuth(`${API_URL}/users`),
       fetchWithAuth(`${API_URL}/admin/teams`),
     ])
-      .then(([rulesRes, workflowsRes, usersRes, teamsRes]) => {
-        setRules((rulesRes as { data: ScheduleRule[] }).data);
+      .then(([allRules, workflowsRes, usersRes, teamsRes]) => {
+        setRules(allRules);
         setWorkflows((workflowsRes as { data?: WorkflowOption[] }).data ?? []);
         setUsers((usersRes as { data?: UserOption[] }).data ?? []);
         setTeams((teamsRes as { data?: TeamOption[] }).data ?? []);
