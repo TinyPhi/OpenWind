@@ -24,6 +24,8 @@ const { mockAuth, state, audit, logs } = vi.hoisted(() => ({
       updatedBy: string;
     },
     encrypted: [] as Array<[string, string]>,
+    // Users with WhatsApp on in this organisation.
+    consents: 0,
   },
   audit: { written: [] as Array<Record<string, unknown>> },
   logs: [] as unknown[],
@@ -99,6 +101,7 @@ vi.mock("@platform/notifications", async (importOriginal) => {
       return Promise.resolve();
     },
     getWhatsAppCredentialsMetadata: () => Promise.resolve(metadata()),
+    countWhatsAppConsents: () => Promise.resolve(state.consents),
     encryptWhatsAppApiKey: (tenantId: string, plain: string) => {
       state.encrypted.push([tenantId, plain]);
       return Promise.resolve(sealed(plain));
@@ -206,6 +209,7 @@ beforeEach(() => {
   state.serverAvailable = true;
   state.credentials = null;
   state.encrypted = [];
+  state.consents = 0;
   audit.written = [];
   logs.length = 0;
 });
@@ -421,6 +425,47 @@ describe("PUT /admin/whatsapp-settings/credentials", () => {
     const res = await putCredentials(body);
     expect(res.status).toBe(403);
     expect(state.encrypted).toEqual([]);
+  });
+});
+
+describe("PUT /admin/whatsapp-settings/credentials while users have WhatsApp on (#1407)", () => {
+  const settings = { senderNumber: "+10000000001", templates: TEMPLATES };
+  const withKey = { ...settings, apiKey: FAKE_KEY };
+
+  async function consentsBeforeKey(body: unknown): Promise<unknown> {
+    const res = await putCredentials(body);
+    expect(res.status).toBe(200);
+    const { data } = (await res.json()) as { data: Record<string, unknown> };
+    // The settings are still answered as before, beside the count.
+    expect(data).toMatchObject({
+      serverAvailable: true,
+      credentials: { keySet: true, senderNumber: "+10000000001" },
+    });
+    return data["consentsBeforeKey"];
+  }
+
+  it("says how many when the key is replaced", async () => {
+    saved();
+    state.consents = 3;
+    expect(await consentsBeforeKey(withKey)).toBe(3);
+  });
+
+  it("says how many when the credentials are removed and added again", async () => {
+    saved();
+    state.consents = 2;
+    expect((await removeCredentials()).status).toBe(200);
+    expect(await consentsBeforeKey(withKey)).toBe(2);
+  });
+
+  it("is 0 when only the sender or templates change", async () => {
+    saved();
+    state.consents = 3;
+    expect(await consentsBeforeKey(settings)).toBe(0);
+  });
+
+  it("is 0 when nobody has WhatsApp on", async () => {
+    saved();
+    expect(await consentsBeforeKey(withKey)).toBe(0);
   });
 });
 

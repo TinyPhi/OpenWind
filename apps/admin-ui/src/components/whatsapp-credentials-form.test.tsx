@@ -17,6 +17,8 @@ import en from "../locales/en/common.json";
 const state = vi.hoisted(() => ({
   calls: [] as Array<{ method: string; body: unknown }>,
   fail: null as string | null,
+  // What the API answers for a save; undefined = an API without the field.
+  consentsBeforeKey: undefined as number | undefined,
 }));
 
 vi.mock("../lib/api.js", () => ({
@@ -31,6 +33,9 @@ vi.mock("../lib/api.js", () => ({
       data: {
         enabled: false,
         serverAvailable: true,
+        ...(options?.method === "PUT" && state.consentsBeforeKey !== undefined
+          ? { consentsBeforeKey: state.consentsBeforeKey }
+          : {}),
         credentials:
           options?.method === "DELETE"
             ? null
@@ -72,6 +77,7 @@ const SAVED = {
 beforeEach(() => {
   state.calls = [];
   state.fail = null;
+  state.consentsBeforeKey = undefined;
 });
 
 afterEach(() => cleanup());
@@ -183,6 +189,55 @@ describe("WhatsAppCredentialsForm", () => {
     expect((await screen.findByRole("alert")).textContent).toContain(
       "must be an international number",
     );
+  });
+});
+
+describe("WhatsAppCredentialsForm after a new key is saved (#1407)", () => {
+  async function saveNewKey(): Promise<void> {
+    fireEvent.change(screen.getByLabelText("NMS project key"), {
+      target: { value: FAKE_KEY },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Saved.")).toBeTruthy();
+  }
+
+  it.each([
+    [1, "1 person turned WhatsApp alerts on earlier."],
+    [3, "3 people turned WhatsApp alerts on earlier."],
+  ])(
+    "warns that %i consent(s) may need renewing",
+    async (consents, opening) => {
+      state.consentsBeforeKey = consents;
+      render(<WhatsAppCredentialsForm credentials={SAVED} onSaved={vi.fn()} />);
+      expect(screen.queryByRole("alert")).toBeNull();
+      await saveNewKey();
+      expect(screen.getByRole("alert").textContent).toBe(
+        `${opening} If this key belongs to a different NMS project than before, they may not get alerts. To fix that, WhatsApp must first be on for the organisation; then each of them turns their alerts off and on again in Settings → Notifications.`,
+      );
+    },
+  );
+
+  it.each([[0], [undefined]])(
+    "shows no warning when the API answers %s",
+    async (consents) => {
+      state.consentsBeforeKey = consents;
+      render(<WhatsAppCredentialsForm credentials={SAVED} onSaved={vi.fn()} />);
+      await saveNewKey();
+      expect(screen.queryByRole("alert")).toBeNull();
+    },
+  );
+
+  it("drops the warning when the credentials are then removed", async () => {
+    state.consentsBeforeKey = 3;
+    render(<WhatsAppCredentialsForm credentials={SAVED} onSaved={vi.fn()} />);
+    await saveNewKey();
+    expect(screen.getByRole("alert")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Remove…" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove key and settings" }),
+    );
+    expect(await screen.findByText(/^Removed\./)).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
 

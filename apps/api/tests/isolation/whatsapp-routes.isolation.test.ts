@@ -61,7 +61,10 @@ vi.mock("@platform/notifications", async (importOriginal) => {
   };
 });
 
-import { DEFAULT_COMMUNICATION_POLICY } from "@platform/notifications";
+import {
+  DEFAULT_COMMUNICATION_POLICY,
+  setWhatsAppConsent,
+} from "@platform/notifications";
 import { preferencesRouter } from "../../src/routes/preferences/index.js";
 import { adminRouter } from "../../src/routes/admin/index.js";
 
@@ -395,6 +398,44 @@ describe("/admin/whatsapp-settings/credentials — tenant isolation and role gat
     expect((await settings(TENANT_B)).credentials?.senderNumber).toBe(
       "+10000000002",
     );
+  });
+
+  it("counts only the tenant's own users with WhatsApp on when a key is saved, without who they are (#1407)", async () => {
+    const consent = (phone: string) => ({
+      enabled: true,
+      phone,
+      updatedAt: "2026-12-01T10:00:00.000Z",
+      policyVersion: POLICY_VERSION,
+    });
+    // Tenant A removed its credentials above: this is adding them again.
+    await setWhatsAppConsent(db, TENANT_A, "u-on", consent("+15550100011"));
+    await setWhatsAppConsent(db, TENANT_B, "u-on-1", consent("+15550100021"));
+    await setWhatsAppConsent(db, TENANT_B, "u-on-2", consent("+15550100022"));
+
+    for (const [tenantId, expected] of [
+      [TENANT_A, 1],
+      [TENANT_B, 2],
+    ] as const) {
+      const res = await send(
+        makeApp(tenantId, ["admin"]),
+        "PUT",
+        "/admin/whatsapp-settings/credentials",
+        {
+          apiKey: ["fake", "key", "c"].join("-"),
+          senderNumber: "+10000000002",
+          templates: {},
+        },
+      );
+      expect(res.status).toBe(200);
+      const text = await res.text();
+      expect(
+        (JSON.parse(text) as { data: { consentsBeforeKey: number } }).data
+          .consentsBeforeKey,
+      ).toBe(expected);
+      expect(text).not.toContain("+155501000");
+      expect(text).not.toContain("u-on");
+      expect(text).not.toContain("whatsapp_consent");
+    }
   });
 });
 

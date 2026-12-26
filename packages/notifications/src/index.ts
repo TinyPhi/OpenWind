@@ -98,6 +98,7 @@ export {
   isWhatsAppTicketNameEnabled,
   parseWhatsAppTicketNameEnabled,
   setWhatsAppTicketNameEnabled,
+  countWhatsAppConsents,
 } from "./whatsapp-tenant.js";
 export type {
   CommunicationPolicy,
