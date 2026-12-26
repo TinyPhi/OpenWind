@@ -119,6 +119,7 @@ const {
   getWorkflowByEntityTypeId,
   addWorkflowState,
   updateWorkflow,
+  assertStatesNotOccupied,
 } = await import("./workflow-crud.js");
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────
@@ -693,6 +694,41 @@ describe("updateWorkflow — switching a workflow back on needs a path to a fina
     expect(call?.setVals).toMatchObject({
       isActive: true,
       initialState: "review",
+    });
+  });
+});
+
+describe("assertStatesNotOccupied (#1661)", () => {
+  it("skips querying when no state names are given", async () => {
+    await expect(
+      assertStatesNotOccupied(dbMock as never, TENANT_ID, WORKFLOW_ID, []),
+    ).resolves.toBeUndefined();
+    expect(dbMock.select).not.toHaveBeenCalled();
+  });
+
+  it("resolves when no entity instance sits in any given state", async () => {
+    selectQueue = [() => []];
+    await expect(
+      assertStatesNotOccupied(dbMock as never, TENANT_ID, WORKFLOW_ID, [
+        "review",
+      ]),
+    ).resolves.toBeUndefined();
+    expect(dbMock.select).toHaveBeenCalledTimes(1);
+  });
+
+  it("throws WORKFLOW_STATE_IN_USE when an entity instance occupies a given state", async () => {
+    selectQueue = [() => [{ id: "inst-1" }]];
+    await expect(
+      assertStatesNotOccupied(
+        dbMock as never,
+        TENANT_ID,
+        WORKFLOW_ID,
+        ["review", "review"],
+        { stateId: STATE_ID },
+      ),
+    ).rejects.toMatchObject({
+      code: "WORKFLOW_STATE_IN_USE",
+      meta: { stateId: STATE_ID },
     });
   });
 });
