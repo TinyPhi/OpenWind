@@ -132,7 +132,7 @@ export function LineItemsEditor({
         <p className="line-items-empty">{t("lineItems.empty")}</p>
       )}
       {rows.map((row, index) => {
-        const computedRow = table.rows[index] ?? {};
+        const computedRow = table.exact.rows[index] ?? {};
         const n = index + 1;
         return (
           <fieldset
@@ -304,7 +304,7 @@ export function LineItemsEditor({
                 <dt>{label}</dt>
                 <dd>
                   {formatNumber(
-                    table.totals[total.column] ?? null,
+                    table.exact.totals[total.column] ?? null,
                     totalDecimals(config, total),
                     i18n.language,
                   )}

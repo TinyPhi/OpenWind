@@ -350,6 +350,10 @@ const EnvSchema = z
       .positive()
       .default(15 * 60),
     ZITADEL_ISSUER: z.string().url(),
+    // Which identity provider adapter OpenWind runs against (ADR-032 Decision 6). Zitadel is the only
+    // one today. The default is explicit, not a silent fallback: an existing deployment keeps working,
+    // and any other value fails startup here instead of selecting a permissive adapter.
+    IDENTITY_PROVIDER: z.enum(["zitadel"]).default("zitadel"),
     // Override the JWKS fetch URL when running inside Docker (issuer claim still
     // matches localhost:8080 in the JWT, but we fetch keys via container hostname).
     ZITADEL_JWKS_URL: z.string().url().optional(),

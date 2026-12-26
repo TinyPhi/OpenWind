@@ -14,6 +14,7 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { filterTransitionsByRoles } from "../../lib/transition-roles.js";
+import { needsRecordPage } from "../../lib/next-steps.js";
 import { fetchWithAuth, API_URL } from "../../lib/api.js";
 import { fetchUsersShared, type TenantUser } from "../../lib/use-users.js";
 import { useEntityTypes, toTypeSlug } from "../../entity-type-context.js";
@@ -1249,6 +1250,13 @@ export function WorkflowRecords(): React.ReactElement {
       );
       if (!transition) return;
 
+      // A step that needs a file or a table is taken on the record page, where the file picker and the
+      // "What to do next" answer are; the small move dialog here cannot attach a file to the record.
+      if (needsRecordPage(transition.requiresFields, fields)) {
+        setTransError(t("nextSteps.boardNeedsRecord"));
+        return;
+      }
+
       const missingFields = transition.requiresFields.filter((name) => {
         const v = rec.fields[name];
         return v === null || v === undefined || v === "";
@@ -1262,7 +1270,7 @@ export function WorkflowRecords(): React.ReactElement {
 
       void executeTransitionDrop(recordId, toStateName, transition, "", {});
     },
-    [records, permittedTransitions, executeTransitionDrop],
+    [records, permittedTransitions, executeTransitionDrop, fields, t],
   );
 
   function handleModalConfirm(

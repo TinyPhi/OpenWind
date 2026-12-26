@@ -19,6 +19,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
+import ts from "typescript";
 
 const REPO_ROOT = join(__dirname, "..", "..", "..", "..");
 
@@ -204,6 +205,132 @@ describe("places that read a record's fields outside the engine (#1259)", () => 
     expect(
       todo,
       "A site that reads entity_instances.fields is unreviewed, and platform staff can switch the line-items capability on for a tenant. Shape it through the engine or mark it audited before merging.",
+    ).toEqual([]);
+  });
+});
+
+/** The code of a source file without its comments, so a comment that mentions `fields` does not count. */
+function codeOnly(source: string): string {
+  return ts.transpileModule(source, {
+    compilerOptions: {
+      removeComments: true,
+      target: ts.ScriptTarget.ESNext,
+      module: ts.ModuleKind.ESNext,
+    },
+  }).outputText;
+}
+
+/** The text of the query that starts at `from`, without what is in its parentheses (subqueries, functions). */
+function ownLevel(code: string, from: number): string {
+  let depth = 0;
+  let text = "";
+  for (const char of code.slice(from)) {
+    if (char === "`") break;
+    if (char === ")" && --depth < 0) break;
+    if (depth === 0) text += char;
+    if (char === "(") depth += 1;
+  }
+  return text;
+}
+
+/**
+ * Every place where code names `fields`, or takes the whole row of entity_instances without naming it:
+ * `SELECT *` from it, `ei.*`, `to_jsonb(ei)`, or a Drizzle `.select()` or `.returning()` with no columns.
+ * Each is returned with the text around it, so a failure shows the read.
+ */
+function fieldsReads(code: string): string[] {
+  const aliases = [
+    ...code.matchAll(/\bentity_instances\s+(?:AS\s+)?(\w+)/gi),
+  ].map((m) => m[1]!);
+  const row = ["entity_instances", ...new Set(aliases)].join("|");
+  const reads = new RegExp(
+    [
+      String.raw`\bfields\b`,
+      String.raw`\b(?:${row})\s*\.\s*\*`,
+      String.raw`\(\s*(?:${row})\s*\)`,
+      String.raw`\.(?:select|returning)\(\s*\)`,
+    ].join("|"),
+    "gi",
+  );
+  const wholeRows = [...code.matchAll(/\bSELECT\s+\*/gi)].filter((m) =>
+    /\bentity_instances\b/i.test(ownLevel(code, m.index)),
+  );
+  return [...code.matchAll(reads), ...wholeRows].map((m) =>
+    code
+      .slice(Math.max(0, m.index - 40), m.index + m[0].length + 40)
+      .replace(/\s+/g, " ")
+      .trim(),
+  );
+}
+
+/** One key of `fields` read as text, and only when the stored value of that same key is a JSON string. */
+const TEXT_ONLY_KEY =
+  /CASE\s+WHEN\s+jsonb_typeof\(\s*(\w+\.fields)\s*->\s*'(\w+)'\s*\)\s*=\s*'string'\s+THEN\s+\1\s*->>\s*'\2'\s+END/gi;
+
+/**
+ * An "audited" file is trusted as a whole, so a read of `fields` added to it later would pass unseen
+ * (#1338). These files are safe because of what they do not read, and that can be checked.
+ */
+describe("audited files that are safe because of what they do not read (#1338)", () => {
+  const NEVER_READS_FIELDS = [
+    "apps/worker/src/retention-sweep.ts",
+    "apps/worker/src/whatsapp-summary.ts",
+  ];
+  const OVERVIEW = "apps/api/src/routes/dashboard/overview.ts";
+  const read = (file: string) =>
+    codeOnly(readFileSync(join(REPO_ROOT, file), "utf8"));
+
+  it.each(NEVER_READS_FIELDS)("%s never reads the column", (file) => {
+    expect(SITES[file]).toBe("audited");
+    expect(
+      fieldsReads(read(file)),
+      `${file} is audited because it never reads a record's fields, and now it appears to. Check that it cannot return a line-items table or the __rev key, then take it off NEVER_READS_FIELDS and say why in SITES.`,
+    ).toEqual([]);
+  });
+
+  it("overview.ts reads the column in its one title expression only, and only text", () => {
+    const code = read(OVERVIEW);
+    expect(
+      [...code.matchAll(TEXT_ONLY_KEY)].map((m) => m[2]),
+      "The title in overview.ts is `subject`, `title` or `name`, each read once and only when it is a JSON string. If that changed on purpose, check that no line-items table can come through, then update this list.",
+    ).toEqual(["subject", "title", "name"]);
+    expect(
+      fieldsReads(code.replace(TEXT_ONLY_KEY, "NULL")),
+      "overview.ts reads a record's fields outside its title expression. Its rows go to the caller unshaped, so a line-items table or the __rev key would too: shape it through the engine, or do not read it.",
+    ).toEqual([]);
+  });
+
+  it.each([
+    ["a column", "sql`SELECT ei.fields FROM entity_instances ei`"],
+    ["one key", "sql`SELECT ei.fields->>'x' FROM entity_instances ei`"],
+    ["a Drizzle column", "db.select({ f: entityInstances.fields })"],
+    ["every column", "sql`SELECT *\r\n  FROM entity_instances`"],
+    [
+      "every column of a join",
+      "sql`SELECT * FROM scope s JOIN entity_instances ei ON ei.id = s.id`",
+    ],
+    [
+      "every column and one more",
+      "sql`SELECT *, row_number() OVER (ORDER BY id) AS ord FROM entity_instances`",
+    ],
+    [
+      "every column of a join after a subquery",
+      "sql`SELECT * FROM (SELECT id FROM breached LIMIT 5) b JOIN entity_instances ei ON ei.id = b.id`",
+    ],
+    ["every column by alias", "sql`SELECT ei.* FROM entity_instances AS ei`"],
+    ["the row as JSON", "sql`SELECT to_jsonb(ei) FROM entity_instances ei`"],
+    ["a Drizzle row", "db.select().from(entityInstances)"],
+  ])("the check sees a read of %s", (_, source) => {
+    expect(fieldsReads(codeOnly(source))).not.toEqual([]);
+  });
+
+  it("the check ignores comments, and reads that do not touch the column", () => {
+    expect(
+      fieldsReads(
+        codeOnly(
+          "// ei.fields\r\n/* fields */\r\nsql`SELECT count(*), ei.id FROM entity_instances ei`; sql`SELECT * FROM breached`;",
+        ),
+      ),
     ).toEqual([]);
   });
 });

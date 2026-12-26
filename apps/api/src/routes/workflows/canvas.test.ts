@@ -135,6 +135,7 @@ vi.mock("drizzle-orm", () => ({
 }));
 
 const mockIsWorkflowAdmin = vi.fn(() => true);
+const mockAssertStatesNotOccupied = vi.fn(() => Promise.resolve());
 
 vi.mock("@platform/workflow-engine", async (importOriginal) => {
   const real = await importOriginal<typeof WorkflowEngine>();
@@ -144,6 +145,8 @@ vi.mock("@platform/workflow-engine", async (importOriginal) => {
     isWorkflowAdmin: (...args: unknown[]) => mockIsWorkflowAdmin(...args),
     // The tests that remove a state have no rules to name it; the engine's own tests cover the check.
     assertStateNotNamedByRule: () => Promise.resolve(),
+    assertStatesNotOccupied: (...args: unknown[]) =>
+      mockAssertStatesNotOccupied(...args),
   };
 });
 
@@ -1284,5 +1287,107 @@ describe("PUT /workflows/:id/canvas — servicePermitted (T20)", () => {
       beforeSnapshot: { "t-2": { servicePermitted: false } },
       afterSnapshot: { "t-2": { servicePermitted: true } },
     });
+  });
+});
+
+describe("PUT /workflows/:id/canvas — occupied step deletion guard (#1661)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetWorkflow.mockResolvedValue(BASE_WORKFLOW);
+    mockIsWorkflowAdmin.mockReturnValue(true);
+    mockWorkflowRow = null;
+    mockInsertedStates = [];
+    mockInsertedTransitions = [];
+    mockWriteAuditEntry.mockResolvedValue(undefined);
+    mockAssertStatesNotOccupied.mockResolvedValue(undefined);
+    mockAuthCtx = {
+      tenantId: "t-aaa",
+      userId: "u-bbb",
+      roles: ["admin"],
+      email: "test@example.com",
+    };
+  });
+
+  function save(states: unknown[], transitions: unknown[] = []) {
+    return makeApp().request(`/${WF_ID}/canvas`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ states, transitions }),
+    });
+  }
+
+  it("refuses permanently removing an occupied step with 409 and performs no mutation", async () => {
+    const { WorkflowError } = await import("@platform/workflow-engine");
+    mockAssertStatesNotOccupied.mockRejectedValueOnce(
+      new WorkflowError("WORKFLOW_STATE_IN_USE"),
+    );
+
+    const res = await save([BASE_WORKFLOW.states[0]]);
+
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toBe("WORKFLOW_STATE_IN_USE");
+    expect(mockAssertStatesNotOccupied).toHaveBeenCalledWith(
+      expect.anything(),
+      "t-aaa",
+      WF_ID,
+      ["closed"],
+    );
+    expect(mockDeleteTransitions).not.toHaveBeenCalled();
+    expect(mockDeleteStates).not.toHaveBeenCalled();
+    expect(mockInsertStates).not.toHaveBeenCalled();
+    expect(mockUpdateStates).not.toHaveBeenCalled();
+    expect(mockWriteAuditEntry).not.toHaveBeenCalled();
+  });
+
+  it("excludes a step name from the occupancy check when deleted and re-added in the same save", async () => {
+    const res = await save([
+      BASE_WORKFLOW.states[0],
+      {
+        id: "__new_closed",
+        name: "closed",
+        label: "Closed",
+        color: null,
+        isTerminal: true,
+        slaHours: null,
+        sortOrder: 1,
+      },
+    ]);
+
+    expect(res.status).toBe(200);
+    expect(mockAssertStatesNotOccupied).toHaveBeenCalledWith(
+      expect.anything(),
+      "t-aaa",
+      WF_ID,
+      [],
+    );
+  });
+
+  it("excludes a step name from the occupancy check when a duplicate row with the same name is kept", async () => {
+    mockGetWorkflow.mockResolvedValue({
+      ...BASE_WORKFLOW,
+      states: [
+        ...BASE_WORKFLOW.states,
+        {
+          id: "s-closed-dup",
+          name: "closed",
+          label: "Closed Duplicate",
+          color: null,
+          isTerminal: true,
+          slaHours: null,
+          sortOrder: 2,
+        },
+      ],
+    });
+
+    const res = await save([BASE_WORKFLOW.states[0], BASE_WORKFLOW.states[1]]);
+
+    expect(res.status).toBe(200);
+    expect(mockAssertStatesNotOccupied).toHaveBeenCalledWith(
+      expect.anything(),
+      "t-aaa",
+      WF_ID,
+      [],
+    );
   });
 });

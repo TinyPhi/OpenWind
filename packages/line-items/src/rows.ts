@@ -272,7 +272,15 @@ function cell(row: Record<string, unknown>, key: string): unknown {
   return Object.hasOwn(row, key) ? row[key] : undefined;
 }
 
+/** Canonical decimal text (no trailing zeros), or null for the same cells and totals that are null as numbers. */
+export type ExactValues = Record<string, string | null>;
+
 export interface ComputedTable {
+  /**
+   * The computed cells of each row and the totals with every digit. The numbers below are the documented
+   * JSON shape and are exact only to about 15 digits: show, compare and add up these instead (#1338).
+   */
+  exact: { rows: ExactValues[]; totals: ExactValues };
   /** The stored cells plus the computed ones (a number, or null when the cell is empty). */
   rows: Array<Record<string, unknown>>;
   rowCount: number;
@@ -305,14 +313,17 @@ export function computeTable(
   }
 
   const decimals = new Map<number, Map<string, Decimal | null>>();
+  const exactRows: ExactValues[] = [];
   const out = rows.map((stored, index) => {
     const computed = new Map<string, Decimal | null>();
     const cells: Record<string, unknown> = { ...stored };
+    const exactCells: ExactValues = {};
     for (const key of order) {
       const column = byKey.get(key);
       const parsed = asts.get(key);
       if (column === undefined || !parsed?.ok) {
         cells[key] = null;
+        exactCells[key] = null;
         computed.set(key, null);
         continue;
       }
@@ -323,16 +334,24 @@ export function computeTable(
         const rounded = roundTo(result.value, columnDecimals(column));
         computed.set(key, rounded);
         cells[key] = toNumber(rounded);
+        exactCells[key] = formatDecimal(rounded);
       } else {
         computed.set(key, null);
         cells[key] = null;
+        exactCells[key] = null;
       }
     }
     decimals.set(index, computed);
+    exactRows.push(exactCells);
     return cells;
   });
 
   const totals: Record<string, number | null> = {};
+  const exactTotals: ExactValues = {};
+  const setTotal = (key: string, value: Decimal | null): void => {
+    totals[key] = value === null ? null : toNumber(value);
+    exactTotals[key] = value === null ? null : formatDecimal(value);
+  };
   for (const total of config.totals) {
     const column = byKey.get(total.column);
     if (column === undefined) continue;
@@ -355,10 +374,10 @@ export function computeTable(
     });
     switch (total.aggregate) {
       case "count":
-        totals[total.column] = filled;
+        setTotal(total.column, fromInteger(filled));
         break;
       case "sum":
-        totals[total.column] = toNumber(values.reduce(add, fromInteger(0)));
+        setTotal(total.column, values.reduce(add, fromInteger(0)));
         break;
       case "min":
       case "max": {
@@ -367,11 +386,16 @@ export function computeTable(
           const c = compare(v, best);
           return (total.aggregate === "min" ? c < 0 : c > 0) ? v : best;
         }, null);
-        totals[total.column] = pick === null ? null : toNumber(pick);
+        setTotal(total.column, pick);
       }
     }
   }
-  return { rows: out, rowCount: rows.length, totals };
+  return {
+    exact: { rows: exactRows, totals: exactTotals },
+    rows: out,
+    rowCount: rows.length,
+    totals,
+  };
 }
 
 /** A cell as text in its column's own decimals, for exports and the list summary. */
