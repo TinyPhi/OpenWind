@@ -19,8 +19,16 @@ Fixed every point of the PR #1628 principal engineer review (round 8) in
 - S-2: Q-2 states that withheld values are lost.
 - S-3: an isolation row that drives the subscription routes for service keys.
 - S-4: a notice marker table, `outbound_data_register_notices`, purged and under RLS.
-- S-5: the catalog is the single list of personal-data fields; the event-subscriptions spec's R9 should point at it
-  (an edit for that spec's owner).
+- S-5: the catalog is the single list of personal-data fields; the event-subscriptions spec's R9 already points at
+  it (done in #1618).
+
+## PR #1649 review (2026-12-26)
+
+- G-1: the notice table's DELETE is used only when an admin's "include" writes the new version or the flow's entry
+  is retired, both in the same transaction, with a test (R3, R7).
+- S-1: the retired-row rule compares the old and new row and allows only the two FK columns to go to null, so a flow
+  delete with retired versions succeeds; RG2 and R7 say so, with a test.
+- S-2: the event-subscriptions R9 pointer is marked done.
 
 ## Open (owner)
 
