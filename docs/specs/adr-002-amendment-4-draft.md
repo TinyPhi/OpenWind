@@ -17,8 +17,8 @@ one and its references here, in the spec and in `docs/specs/README.md`.
 
 ## How to place it (once decided)
 
-1. Settle the spec's Q-9 first (who is told when a flag is cleared for a key with no recorded creator).
-   If the answer adds recipients for that case, add them to D3's notice sentence before placing.
+1. The spec's Q-9 is settled (owner, 2026-12-26): a key with no recorded creator falls back to the tenant's
+   current admins. D3's notice sentence already says so.
 2. Append the section below to the end of ADR-002, after the last placed amendment.
 3. In ADR-002's header, add `Amendment 4 (<date>, Proposed)` to **Amended by:**.
 4. In `docs/decisions/README.md`, add 4 to ADR-002's **Amended by** cell (marked Proposed), and add a row to
@@ -74,8 +74,8 @@ the workflow's transitions between the same two states is deciding.
 No transition into a terminal state is ever service-permitted, whatever its outcome, and no deciding
 transition is either. A save that sets a deciding outcome on a flagged transition clears the flag, is
 audited, and notifies the API key expiry notice's recipients for each service key that holds
-`transition` (the key's creator, and the tenant's current admins only when the creator is no longer an
-admin); a save that sets a
+`transition` (the key's creator, and the tenant's current admins when the creator is no longer an admin or
+the key has no recorded creator); a save that sets a
 deciding outcome and the flag together is refused with 422. Each tenant's admins can list the transitions
 flagged service-permitted, and those cleared, with when and by whom.
 
