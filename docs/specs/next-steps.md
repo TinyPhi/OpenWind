@@ -3,7 +3,7 @@
 > For one record and one person, the workflow engine answers: what must happen next, who can do it, and what is
 > stopping me. Every client shows that one answer.
 
-status: draft
+status: approved
 created: 2026-12-25
 updated: 2026-12-26
 
