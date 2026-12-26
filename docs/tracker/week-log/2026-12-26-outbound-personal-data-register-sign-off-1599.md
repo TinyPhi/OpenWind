@@ -11,6 +11,15 @@
 - Q-9: the owner placed the ADR-015 note on the register from an agent-prepared patch (agents do not edit
   `docs/decisions/`). The draft `docs/specs/adr-015-register-note-draft.md` is deleted.
 
+## abmish review (05:28) fixes
+
+- Erasure under the grants: `app_user` gets UPDATE on `created_by`, with an identity-guard trigger copied from migration
+  0147 that lets `created_by` and `retired_by` change only to `[REDACTED]` from a `user`-kind value, on active and
+  retired rows (R7, R8, V2, RG2, grants test).
+- "Include" has routes: `GET …/notices` and `POST …/notices/:noticeId/include`, admin role only, 404 across tenants, 409
+  on a concurrent change. A flow with no entry whose event types first gain a category gets a notice, and "include"
+  writes its first entry (R3, §I, RG5, RG6, notices test). No owner decision changed: both follow Q-3 and V5.
+
 ## Next
 
 - abmish re-reviews PR #1649.
