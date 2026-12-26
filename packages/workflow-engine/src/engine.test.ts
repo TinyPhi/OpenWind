@@ -60,6 +60,11 @@ vi.mock("@platform/db", () => ({
   workflowStates: "workflow_states_mock",
   workflowEvents: "workflow_events_mock",
   outboxEvents: "outbox_events_mock",
+  // The real check reads the postgres-js error in .cause; kept equivalent here.
+  isOpenSourceRefViolation: (err: unknown) =>
+    err instanceof Error &&
+    (err.cause as { constraint_name?: unknown } | undefined)
+      ?.constraint_name === "entity_instances_open_source_ref_uidx",
 }));
 
 vi.mock("drizzle-orm", () => ({
@@ -70,6 +75,22 @@ vi.mock("drizzle-orm", () => ({
   isNull: vi.fn((col) => ({ col, op: "isNull" })),
   inArray: vi.fn((col, vals) => ({ col, vals, op: "inArray" })),
   sql: vi.fn((..._args: unknown[]) => ({ op: "sql" })),
+}));
+
+// The real entity-engine pulls in @platform/config, which refuses to load without a full environment. The
+// shared fill rule is covered in entity-engine's own tests and the isolation suite; here it is the plain
+// "null, undefined or empty string is missing" rule these cases were written against.
+vi.mock("@platform/entity-engine", () => ({
+  loadFillContext: vi.fn(async () => ({
+    types: new Map<string, string>(),
+    labels: new Map<string, string>(),
+    context: { entityId: "", skipAvScan: false, files: new Map() },
+  })),
+  fillStatus: vi.fn((_type: string, value: unknown) =>
+    value === null || value === undefined || value === ""
+      ? "missing"
+      : "filled",
+  ),
 }));
 
 vi.mock("@platform/logger", () => ({
@@ -441,6 +462,34 @@ describe("executeTransition", () => {
 
     // No state update or event insert should have occurred
     expect(mockUpdate).not.toHaveBeenCalled();
+    expect(mockInsertValues).not.toHaveBeenCalled();
+  });
+
+  // Integration contract V3 (migration 0192): leaving a final step can reopen a source pair that
+  // already has another open work item, and the partial unique index refuses the state write.
+  it("throws SOURCE_REF_OPEN when the state write hits the open-source-ref index, and writes no event", async () => {
+    selectResults = [
+      () => [fakeInstance],
+      () => [fakeWorkflow],
+      () => [fakeTransition],
+      () => [],
+    ];
+    const violation = new Error("Failed query", {
+      cause: Object.assign(new Error("duplicate key value"), {
+        code: "23505",
+        constraint_name: "entity_instances_open_source_ref_uidx",
+      }),
+    });
+    mockUpdate.mockImplementationOnce(() => ({
+      set: vi.fn(() => ({ where: vi.fn().mockRejectedValue(violation) })),
+    }));
+
+    await expect(
+      executeTransition(dbMock as never, TENANT_ID, {
+        instanceId: INSTANCE_ID,
+        transitionId: TRANSITION_ID,
+      }),
+    ).rejects.toMatchObject({ name: "WorkflowError", code: "SOURCE_REF_OPEN" });
     expect(mockInsertValues).not.toHaveBeenCalled();
   });
 

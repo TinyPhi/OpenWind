@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { fetchWithAuth, API_URL } from "../lib/api.js";
 import { SettingsIconRow } from "./settings-icon-row.js";
 
@@ -38,6 +39,7 @@ export function WhatsAppTicketNameSetting({
   /** True while WhatsApp is off for the organisation or the server. */
   disabled: boolean;
 }): React.ReactElement | null {
+  const { t } = useTranslation();
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -73,17 +75,17 @@ export function WhatsAppTicketNameSetting({
       icon={<TagIcon />}
       iconBackground="var(--bg-tertiary)"
       iconColor="var(--text-primary)"
-      title="Include the ticket name in WhatsApp alerts"
+      title={t("whatsappSettings.ticketName")}
       hint={
         enabled
-          ? "On — alerts show the ticket name as well as its short id and severity."
-          : "Off — alerts show only the ticket's short id, alert type and severity."
+          ? t("whatsappSettings.ticketNameOn")
+          : t("whatsappSettings.ticketNameOff")
       }
       control={
         <label className="settings-toggle">
           <input
             type="checkbox"
-            aria-label="Include the ticket name in WhatsApp alerts"
+            aria-label={t("whatsappSettings.ticketName")}
             checked={enabled}
             disabled={saving || disabled}
             onChange={(e) => void toggle(e.target.checked)}

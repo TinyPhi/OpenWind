@@ -218,7 +218,7 @@ export function Settings(): React.ReactElement {
       setOrgWhatsAppError(
         err instanceof Error && err.message
           ? err.message
-          : "Could not save. Please try again.",
+          : t("whatsappSettings.orgSaveFailed"),
       );
     } finally {
       setOrgWhatsAppToggling(false);
@@ -602,21 +602,21 @@ export function Settings(): React.ReactElement {
                 }
                 iconBackground="#25D366"
                 iconColor="#fff"
-                title="WhatsApp notifications for the organisation"
+                title={t("whatsappSettings.orgTitle")}
                 hint={
                   !orgWhatsApp.serverAvailable
-                    ? "WhatsApp isn't set up on this server yet."
+                    ? t("whatsappSettings.orgServerUnavailable")
                     : orgWhatsApp.credentials === null
-                      ? "Save your organisation's WhatsApp provider settings below to turn it on."
+                      ? t("whatsappSettings.orgNeedsProvider")
                       : orgWhatsApp.enabled
-                        ? "On — users get WhatsApp ticket alerts and can choose a ticket summary."
-                        : "Off — no WhatsApp alerts or summaries for anyone. Users' consent is kept."
+                        ? t("whatsappSettings.orgOn")
+                        : t("whatsappSettings.orgOff")
                 }
                 control={
                   <label className="settings-toggle">
                     <input
                       type="checkbox"
-                      aria-label="WhatsApp notifications for the organisation"
+                      aria-label={t("whatsappSettings.orgTitle")}
                       checked={orgWhatsApp.enabled}
                       disabled={
                         orgWhatsAppToggling ||

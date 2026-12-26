@@ -38,6 +38,19 @@ function makeApp(thrownError: unknown) {
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
+// What Drizzle throws when the one-open-work-item-per-source-pair index refuses a write: the
+// postgres-js error, with its code and constraint name, in .cause.
+function openSourceRefViolation(
+  constraint = "entity_instances_open_source_ref_uidx",
+): Error {
+  return new Error("Failed query", {
+    cause: Object.assign(new Error("duplicate key value"), {
+      code: "23505",
+      constraint_name: constraint,
+    }),
+  });
+}
+
 describe("errorHandler — WorkflowError mapping", () => {
   it("returns 404 for INSTANCE_NOT_FOUND", async () => {
     const res = await makeApp(new WorkflowError("INSTANCE_NOT_FOUND")).request(
@@ -188,5 +201,23 @@ describe("errorHandler — unhandled errors", () => {
       surface: "api",
       code: "rls_violation",
     });
+  });
+});
+
+describe("errorHandler — SOURCE_REF_OPEN (integration contract V3)", () => {
+  it("returns 409 for the engine's SOURCE_REF_OPEN", async () => {
+    const res = await makeApp(
+      new WorkflowError("SOURCE_REF_OPEN", { instanceId: "i-1" }),
+    ).request("/test");
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe("SOURCE_REF_OPEN");
+  });
+
+  it("returns 409 for a raw violation of the open-source-ref index, and does not report it", async () => {
+    mockCaptureException.mockClear();
+    const res = await makeApp(openSourceRefViolation()).request("/test");
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe("SOURCE_REF_OPEN");
+    expect(mockCaptureException).not.toHaveBeenCalled();
   });
 });

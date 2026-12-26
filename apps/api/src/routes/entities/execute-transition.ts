@@ -1,6 +1,7 @@
 import { zValidator } from "../../lib/validator.js";
 import { z } from "zod";
 import { requireAuth, requireRole } from "@platform/auth";
+import { env } from "@platform/config";
 import { withTenantContext } from "@platform/db";
 import { executeTransition } from "@platform/workflow-engine";
 import type { TransitionRequest } from "@platform/workflow-engine";
@@ -31,6 +32,8 @@ export const executeTransitionHandler = factory.createHandlers(
         actorId: userId,
         actorRoles: roles,
         triggeredBy: "user",
+        // Where scanning is off, an `unscanned` file still fills a required file field (ADR-033).
+        skipAvScan: env.SKIP_AV_SCAN,
         ...(comment !== undefined && { comment }),
         ...(idempotencyKey !== undefined && { idempotencyKey }),
         ...(metadata !== undefined && { metadata }),

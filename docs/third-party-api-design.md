@@ -45,6 +45,18 @@ updated: 2026-08-31
     through the API or the switch in the workflow editor; changes are audited as
     `workflow.transition_service_permitted_updated`, and module packs cannot set it (the pack lint
     refuses any pack SQL that names `service_permitted`).
+  - **Source block (integration contract T3, #1600; PR A of five)**: every work item has the columns
+    `source_system`, `external_ref`, `source_url`, `source_version`, `source_revision` and
+    `source_updated_at` (migration `0192`), all empty on a work item with no source. No route reads or
+    writes them yet: the create and read path is PR B, so the API does not change in this step. The
+    database holds at most one open, not deleted, work item per (tenant, workflow, `source_system`,
+    `external_ref`). "Open" is the work item's own `closed_at`, which a trigger keeps on every state
+    write and when a step's final flag changes. A transition, step edit or state write that would reopen
+    a second open item for a pair returns `409 SOURCE_REF_OPEN` and changes nothing. The bulk state route
+    moves its items in one write, so one colliding item refuses the whole batch with that 409, which does
+    not name the item; restoring an archived item whose pair has another open item is refused the same
+    way. Items already closed when `0192` ran have `closed_at` set to their last `updated_at`: an
+    approximate close time, not an exact one, for anything closed before 2026-12-26.
   - **Third-party caller behavior**: `POST /api/v1/tickets` requires `Idempotency-Key` for
     service callers (`400 IDEMPOTENCY_KEY_REQUIRED`, ADR-012 S8); `POST /api/v1/tickets/:id/comments`
     skips mention resolution/auto-grant for service callers (S6).

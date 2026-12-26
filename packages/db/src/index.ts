@@ -65,7 +65,11 @@ export type {
   OwedSupersetErasureRequest,
   ClosedUnverifiedRequest,
 } from "./superset-erasure-requests.js";
-export { isUniqueViolation, isCheckViolation } from "./errors.js";
+export {
+  isUniqueViolation,
+  isCheckViolation,
+  isOpenSourceRefViolation,
+} from "./errors.js";
 export {
   toPlatformAdminSandboxView,
   extendSandboxTrial,

@@ -1,3 +1,5 @@
+import { OPEN_SOURCE_REF_INDEX } from "./schema/entity-engine.js";
+
 /**
  * Helper to identify unique constraint violations on a specific constraint.
  */
@@ -15,6 +17,14 @@ export function isUniqueViolation(
     );
   }
   return false;
+}
+
+/**
+ * A write that would give a source pair a second open, not deleted, work item in one workflow
+ * (integration contract V3): the partial unique index refused it.
+ */
+export function isOpenSourceRefViolation(err: unknown): boolean {
+  return isUniqueViolation(err, OPEN_SOURCE_REF_INDEX);
 }
 
 /**

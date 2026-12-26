@@ -16,6 +16,7 @@ import {
   entityTypes,
   entityFields,
   entityInstances,
+  files,
   workflows,
   workflowStates,
   workflowTransitions,
@@ -65,6 +66,27 @@ function tid(from: string, to: string): string {
   return id;
 }
 
+// A required file field is filled only by a clean file of this record (ADR-033 Decision 4), so the
+// placeholder ids below become real rows once the vendor exists.
+async function cleanFileFor(entityId: string): Promise<string> {
+  const [row] = await db
+    .insert(files)
+    .values({
+      tenantId: TENANT_ID,
+      moduleSlug: "vendor-approval",
+      entityId,
+      originalName: "evidence.pdf",
+      storageKey: `integration/${Math.random().toString(36).slice(2)}`,
+      mimeType: "application/pdf",
+      sizeBytes: 10,
+      scanStatus: "clean",
+      uploadedBy: "u-requester",
+    })
+    .returning({ id: files.id });
+  if (!row) throw new Error("file insert failed");
+  return row.id;
+}
+
 async function newVendor(fields: Record<string, unknown>): Promise<string> {
   const instance = await withTenantContext(TENANT_ID, (tx) =>
     createEntity(tx, TENANT_ID, {
@@ -74,6 +96,25 @@ async function newVendor(fields: Record<string, unknown>): Promise<string> {
       workflowId,
     }),
   );
+  const real: Record<string, unknown> = { ...fields };
+  let changed = false;
+  for (const [name, value] of Object.entries(fields)) {
+    if (typeof value === "string" && value.startsWith("file-")) {
+      real[name] = await cleanFileFor(instance.id);
+      changed = true;
+    }
+  }
+  if (changed) {
+    await db
+      .update(entityInstances)
+      .set({ fields: real })
+      .where(
+        and(
+          eq(entityInstances.id, instance.id),
+          eq(entityInstances.tenantId, TENANT_ID),
+        ),
+      );
+  }
   return instance.id;
 }
 
@@ -327,10 +368,17 @@ describe("vendor-approval module (#606)", () => {
         "agent",
         "it_security",
       ]);
+      const [current] = await db
+        .select({ fields: entityInstances.fields })
+        .from(entityInstances)
+        .where(eq(entityInstances.id, id));
       await db
         .update(entityInstances)
         .set({
-          fields: { ...READY_FIELDS, contract_draft: "file-contract-draft" },
+          fields: {
+            ...(current?.fields as Record<string, unknown>),
+            contract_draft: await cleanFileFor(id),
+          },
         })
         .where(eq(entityInstances.id, id));
       await transition(id, "legal_review", "pending_final_approval", [

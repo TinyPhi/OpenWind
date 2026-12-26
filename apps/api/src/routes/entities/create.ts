@@ -1,9 +1,8 @@
 import { zValidator } from "../../lib/validator.js";
 import { z } from "zod";
-import { eq, and, inArray, isNull } from "drizzle-orm";
+import { eq, and, isNull } from "drizzle-orm";
 import { requireAuth, requireRole } from "@platform/auth";
 import {
-  files,
   tenantUsers,
   apiKeys,
   teams,
@@ -20,6 +19,7 @@ import { handleEntityError } from "../../lib/handle-entity-error.js";
 import { listUserIdsWithRole } from "../../lib/zitadel-management.js";
 import { ensureUserRefsKnown } from "../../lib/ensure-user-refs.js";
 import { postRemarkComment } from "../../lib/post-remark-comment.js";
+import { bindUploadedFiles } from "../../lib/bind-uploaded-files.js";
 import { logger } from "@platform/logger";
 
 const CreateEntitySchema = z
@@ -113,30 +113,6 @@ async function isValidActiveAppClientId(
     )
     .limit(1);
   return !!row;
-}
-
-const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-// A file/files-type custom field's value is uploaded before this entity
-// exists, so it can only ever reach the API as a bare id string - never
-// bound (files.entityId) to anything yet. Rather than looking up the entity
-// type's field definitions to find which fields are file-typed, just collect
-// every UUID-shaped string value (top-level or inside an array) as a
-// candidate; the DB-side WHERE guards below (unbound + same tenant + same
-// uploader) mean a false positive - some unrelated field that merely happens
-// to hold a UUID-shaped string - simply matches no file row and is a no-op.
-function collectFileIdCandidates(fields: Record<string, unknown>): string[] {
-  const out: string[] = [];
-  for (const v of Object.values(fields)) {
-    if (typeof v === "string" && UUID_RE.test(v)) out.push(v);
-    else if (Array.isArray(v)) {
-      for (const item of v) {
-        if (typeof item === "string" && UUID_RE.test(item)) out.push(item);
-      }
-    }
-  }
-  return out;
 }
 
 export const createEntityHandler = factory.createHandlers(
@@ -269,7 +245,7 @@ export const createEntityHandler = factory.createHandlers(
         // createEntity stores teamId in fields.team_id (docs/specs/team-assign-oncall-fallback.md
         // R1/§I), the slot resolve_oncall reads, even when the type defines no team_id field.
         const { appClientId, ...createInput } = input;
-        return createEntity(tx, tenantId, {
+        const created = await createEntity(tx, tenantId, {
           ...createInput,
           enforceInitialState: true,
           severity: createInput.severity ?? DEFAULT_TICKET_SEVERITY,
@@ -288,28 +264,17 @@ export const createEntityHandler = factory.createHandlers(
               }
             : {}),
         });
+        // Link file/files custom-field values uploaded before this entity existed, in the same
+        // transaction, so the record never exists without them (see bindUploadedFiles).
+        await bindUploadedFiles(tx, {
+          tenantId,
+          userId,
+          entityId: created.id,
+          entityTypeId: created.entityTypeId,
+          fields: input.fields,
+        });
+        return created;
       });
-
-      // Link any file/files custom-field values uploaded before this entity
-      // existed - otherwise GET /entities/:id/attachments (which filters on
-      // files.entity_id) never finds them and the UI shows nothing for
-      // those fields despite the entity's fields JSON holding valid ids.
-      const fileIdCandidates = collectFileIdCandidates(input.fields);
-      if (fileIdCandidates.length > 0) {
-        await withTenantContext(tenantId, (tx) =>
-          tx
-            .update(files)
-            .set({ entityId: instance.id })
-            .where(
-              and(
-                inArray(files.id, fileIdCandidates),
-                eq(files.tenantId, tenantId),
-                eq(files.uploadedBy, userId),
-                isNull(files.entityId),
-              ),
-            ),
-        );
-      }
 
       // Best-effort, outside the create transaction (already committed by
       // this point) -- a failure here must never surface as a failed ticket

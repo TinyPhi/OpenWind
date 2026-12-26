@@ -1,6 +1,7 @@
 import { eq, and, or, isNull, asc, inArray, count } from "drizzle-orm";
 import type { DbOrTx } from "@platform/db";
 import {
+  isOpenSourceRefViolation,
   workflows,
   workflowStates,
   workflowTransitions,
@@ -758,17 +759,27 @@ export async function updateWorkflowState(
   if (input.slaHours !== undefined) updates.slaHours = input.slaHours;
   if (input.sortOrder !== undefined) updates.sortOrder = input.sortOrder;
 
-  const [row] = await db
-    .update(workflowStates)
-    .set(updates)
-    .where(
-      and(
-        eq(workflowStates.id, stateId),
-        eq(workflowStates.workflowId, workflowId),
-        eq(workflowStates.tenantId, tenantId),
-      ),
-    )
-    .returning();
+  // Turning is_terminal off reopens the items in this state (trigger, migration 0192); if one of
+  // them shares a source pair with another open work item, the unique index refuses the edit.
+  let row: typeof workflowStates.$inferSelect | undefined;
+  try {
+    [row] = await db
+      .update(workflowStates)
+      .set(updates)
+      .where(
+        and(
+          eq(workflowStates.id, stateId),
+          eq(workflowStates.workflowId, workflowId),
+          eq(workflowStates.tenantId, tenantId),
+        ),
+      )
+      .returning();
+  } catch (err) {
+    if (isOpenSourceRefViolation(err)) {
+      throw new WorkflowError("SOURCE_REF_OPEN", { stateId });
+    }
+    throw err;
+  }
 
   if (!row) throw new WorkflowError("WORKFLOW_STATE_NOT_FOUND", { stateId });
 
