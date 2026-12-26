@@ -34,7 +34,14 @@ export const bulkUpdateHandler = factory.createHandlers(
     try {
       const updates = items.map(({ id, fields, assignedTo, dueDate }) => ({
         id,
-        input: { fields, assignedTo, dueDate },
+        // Who did it, for the audit entry and the assignment notice, as on a single update.
+        input: {
+          fields,
+          assignedTo,
+          dueDate,
+          actorId: userId,
+          actorType: "user" as const,
+        },
       }));
       const result = await withTenantContext(tenantId, async (tx) => {
         const outcome = await bulkUpdateEntities(tx, tenantId, updates);
