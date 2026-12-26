@@ -42,9 +42,13 @@ function divideRounded(num: bigint, den: bigint): bigint {
 /**
  * Reads a decimal from a typed or stored value: a plain decimal string, or a JSON number whose
  * shortest text is plain (no exponent). Anything else, including NaN, an exponent form, more than
- * 18 digits, or a thousands separator, is null.
+ * 18 digits, or a thousands separator, is null. A total may have more digits than one cell: pass a
+ * larger `maxDigits` to read one back.
  */
-export function parseDecimal(input: unknown): Decimal | null {
+export function parseDecimal(
+  input: unknown,
+  maxDigits: number = MAX_INPUT_DIGITS,
+): Decimal | null {
   let text: string;
   if (typeof input === "number") {
     if (!Number.isFinite(input)) return null;
@@ -58,7 +62,7 @@ export function parseDecimal(input: unknown): Decimal | null {
   const negative = text.startsWith("-");
   const body = negative ? text.slice(1) : text;
   const [whole = "", fraction = ""] = body.split(".");
-  if (whole.length + fraction.length > MAX_INPUT_DIGITS) return null;
+  if (whole.length + fraction.length > maxDigits) return null;
   const n = BigInt(whole + fraction);
   return { n: negative ? -n : n, s: fraction.length };
 }

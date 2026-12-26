@@ -142,3 +142,15 @@ export {
   deleteSandboxHandoverCredentials,
 } from "./sandbox-handover-store.js";
 export type { SandboxHandoverCredentials } from "./sandbox-handover-store.js";
+// ADR-032: the provider-neutral identity interface. Callers move onto it in slices (S1 to S5).
+export {
+  getIdentityProvider,
+  missingForErasure,
+  IDENTITY_CAPABILITIES,
+  REQUIRED_FOR_ERASURE,
+  type ClaimMappingOptions,
+  type IdentityCapability,
+  type IdentityProvider,
+  type IntrospectedIdentity,
+  type VerifiedIdentity,
+} from "./identity-provider/index.js";

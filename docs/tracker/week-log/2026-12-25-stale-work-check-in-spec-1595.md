@@ -42,6 +42,14 @@
   - owner's decision (2026-12-25): creation, a bulk state change and an admin override each set
     `last_activity_at` and clear the flag (R1, Q-8).
 - Merged main; the specs README conflict kept main's rows and this spec's `approved` row.
+- Follow-up after PR #1617 merged (round-8 review, G-1): the "half the SLA" default could fall under the
+  1-hour minimum. Owner's decision (2026-12-25): a computed default under 1 hour is raised to 1 hour; a new R1
+  criterion covers it. Review of PR #1648 (S-1, S-2): the default is worked out from the current SLA at each
+  scheduler check, and half the SLA is clock time.
+  abmish's optional point on approval: owner's decision (2026-12-26) that a stale item back inside its interval
+  after a longer SLA or `staleAfter` is cleared at the next check, with the reason in the timeline.
+  abmish's re-review: the tick also reads rows already flagged stale (Q-8, T2), so that flag can clear. A
+  shortened SLA can flag many items at once; owner's decision (2026-12-26) that the burst of check-ins is intended.
 
 ## Not done
 

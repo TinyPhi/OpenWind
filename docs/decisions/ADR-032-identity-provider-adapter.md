@@ -107,6 +107,12 @@ The `ZITADEL_*` settings stay for the Zitadel adapter. One neutral setting selec
 `@platform/config`. No new `process.env` read is added. The setting's name is chosen in the build pull request. An unknown or missing value fails startup through
 `@platform/config`'s validation, with no silent fallback to Zitadel or to a permissive adapter.
 
+> **Note (2026-12-26, owner decision, [comment on #1645](https://github.com/TinyPhi/OpenWind/pull/1645#issuecomment-8090516426)).** The
+> setting is named `IDENTITY_PROVIDER`. It has an explicit default of `zitadel`, written in the schema, so an existing deployment keeps
+> working at upgrade without a new setting. This is a deliberate exception to "a missing value fails startup": the default is declared in
+> `@platform/config`, not a fallback in code. An unknown value (an empty string, `oidc`, `Zitadel`) still fails startup, and a test pins
+> that. Each later adapter adds its value to the allowed list in the pull request that adds the adapter.
+
 ### Decision 7 — migration in slices, no behaviour change
 
 Callers move in this order: verify, roles, users, organisations, service keys. Each slice is its own pull request, with

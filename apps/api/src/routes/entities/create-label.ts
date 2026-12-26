@@ -97,7 +97,7 @@ export const createLabelHandler = factory.createHandlers(
             actorId: auth.userId,
             actorType: "user",
             resourceType: "ticket_label",
-            resourceId: `${row.ticketInstanceId}:${row.labelId}`,
+            resourceId: row.ticketInstanceId,
             action: "label.assigned",
             afterSnapshot: {
               ticketInstanceId: row.ticketInstanceId,

@@ -5,8 +5,10 @@ import {
   columnOf,
   formatCellValue,
   formatNumber,
+  sameAmount,
   totalDecimals,
   visibleColumns,
+  withExactValues,
 } from "../lib/line-items-format.js";
 
 /**
@@ -26,7 +28,7 @@ export interface LineItemsViewProps {
   config: LineItemsConfig;
   value: LineItemsReadValue | null | undefined;
   /** A stored amount that was filled from a total, to compare with that total's live value. */
-  prefilled?: { stored: number; total: string };
+  prefilled?: { stored: number | string; total: string };
 }
 
 export function LineItemsView({
@@ -36,8 +38,11 @@ export function LineItemsView({
 }: LineItemsViewProps): React.ReactElement {
   const { t, i18n } = useTranslation();
   const columns = visibleColumns(config);
-  const rows = value?.rows ?? [];
-  const totals = value?.totals ?? {};
+  const { rows, totals } = withExactValues(
+    config,
+    value?.rows ?? [],
+    value?.totals ?? {},
+  );
 
   // The hint is for a stored amount that no longer equals the live total it was filled from.
   const liveTotal = prefilled ? totals[prefilled.total] : undefined;
@@ -46,8 +51,9 @@ export function LineItemsView({
     : 2;
   const hint =
     prefilled !== undefined &&
-    typeof liveTotal === "number" &&
-    liveTotal !== prefilled.stored
+    liveTotal !== undefined &&
+    liveTotal !== null &&
+    !sameAmount(liveTotal, prefilled.stored)
       ? {
           stored: formatNumber(prefilled.stored, decimals, i18n.language),
           total: formatNumber(liveTotal, decimals, i18n.language),

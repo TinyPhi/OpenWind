@@ -141,3 +141,12 @@ describe("compare", () => {
     expect(compare(d("-1"), d("-2"))).toBe(1);
   });
 });
+
+describe("reading back a value longer than one cell may be (#1338)", () => {
+  it("refuses more than 18 digits unless the caller allows more", () => {
+    const text = "1234567890123456789.01";
+    expect(parseDecimal(text)).toBeNull();
+    const read = parseDecimal(text, 30);
+    expect(read && formatDecimal(read)).toBe(text);
+  });
+});
