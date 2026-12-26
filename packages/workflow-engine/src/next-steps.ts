@@ -101,7 +101,7 @@ export async function getNextSteps(
     tenantId,
     instance,
     requiredNames,
-    caller.skipAvScan ?? false,
+    caller.skipAvScan,
   );
 
   const unreadable = caller.unreadableFields ?? new Set<string>();

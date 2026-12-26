@@ -61,28 +61,29 @@ export const nextStepsHandler = factory.createHandlers(
       c.json({ error: "NOT_FOUND", message: "Record not found" }, 404);
 
     try {
-      const instance = await withTenantContext(tenantId, (tx) =>
-        getEntity(tx, tenantId, instanceId),
-      );
-      const allowed = await withTenantContext(tenantId, (tx) =>
-        hasEntityAccess(tx, tenantId, instance, userId, roles),
-      );
-      if (!allowed) return notFound();
-
-      // The answer is always the caller's own: no parameter asks for another person (ADR-033 Decision 3).
-      // Internal bookkeeping fields (`__…`) are never shown to a caller, so a condition on one gets the
-      // fixed answer (V7).
-      const unreadableFields = new Set(
-        Object.keys(instance.fields).filter((k) => k.startsWith("__")),
-      );
-      const answer = await withTenantContext(tenantId, (tx) =>
-        getNextSteps(tx, tenantId, instanceId, {
+      // One transaction for the access check and the answer, not three: one connection and one tenant
+      // context. The statements still read committed data, so a transition that lands between them can
+      // show the new state's steps; the next refresh, and executeTransition, decide on the current row.
+      const answer = await withTenantContext(tenantId, async (tx) => {
+        const instance = await getEntity(tx, tenantId, instanceId);
+        if (!(await hasEntityAccess(tx, tenantId, instance, userId, roles))) {
+          return null;
+        }
+        // The answer is always the caller's own: no parameter asks for another person (ADR-033 Decision 3).
+        // Internal bookkeeping fields (`__…`) are never shown to a caller, so a condition on one gets the
+        // fixed answer (V7).
+        const unreadableFields = new Set(
+          Object.keys(instance.fields).filter((k) => k.startsWith("__")),
+        );
+        // It reads the stored row, as executeTransition does, not getEntity's copy, which recomputes lookup
+        // and formula fields: the answer and the engine must judge the same values (R6).
+        return getNextSteps(tx, tenantId, instanceId, {
           actorId: userId,
           roles,
           unreadableFields,
           skipAvScan: env.SKIP_AV_SCAN,
-        }),
-      );
+        });
+      });
       if (!answer) return notFound();
 
       const { waitingOn } = answer;

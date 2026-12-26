@@ -536,7 +536,7 @@ export async function executeTransition(
       tenantId,
       instance,
       transition.requiresFields,
-      request.skipAvScan ?? false,
+      request.skipAvScan,
     );
     const missing = transition.requiresFields.filter(
       (f) =>

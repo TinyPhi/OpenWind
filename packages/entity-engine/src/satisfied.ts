@@ -1,6 +1,7 @@
 import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import type { DbOrTx } from "@platform/db";
 import { entityFields, files } from "@platform/db";
+import { logger } from "@platform/logger";
 
 /**
  * The one rule for "this required field is filled" (ADR-033 Decision 4). The engine's
@@ -137,6 +138,19 @@ export async function loadFillContext(
     for (const r of rows) {
       types.set(r.name, r.fieldType);
       labels.set(r.name, r.label);
+    }
+    // A required field with no definition counts as filled by any value, which is nearly always a typo
+    // in the seed (a name that no entity_fields row has).
+    const undefinedNames = fieldNames.filter((n) => !types.has(n));
+    if (undefinedNames.length > 0) {
+      logger.warn(
+        {
+          tenantId,
+          entityTypeId: instance.entityTypeId,
+          fields: undefinedNames,
+        },
+        "a required field has no field definition; any value counts as filled",
+      );
     }
   }
 

@@ -192,9 +192,9 @@ export interface TransitionRequest {
   /**
    * True on a stack that stores uploads without scanning them (SKIP_AV_SCAN). Only then does an
    * `unscanned` file fill a required file field (ADR-033 Decision 4). The engine never reads the
-   * environment itself, so the caller says; the default is the strict reading.
+   * environment itself, so every caller says, and the type checker finds a caller that does not.
    */
-  skipAvScan?: boolean;
+  skipAvScan: boolean;
 }
 
 export interface StateOverrideRequest {
@@ -358,5 +358,6 @@ export interface NextStepsCaller {
   roles: string[];
   /** Fields this caller cannot read. A condition that reads one has one fixed answer (V7). */
   unreadableFields?: ReadonlySet<string>;
-  skipAvScan?: boolean;
+  /** See `TransitionRequest.skipAvScan`: the caller says, the engine never reads the environment. */
+  skipAvScan: boolean;
 }

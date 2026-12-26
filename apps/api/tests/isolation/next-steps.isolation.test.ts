@@ -484,6 +484,7 @@ describe("GET /entities/:id/next-steps", () => {
         await getNextSteps(counted, TENANT, instanceId, {
           actorId: CREATOR,
           roles: ["agent"],
+          skipAvScan: false,
         });
       });
       return n;
