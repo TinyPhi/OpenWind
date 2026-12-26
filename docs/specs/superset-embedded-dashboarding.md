@@ -576,6 +576,7 @@ GET /superset/guest-token?dashboard=tenant|user
 → 200 { data: { token, dashboardId, supersetDomain } }
 → 400 unknown dashboard   → 401 unauthenticated
 → 404 caller's role no longer qualifies, or the dashboard/tenant is not reachable (never a 403)
+→ 409 { error: "REPORTING_DISABLED" }      — Superset unreachable and SUPERSET_DEPLOYMENT is off
 → 502 { error: "REPORTING_UNAVAILABLE" }   — Superset unreachable
 ```
 
