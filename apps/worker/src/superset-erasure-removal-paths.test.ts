@@ -104,20 +104,26 @@ describe("the scanner", () => {
 });
 
 describe("user-removal sites match the runbook list (#1140 criterion 16)", () => {
-  it("deleteUser: the per-user erasure route, plus the definition and its two re-exports", () => {
+  it("deleteUser: the per-user erasure route, plus the definition, its two re-exports and the identity adapter's declaration", () => {
     expect(filesWhere((s) => mentionsIdentifier(s, "deleteUser"))).toEqual([
       "apps/api/src/lib/zitadel-management.ts",
       "apps/api/src/routes/platform/users.ts",
+      "packages/auth/src/identity-provider/contract-suite.ts",
+      "packages/auth/src/identity-provider/types.ts",
+      "packages/auth/src/identity-provider/zitadel-adapter.ts",
       "packages/auth/src/index.ts",
       "packages/auth/src/zitadel-management.ts",
     ]);
   });
 
-  it("deleteOrg: sandbox delete, the provisioning rollback and the post-purge identity cleanup, plus the definition and re-export", () => {
+  it("deleteOrg: sandbox delete, the provisioning rollback and the post-purge identity cleanup, plus the definition, re-export and the identity adapter's declaration", () => {
     expect(filesWhere((s) => mentionsIdentifier(s, "deleteOrg"))).toEqual([
       "apps/worker/src/identity-cleanup/identity-cleanup.ts",
       "apps/worker/src/sandbox-delete-worker.ts",
       "apps/worker/src/sandbox-provisioning-worker.ts",
+      "packages/auth/src/identity-provider/contract-suite.ts",
+      "packages/auth/src/identity-provider/types.ts",
+      "packages/auth/src/identity-provider/zitadel-adapter.ts",
       "packages/auth/src/index.ts",
       "packages/auth/src/zitadel-management.ts",
     ]);
