@@ -46,6 +46,8 @@
   1-hour minimum. Owner's decision (2026-12-25): a computed default under 1 hour is raised to 1 hour; a new R1
   criterion covers it. Review of PR #1648 (S-1, S-2): the default is worked out from the current SLA at each
   scheduler check, and half the SLA is clock time.
+  abmish's optional point on approval: owner's decision (2026-12-26) that a stale item back inside its interval
+  after a longer SLA or `staleAfter` is cleared at the next check, with the reason in the timeline.
 
 ## Not done
 

@@ -57,6 +57,10 @@ one clears the flag.
 saved value under 1 hour is refused.
 ✓ Changing a state's SLA from 8 hours to 4 hours changes its default interval from 4 hours to 2 hours
 at the next check, with no save of the workflow.
+✓ A stale work item whose time since its last activity is inside its state's interval after a change
+(a longer SLA, or a longer `staleAfter`) is cleared at the next check, with the reason in the
+timeline; no check-in or escalation is sent for that period after it clears (owner's decision,
+2026-12-26).
 ✓ Creating a work item, and moving it by a bulk state change or an admin override, each start the
 interval and clear the flag, as a transition does, so a work item never shows as stale the moment it
 arrives in a state (owner's decision, 2026-12-25).
