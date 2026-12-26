@@ -92,3 +92,24 @@ export function reasonKey(code: string): string {
 export function unsatisfied(step: NextStep): NextStepRequirement[] {
   return step.requirements.filter((r) => !r.satisfied);
 }
+
+const RECORD_PAGE_FIELD_TYPES: ReadonlySet<string> = new Set([
+  "file",
+  "files",
+  "line_items",
+]);
+
+/**
+ * True when a step needs a field the board's small move dialog cannot fill: a file (it needs the
+ * upload picker, and only a file attached to the record counts) or a line-items table. The board
+ * sends the person to the record, whose "What to do next" asks for these properly (ADR-033, spec R7).
+ */
+export function needsRecordPage(
+  requiresFields: readonly string[],
+  defs: ReadonlyArray<{ name: string; fieldType: string }>,
+): boolean {
+  return requiresFields.some((name) => {
+    const def = defs.find((d) => d.name === name);
+    return def !== undefined && RECORD_PAGE_FIELD_TYPES.has(def.fieldType);
+  });
+}

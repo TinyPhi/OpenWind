@@ -2324,6 +2324,8 @@
     "working": "Working…",
     "changed": "This record changed while you were looking. The actions below are up to date.",
     "stepFailed": "That action could not be completed.",
+    "savedNotTaken": "Your changes were saved, but the step was not taken.",
+    "boardNeedsRecord": "This step needs a file or a table. Open the record and use the action there.",
     "reason": {
       "ROLE_MISSING": "Your role can't take this step.",
       "CREATOR_RULE": "You created this record, so someone else has to do this.",

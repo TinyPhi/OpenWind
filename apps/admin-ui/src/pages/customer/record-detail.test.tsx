@@ -2323,17 +2323,22 @@ describe("CustomerRecordDetail — only permitted transitions are offered (#1133
     },
   ];
 
-  function nextStepsAnswer(
-    steps: Array<{ id: string; label: string }>,
-  ): Record<string, unknown> {
+  type StepFixture = {
+    id: string;
+    label: string;
+    status?: "ready" | "needs_input";
+    requirements?: Array<Record<string, unknown>>;
+  };
+
+  function nextStepsAnswer(steps: StepFixture[]): Record<string, unknown> {
     return {
       state: { name: "open", label: "open", isFinal: false },
       steps: steps.map((s) => ({
         transitionId: s.id,
         label: s.label,
         toState: "approved",
-        status: "ready",
-        requirements: [],
+        status: s.status ?? "ready",
+        requirements: s.requirements ?? [],
         blockedBy: [],
       })),
       waitingOn: null,
@@ -2342,7 +2347,7 @@ describe("CustomerRecordDetail — only permitted transitions are offered (#1133
 
   function mockRoutes(
     permitted: "fail" | typeof workflowTransitions,
-    nextSteps: "fail" | Array<{ id: string; label: string }> = [],
+    nextSteps: "fail" | StepFixture[] = [],
   ): void {
     mockFetchWithAuth.mockImplementation((url: string) => {
       if (url === `/api/entities/${RECORD_ID}/next-steps`) {
@@ -2418,6 +2423,79 @@ describe("CustomerRecordDetail — only permitted transitions are offered (#1133
     expect(JSON.parse(posted.mock.calls[0]?.[0] as string)).toEqual({
       transitionId: "t-approve",
     });
+  });
+
+  it("opens the dialog, and takes nothing, for a step whose only requirement is a comment", async () => {
+    const [approve] = workflowTransitions;
+    if (!approve) throw new Error("fixture");
+    mockRoutes(
+      [approve],
+      [
+        {
+          id: "t-approve",
+          label: "Approve",
+          status: "needs_input",
+          requirements: [{ kind: "comment", satisfied: false }],
+        },
+      ],
+    );
+    const posted = withTransitionPost(() => Promise.resolve({ data: {} }));
+    renderRecordDetail();
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    expect(await screen.findByText("Comment (required)")).toBeTruthy();
+    expect(posted).not.toHaveBeenCalled();
+  });
+
+  it("says the changes were saved when the step is refused after the fields were saved", async () => {
+    const [approve] = workflowTransitions;
+    if (!approve) throw new Error("fixture");
+    const needsReason: StepFixture = {
+      id: "t-approve",
+      label: "Approve",
+      status: "needs_input",
+      requirements: [
+        {
+          kind: "field",
+          name: "reason",
+          label: "Reason",
+          fieldType: "text",
+          satisfied: false,
+        },
+      ],
+    };
+    mockRoutes([approve], [needsReason]);
+    const base = mockFetchWithAuth.getMockImplementation();
+    let saved = false;
+    mockFetchWithAuth.mockImplementation((url: string, init?: unknown) => {
+      const request = init as { method?: string } | undefined;
+      if (url === `/api/entities/${RECORD_ID}` && request?.method === "PATCH") {
+        saved = true;
+        return Promise.resolve({ data: {} });
+      }
+      // After the save the answer says the step is ready; the transition itself is then refused.
+      if (url === `/api/entities/${RECORD_ID}/next-steps` && saved) {
+        return Promise.resolve({
+          data: nextStepsAnswer([{ id: "t-approve", label: "Approve" }]),
+        });
+      }
+      if (
+        url === `/api/entities/${RECORD_ID}/transitions` &&
+        request?.method === "POST"
+      ) {
+        return Promise.reject(new Error("Transition conditions not met"));
+      }
+      return base ? base(url, init) : Promise.resolve({ data: [] });
+    });
+    renderRecordDetail();
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    const input = await screen.findByRole("textbox");
+    fireEvent.change(input, { target: { value: "because" } });
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect(
+      await screen.findByText(
+        /Your changes were saved, but the step was not taken\. Transition conditions not met/,
+      ),
+    ).toBeTruthy();
   });
 
   it("refetches the answer and says what changed when a step is refused", async () => {

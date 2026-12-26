@@ -1918,12 +1918,14 @@ export function CustomerRecordDetail(): React.ReactElement {
     setStepBusy(true);
     setStepError(null);
     setTransError(null);
+    let fieldsSaved = false;
     try {
       if (Object.keys(values).length > 0) {
         await fetchWithAuth(`${API_URL}/entities/${id}`, {
           method: "PATCH",
           body: JSON.stringify({ fields: values }),
         });
+        fieldsSaved = true;
         const fresh = await refreshNextSteps();
         // Without a fresh answer the page cannot tell whether a file passed its scan: stop, do not guess.
         if (fresh === null) throw new Error(t("nextSteps.loadFailed"));
@@ -1950,8 +1952,12 @@ export function CustomerRecordDetail(): React.ReactElement {
       setLoading(true);
       void loadRecord();
     } catch (err) {
-      const message =
+      const reason =
         err instanceof Error ? err.message : t("nextSteps.stepFailed");
+      // The two requests are separate: say so, so the person does not enter the same values again.
+      const message = fieldsSaved
+        ? `${t("nextSteps.savedNotTaken")} ${reason}`
+        : reason;
       if (fromDialog) setStepError(message);
       else setTransError(message);
       // R12: say what changed, from a fresh answer, instead of leaving stale buttons.
