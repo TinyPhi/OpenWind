@@ -14,6 +14,19 @@ function fakeContext(): Context {
   } as unknown as Context;
 }
 
+// What Drizzle throws when the one-open-work-item-per-source-pair index refuses a write: the
+// postgres-js error, with its code and constraint name, in .cause.
+function openSourceRefViolation(
+  constraint = "entity_instances_open_source_ref_uidx",
+): Error {
+  return new Error("Failed query", {
+    cause: Object.assign(new Error("duplicate key value"), {
+      code: "23505",
+      constraint_name: constraint,
+    }),
+  });
+}
+
 describe("handleWorkflowError", () => {
   // #187 — TRANSITION_LOCKED previously had no case in this file's switch,
   // falling through to a generic 500 with no Retry-After header, unlike the
@@ -114,6 +127,33 @@ describe("handleWorkflowError", () => {
 
   it("returns 500 for a non-WorkflowError error", () => {
     const res = handleWorkflowError(fakeContext(), new Error("boom"));
+    expect(res.status).toBe(500);
+  });
+
+  // Integration contract V3 (migration 0192): a reopening transition or state edit that would give
+  // a source pair a second open work item.
+  it("returns 409 SOURCE_REF_OPEN for the engine's error and for the raw index violation", async () => {
+    const typed = handleWorkflowError(
+      fakeContext(),
+      new WorkflowError("SOURCE_REF_OPEN", { instanceId: "i-1" }),
+    );
+    expect(typed.status).toBe(409);
+    expect(((await typed.json()) as { error: string }).error).toBe(
+      "SOURCE_REF_OPEN",
+    );
+
+    const raw = handleWorkflowError(fakeContext(), openSourceRefViolation());
+    expect(raw.status).toBe(409);
+    expect(((await raw.json()) as { error: string }).error).toBe(
+      "SOURCE_REF_OPEN",
+    );
+  });
+
+  it("does not treat another unique violation as SOURCE_REF_OPEN", () => {
+    const res = handleWorkflowError(
+      fakeContext(),
+      openSourceRefViolation("some_other_uidx"),
+    );
     expect(res.status).toBe(500);
   });
 });

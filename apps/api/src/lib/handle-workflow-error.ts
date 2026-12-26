@@ -1,5 +1,6 @@
 import type { Context } from "hono";
 import type { WorkflowError } from "@platform/workflow-engine";
+import { isOpenSourceRefViolation } from "./source-ref-violation.js";
 import { logger } from "@platform/logger";
 
 function isWorkflowError(err: unknown): err is WorkflowError {
@@ -251,6 +252,16 @@ export function handleWorkflowError(c: Context, err: unknown): Response {
           },
         );
 
+      case "SOURCE_REF_OPEN":
+        return c.json(
+          {
+            error: err.code,
+            message:
+              "Another open work item already carries this source reference in this workflow",
+          },
+          409,
+        ) as Response;
+
       case "SLA_TIMER_FAILED":
         return c.json(
           {
@@ -263,6 +274,19 @@ export function handleWorkflowError(c: Context, err: unknown): Response {
       default:
         break;
     }
+  }
+
+  // A state write that did not go through the engine (canvas save, direct write) and hit the
+  // one-open-work-item-per-source-pair index (integration contract V3).
+  if (isOpenSourceRefViolation(err)) {
+    return c.json(
+      {
+        error: "SOURCE_REF_OPEN",
+        message:
+          "Another open work item already carries this source reference in this workflow",
+      },
+      409,
+    ) as Response;
   }
 
   logger.error({ err }, "Unhandled error in workflow route");

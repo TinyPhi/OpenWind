@@ -1,0 +1,29 @@
+# 2026-12-26 — integration contract T3, PR A: source columns and `closed_at`
+
+**Track:** 3A (integration layer).
+**Issue:** #1600 (integration contract T3; C1, R2, V3). Plan: [integration-contract-phase1-tasks](../../specs/integration-contract-phase1-tasks.md).
+
+## Done
+
+- The owner signed off Phase 1 (T3 to T6) and approved the five-PR split and PR A's plan, with four decisions the spec
+  left open (recorded in the plan).
+- Migration `0192` adds `source_system`, `external_ref`, `source_url`, `source_version`, `source_revision`,
+  `source_updated_at` and `closed_at` to `entity_instances`. A CHECK keeps the required source fields together and
+  enforces the §I caps (256, 2048 and https, 128, revision ≥ 1).
+- `closed_at` is owned by a trigger: set when the state is a final step of the item's workflow, cleared otherwise, on
+  insert and on every write of `current_state`, `workflow_id` or `closed_at`. A second trigger follows a step's
+  `is_terminal` change. Existing items in a final step are backfilled with `closed_at = updated_at`.
+- A partial unique index allows one open, not deleted, work item per (tenant, workflow, `source_system`,
+  `external_ref`). A reopening transition or step edit that collides returns `409 SOURCE_REF_OPEN`, typed in the
+  workflow engine and mapped in all three API error handlers.
+- Tests: isolation test `source-block-closed-at.isolation.test.ts` (every state path, the index, RLS, the CHECK);
+  unit tests for the engine error and the three handlers.
+
+## Not done
+
+- The vitest isolation test runs in CI: local database credentials are not available to the agent on this machine. The
+  trigger, index, CHECK, backfill and RLS behaviour were checked by hand in a scratch database (`platform_t3b`) built
+  from every migration with `psql`, as `app_user` under RLS: 21 checks plus the backfill passed.
+- No route reads or writes the source block yet. That is PR B.
+- A reopen collision does not name the other open item: the index refuses the write before its id can be read. The
+  create path in PR B returns the existing id, as R2 asks.
