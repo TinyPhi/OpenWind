@@ -28,7 +28,8 @@
   the register's catalog (#1628).
 - ADR-010 edits (2026-12-26): the owner applied the drafted patch (OQ-5 closed, a signing note under Decision 3); the draft and
   its links are removed, and the decisions index lists it under "Form-only edits".
+- Q-8 (2026-12-26): the owner kept `entity:ticket:read` for registering, as recommended; ES6 no longer waits on it.
 
 ## Not done
 
-- Q-8 (the scope for registering) is open. Building #1237 is not signed off. The #1237 build stays parked until a human signs off 3A work.
+- Building #1237 is not signed off. The #1237 build stays parked until a human signs off 3A work.
