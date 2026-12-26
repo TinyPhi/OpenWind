@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
 
 // ── Mock helpers ──────────────────────────────────────────────────────────────
 
@@ -20,15 +20,36 @@ const { mockReschedule } = vi.hoisted(() => ({
   mockReschedule: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock("./engine.js", () => ({ rescheduleDueDate: mockReschedule }));
+const { mockLoadType } = vi.hoisted(() => ({
+  mockLoadType: vi.fn((_db: unknown, id: string) =>
+    Promise.resolve({ name: `name-of-${id}` }),
+  ),
+}));
 
-const mockUpdateWhere = vi.fn().mockResolvedValue([]);
+vi.mock("./engine.js", () => ({
+  rescheduleDueDate: mockReschedule,
+  loadEntityType: mockLoadType,
+  loadEntityFields: vi.fn(() =>
+    Promise.resolve([{ name: "title", sensitivity: "pii", config: {} }]),
+  ),
+}));
+
+const mockUpdateWhere = vi.fn();
+// What the instance update returns: the rows it changed.
+let changedRows: unknown[] = [];
 const mockExecute = vi.fn().mockResolvedValue([]);
 
 const dbMock = {
   select: vi.fn(() => makeQ(mockSelectSeq[selectCallIndex++] ?? (() => []))),
   update: vi.fn(() => ({
-    set: vi.fn(() => ({ where: mockUpdateWhere })),
+    set: vi.fn(() => ({
+      where: (...args: unknown[]) => {
+        mockUpdateWhere(...args);
+        return Object.assign(Promise.resolve([]), {
+          returning: () => Promise.resolve(changedRows),
+        });
+      },
+    })),
   })),
   execute: mockExecute,
 };
@@ -66,6 +87,9 @@ vi.mock("@platform/logger", () => ({
 }));
 
 const { archiveEntity, restoreEntity } = await import("./archive.js");
+const { registerEntityAuditHook, _resetEntityAuditHook } =
+  await import("./audit-hook.js");
+const auditHook = vi.fn().mockResolvedValue(undefined);
 
 const TENANT = "tenant-aaa";
 const PARENT_ID = "parent-111";
@@ -77,7 +101,24 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockSelectSeq.length = 0;
   selectCallIndex = 0;
+  changedRows = [];
+  registerEntityAuditHook(auditHook);
 });
+
+afterAll(() => {
+  _resetEntityAuditHook();
+});
+
+const PARENT_ROW = {
+  id: PARENT_ID,
+  entityTypeId: "type-1",
+  fields: { title: "Parent" },
+};
+const CHILD_ROW = {
+  id: CHILD_A,
+  entityTypeId: "type-2",
+  fields: { title: "Child" },
+};
 
 // ── archiveEntity ─────────────────────────────────────────────────────────────
 
@@ -151,6 +192,46 @@ describe("archiveEntity", () => {
     expect(flatArgs).toContain("to_instance_id");
     expect(flatArgs).toContain(PARENT_ID);
     expect(flatArgs).toContain("relation_type");
+  });
+
+  it("writes one audit entry per archived ticket, in the same transaction", async () => {
+    mockSelectSeq.push(() => [{ id: PARENT_ID, deletedAt: null }]);
+    mockSelectSeq.push(() => [{ toInstanceId: CHILD_A }]);
+    mockSelectSeq.push(() => []);
+    changedRows = [PARENT_ROW, CHILD_ROW];
+
+    await archiveEntity(dbMock as never, TENANT, PARENT_ID, true, "user-1");
+
+    expect(auditHook).toHaveBeenCalledTimes(2);
+    expect(auditHook).toHaveBeenCalledWith({
+      db: dbMock,
+      tenantId: TENANT,
+      actorId: "user-1",
+      actorType: "user",
+      resourceType: "name-of-type-1",
+      resourceId: PARENT_ID,
+      action: "deleted",
+      beforeSnapshot: { title: "Parent" },
+      afterSnapshot: null,
+      entityFields: [{ name: "title", sensitivity: "pii" }],
+    });
+    expect(auditHook).toHaveBeenCalledWith(
+      expect.objectContaining({
+        resourceType: "name-of-type-2",
+        resourceId: CHILD_A,
+        action: "deleted",
+      }),
+    );
+  });
+
+  it("writes no audit entry when it only asks for confirmation", async () => {
+    mockSelectSeq.push(() => [{ id: PARENT_ID, deletedAt: null }]);
+    mockSelectSeq.push(() => [{ toInstanceId: CHILD_A }]);
+    mockSelectSeq.push(() => []);
+
+    await archiveEntity(dbMock as never, TENANT, PARENT_ID, false, "user-1");
+
+    expect(auditHook).not.toHaveBeenCalled();
   });
 
   it("throws ENTITY_NOT_FOUND when ticket is already archived", async () => {
@@ -247,6 +328,30 @@ describe("restoreEntity", () => {
       "etype-1",
       null,
       passed,
+    );
+  });
+
+  it("writes one audit entry per restored ticket", async () => {
+    mockSelectSeq.push(() => [{ id: PARENT_ID, deletedAt: ARCHIVE_TS }]);
+    mockSelectSeq.push(() => [{ toInstanceId: CHILD_A }]);
+    mockSelectSeq.push(() => [{ deletedAt: ARCHIVE_TS }]);
+    changedRows = [PARENT_ROW, CHILD_ROW];
+
+    await restoreEntity(dbMock as never, TENANT, PARENT_ID, "user-1");
+
+    expect(auditHook).toHaveBeenCalledTimes(2);
+    expect(auditHook).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorId: "user-1",
+        actorType: "user",
+        resourceId: PARENT_ID,
+        action: "restored",
+        beforeSnapshot: null,
+        afterSnapshot: { title: "Parent" },
+      }),
+    );
+    expect(auditHook).toHaveBeenCalledWith(
+      expect.objectContaining({ resourceId: CHILD_A, action: "restored" }),
     );
   });
 

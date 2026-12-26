@@ -9,11 +9,11 @@ export const restoreEntityHandler = factory.createHandlers(
   requireRole("admin", "agent"),
   async (c) => {
     const instanceId = c.req.param("id") ?? "";
-    const { tenantId } = c.get("auth");
+    const { tenantId, userId } = c.get("auth");
 
     try {
       const result = await withTenantContext(tenantId, (tx) =>
-        restoreEntity(tx, tenantId, instanceId),
+        restoreEntity(tx, tenantId, instanceId, userId),
       );
       return c.json({ data: result });
     } catch (err) {

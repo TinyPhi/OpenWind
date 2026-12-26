@@ -2088,7 +2088,8 @@ export async function addEntityField(
 
 // ── Internal helpers ─────────────────────────────────────────────────────────
 
-async function loadEntityType(
+/** @internal exported for archive.ts — not part of the package's public API */
+export async function loadEntityType(
   db: DbOrTx,
   entityTypeId: string,
   tenantId: string,

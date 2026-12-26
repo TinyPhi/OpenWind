@@ -5,7 +5,13 @@ import { logger } from "@platform/logger";
 import { EntityError } from "./errors.js";
 import type { ArchiveResult } from "./types.js";
 import { RELATION_PARENT_OF } from "./child-relations.js";
-import { rescheduleDueDate } from "./engine.js";
+import {
+  loadEntityFields,
+  loadEntityType,
+  rescheduleDueDate,
+} from "./engine.js";
+import { fireEntityAuditHook } from "./audit-hook.js";
+import { lineItemsAuditSnapshots } from "./line-items-wiring.js";
 
 /**
  * Archive a ticket (and optionally all its descendants).
@@ -14,12 +20,14 @@ import { rescheduleDueDate } from "./engine.js";
  *   `{ requiresConfirm: true, childCount }` without writing anything.
  * - If `confirm` is true, sets `deleted_at = now()` on the ticket and all
  *   descendants in a single transaction, and soft-deletes linking relations.
+ * - Writes one "deleted" audit entry per archived ticket, like deleteEntity.
  */
 export async function archiveEntity(
   db: DbOrTx,
   tenantId: string,
   instanceId: string,
   confirm = false,
+  actorId?: string,
 ): Promise<ArchiveResult> {
   const [instance] = await db
     .select({ id: entityInstances.id, deletedAt: entityInstances.deletedAt })
@@ -51,7 +59,7 @@ export async function archiveEntity(
   const archiveTs = new Date();
 
   // Set deleted_at on all instances in the tree
-  await db
+  const archivedRows = await db
     .update(entityInstances)
     .set({ deletedAt: archiveTs })
     .where(
@@ -60,7 +68,8 @@ export async function archiveEntity(
         inArray(entityInstances.id, allIds),
         isNull(entityInstances.deletedAt),
       ),
-    );
+    )
+    .returning();
 
   // Soft-delete all entity_relations where both endpoints are in the tree
   // (covers parent_of + child_of pairs linking the archived nodes)
@@ -105,6 +114,8 @@ export async function archiveEntity(
       )}])
   `);
 
+  await auditEach(db, tenantId, archivedRows, "deleted", actorId);
+
   logger.info(
     { tenantId, instanceId, descendantCount: descendantIds.length },
     "Entity archived with descendants",
@@ -118,11 +129,13 @@ export async function archiveEntity(
  * (identified by matching `deleted_at` timestamp).
  *
  * Descendants archived independently at a different time are left untouched.
+ * Writes one "restored" audit entry per restored ticket.
  */
 export async function restoreEntity(
   db: DbOrTx,
   tenantId: string,
   instanceId: string,
+  actorId?: string,
 ): Promise<{ restored: true; count: number }> {
   const [instance] = await db
     .select({ id: entityInstances.id, deletedAt: entityInstances.deletedAt })
@@ -174,7 +187,7 @@ export async function restoreEntity(
     );
 
   // Restore instances
-  await db
+  const restoredRows = await db
     .update(entityInstances)
     .set({ deletedAt: null })
     .where(
@@ -185,7 +198,8 @@ export async function restoreEntity(
         // column; a raw Date in a sql template is not bindable on the postgres.js driver.
         eq(entityInstances.deletedAt, archiveTs),
       ),
-    );
+    )
+    .returning();
 
   // archiveEntity marked each pending scheduled row delivered; arm a fresh one for every restored
   // ticket that has a due date (docs/specs/due-date.md R6). A date that has already passed is armed
@@ -233,6 +247,8 @@ export async function restoreEntity(
       ),
     );
 
+  await auditEach(db, tenantId, restoredRows, "restored", actorId);
+
   logger.info(
     { tenantId, instanceId, restoredCount: allIds.length },
     "Entity restored with descendants",
@@ -242,6 +258,44 @@ export async function restoreEntity(
 }
 
 // ── Internal helpers ──────────────────────────────────────────────────────────
+
+/** One audit entry per changed ticket, in the caller's transaction. */
+async function auditEach(
+  db: DbOrTx,
+  tenantId: string,
+  rows: Array<{ id: string; entityTypeId: string; fields: unknown }>,
+  action: "deleted" | "restored",
+  actorId: string | undefined,
+): Promise<void> {
+  const typeIds = [...new Set(rows.map((r) => r.entityTypeId))];
+  for (const entityTypeId of typeIds) {
+    const entityType = await loadEntityType(db, entityTypeId, tenantId);
+    const allFields = await loadEntityFields(db, entityTypeId, tenantId);
+    for (const row of rows.filter((r) => r.entityTypeId === entityTypeId)) {
+      // jsonb column — drizzle types it as unknown
+      const fields = row.fields as Record<string, unknown>;
+      const snapshots =
+        action === "deleted"
+          ? lineItemsAuditSnapshots(allFields, fields, null)
+          : lineItemsAuditSnapshots(allFields, null, fields);
+      await fireEntityAuditHook({
+        db,
+        tenantId,
+        actorId: actorId ?? "system",
+        actorType: actorId !== undefined ? "user" : "system",
+        resourceType: entityType.name,
+        resourceId: row.id,
+        action,
+        beforeSnapshot: snapshots.before,
+        afterSnapshot: snapshots.after,
+        entityFields: allFields.map((f) => ({
+          name: f.name,
+          sensitivity: f.sensitivity,
+        })),
+      });
+    }
+  }
+}
 
 /** BFS over active (non-soft-deleted) parent_of relations. */
 async function collectActiveDescendants(
