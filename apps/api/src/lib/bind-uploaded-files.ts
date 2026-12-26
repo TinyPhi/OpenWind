@@ -11,7 +11,9 @@ import { collectFileIds } from "@platform/entity-engine";
  *
  * Only fields the entity type defines as `file` or `files` count: a UUID-shaped string in any other
  * field never attaches a file. A file uploaded by someone else, bound to another record, or in another
- * tenant is left alone (unbound + same tenant + same uploader in the WHERE).
+ * tenant is left alone (unbound + same tenant + same uploader in the WHERE). That is deliberate: nobody
+ * claims another person's file, so an agent who edits a requester's record cannot bind the requester's
+ * unbound upload into a field; the requester attaches it themselves.
  *
  * It takes the caller's transaction, so a write and its binding commit together: a failed bind cannot
  * leave a committed update behind an error response.

@@ -41,3 +41,16 @@
 - **M-1 (process).** The first engine files of this branch were written through shell scripts before the plan-lock was frozen, which the edit gate
   cannot see; no bypass variable was used, so `bypass.log` has no entry for it. The plan-lock was re-frozen over this PR's full file list on
   2026-12-26. The spec stays `draft` until #1631 merges and the owner flips it to `approved`; this PR should not merge before that.
+
+## Review round 2 (Vijit, 2026-12-26, on `55c9a01f`)
+
+Verdict was changes requested for M-1's last step only, which is not a code change: the spec was `draft` on main. #1631 has merged and the owner
+approved the spec on 2026-12-26 (the flip is in #1660, which this PR should follow into `main`).
+
+- **G-1 fixed.** `POST /entities/bulk` (bulk create) now binds the caller's own unbound uploads to each created record, in the same transaction,
+  like create, update and the bulk update. `created` holds the rows of the accepted items in input order, so the rejected indexes are skipped to
+  find each row's own fields. Unit tests cover a rejected item between two accepted ones and a batch where nothing was created.
+- **S-2 done.** The comment on `bindUploadedFiles` now says that a file uploaded by someone else is deliberately never bound by another person's
+  write: an agent editing a requester's record cannot bind the requester's unbound upload; the requester attaches it.
+- **S-1 not done, on purpose.** The bulk update runs the binder once per item (two queries each, at most 200 at `BULK_MAX_ITEMS = 100`); the bulk
+  create now does the same. Batching the field-definition lookup per entity type is worth doing only if the limit rises.

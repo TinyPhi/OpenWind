@@ -327,6 +327,53 @@ describe("requireActingPerson — external-org mapping verification (T6, real Po
     );
   });
 
+  it("refuses an external-issuer token whose sub uses the reserved service: prefix, before any handler runs (#1575)", async () => {
+    const key = await insertKeyWithMapping(TENANT_A, {
+      externalIssuer: EXTERNAL_ISSUER,
+      externalOrgId: "external-org-verify-a-svc",
+    });
+    mintedKeyIdsA.push(key.id);
+
+    // A registered service of this tenant would be named service:<uuid>; the
+    // partner controls `sub`, so it can try to claim that identity.
+    mockVerifyJwtForIssuer.mockResolvedValueOnce({
+      sub: "service:cccccccc-0000-4000-8000-000000000001",
+      email: "spoof@example.com",
+      iat: Math.floor(Date.now() / 1000),
+      org_id: "external-org-verify-a-svc",
+    });
+
+    let handlerRuns = 0;
+    const app = new Hono<{ Variables: { auth: AuthContext } }>();
+    app.post(
+      "/records",
+      async (c, next) => {
+        c.set("auth", {
+          userId: `apikey:${key.id}`,
+          tenantId: TENANT_A,
+          roles: ["entity:ticket:create"],
+          email: "",
+          displayName: "API Key",
+          orgId: "tenant-a-primary-org-unrelated",
+        });
+        await next();
+      },
+      requireActingPerson(),
+      (c) => {
+        handlerRuns += 1;
+        return c.json({ created: true }, 201);
+      },
+    );
+
+    const res = await app.request("/records", {
+      method: "POST",
+      headers: { "X-Acting-Person-Token": "some-token" },
+    });
+
+    expect(res.status).toBe(401);
+    expect(handlerRuns).toBe(0);
+  });
+
   it("rejects when the token's org claim does not match this key's own externalOrgId", async () => {
     const key = await insertKeyWithMapping(TENANT_A, {
       externalIssuer: EXTERNAL_ISSUER,
