@@ -1,4 +1,4 @@
-## [Unreleased — adding or removing a ticket label works again]
+## [Unreleased — adding or removing a ticket label works again (#1665)]
 
 ### Fixed
 
