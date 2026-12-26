@@ -284,9 +284,9 @@ describe("updateEntityType", () => {
       args: unknown[];
     };
     expect(whereArg.op).toBe("and");
-    // and(eq(id, entityTypeId), or(isNull(tenantId), eq(tenantId, tenantId)))
+    // and(eq(id, entityTypeId), eq(tenantId, tenantId)): never a system template (#1678)
     expect(whereArg.args[0]).toMatchObject({ op: "eq", val: TYPE_ID });
-    expect(whereArg.args[1]).toMatchObject({ op: "or" });
+    expect(whereArg.args[1]).toMatchObject({ op: "eq", val: TENANT_ID });
   });
 
   it("returns existing type unchanged when input is empty", async () => {
@@ -337,7 +337,7 @@ describe("deleteEntityType", () => {
     };
     expect(whereArg.op).toBe("and");
     expect(whereArg.args[0]).toMatchObject({ op: "eq", val: TYPE_ID });
-    expect(whereArg.args[1]).toMatchObject({ op: "or" });
+    expect(whereArg.args[1]).toMatchObject({ op: "eq", val: TENANT_ID });
   });
 
   it("throws ENTITY_TYPE_HAS_INSTANCES when instances exist", async () => {
