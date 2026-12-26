@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import "../../i18n.js";
+import { i18n } from "../../i18n.js";
 import {
   render,
   screen,
@@ -95,5 +95,19 @@ describe("ServicesPage", () => {
         expect.objectContaining({ method: "POST" }),
       ),
     );
+  });
+
+  it("reads the New Service button from the translations", async () => {
+    i18n.addResource("de", "common", "services.newService", "Neuer Dienst");
+    await i18n.changeLanguage("de");
+    try {
+      mockFetchWithAuth.mockResolvedValue({ data: [] });
+      renderPage();
+      expect(await screen.findByText("Neuer Dienst")).toBeTruthy();
+    } finally {
+      cleanup();
+      await i18n.changeLanguage("en");
+      i18n.removeResourceBundle("de", "common");
+    }
   });
 });

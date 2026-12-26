@@ -99,7 +99,7 @@ export function ServicesPage(): React.ReactElement {
         </div>
         <div className="wfl-header-actions">
           <Button variant="primary" onClick={serviceModal.openCreate}>
-            New Service
+            {t("services.newService")}
           </Button>
         </div>
       </div>
