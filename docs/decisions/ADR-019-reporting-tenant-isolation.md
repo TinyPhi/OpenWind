@@ -11,6 +11,7 @@ recorded in Decisions 2 and 6.
 ADR-015 (observability + compliance — retention, erasure), issue #106 (3G tracker), issue #695.  
 **Amended:** 2026-11-02, Stage 2 gate criteria section rewritten (#1076); owner decisions on the
 gate recorded, criterion 9 names `SUPERSET_DEPLOYMENT`, status changed from Proposed to Accepted.  
+**Amended by:** Amendment 1 (2026-12-26, records that edit), at the end of this document  
 **Supersedes:** —  
 **Superseded by:** —
 
@@ -536,3 +537,20 @@ off pending review" in the client-onboarding table when enabled.
    T12": chart CSV and SQL Lab streaming export are available; only T12's limits are pending.
 6. Reconcile the stale option-C wording in `docs/specs/superset-embedded-dashboarding.md` (§V, T3,
    T3b, T3c, T12) with Decision 5.
+
+---
+
+## Amendment 1 (2026-12-26): records the edit of 2026-11-02
+
+**Status:** Accepted (owner, 2026-12-26, [comment on #1629](https://github.com/TinyPhi/OpenWind/pull/1629#issuecomment-8090516928)), as a record of a change already made.
+
+**Amends:** nothing. The header has carried an **Amended:** line for the edit below since 2026-11-02; this section
+gives it the same form as every other amendment, so the register is complete.
+
+On 2026-11-02 (#1076) the Stage 2 gate criteria section was rewritten and the owner confirmed the decisions it
+records: the hard gates stand (#1139, criteria 11 to 14; #1081, criterion 18; the reverse-proxy rule, criterion 17);
+name and email correction sync (#1075) is not required for Stage 2; the values stand as drafted (a 30-day erasure
+target with a day-7 pending alert, 90 days of reporting audit retention, 24 hours of failed-job subject retention
+in Redis, and 10 requests per minute on the erasure endpoints); and a production-configured environment is a
+prerequisite of sign-off, with owner and date still to be decided. Criterion 9 names `SUPERSET_DEPLOYMENT`, and the
+Status changed from Proposed to Accepted. No decision changed on 2026-12-26.

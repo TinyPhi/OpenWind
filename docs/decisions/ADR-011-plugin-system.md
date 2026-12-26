@@ -255,7 +255,7 @@ Named explicitly, each with a trigger condition — not silent omissions.
 
 **Status:** Open (accepted default). Trigger: a third-party plugin remote is proposed
 
-Still open (confirmed 2026-08-24): no allowlist/CDN logic exists in `packages/plugin-sdk` or `apps/admin-ui` — only SRI hash verification (`plugin-remote-loader.ts`), confirmed by its test file using arbitrary `cdn.example.com` URLs with no origin check. Issue #6's "Mirror approved plugin remotes to a platform-controlled CDN" checklist item is still unchecked, annotated 2026-08-19 as "likely moot under 3B v1's first-party-only trust tier... but never explicitly waived against this item." No formal waiver exists. **If a maintainer wants to close this now:** SRI hashing already covers integrity for the current first-party-only tier; origin allowlisting only becomes necessary if/when third-party remotes are permitted. Needs a maintainer call — code confirms the gap, not the decision. 2026-09-28 review: confirmed unchanged — `apps/admin-ui/src/lib/plugin-remote-loader.ts` verifies SRI integrity only, no origin check; issue #6 (open, 3-OPS deferred concerns) still lists this unchecked with no formal waiver. **Recommended (2026-09-28), pending acceptance:** SRI is sufficient integrity control while the trust tier is first-party-only (per ADR-011 Decision); a maintainer should either formally waive the allowlist item on #6 now (citing the 2026-09-28 review) or schedule it as the actual gate before any third-party plugin remote is permitted. Decision owner: maintainer, not code.
+Still open (confirmed 2026-08-24): no allowlist/CDN logic exists in `packages/plugin-sdk` or `apps/admin-ui` — only SRI hash verification (`plugin-remote-loader.ts`), confirmed by its test file using arbitrary `cdn.example.com` URLs with no origin check. Issue #6's "Mirror approved plugin remotes to a platform-controlled CDN" checklist item is still unchecked, annotated 2026-08-19 as "likely moot under 3B v1's first-party-only trust tier... but never explicitly waived against this item." No formal waiver exists. **If a maintainer wants to close this now:** SRI hashing already covers integrity for the current first-party-only tier; origin allowlisting only becomes necessary if/when third-party remotes are permitted. Needs a maintainer call — code confirms the gap, not the decision. 2026-09-28 review: confirmed unchanged — `apps/admin-ui/src/lib/plugin-remote-loader.ts` verifies SRI integrity only, no origin check; issue #6 (open, 3-OPS deferred concerns) still lists this unchecked with no formal waiver. **Recommended (2026-09-28):** SRI is sufficient integrity control while the trust tier is first-party-only (per ADR-011 Decision); a maintainer should either formally waive the allowlist item on #6 now (citing the 2026-09-28 review) or schedule it as the actual gate before any third-party plugin remote is permitted. Decision owner: maintainer, not code.
 
 **Owner decision (2026-12-23, in conversation; linked from the index):** the recommendation is accepted: SRI is sufficient while plugins are first-party only. The origin-allowlist item on #6 is waived or scheduled before any third-party remote is permitted; the choice is the owner's to record on #6.
 
@@ -263,7 +263,7 @@ Still open (confirmed 2026-08-24): no allowlist/CDN logic exists in `packages/pl
 
 **Status:** Open. Trigger: before a second external consumer is built against the SDK
 
-Filed as issue #433 (assigned to @abmish as the PR #397 implementer) — resolving that issue resolves this OQ. 2026-09-28 review: issue #433 is closed (2026-08-25), but it was the issue to write ADR-011 itself — one of its request bullets asked for the semver/deprecation policy to be documented, and that policy was never actually written, only the gap was recorded. Closing #433 resolved "write the ADR," not "write the policy." The package is still pinned at `0.0.1` with no CHANGELOG. **Recommended (2026-09-28), pending acceptance:** file a new issue specifically for the `@platform/plugin-sdk` semver/deprecation policy — do not treat #433's closure as resolving this. Owner: same as PR #397 (@abmish), or reassign.
+Filed as issue #433 (assigned to @abmish as the PR #397 implementer) — resolving that issue resolves this OQ. 2026-09-28 review: issue #433 is closed (2026-08-25), but it was the issue to write ADR-011 itself — one of its request bullets asked for the semver/deprecation policy to be documented, and that policy was never actually written, only the gap was recorded. Closing #433 resolved "write the ADR," not "write the policy." The package is still pinned at `0.0.1` with no CHANGELOG. **Recommended (2026-09-28):** file a new issue specifically for the `@platform/plugin-sdk` semver/deprecation policy — do not treat #433's closure as resolving this. Owner: same as PR #397 (@abmish), or reassign.
 
 **Owner decision (2026-12-23, in conversation; linked from the index):** the recommendation is accepted: the SDK's semver and deprecation policy gets its own new issue, which the owner files.
 
@@ -285,16 +285,4 @@ Still open (confirmed 2026-08-24): `manifest-schema.ts`/`types.ts` define only a
 
 ## Implementation status
 
-_Historical (noted 2026-12-08): this list was written when the ADR was accepted. Items are not re-verified here. Current delivery state is in `docs/tracker/roadmap-tracker.md` and `docs/tracker/week-log/`._
-
-1. This ADR requires no code changes by itself — it documents Decisions #1-10 as already shipped
-   (PR #397) and formalizes the gaps above, including the corrections from adversarial review, as
-   tracked rather than silently accepted or silently overstated.
-2. Still open — resolve OQ-2 via issue #433 (remains open as of 2026-08-24).
-3. Still open — decide and log OQ-1 explicitly (no formal waiver has been made; see OQ-1's
-   updated text above).
-4. **Resolved (2026-08-24):** OQ-4 reconciled — `roadmap-tracker.md`'s 3B row already carries the
-   90%/route-hook-job-loading-gap caveat this item asked for.
-5. Cross-link this ADR from `docs/specs/plugin-system.md`'s header and from issue #6's
-   plugin-marketplace-security checklist (already partially reconciled in that issue's 2026-08-19
-   comment) — now actionable given `Status: Accepted`, not deferred behind "once accepted" anymore.
+Removed 2026-12-25. This list was written when the ADR was accepted and was never re-verified; it carried a "Historical" banner since 2026-12-08. Delivery state is in [roadmap-tracker.md](../tracker/roadmap-tracker.md) and `docs/tracker/week-log/`. The removed text is in the git history of this file.

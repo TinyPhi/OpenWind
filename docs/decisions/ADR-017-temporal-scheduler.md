@@ -203,7 +203,7 @@ to pause manually if the failure is persistent.
 
 **Status:** Accepted default. Trigger: deactivated-creator failures become common
 
-v1: no — ticket attributed to creator; revisit if deactivated-user failures become common in pilot data. Review 2026-09-28: no code change found; v1 still attributes tickets to the rule creator (Decision 5). **Recommended (2026-09-28), pending acceptance:** no action; revisit only on real incident data.
+v1: no — ticket attributed to creator; revisit if deactivated-user failures become common in pilot data. Review 2026-09-28: no code change found; v1 still attributes tickets to the rule creator (Decision 5). **Recommended (2026-09-28):** no action; revisit only on real incident data.
 
 **Owner decision (2026-12-23, in conversation; linked from the index):** the recommendation is accepted.
 
@@ -211,7 +211,7 @@ v1: no — ticket attributed to creator; revisit if deactivated-user failures be
 
 **Status:** Open. Trigger: a rule fails repeatedly and nobody notices
 
-v1: no auto-pause; admin monitors via execution history; revisit once execution history UI is live. Review 2026-09-28: not built. Related open work is #580 (3F Phase 3 worker, still open), whose scope includes Prometheus alert rules in `prometheus/alerts/schedule.yml` but not auto-pause. **Recommended (2026-09-28), pending acceptance:** decide auto-pause alongside #580's alerting scope rather than as a separate effort; owner = whoever picks up #580.
+v1: no auto-pause; admin monitors via execution history; revisit once execution history UI is live. Review 2026-09-28: not built. Related open work is #580 (3F Phase 3 worker, still open), whose scope includes Prometheus alert rules in `prometheus/alerts/schedule.yml` but not auto-pause. **Recommended (2026-09-28):** decide auto-pause alongside #580's alerting scope rather than as a separate effort; owner = whoever picks up #580.
 
 **Owner decision (2026-12-23, in conversation; linked from the index):** #580 is closed and auto-pause was not built (no such code in `apps/worker/src/schedule-tick-worker.ts`, `packages/scheduler/src` or `packages/db/src/schema/schedules.ts`, checked 2026-12-23), so the 2026-09-28 note no longer applies. The question stays open with the trigger above.
 
@@ -219,7 +219,7 @@ v1: no auto-pause; admin monitors via execution history; revisit once execution 
 
 **Status:** Accepted default. Trigger: the separate-request pattern proves a UX problem
 
-v1: separate `/next-fires` endpoint; inline preview would increase list endpoint cost. Review 2026-09-28: the schedule-rules admin UI (PR #624, `0bee194`) appears to use the separate `/next-fires` endpoint as designed. **Recommended (2026-09-28), pending acceptance:** leave as-is unless the separate-request pattern proves to be a UX problem in practice.
+v1: separate `/next-fires` endpoint; inline preview would increase list endpoint cost. Review 2026-09-28: the schedule-rules admin UI (PR #624, `0bee194`) appears to use the separate `/next-fires` endpoint as designed. **Recommended (2026-09-28):** leave as-is unless the separate-request pattern proves to be a UX problem in practice.
 
 **Owner decision (2026-12-23, in conversation; linked from the index):** the recommendation is accepted.
 
