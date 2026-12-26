@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { useTranslation } from "react-i18next";
 import { fetchWithAuth, API_URL } from "../lib/api.js";
 
 /**
@@ -38,24 +39,41 @@ export interface OrgWhatsAppSettings {
 // list only labels the form.
 const TICKET_VALUES =
   "ticket.name, ticket.short_id, ticket.severity, ticket.link, sla.status";
-const ALERTS: ReadonlyArray<{ key: string; label: string; values: string }> = [
-  { key: "ticket.assigned", label: "Ticket assigned", values: TICKET_VALUES },
-  { key: "ticket.reopened", label: "Ticket reopened", values: TICKET_VALUES },
-  { key: "ticket.sla", label: "Due date approaching", values: TICKET_VALUES },
-  { key: "ticket.mentioned", label: "Mentioned", values: TICKET_VALUES },
-  {
-    key: "ticket.bundle",
-    label: "Many alerts at once",
-    values:
-      "bundle.total, bundle.ticket_count, bundle.ticket_ids, bundle.assigned, bundle.reopened, bundle.due, bundle.mentioned",
-  },
-  {
-    key: "ticket.summary",
-    label: "Ticket summary",
-    values:
-      "summary.date, summary.open, summary.high, summary.overdue, summary.due_period, summary.due_upcoming, summary.due_count, summary.period, summary.new_assigned, summary.severity_up",
-  },
-];
+const ALERTS: ReadonlyArray<{ key: string; labelKey: string; values: string }> =
+  [
+    {
+      key: "ticket.assigned",
+      labelKey: "whatsappSettings.alerts.assigned",
+      values: TICKET_VALUES,
+    },
+    {
+      key: "ticket.reopened",
+      labelKey: "whatsappSettings.alerts.reopened",
+      values: TICKET_VALUES,
+    },
+    {
+      key: "ticket.sla",
+      labelKey: "whatsappSettings.alerts.dueDate",
+      values: TICKET_VALUES,
+    },
+    {
+      key: "ticket.mentioned",
+      labelKey: "whatsappSettings.alerts.mentioned",
+      values: TICKET_VALUES,
+    },
+    {
+      key: "ticket.bundle",
+      labelKey: "whatsappSettings.alerts.bundle",
+      values:
+        "bundle.total, bundle.ticket_count, bundle.ticket_ids, bundle.assigned, bundle.reopened, bundle.due, bundle.mentioned",
+    },
+    {
+      key: "ticket.summary",
+      labelKey: "whatsappSettings.alerts.summary",
+      values:
+        "summary.date, summary.open, summary.high, summary.overdue, summary.due_period, summary.due_upcoming, summary.due_count, summary.period, summary.new_assigned, summary.severity_up",
+    },
+  ];
 
 interface TemplateRow {
   templateId: string;
@@ -111,6 +129,7 @@ export function WhatsAppCredentialsForm({
   credentials: OrgWhatsAppCredentials | null;
   onSaved: (settings: OrgWhatsAppSettings) => void;
 }): React.ReactElement {
+  const { t } = useTranslation();
   const [apiKey, setApiKey] = useState("");
   const [senderNumber, setSenderNumber] = useState(
     credentials?.senderNumber ?? "",
@@ -148,9 +167,11 @@ export function WhatsAppCredentialsForm({
       // Never kept in the form after a save.
       setApiKey("");
       if (res.data) onSaved(res.data);
-      setNotice("Saved.");
+      setNotice(t("whatsappSettings.saved"));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save.");
+      setError(
+        err instanceof Error ? err.message : t("whatsappSettings.saveFailed"),
+      );
     } finally {
       setBusy(false);
     }
@@ -170,9 +191,11 @@ export function WhatsAppCredentialsForm({
       setRows(toRows(undefined));
       setConfirmRemove(false);
       if (res.data) onSaved(res.data);
-      setNotice("Removed. WhatsApp is off for the organisation.");
+      setNotice(t("whatsappSettings.removed"));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not remove.");
+      setError(
+        err instanceof Error ? err.message : t("whatsappSettings.removeFailed"),
+      );
     } finally {
       setBusy(false);
     }
@@ -181,20 +204,22 @@ export function WhatsAppCredentialsForm({
   return (
     <form
       className="settings-field"
-      aria-label="WhatsApp provider settings"
+      aria-label={t("whatsappSettings.providerFormLabel")}
       onSubmit={(e) => void save(e)}
     >
       <div className="settings-field-label">
-        <span>WhatsApp provider (NMS)</span>
+        <span>{t("whatsappSettings.providerTitle")}</span>
         <span className="settings-field-hint">
           {credentials
-            ? `Key saved. Last changed ${new Date(credentials.updatedAt).toLocaleString()}.`
-            : "No key saved — WhatsApp is unavailable until you save your NMS project key, sender number and templates."}
+            ? t("whatsappSettings.keySavedAt", {
+                when: new Date(credentials.updatedAt).toLocaleString(),
+              })
+            : t("whatsappSettings.noKeySaved")}
         </span>
       </div>
 
       <label className="settings-field-label" htmlFor="wa-api-key">
-        <span>NMS project key</span>
+        <span>{t("whatsappSettings.apiKey")}</span>
       </label>
       <input
         id="wa-api-key"
@@ -203,15 +228,17 @@ export function WhatsAppCredentialsForm({
         className="form-input"
         value={apiKey}
         placeholder={
-          credentials ? "Saved — leave blank to keep it" : "Paste the key"
+          credentials
+            ? t("whatsappSettings.apiKeyKeepPlaceholder")
+            : t("whatsappSettings.apiKeyPlaceholder")
         }
         onChange={(e) => setApiKey(e.target.value)}
       />
 
       <label className="settings-field-label" htmlFor="wa-sender">
-        <span>Sender number</span>
+        <span>{t("whatsappSettings.senderNumber")}</span>
         <span className="settings-field-hint">
-          The number you chose at NMS (a common number or your own), e.g. +91…
+          {t("whatsappSettings.senderNumberHint")}
         </span>
       </label>
       <input
@@ -224,46 +251,57 @@ export function WhatsAppCredentialsForm({
 
       <fieldset className="settings-field">
         <legend className="settings-field-label">
-          <span>Templates</span>
+          <span>{t("whatsappSettings.templates")}</span>
           <span className="settings-field-hint">
-            The approved template for each alert. Leave the name blank to not
-            send that alert. Values fill {"{{1}}"}, {"{{2}}"}… in order.
+            {t("whatsappSettings.templatesHint", {
+              first: "{{1}}",
+              second: "{{2}}",
+            })}
           </span>
         </legend>
-        {ALERTS.map(({ key, label, values }) => {
+        {ALERTS.map(({ key, labelKey, values }) => {
+          const alert = t(labelKey);
           const row = rows[key] as TemplateRow;
           return (
             <div key={key} className="settings-field" data-alert={key}>
-              <span className="settings-field-label">{label}</span>
+              <span className="settings-field-label">{alert}</span>
               <input
                 className="form-input"
-                aria-label={`${label}: template name`}
-                placeholder="template name"
+                aria-label={t("whatsappSettings.templateNameLabel", { alert })}
+                placeholder={t("whatsappSettings.templateNamePlaceholder")}
                 value={row.templateId}
                 onChange={(e) => setRow(key, "templateId", e.target.value)}
               />
               <input
                 className="form-input"
-                aria-label={`${label}: language`}
-                placeholder="language, e.g. en"
+                aria-label={t("whatsappSettings.templateLanguageLabel", {
+                  alert,
+                })}
+                placeholder={t("whatsappSettings.templateLanguagePlaceholder")}
                 value={row.language}
                 onChange={(e) => setRow(key, "language", e.target.value)}
               />
               <input
                 className="form-input"
-                aria-label={`${label}: values`}
-                placeholder="values, comma-separated"
+                aria-label={t("whatsappSettings.templateValuesLabel", {
+                  alert,
+                })}
+                placeholder={t("whatsappSettings.templateValuesPlaceholder")}
                 value={row.variables}
                 onChange={(e) => setRow(key, "variables", e.target.value)}
               />
               <input
                 className="form-input"
-                aria-label={`${label}: button value`}
-                placeholder="button value (optional)"
+                aria-label={t("whatsappSettings.templateButtonLabel", {
+                  alert,
+                })}
+                placeholder={t("whatsappSettings.templateButtonPlaceholder")}
                 value={row.button}
                 onChange={(e) => setRow(key, "button", e.target.value)}
               />
-              <span className="settings-field-hint">Values: {values}</span>
+              <span className="settings-field-hint">
+                {t("whatsappSettings.availableValues", { values })}
+              </span>
             </div>
           );
         })}
@@ -283,14 +321,15 @@ export function WhatsAppCredentialsForm({
           className="settings-field-hint"
           style={{ color: "var(--warning, #f59e0b)" }}
         >
-          After you remove the key, OpenWind can no longer opt numbers out at
-          NMS: numbers already opted in stay opted in there.
+          {t("whatsappSettings.removeWarning")}
         </p>
       )}
 
       <div>
         <button type="submit" className="btn btn-primary" disabled={busy}>
-          {credentials ? "Save changes" : "Save"}
+          {credentials
+            ? t("whatsappSettings.saveChanges")
+            : t("whatsappSettings.save")}
         </button>
         {credentials &&
           (confirmRemove ? (
@@ -301,7 +340,7 @@ export function WhatsAppCredentialsForm({
                 disabled={busy}
                 onClick={() => void remove()}
               >
-                Remove key and settings
+                {t("whatsappSettings.removeConfirm")}
               </button>
               <button
                 type="button"
@@ -309,7 +348,7 @@ export function WhatsAppCredentialsForm({
                 disabled={busy}
                 onClick={() => setConfirmRemove(false)}
               >
-                Cancel
+                {t("whatsappSettings.cancel")}
               </button>
             </>
           ) : (
@@ -319,7 +358,7 @@ export function WhatsAppCredentialsForm({
               disabled={busy}
               onClick={() => setConfirmRemove(true)}
             >
-              Remove…
+              {t("whatsappSettings.remove")}
             </button>
           ))}
       </div>
