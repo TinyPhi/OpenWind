@@ -1,4 +1,4 @@
-## [Unreleased — notifications from automation rules open the record and are not lost]
+## [Unreleased — notifications from automation rules open the record and are not lost (#1666)]
 
 ### Fixed
 
