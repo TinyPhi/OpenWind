@@ -92,7 +92,11 @@ describe("DELETE /entities/:id/labels/:labelId", () => {
     expect(res.status).toBe(204);
     expect(mockWriteAuditEntry).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({ action: "label.removed" }),
+      expect.objectContaining({
+        action: "label.removed",
+        // admin_audit_log.resource_id is a uuid column.
+        resourceId: INST_ID,
+      }),
     );
   });
 

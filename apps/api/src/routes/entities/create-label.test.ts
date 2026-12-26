@@ -150,7 +150,11 @@ describe("POST /entities/:id/labels", () => {
     expect(res.status).toBe(201);
     expect(mockWriteAuditEntry).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({ action: "label.assigned" }),
+      expect.objectContaining({
+        action: "label.assigned",
+        // admin_audit_log.resource_id is a uuid column.
+        resourceId: INST_ID,
+      }),
     );
   });
 
