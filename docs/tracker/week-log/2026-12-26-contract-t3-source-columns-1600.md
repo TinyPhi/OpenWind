@@ -16,6 +16,10 @@
 - A partial unique index allows one open, not deleted, work item per (tenant, workflow, `source_system`,
   `external_ref`). A reopening transition or step edit that collides returns `409 SOURCE_REF_OPEN`, typed in the
   workflow engine and mapped in all three API error handlers.
+- Review fix (abmish, #1656): a third trigger recomputes `closed_at` when a step row is inserted under a name items
+  carry, as the canvas save and module seeds do when they delete and re-add a step. Deleting a step leaves its items'
+  `closed_at` unchanged, because reopening them there would make a delete-and-re-add-as-final save collide on the
+  unique index, which cannot be deferred.
 - Tests: isolation test `source-block-closed-at.isolation.test.ts` (every state path, the index, RLS, the CHECK);
   unit tests for the engine error and the three handlers.
 

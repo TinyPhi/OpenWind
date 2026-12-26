@@ -6,8 +6,14 @@
  * withTenantContext, so app_user and RLS apply (not mocked).
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { eq, inArray } from "drizzle-orm";
-import { db, tenants, entityInstances, withTenantContext } from "@platform/db";
+import { and, eq, inArray } from "drizzle-orm";
+import {
+  db,
+  tenants,
+  entityInstances,
+  workflowStates,
+  withTenantContext,
+} from "@platform/db";
 import {
   createEntityType,
   createEntity,
@@ -154,6 +160,30 @@ async function transition(
   );
 }
 
+// The canvas save (routes/workflows/canvas.ts) and module seeds delete a step row and insert a new
+// one; this does the same in one transaction, re-adding the "closed" step with the given is_terminal.
+async function reAddClosedStep(w: Wf, isTerminal: boolean): Promise<void> {
+  await withTenantContext(TENANT, async (tx) => {
+    await tx
+      .delete(workflowStates)
+      .where(
+        and(
+          eq(workflowStates.tenantId, TENANT),
+          eq(workflowStates.workflowId, w.workflowId),
+          eq(workflowStates.name, "closed"),
+        ),
+      );
+    await tx.insert(workflowStates).values({
+      tenantId: TENANT,
+      workflowId: w.workflowId,
+      name: "closed",
+      label: "Closed",
+      isTerminal,
+      sortOrder: 1,
+    });
+  });
+}
+
 async function codeOf(p: Promise<unknown>): Promise<string | null> {
   try {
     await p;
@@ -255,6 +285,44 @@ describe("closed_at follows the state on every write (migration 0192)", () => {
       ),
     );
     expect((await row(TENANT, id))?.closedAt).toBeInstanceOf(Date);
+  });
+});
+
+describe("closed_at follows a step deleted and re-added (canvas save, module seeds)", () => {
+  it("reopens the items when the step comes back non-final, and closes them when it comes back final", async () => {
+    const local = await setUpWorkflow(TENANT, "readd");
+    const id = await workItem(TENANT, local, null, "closed");
+    const firstClose = (await row(TENANT, id))?.closedAt;
+    expect(firstClose).toBeInstanceOf(Date);
+
+    await reAddClosedStep(local, false);
+    expect((await row(TENANT, id))?.closedAt).toBeNull();
+
+    await reAddClosedStep(local, true);
+    expect((await row(TENANT, id))?.closedAt).toBeInstanceOf(Date);
+  });
+
+  it("keeps the first close time when a final step is re-added final", async () => {
+    const local = await setUpWorkflow(TENANT, "readd-keep");
+    const id = await workItem(TENANT, local, null, "closed");
+    const firstClose = (await row(TENANT, id))?.closedAt;
+
+    await reAddClosedStep(local, true);
+    expect((await row(TENANT, id))?.closedAt).toEqual(firstClose);
+  });
+
+  it("refuses re-adding a final step as non-final when that gives a source pair a second open item", async () => {
+    const local = await setUpWorkflow(TENANT, "readd-pair");
+    const pair = { system: "svc-readd", ref: REF };
+    const closed = await workItem(TENANT, local, pair, "closed");
+    await workItem(TENANT, local, pair);
+
+    expect(await codeOf(reAddClosedStep(local, false))).toBe("23505");
+    expect((await row(TENANT, closed))?.closedAt).toBeInstanceOf(Date);
+
+    // Re-added final, the closed item stays closed, so the same save succeeds.
+    await expect(reAddClosedStep(local, true)).resolves.toBeUndefined();
+    expect((await row(TENANT, closed))?.closedAt).toBeInstanceOf(Date);
   });
 });
 

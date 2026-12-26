@@ -11,6 +11,7 @@
 -- ============================================================
 --
 -- DOWN MIGRATION (rollback):
+--   DROP TRIGGER IF EXISTS workflow_states_insert_closed_at ON workflow_states;
 --   DROP TRIGGER IF EXISTS workflow_states_cascade_closed_at ON workflow_states;
 --   DROP FUNCTION IF EXISTS cascade_workflow_state_closed_at();
 --   DROP TRIGGER IF EXISTS entity_instances_set_closed_at ON entity_instances;
@@ -40,7 +41,8 @@
 -- A write to closed_at alone is recomputed, so nothing can set a value that disagrees with the state.
 -- An UPDATE that touches none of the three costs no lookup.
 --
--- A state's is_terminal changing cascades to the items in that state (second trigger). If turning a
+-- A state's is_terminal changing, or a state row inserted under a name items carry, cascades to the
+-- items in that state (the triggers on workflow_states). If turning a
 -- state non-terminal, or a transition out of a terminal state, would give a source pair a second open
 -- item, the unique index refuses it (23505 on entity_instances_open_source_ref_uidx); the API maps that
 -- to 409 SOURCE_REF_OPEN and nothing changes.
@@ -148,18 +150,24 @@ CREATE TRIGGER entity_instances_set_closed_at
   FOR EACH ROW
   EXECUTE FUNCTION set_entity_instance_closed_at();
 
--- A state turned terminal closes the items in it, and one turned non-terminal reopens them. The write
--- to closed_at is only a nudge: the trigger above recomputes the value from the state.
+-- A state turned terminal closes the items in it, and one turned non-terminal reopens them. A state
+-- row inserted under a name items already carry (the canvas save and module seeds delete and re-add
+-- steps) does the same, so the items follow the new row's is_terminal. The write to closed_at is only
+-- a nudge: the trigger above recomputes the value from the state, keeping an earlier close time.
+-- Deleting a state row leaves its items' closed_at as it was: reopening them there would make a
+-- delete-and-re-add-as-terminal in one save collide on the unique index before the re-add, since the
+-- index cannot be deferred. The insert, or the item's next state write, recomputes it.
 CREATE OR REPLACE FUNCTION cascade_workflow_state_closed_at()
 RETURNS trigger
 LANGUAGE plpgsql
 AS $$
 BEGIN
   UPDATE entity_instances
-     SET closed_at = CASE WHEN NEW.is_terminal THEN now() ELSE NULL END
+     SET closed_at = CASE WHEN NEW.is_terminal THEN coalesce(closed_at, now()) ELSE NULL END
    WHERE tenant_id = NEW.tenant_id
      AND workflow_id = NEW.workflow_id
-     AND current_state = NEW.name;
+     AND current_state = NEW.name
+     AND (closed_at IS NULL) = NEW.is_terminal;
   RETURN NULL;
 END
 $$;
@@ -169,6 +177,12 @@ CREATE TRIGGER workflow_states_cascade_closed_at
   AFTER UPDATE OF is_terminal ON workflow_states
   FOR EACH ROW
   WHEN (OLD.is_terminal IS DISTINCT FROM NEW.is_terminal)
+  EXECUTE FUNCTION cascade_workflow_state_closed_at();
+
+DROP TRIGGER IF EXISTS workflow_states_insert_closed_at ON workflow_states;
+CREATE TRIGGER workflow_states_insert_closed_at
+  AFTER INSERT ON workflow_states
+  FOR EACH ROW
   EXECUTE FUNCTION cascade_workflow_state_closed_at();
 
 -- ── 4. At most one open, not deleted, work item per source pair (V3) ─────────
