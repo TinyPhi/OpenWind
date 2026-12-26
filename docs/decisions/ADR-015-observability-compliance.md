@@ -213,8 +213,8 @@ components/global-error-banner.tsx` (shipped via `feat/PLAT-403-network-status-a
 > ADR:
 >
 > - The register holds categories, never a data subject's value, so a user erasure leaves its entries
->   in place and pseudonymises only the user ids of the admins who made them, as for every other actor
->   column. A `service:` actor is not touched.
+>   in place and redacts only the user ids of the admins who made them (sets them to `[REDACTED]`; no
+>   pseudonym is kept), as for every other actor column. A `service:` actor is not touched.
 > - An erasure cannot recall what a recipient already received. The register is how the controller
 >   finds the recipients it must contact, and the erasure runbook says so.
 > - A tenant purge deletes the register with the rest of the tenant's rows.
