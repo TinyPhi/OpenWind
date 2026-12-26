@@ -2,13 +2,25 @@
  * GET /admin/audit?actorType= on a real Postgres (#1576): each actor type returns its own rows only,
  * and only the caller's tenant's.
  */
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { inArray } from "drizzle-orm";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+import { eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import type { AuthContext } from "@platform/auth";
 import { db, adminAuditLog } from "@platform/db";
-import { ALL_AUDIT_ACTOR_TYPES, type AuditActorType } from "@platform/audit";
+import {
+  ALL_AUDIT_ACTOR_TYPES,
+  queryAuditLog,
+  type AuditActorType,
+  type AuditLogEntry,
+} from "@platform/audit";
+import type * as AuditModule from "@platform/audit";
 import { getAuditLogHandler } from "../../src/routes/admin/audit.js";
+
+// The real query, except where a test replaces it for one call.
+vi.mock("@platform/audit", async (importOriginal) => {
+  const actual = await importOriginal<typeof AuditModule>();
+  return { ...actual, queryAuditLog: vi.fn(actual.queryAuditLog) };
+});
 
 const TENANT_A = "ffffffff-1576-4000-f000-000000000001";
 const TENANT_B = "ffffffff-1576-4000-f000-000000000002";
@@ -40,23 +52,29 @@ beforeAll(async () => {
 
 afterAll(cleanUp);
 
-const app = new Hono<{ Variables: { auth: AuthContext } }>();
-app.use("*", async (c, next) => {
-  c.set("auth", {
-    tenantId: TENANT_A,
-    userId: "isolation-test-user",
-    roles: ["admin"],
-    email: "test@example.com",
+function appFor(tenantId: string) {
+  const app = new Hono<{ Variables: { auth: AuthContext } }>();
+  app.use("*", async (c, next) => {
+    c.set("auth", {
+      tenantId,
+      userId: "isolation-test-user",
+      roles: ["admin"],
+      email: "test@example.com",
+      displayName: "Isolation test user",
+    });
+    await next();
   });
-  await next();
-});
-app.get("/audit", ...getAuditLogHandler);
+  app.get("/audit", ...getAuditLogHandler);
+  return app;
+}
 
 describe("GET /admin/audit actorType filter (#1576)", () => {
   it.each(ALL_AUDIT_ACTOR_TYPES)(
     "actorType=%s returns only that type's rows, in this tenant",
     async (actorType) => {
-      const res = await app.request(`/audit?actorType=${actorType}`);
+      const res = await appFor(TENANT_A).request(
+        `/audit?actorType=${actorType}`,
+      );
 
       expect(res.status).toBe(200);
       const { data } = (await res.json()) as {
@@ -67,4 +85,41 @@ describe("GET /admin/audit actorType filter (#1576)", () => {
       ]);
     },
   );
+
+  it("gives tenant B's admin only tenant B's service row, never tenant A's", async () => {
+    const res = await appFor(TENANT_B).request("/audit?actorType=service");
+
+    expect(res.status).toBe(200);
+    const { data } = (await res.json()) as { data: { actorId: string }[] };
+    expect(data.map((e) => e.actorId)).toEqual([`service:${TENANT_B}`]);
+  });
+
+  // The route has two guards, and each hides the loss of the other, so check them one at a time (#1622).
+  it("keeps tenants apart by the query's tenant filter alone, without RLS", async () => {
+    // `db` is the owner connection, which bypasses RLS.
+    const { entries } = await queryAuditLog(db, {
+      tenantId: TENANT_B,
+      actorType: "service",
+    });
+
+    expect(entries.map((e) => e.actorId)).toEqual([`service:${TENANT_B}`]);
+  });
+
+  it("keeps tenants apart by the route's RLS alone, when the query has no tenant filter", async () => {
+    const unfiltered = vi.fn<typeof queryAuditLog>(async (tx) => ({
+      entries: (await tx
+        .select()
+        .from(adminAuditLog)
+        .where(eq(adminAuditLog.actorType, "service"))) as AuditLogEntry[],
+      nextCursor: null,
+    }));
+    vi.mocked(queryAuditLog).mockImplementationOnce(unfiltered);
+
+    const res = await appFor(TENANT_B).request("/audit?actorType=service");
+
+    expect(unfiltered).toHaveBeenCalledOnce();
+    expect(res.status).toBe(200);
+    const { data } = (await res.json()) as { data: { actorId: string }[] };
+    expect(data.map((e) => e.actorId)).toEqual([`service:${TENANT_B}`]);
+  });
 });

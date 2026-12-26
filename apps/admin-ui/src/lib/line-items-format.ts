@@ -5,18 +5,23 @@ import {
   type TotalDef,
 } from "@platform/line-items";
 
-/** A number in the viewer's locale, with the column's own number of decimals. */
+/**
+ * A number in the viewer's locale, with the column's own number of decimals. Pass a stored decimal
+ * as the text it is: a cell may hold 18 digits, and a JS number is exact only to about 15 (#1338).
+ */
 export function formatNumber(
-  value: number | null | undefined,
+  value: number | string | null | undefined,
   decimals: number,
   language: string,
 ): string {
-  if (value === null || value === undefined || !Number.isFinite(value))
+  if (value === null || value === undefined || !Number.isFinite(Number(value)))
     return "—";
-  return new Intl.NumberFormat(language, {
+  const format = new Intl.NumberFormat(language, {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
-  }).format(value);
+  });
+  // format() reads decimal text exactly; the ES2022 types do not list text yet.
+  return format.format(value as number);
 }
 
 /** What a column shows for a cell value; a computed cell is a number or null. */
@@ -26,8 +31,12 @@ export function formatCellValue(
   language: string,
 ): string {
   if (column.type === "number" || column.type === "currency") {
-    const n = typeof value === "number" ? value : Number(value);
-    if (value === null || value === undefined || value === "") return "—";
+    const blank = typeof value === "string" && value.trim() === "";
+    if (value === null || value === undefined || blank) return "—";
+    const n =
+      typeof value === "number" || typeof value === "string"
+        ? value
+        : Number(value);
     return formatNumber(n, columnDecimals(column), language);
   }
   return typeof value === "string" && value !== "" ? value : "—";
