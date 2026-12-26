@@ -3,6 +3,7 @@ import type {
   ConditionTree,
   FieldCondition,
   TransitionConditionTree,
+  TransitionReasonCode,
 } from "./types.js";
 
 /**
@@ -141,4 +142,61 @@ function evaluateFieldCondition(
     default:
       return false;
   }
+}
+
+/**
+ * Why a tree is not met for this actor, as a stable reason code, or null when it is met
+ * (ADR-033 Decision 2). `evaluateConditionTree` stays the one rule; this only names which rule
+ * stood in the way, so it can never disagree with it:
+ *  - `and`: the first child that fails;
+ *  - `or`: every child failed, so the one code they share, else `CONDITION_NOT_MET`;
+ *  - `not`, and any field condition: `CONDITION_NOT_MET`, which never names a field or a value.
+ */
+export function explainConditionTree(
+  tree: ConditionTree | TransitionConditionTree | null,
+  fields: Record<string, unknown>,
+  actor?: ActorContext,
+): TransitionReasonCode | null {
+  if (evaluateConditionTree(tree, fields, actor)) return null;
+  if (tree === null) return null;
+  if ("children" in tree) {
+    if (tree.op === "or") {
+      const codes = new Set(
+        tree.children.map(
+          (c) => explainConditionTree(c, fields, actor) ?? "CONDITION_NOT_MET",
+        ),
+      );
+      const [only] = [...codes];
+      return codes.size === 1 && only !== undefined
+        ? only
+        : "CONDITION_NOT_MET";
+    }
+    for (const child of tree.children) {
+      const code = explainConditionTree(child, fields, actor);
+      if (code !== null) return code;
+    }
+    return "CONDITION_NOT_MET";
+  }
+  if ("child" in tree) return "CONDITION_NOT_MET";
+  switch (tree.op) {
+    case "actor_not_creator":
+    case "actor_is_creator":
+      return "CREATOR_RULE";
+    case "actor_is_assignee":
+      return "ASSIGNEE_RULE";
+    case "actor_not_prior_actor":
+      return "PRIOR_ACTOR_RULE";
+    default:
+      return "CONDITION_NOT_MET";
+  }
+}
+
+/** Every record field a tree reads (actor rules read none). Used to withhold a verdict that would leak a value. */
+export function conditionFieldsRead(
+  tree: TransitionConditionTree | null,
+): string[] {
+  if (tree === null) return [];
+  if ("children" in tree) return tree.children.flatMap(conditionFieldsRead);
+  if ("child" in tree) return conditionFieldsRead(tree.child);
+  return "field" in tree && typeof tree.field === "string" ? [tree.field] : [];
 }

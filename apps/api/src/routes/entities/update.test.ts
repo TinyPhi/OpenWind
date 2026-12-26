@@ -19,6 +19,13 @@ vi.mock("../../lib/ensure-user-refs.js", () => ({
   ensureUserRefsKnown: (...args: unknown[]) => mockEnsureUserRefsKnown(...args),
 }));
 
+// bindUploadedFiles is tested against the real database in
+// tests/isolation/bind-uploaded-files.isolation.test.ts; here we only confirm the route calls it.
+const mockBindUploadedFiles = vi.fn().mockResolvedValue(undefined);
+vi.mock("../../lib/bind-uploaded-files.js", () => ({
+  bindUploadedFiles: (...args: unknown[]) => mockBindUploadedFiles(...args),
+}));
+
 let currentAuth: AuthContext = {
   tenantId: "t-aaa",
   userId: "u-bbb",
@@ -401,5 +408,55 @@ describe("PATCH /entities/:id — wiring ensureUserRefsKnown (first-login-cache 
     });
 
     expect(mockEnsureUserRefsKnown).not.toHaveBeenCalled();
+  });
+});
+
+describe("PATCH /entities/:id — binding uploaded files (ADR-033 Decision 4)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    currentAuth = {
+      tenantId: "t-aaa",
+      userId: "u-bbb",
+      roles: ["admin"],
+      email: "test@example.com",
+    };
+    ownershipRow = { entityTypeId: "type-x" };
+  });
+
+  it("binds the caller's uploads named in the fields, in the update's own transaction", async () => {
+    const fileId = "11111111-1111-4111-8111-111111111111";
+    mockUpdateEntity.mockResolvedValue(makeInstance({ evidence: fileId }));
+
+    await makeApp().request(`/${INST_ID}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fields: { evidence: fileId } }),
+    });
+
+    expect(mockBindUploadedFiles).toHaveBeenCalledWith(expect.anything(), {
+      tenantId: "t-aaa",
+      userId: "u-bbb",
+      entityId: INST_ID,
+      entityTypeId: "00000000-0000-0000-0000-000000000001",
+      fields: { evidence: fileId },
+    });
+  });
+
+  it("binds nothing when the update is refused", async () => {
+    const { EntityError } = await import("@platform/entity-engine");
+    mockUpdateEntity.mockRejectedValue(
+      new EntityError("ENTITY_NOT_FOUND", { instanceId: INST_ID }),
+    );
+
+    const res = await makeApp().request(`/${INST_ID}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fields: { evidence: "11111111-1111-4111-8111-111111111111" },
+      }),
+    });
+
+    expect(res.status).toBe(404);
+    expect(mockBindUploadedFiles).not.toHaveBeenCalled();
   });
 });

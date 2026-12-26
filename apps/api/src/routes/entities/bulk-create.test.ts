@@ -37,6 +37,13 @@ vi.mock("@platform/entity-engine", async (importOriginal) => ({
   BULK_MAX_ITEMS: 100,
 }));
 
+// bindUploadedFiles is tested against the real database in
+// tests/isolation/bind-uploaded-files.isolation.test.ts; here only the wiring is checked.
+const mockBindUploadedFiles = vi.fn();
+vi.mock("../../lib/bind-uploaded-files.js", () => ({
+  bindUploadedFiles: (...args: unknown[]) => mockBindUploadedFiles(...args),
+}));
+
 vi.mock("@platform/db", () => ({
   withTenantContext: (_tenantId: unknown, fn: (tx: unknown) => unknown) =>
     fn({}),
@@ -68,7 +75,14 @@ const VALID_ITEM = {
 describe("POST /entities/bulk — createdBy injection (#229)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockBulkCreateEntities.mockResolvedValue([{ id: "e-1" }, { id: "e-2" }]);
+    mockBulkCreateEntities.mockResolvedValue({
+      created: [
+        { id: "e-1", entityTypeId: VALID_ITEM.entityTypeId },
+        { id: "e-2", entityTypeId: VALID_ITEM.entityTypeId },
+      ],
+      errors: [],
+    });
+    mockBindUploadedFiles.mockResolvedValue(undefined);
   });
 
   it("returns 201 with bulk result", async () => {
@@ -162,6 +176,66 @@ describe("POST /entities/bulk — createdBy injection (#229)", () => {
       body: JSON.stringify({ items: [{ ...VALID_ITEM, severity: "urgent" }] }),
     });
     expect(res.status).toBe(400);
+  });
+
+  it("binds each created record's own uploads, skipping an item the engine rejected", async () => {
+    const itemFor = (title: string, doc: string) => ({
+      entityTypeId: VALID_ITEM.entityTypeId,
+      fields: { title, contract: doc },
+    });
+    // Item 1 fails validation, so the two created rows belong to items 0 and 2.
+    mockBulkCreateEntities.mockResolvedValue({
+      created: [
+        { id: "e-a", entityTypeId: VALID_ITEM.entityTypeId },
+        { id: "e-c", entityTypeId: VALID_ITEM.entityTypeId },
+      ],
+      errors: [{ index: 1, fields: [] }],
+    });
+    const res = await makeApp().request("/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        items: [
+          itemFor("a", "file-a"),
+          itemFor("b", "file-b"),
+          itemFor("c", "file-c"),
+        ],
+      }),
+    });
+    expect(res.status).toBe(201);
+    expect(mockBindUploadedFiles).toHaveBeenCalledTimes(2);
+    expect(mockBindUploadedFiles).toHaveBeenNthCalledWith(
+      1,
+      expect.anything(),
+      expect.objectContaining({
+        tenantId: "t-aaa",
+        userId: "u-bbb",
+        entityId: "e-a",
+        fields: { title: "a", contract: "file-a" },
+      }),
+    );
+    expect(mockBindUploadedFiles).toHaveBeenNthCalledWith(
+      2,
+      expect.anything(),
+      expect.objectContaining({
+        entityId: "e-c",
+        fields: { title: "c", contract: "file-c" },
+      }),
+    );
+  });
+
+  it("binds nothing when no item was created", async () => {
+    mockBulkCreateEntities.mockResolvedValue({
+      created: [],
+      errors: [{ index: 0, fields: [] }],
+    });
+    const res = await makeApp().request("/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ items: [VALID_ITEM] }),
+    });
+    expect(res.status).toBe(201);
+    expect(mockBindUploadedFiles).not.toHaveBeenCalled();
   });
 
   it("returns 400 for an empty items array", async () => {

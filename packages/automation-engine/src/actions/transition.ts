@@ -2,6 +2,7 @@ import type { Redis } from "ioredis";
 import { and, eq } from "drizzle-orm";
 import type { DbOrTx } from "@platform/db";
 import { entityInstances } from "@platform/db";
+import { env } from "@platform/config";
 import { logger } from "@platform/logger";
 import { executeTransition } from "@platform/workflow-engine";
 import type {
@@ -71,6 +72,7 @@ export async function executeTransitionAction(
     transitionId: config.transitionId,
     triggeredBy: "automation",
     depth,
+    skipAvScan: env.SKIP_AV_SCAN,
     ...(config.comment !== undefined && { comment: config.comment }),
   });
 

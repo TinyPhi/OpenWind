@@ -8,9 +8,14 @@ import {
   timestamp,
   unique,
   index,
+  uniqueIndex,
+  bigint,
   customType,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
+
+/** At most one open, not deleted, work item per (tenant, workflow, source_system, external_ref) (V3). */
+export const OPEN_SOURCE_REF_INDEX = "entity_instances_open_source_ref_uidx";
 
 const tsvector = customType<{ data: string }>({
   dataType() {
@@ -108,6 +113,18 @@ export const entityInstances = pgTable(
       .notNull(),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     searchVector: tsvector("search_vector"),
+    // Integration contract source block (docs/specs/integration-contract.md C1, migration 0192).
+    // All NULL on a work item with no source; the required four are set together (DB CHECK).
+    // sourceSystem is the creating service's source_slug, never taken from a request.
+    sourceSystem: text("source_system"),
+    externalRef: text("external_ref"),
+    sourceUrl: text("source_url"),
+    sourceVersion: text("source_version"),
+    sourceRevision: bigint("source_revision", { mode: "number" }),
+    sourceUpdatedAt: timestamp("source_updated_at", { withTimezone: true }),
+    // Maintained by the entity_instances_set_closed_at trigger from the state's is_terminal; never
+    // written by application code (a write is recomputed by the trigger).
+    closedAt: timestamp("closed_at", { withTimezone: true }),
   },
   (t) => ({
     tenantTypeIdx: index("entity_instances_tenant_type_idx").on(
@@ -132,6 +149,11 @@ export const entityInstances = pgTable(
       "gin",
       t.searchVector,
     ),
+    openSourceRefIdx: uniqueIndex(OPEN_SOURCE_REF_INDEX)
+      .on(t.tenantId, t.workflowId, t.sourceSystem, t.externalRef)
+      .where(
+        sql`${t.closedAt} IS NULL AND ${t.deletedAt} IS NULL AND ${t.sourceSystem} IS NOT NULL`,
+      ),
   }),
 );
 

@@ -98,6 +98,11 @@ describe("countSlugHits", () => {
       crm: 1,
     });
   });
+
+  it("does not take the // in a string for a comment with Windows line endings (#1619)", () => {
+    const source = "const url = 'http://x/helpdesk';\r\n";
+    assert.deepEqual(countSlugHits(source, slugs), { helpdesk: 1 });
+  });
 });
 
 describe("scanModuleNames", () => {

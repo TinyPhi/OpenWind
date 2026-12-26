@@ -1,4 +1,5 @@
 export * from "./types.js";
+export * from "./satisfied.js";
 export * from "./errors.js";
 export * from "./field-types.js";
 export * from "./severity-and-tags.js";

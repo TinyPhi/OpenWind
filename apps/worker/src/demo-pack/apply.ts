@@ -18,6 +18,7 @@
  */
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
+import { env } from "@platform/config";
 import { writeAuditEntry } from "@platform/audit";
 import { readUserRoles, readUserState } from "@platform/auth";
 import {
@@ -1326,6 +1327,7 @@ export async function applyPack(
             actorRoles: ACTOR_ROLES,
             comment: PACK_COMMENT,
             triggeredBy: "system",
+            skipAvScan: env.SKIP_AV_SCAN,
           });
           await suppressOutboxEventsWrittenByThisTransaction(tx, tenantId);
           state = to;

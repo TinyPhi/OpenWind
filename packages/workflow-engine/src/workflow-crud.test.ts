@@ -85,6 +85,11 @@ vi.mock("@platform/db", () => ({
   workflowStates: "workflow_states_mock",
   workflowTransitions: "workflow_transitions_mock",
   entityInstances: "entity_instances_mock",
+  // The real check reads the postgres-js error in .cause; kept equivalent here.
+  isOpenSourceRefViolation: (err: unknown) =>
+    err instanceof Error &&
+    (err.cause as { constraint_name?: unknown } | undefined)
+      ?.constraint_name === "entity_instances_open_source_ref_uidx",
 }));
 
 vi.mock("drizzle-orm", () => ({

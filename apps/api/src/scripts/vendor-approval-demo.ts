@@ -269,6 +269,7 @@ async function step(
       actorId: `${ACTOR_ID}:${roles[0]}`,
       actorRoles: roles,
       triggeredBy: "system",
+      skipAvScan: env.SKIP_AV_SCAN,
       ...(comment ? { comment } : {}),
     }),
   );

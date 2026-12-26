@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import {
+  conditionFieldsRead,
   evaluateConditionTree,
+  explainConditionTree,
   treeNeedsPriorActors,
   treeUsesActorRule,
 } from "./condition-evaluator.js";
@@ -456,5 +458,108 @@ describe("actor rules (segregation of duties)", () => {
         }),
       ).toBe(true);
     });
+  });
+});
+
+describe("explainConditionTree", () => {
+  const actor: ActorContext = {
+    actorId: "u1",
+    createdBy: "u1",
+    assignedTo: "u2",
+    priorActors: [{ actorId: "u1", fromState: "review" }],
+  };
+
+  it("returns null when the tree is met", () => {
+    expect(explainConditionTree(null, fields, actor)).toBeNull();
+    expect(
+      explainConditionTree(
+        { op: "eq", field: "status", value: "open" },
+        fields,
+      ),
+    ).toBeNull();
+  });
+
+  it.each([
+    ["actor_not_creator", "CREATOR_RULE"],
+    ["actor_is_assignee", "ASSIGNEE_RULE"],
+    ["actor_not_prior_actor", "PRIOR_ACTOR_RULE"],
+  ] as const)("names %s as %s when the caller fails it", (op, code) => {
+    expect(explainConditionTree({ op } as never, fields, actor)).toBe(code);
+  });
+
+  it("reports a field condition as CONDITION_NOT_MET without naming the field", () => {
+    const code = explainConditionTree(
+      { op: "eq", field: "status", value: "closed" },
+      fields,
+    );
+    expect(code).toBe("CONDITION_NOT_MET");
+  });
+
+  it("reports the first failing child of an and", () => {
+    expect(
+      explainConditionTree(
+        {
+          op: "and",
+          children: [
+            { op: "eq", field: "status", value: "open" },
+            { op: "actor_not_creator" },
+            { op: "actor_is_assignee" },
+          ],
+        },
+        fields,
+        actor,
+      ),
+    ).toBe("CREATOR_RULE");
+  });
+
+  it("reports a shared code for an or, and CONDITION_NOT_MET when the codes differ", () => {
+    const same = explainConditionTree(
+      {
+        op: "or",
+        children: [{ op: "actor_not_creator" }, { op: "actor_not_creator" }],
+      },
+      fields,
+      actor,
+    );
+    const mixed = explainConditionTree(
+      {
+        op: "or",
+        children: [{ op: "actor_not_creator" }, { op: "actor_is_assignee" }],
+      },
+      fields,
+      actor,
+    );
+    expect(same).toBe("CREATOR_RULE");
+    expect(mixed).toBe("CONDITION_NOT_MET");
+  });
+
+  it("never disagrees with evaluateConditionTree", () => {
+    const trees = [
+      { op: "actor_not_creator" },
+      { op: "actor_is_creator" },
+      { op: "eq", field: "status", value: "open" },
+      { op: "not", child: { op: "eq", field: "status", value: "open" } },
+    ] as const;
+    for (const tree of trees) {
+      const met = evaluateConditionTree(tree as never, fields, actor);
+      const code = explainConditionTree(tree as never, fields, actor);
+      expect(code === null).toBe(met);
+    }
+  });
+});
+
+describe("conditionFieldsRead", () => {
+  it("lists every field a tree reads and none for actor rules", () => {
+    expect(
+      conditionFieldsRead({
+        op: "and",
+        children: [
+          { op: "eq", field: "status", value: "open" },
+          { op: "not", child: { op: "empty", field: "amount" } },
+          { op: "actor_not_creator" },
+        ],
+      }),
+    ).toEqual(["status", "amount"]);
+    expect(conditionFieldsRead(null)).toEqual([]);
   });
 });

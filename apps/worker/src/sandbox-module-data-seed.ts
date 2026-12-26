@@ -45,6 +45,7 @@ import {
   outboxEvents,
 } from "@platform/db";
 import type { DbOrTx } from "@platform/db";
+import { env } from "@platform/config";
 import { createEntity } from "@platform/entity-engine";
 import { executeTransition } from "@platform/workflow-engine";
 import { logger } from "@platform/logger";
@@ -441,6 +442,7 @@ async function seedModuleDataInTx(
         actorRoles: SEED_ACTOR_ROLES,
         comment: SEED_COMMENT,
         triggeredBy: "system",
+        skipAvScan: env.SKIP_AV_SCAN,
       });
 
       // Suppress outbox event immediately after transition (#830)
