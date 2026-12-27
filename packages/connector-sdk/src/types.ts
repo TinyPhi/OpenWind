@@ -52,6 +52,13 @@ export interface ActionDefinition {
   id: string;
   name: string;
   description: string;
+  /**
+   * Marks an action as an integration-contract write-back (R4, ADR-012 Amendment 2 C8).
+   * When set to `"write_back"`, registerConnector() and validateActionOutput()
+   * enforce that only the §I write-back fields (`state`, `note`, `link`, `sequence`)
+   * may be declared or sent.
+   */
+  kind?: "write_back";
   input: z.ZodSchema;
   output: z.ZodSchema;
   execute: (input: unknown, ctx: ConnectorContext) => Promise<unknown>;

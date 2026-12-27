@@ -50,6 +50,7 @@ export {
   verifyJwt,
   verifyJwtWithAudience,
   extractAuthContext,
+  authContextFromIdentity,
   extractPlatformAdminContext,
   PLATFORM_ADMIN_ROLE,
 } from "./jwks.js";

@@ -199,10 +199,7 @@ export async function updateEntityType(
     .select()
     .from(entityTypes)
     .where(
-      and(
-        eq(entityTypes.id, entityTypeId),
-        or(isNull(entityTypes.tenantId), eq(entityTypes.tenantId, tenantId)),
-      ),
+      and(eq(entityTypes.id, entityTypeId), eq(entityTypes.tenantId, tenantId)),
     )
     .limit(1);
 
@@ -219,18 +216,13 @@ export async function updateEntityType(
 
   if (Object.keys(updates).length === 0) return rowToEntityType(existing);
 
-  // Belt-and-suspenders: repeat the ownership condition already proven by the
-  // SELECT above directly on the mutation statement itself. entity_types has
-  // no RLS, so this is the only guard against a cross-tenant mutation if the
-  // pre-check above is ever bypassed or refactored out.
+  // Repeated on the statement itself, so it holds if the check above is ever refactored out. A system
+  // template (NULL tenant) is never a tenant's to change, whatever the row-level policy says (ADR-001).
   const [row] = await db
     .update(entityTypes)
     .set(updates)
     .where(
-      and(
-        eq(entityTypes.id, entityTypeId),
-        or(isNull(entityTypes.tenantId), eq(entityTypes.tenantId, tenantId)),
-      ),
+      and(eq(entityTypes.id, entityTypeId), eq(entityTypes.tenantId, tenantId)),
     )
     .returning();
 
@@ -250,10 +242,7 @@ export async function deleteEntityType(
     .select({ id: entityTypes.id })
     .from(entityTypes)
     .where(
-      and(
-        eq(entityTypes.id, entityTypeId),
-        or(isNull(entityTypes.tenantId), eq(entityTypes.tenantId, tenantId)),
-      ),
+      and(eq(entityTypes.id, entityTypeId), eq(entityTypes.tenantId, tenantId)),
     )
     .limit(1);
 
@@ -276,10 +265,7 @@ export async function deleteEntityType(
   await db
     .delete(entityTypes)
     .where(
-      and(
-        eq(entityTypes.id, entityTypeId),
-        or(isNull(entityTypes.tenantId), eq(entityTypes.tenantId, tenantId)),
-      ),
+      and(eq(entityTypes.id, entityTypeId), eq(entityTypes.tenantId, tenantId)),
     );
 
   logger.info({ tenantId, entityTypeId }, "Entity type deleted");
