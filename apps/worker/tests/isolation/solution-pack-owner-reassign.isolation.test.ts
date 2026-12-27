@@ -241,6 +241,27 @@ describe("solution pack owner reassignment isolation (#1540)", () => {
       assignedToMatchesOwner: true,
     });
 
+    // Simulate user erasure redacting created_by to [REDACTED] while leaving template.assignedTo.
+    await withTenantContext(TENANT_A, (tx) =>
+      tx
+        .update(scheduleRules)
+        .set({ createdBy: "[REDACTED]" })
+        .where(eq(scheduleRules.name, "Pack Rule Default Assignee")),
+    );
+
+    const erasedReport = await listStalePackOwners({
+      tenantId: TENANT_A,
+      packId: PACK_ID,
+    });
+    expect(erasedReport.staleRows).toHaveLength(1);
+    expect(erasedReport.staleRows[0]).toMatchObject({
+      packId: PACK_ID,
+      name: "Pack Rule Default Assignee",
+      currentOwner: "[REDACTED]",
+      reason: "erased",
+      assignedToMatchesOwner: true,
+    });
+
     const result = await reassignPackOwner({
       tenantId: TENANT_A,
       packId: PACK_ID,

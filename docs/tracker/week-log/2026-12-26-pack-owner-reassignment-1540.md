@@ -2,7 +2,7 @@
 
 ## Summary
 
-- Added migration `packages/db/migrations/0193_pack_owner_reassigned_audit_action.sql` widening `action` CHECK constraints on `admin_audit_log` and `platform_admin_audit_log` to allow `'pack.owner_reassigned'`.
+- Added migration `packages/db/migrations/0194_pack_owner_reassigned_audit_action.sql` (and `meta/_journal.json` entry) widening `action` CHECK constraints on `admin_audit_log` and `platform_admin_audit_log` to allow `'pack.owner_reassigned'`.
 - Added `apps/worker/src/demo-pack/owner-reassign.ts` with `parseManagedScheduleRuleNames`, `listStalePackOwners`, `reassignStaleScheduleRulesInTx`, and `reassignPackOwner`.
 - Exported `assertOwnerIsTenantAdmin` from `apps/worker/src/demo-pack/apply.ts` for reuse and added `ownerUserId` to normal `pack.applied` platform audit metadata.
 - Wired `demo:stale-owners` and `demo:reassign-owner` into `apps/worker/src/demo-pack/cli.ts`.

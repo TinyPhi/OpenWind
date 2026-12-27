@@ -1359,6 +1359,13 @@
       "when": 1796169600000,
       "tag": "0193_tenant_settings_member_details_visible",
       "breakpoints": false
+    },
+    {
+      "idx": 194,
+      "version": "7",
+      "when": 1796256000000,
+      "tag": "0194_pack_owner_reassigned_audit_action",
+      "breakpoints": false
     }
   ]
 }

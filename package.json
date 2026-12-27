@@ -44,6 +44,8 @@
     "demo:validate": "dotenv -e .env.local -- tsx apps/worker/src/demo-pack/cli.ts validate",
     "demo:apply": "dotenv -e .env.local -- tsx apps/worker/src/demo-pack/cli.ts apply",
     "demo:verify": "dotenv -e .env.local -- tsx apps/worker/src/demo-pack/cli.ts verify",
+    "demo:stale-owners": "dotenv -e .env.local -- tsx apps/worker/src/demo-pack/cli.ts stale-owners",
+    "demo:reassign-owner": "dotenv -e .env.local -- tsx apps/worker/src/demo-pack/cli.ts reassign-owner",
     "demo:instance-standup": "tsx scripts/demo-instance-standup.ts",
     "identity:outstanding": "dotenv -e .env.local -- tsx apps/worker/src/identity-cleanup/cli.ts outstanding",
     "identity:delete-org": "dotenv -e .env.local -- tsx apps/worker/src/identity-cleanup/cli.ts delete-org",

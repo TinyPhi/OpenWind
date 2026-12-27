@@ -137,6 +137,32 @@ interface TenantOwnerDirectory {
  * Fetches org-scoped Zitadel roles once and deduplicated user states once per unique owner id.
  * Fails closed whenever Zitadel returns an incomplete response.
  */
+function classifyAssigneeState(
+  userId: string,
+  rolesByUserId: ReadonlyMap<string, string[]>,
+  statesByUserId: ReadonlyMap<string, string | null>,
+): StaleOwnerReason | null {
+  if (userId === REDACTED) return "erased";
+  if (!rolesByUserId.has(userId)) return "not_found";
+  const state = statesByUserId.get(userId) ?? null;
+  if (state === ACTIVE_USER_STATE) return null;
+  if (state === "USER_STATE_INACTIVE") return "inactive";
+  if (state === "USER_STATE_LOCKED") return "locked";
+  return "not_found";
+}
+
+function collectOwnerAndAssigneeIds(
+  rows: ReadonlyArray<{ createdBy: string; template: unknown }>,
+): string[] {
+  const ids: string[] = [];
+  for (const r of rows) {
+    ids.push(r.createdBy);
+    const assignedTo = templateAssignedTo(r.template);
+    if (assignedTo !== undefined) ids.push(assignedTo);
+  }
+  return ids;
+}
+
 async function loadTenantOwnerDirectory(
   tenantId: string,
   userIds: readonly string[],
@@ -161,8 +187,8 @@ async function loadTenantOwnerDirectory(
   const statesByUserId = new Map<string, string | null>();
   const uniqueIds = [...new Set(userIds)].filter((id) => id !== REDACTED);
   for (const userId of uniqueIds) {
-    // Only query state for users holding the admin grant; non-admins are already stale.
-    if (!(roles.rolesByUserId.get(userId) ?? []).includes(TENANT_ADMIN_ROLE)) {
+    // Only query state for org members; users missing from the org are already stale.
+    if (!roles.rolesByUserId.has(userId)) {
       continue;
     }
     const user = await readUserState(userId);
@@ -202,6 +228,11 @@ export async function listStalePackOwners(
       })
       .from(tenantPackVersions)
       .where(and(...conditions));
+    if (packId && versions.length === 0) {
+      throw new PackApplyError([
+        `solution pack "${packId}" is not applied to tenant ${tenantId}`,
+      ]);
+    }
 
     const collected: Array<{
       packId: string;
@@ -241,16 +272,26 @@ export async function listStalePackOwners(
 
   const directory = await loadTenantOwnerDirectory(
     tenantId,
-    packRules.map((r) => r.createdBy),
+    collectOwnerAndAssigneeIds(packRules),
   );
 
   const staleRows: StalePackOwnerRow[] = [];
   for (const r of packRules) {
-    const reason = classifyOwnerState(
+    const ownerReason = classifyOwnerState(
       r.createdBy,
       directory.rolesByUserId,
       directory.statesByUserId,
     );
+    const assignedTo = templateAssignedTo(r.template);
+    const assigneeReason =
+      assignedTo !== undefined
+        ? classifyAssigneeState(
+            assignedTo,
+            directory.rolesByUserId,
+            directory.statesByUserId,
+          )
+        : null;
+    const reason = ownerReason ?? assigneeReason;
     if (!reason) continue;
     staleRows.push({
       packId: r.packId,
@@ -259,7 +300,8 @@ export async function listStalePackOwners(
       ruleId: r.id,
       currentOwner: r.createdBy,
       reason,
-      assignedToMatchesOwner: templateAssignedTo(r.template) === r.createdBy,
+      assignedToMatchesOwner:
+        assignedTo === r.createdBy || assigneeReason !== null,
     });
   }
 
@@ -267,8 +309,8 @@ export async function listStalePackOwners(
 }
 
 /**
- * Reassigns stale-owner pack-managed `schedule_rules` inside an existing tenant transaction.
- * Used both by `reassignPackOwner` and (when stale owners exist) by `applySolutionPack`.
+ * Reassigns stale-owner (or stale-assignee) pack-managed `schedule_rules` inside an existing
+ * tenant transaction. Used by `reassignPackOwner`.
  */
 export async function reassignStaleScheduleRulesInTx(
   tx: DbOrTx,
@@ -327,7 +369,8 @@ export async function reassignStaleScheduleRulesInTx(
         inArray(scheduleRules.name, names),
         isNull(scheduleRules.deletedAt),
       ),
-    );
+    )
+    .for("update");
 
   const rules: ReassignedRuleSummary[] = [];
   const fromOwnersSet = new Set<string>();
@@ -335,22 +378,40 @@ export async function reassignStaleScheduleRulesInTx(
   let hashesChanged = false;
 
   for (const row of liveRules) {
-    if (row.createdBy === toUserId) continue;
-    const reason = classifyOwnerState(
-      row.createdBy,
-      directory.rolesByUserId,
-      directory.statesByUserId,
-    );
-    if (!reason) continue;
+    const ownerReason =
+      row.createdBy === toUserId
+        ? null
+        : classifyOwnerState(
+            row.createdBy,
+            directory.rolesByUserId,
+            directory.statesByUserId,
+          );
+    const assignedTo = templateAssignedTo(row.template);
+    const assigneeReason =
+      assignedTo === undefined || assignedTo === toUserId
+        ? null
+        : classifyAssigneeState(
+            assignedTo,
+            directory.rolesByUserId,
+            directory.statesByUserId,
+          );
+    // Move template.assignedTo when it matches the old owner OR when it is itself stale (e.g.
+    // after user erasure redacted created_by to "[REDACTED]" while leaving the old sub in template).
+    const shouldUpdateAssignedTo =
+      assignedTo !== undefined &&
+      assignedTo !== toUserId &&
+      ((ownerReason !== null && assignedTo === row.createdBy) ||
+        assigneeReason !== null);
+    const shouldUpdateCreatedBy = ownerReason !== null;
+    if (!shouldUpdateCreatedBy && !shouldUpdateAssignedTo) continue;
 
+    const reason = (ownerReason ?? assigneeReason) as StaleOwnerReason;
     const hashKey = `${SCHEDULE_RULE_KEY_PREFIX}${row.name}`;
     const expectedHash = rowHashes[hashKey];
     const currentHash = scheduleRuleContentHash(row);
     const matchesStoredHash =
       expectedHash !== undefined && currentHash === expectedHash;
 
-    const shouldUpdateAssignedTo =
-      templateAssignedTo(row.template) === row.createdBy;
     const nextTemplate = shouldUpdateAssignedTo
       ? { ...(row.template as Record<string, unknown>), assignedTo: toUserId }
       : row.template;
@@ -369,7 +430,7 @@ export async function reassignStaleScheduleRulesInTx(
       await tx
         .update(scheduleRules)
         .set({
-          createdBy: toUserId,
+          ...(shouldUpdateCreatedBy ? { createdBy: toUserId } : {}),
           ...(shouldUpdateAssignedTo ? { template: nextTemplate } : {}),
           updatedAt: now,
         })
@@ -382,11 +443,16 @@ export async function reassignStaleScheduleRulesInTx(
     }
 
     if (shouldUpdateAssignedTo) assignedToUpdatedCount++;
-    fromOwnersSet.add(row.createdBy);
+    if (shouldUpdateCreatedBy) fromOwnersSet.add(row.createdBy);
+    if (shouldUpdateAssignedTo) {
+      fromOwnersSet.add(assignedTo);
+    }
     rules.push({
       ruleId: row.id,
       name: row.name,
-      fromOwner: row.createdBy,
+      fromOwner: shouldUpdateCreatedBy
+        ? row.createdBy
+        : (assignedTo ?? row.createdBy),
       reason,
       updatedAssignedTo: shouldUpdateAssignedTo,
       updatedHash,
@@ -507,7 +573,10 @@ export async function reassignPackOwner(
       names.length === 0
         ? []
         : await tx
-            .select({ createdBy: scheduleRules.createdBy })
+            .select({
+              createdBy: scheduleRules.createdBy,
+              template: scheduleRules.template,
+            })
             .from(scheduleRules)
             .where(
               and(
@@ -518,10 +587,13 @@ export async function reassignPackOwner(
             );
     return {
       rowHashes: version.rowHashes,
-      ownerIds: owners.map((o) => o.createdBy),
+      ownerIds: collectOwnerAndAssigneeIds(owners),
     };
   });
 
+  // Zitadel state is read before acquiring pg_advisory_xact_lock below so the DB lock is never
+  // held across external HTTP calls. A state change in that narrow window is acceptable for a
+  // manual operator tool; re-running the command picks it up.
   await assertOwnerIsTenantAdmin(tenantId, toUserId);
   const directory = await loadTenantOwnerDirectory(tenantId, precheck.ownerIds);
 

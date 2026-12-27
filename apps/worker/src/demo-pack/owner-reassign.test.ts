@@ -63,6 +63,7 @@ function makeTx() {
           const p = Promise.resolve(rows());
           return Object.assign(p, {
             limit: async () => rows(),
+            for: async () => rows(),
           });
         },
       }),
@@ -247,7 +248,7 @@ describe("listStalePackOwners", () => {
         ruleId: "r1",
         currentOwner: "[REDACTED]",
         reason: "erased",
-        assignedToMatchesOwner: false,
+        assignedToMatchesOwner: true,
       },
       {
         packId: PACK_ID,
@@ -261,6 +262,41 @@ describe("listStalePackOwners", () => {
     ]);
     // [REDACTED] must never trigger a Zitadel lookup.
     expect(mockReadUserState).not.toHaveBeenCalledWith("[REDACTED]");
+  });
+
+  it("throws when an explicit packId is not applied to the tenant", async () => {
+    mockState.versions = [];
+    await expect(
+      listStalePackOwners({ tenantId: TENANT_ID, packId: "typo-pack" }),
+    ).rejects.toThrow('solution pack "typo-pack" is not applied');
+  });
+
+  it("flags an active owner's rule when template.assignedTo is no longer active", async () => {
+    mockState.scheduleRows = [
+      makeRule({
+        id: "r-stale-assignee",
+        name: "Active Rule",
+        createdBy: NEW_OWNER,
+        template: {
+          title: "T",
+          due_days: 1,
+          remark: "R",
+          assignedTo: "inactive-admin",
+        },
+      }),
+    ];
+    const report = await listStalePackOwners({ tenantId: TENANT_ID });
+    expect(report.staleRows).toEqual([
+      {
+        packId: PACK_ID,
+        kind: "schedule_rule",
+        name: "Active Rule",
+        ruleId: "r-stale-assignee",
+        currentOwner: NEW_OWNER,
+        reason: "inactive",
+        assignedToMatchesOwner: true,
+      },
+    ]);
   });
 
   it("fails closed when Zitadel returns an incomplete role list", async () => {
@@ -450,6 +486,51 @@ describe("reassignPackOwner", () => {
         rowCount: 2,
         assignedToUpdatedCount: 2,
       },
+    });
+  });
+
+  it("moves template.assignedTo after user erasure redacted created_by to [REDACTED]", async () => {
+    const erasedRule = makeRule({
+      id: "rule-erased",
+      name: "Erased Rule",
+      createdBy: "[REDACTED]",
+      template: {
+        title: "Daily",
+        due_days: 1,
+        remark: "Scheduled",
+        assignedTo: "erased-old-sub",
+      },
+    });
+    mockState.versions = [
+      {
+        packId: PACK_ID,
+        rowHashes: {
+          "schedule_rule:Erased Rule": scheduleRuleContentHash(erasedRule),
+        },
+      },
+    ];
+    mockState.scheduleRows = [erasedRule];
+
+    const result = await reassignPackOwner({
+      tenantId: TENANT_ID,
+      packId: PACK_ID,
+      toUserId: NEW_OWNER,
+      actorSub: ACTOR_SUB,
+    });
+
+    expect(result.reassignedCount).toBe(1);
+    expect(result.assignedToUpdatedCount).toBe(1);
+    expect(result.fromOwners).toEqual(["[REDACTED]", "erased-old-sub"]);
+    expect(mockState.updatedScheduleSets[0]).toMatchObject({
+      createdBy: NEW_OWNER,
+      template: expect.objectContaining({ assignedTo: NEW_OWNER }),
+    });
+    expect(result.rules[0]).toMatchObject({
+      ruleId: "rule-erased",
+      fromOwner: "[REDACTED]",
+      reason: "erased",
+      updatedAssignedTo: true,
+      updatedHash: true,
     });
   });
 
