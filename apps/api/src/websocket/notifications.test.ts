@@ -17,8 +17,10 @@ const mockResolveTenantIdForAuth = vi.fn(
 );
 
 vi.mock("@platform/auth", () => ({
-  verifyJwt: (_token: string) => Promise.resolve(claims),
-  extractAuthContext: (c: { sub: string; roles?: string[] }) => ({
+  getIdentityProvider: () => ({
+    verify: { token: (_token: string) => Promise.resolve(claims) },
+  }),
+  authContextFromIdentity: (c: { sub: string; roles?: string[] }) => ({
     userId: c.sub,
     tenantId: "t-1",
     roles: c.roles ?? ["user"],

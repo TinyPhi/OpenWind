@@ -3,7 +3,7 @@ import { and, eq, gt, isNull, or, sql } from "drizzle-orm";
 import type { Context, Next, MiddlewareHandler } from "hono";
 import { apiKeys, registeredServices, withTenantContext } from "@platform/db";
 import { logger } from "@platform/logger";
-import { verifyJwtWithAudience, verifyJwtForIssuer } from "./jwks.js";
+import { getIdentityProvider } from "./identity-provider/index.js";
 import { ORG_ID_CLAIM } from "./claims.js";
 import type { AuthContext } from "./types.js";
 
@@ -50,14 +50,6 @@ export const ACTING_PERSON_TOKEN_MAX_AGE_MINUTES = 15;
 // unchanged when only that claim is present.
 const ORG_CLAIM_NAMES = [ORG_ID_CLAIM, "org_id"] as const;
 
-function extractOrgClaim(claims: Record<string, unknown>): string | undefined {
-  for (const name of ORG_CLAIM_NAMES) {
-    const value = claims[name];
-    if (typeof value === "string" && value) return value;
-  }
-  return undefined;
-}
-
 // docs/specs/third-party-key-external-org-mapping.md Phase 2 T6, per the
 // security review of Phase 1 (spec §B B3): a key with an external_issuer
 // mapping must resolve the org-claim NAME for that SPECIFIC issuer, not
@@ -86,15 +78,10 @@ function extractOrgClaim(claims: Record<string, unknown>): string | undefined {
 const ORG_CLAIM_NAME_BY_EXTERNAL_ISSUER: Record<string, string> = {};
 const DEFAULT_EXTERNAL_ORG_CLAIM_NAME = "org_id";
 
-function extractOrgClaimForExternalIssuer(
-  claims: Record<string, unknown>,
-  issuer: string,
-): string | undefined {
-  const claimName =
-    ORG_CLAIM_NAME_BY_EXTERNAL_ISSUER[issuer] ??
-    DEFAULT_EXTERNAL_ORG_CLAIM_NAME;
-  const value = claims[claimName];
-  return typeof value === "string" && value ? value : undefined;
+function orgClaimNameForExternalIssuer(issuer: string): string {
+  return (
+    ORG_CLAIM_NAME_BY_EXTERNAL_ISSUER[issuer] ?? DEFAULT_EXTERNAL_ORG_CLAIM_NAME
+  );
 }
 
 function unauthorized(c: Context): Response {
@@ -220,23 +207,31 @@ export const requireActingPerson = (): MiddlewareHandler =>
       // single hardcoded ZITADEL_ISSUER -- create.ts's validation (T5)
       // already guarantees externalIssuer/externalOrgId are set together
       // or not at all, so checking one implies the other here.
-      const claims = keyRow.externalIssuer
-        ? await verifyJwtForIssuer(
+      const { verify } = getIdentityProvider();
+      const identity = keyRow.externalIssuer
+        ? await verify.tokenForIssuer(
             personToken,
             keyRow.externalIssuer,
             keyRow.oidcClientId,
-            auth.tenantId,
+            {
+              tenantId: auth.tenantId,
+              organisationClaim: orgClaimNameForExternalIssuer(
+                keyRow.externalIssuer,
+              ),
+            },
           )
-        : await verifyJwtWithAudience(personToken, keyRow.oidcClientId);
-      if (!claims) {
+        : await verify.tokenForAudience(personToken, keyRow.oidcClientId, {
+            organisationClaim: ORG_CLAIM_NAMES,
+          });
+      if (!identity) {
         return unauthorized(c);
       }
 
       // Freshness check independent of Zitadel's own configured token
       // lifetime (spec R3) — a token otherwise perfectly valid but minted
       // too long ago is rejected here, not relied upon via `exp` alone.
-      const issuedAt = claims.iat;
-      if (typeof issuedAt !== "number") {
+      const { issuedAt } = identity;
+      if (issuedAt === null) {
         return unauthorized(c);
       }
       const ageSeconds = Date.now() / 1000 - issuedAt;
@@ -254,13 +249,11 @@ export const requireActingPerson = (): MiddlewareHandler =>
       // R3/T6: a key with an external mapping compares against ITS OWN
       // external_org_id instead, using the per-issuer claim-name lookup
       // (not the flat priority list) since a second real issuer is now in
-      // play — see extractOrgClaimForExternalIssuer's own comment.
+      // play — see orgClaimNameForExternalIssuer's own comment.
       const expectedOrgId = keyRow.externalIssuer
         ? keyRow.externalOrgId
         : auth.orgId;
-      const tokenOrgId = keyRow.externalIssuer
-        ? extractOrgClaimForExternalIssuer(claims, keyRow.externalIssuer)
-        : extractOrgClaim(claims);
+      const tokenOrgId = identity.organisationId ?? undefined;
       if (!tokenOrgId || tokenOrgId !== expectedOrgId) {
         // Deliberately omits apiKeyId/tokenOrgId from this log line — the
         // API key's own audit trail (create/rotate/revoke) already records
@@ -274,10 +267,7 @@ export const requireActingPerson = (): MiddlewareHandler =>
         return unauthorized(c);
       }
 
-      const userId = claims.sub;
-      if (!userId) {
-        return unauthorized(c);
-      }
+      const userId = identity.subject;
 
       // `service:` is reserved for registered services (#1473). A partner that
       // runs its own IdP controls `sub`, so without this a person could be
@@ -293,17 +283,10 @@ export const requireActingPerson = (): MiddlewareHandler =>
         return unauthorized(c);
       }
 
-      const displayName =
-        claims.name ??
-        ([claims.given_name, claims.family_name].filter(Boolean).join(" ") ||
-          null) ??
-        claims.email ??
-        userId;
-
       c.set("actingPerson", {
         userId,
-        email: claims.email ?? "",
-        displayName,
+        email: identity.email ?? "",
+        displayName: identity.displayName,
         orgId: tokenOrgId,
       });
 

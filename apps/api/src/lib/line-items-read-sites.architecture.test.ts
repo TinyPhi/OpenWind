@@ -48,6 +48,7 @@ const SITES: Record<string, Verdict> = {
   // Read the access list only (`__accessUsers`), through the shared helpers in workflow-engine's
   // entity-access.ts or inline, to decide who may see the record; the response never carries the fields.
   "apps/api/src/routes/entities/add-comment.ts": "audited",
+  "apps/api/src/routes/entities/add-comment-attachment.ts": "audited", // file ids only, via isFieldFile; returns the comment
   "apps/api/src/routes/entities/create-alert.ts": "audited",
   "apps/api/src/routes/entities/create-attachment.ts": "audited",
   "apps/api/src/routes/entities/get-access.ts": "audited",
