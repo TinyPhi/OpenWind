@@ -489,7 +489,6 @@ describe("updateEntity", () => {
     dbMock.select.mockReset();
     dbMock.select
       .mockReturnValueOnce(makeQueryBuilder(() => [instanceWithWorkflow]))
-      .mockReturnValueOnce(makeQueryBuilder(() => [{ copiedFields: [] }])) // copiedFields check
       .mockReturnValueOnce(makeQueryBuilder(() => [])) // isChildTicket: no
       .mockReturnValueOnce(makeQueryBuilder(() => [fakeEntityType]))
       .mockReturnValue(makeQueryBuilder(() => []));

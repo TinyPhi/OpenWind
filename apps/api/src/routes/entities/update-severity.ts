@@ -15,6 +15,7 @@ import {
 import { factory } from "./factory.js";
 import { handleEntityError } from "../../lib/handle-entity-error.js";
 import { assertRecordWorkflowAccess } from "../../lib/assert-record-workflow-access.js";
+import { applyInternalSourceVisibility } from "../third-party/source-block.js";
 
 const UpdateSeveritySchema = z.object({
   // Required, not optional — this route exists specifically to enforce
@@ -132,7 +133,7 @@ export const updateSeverityHandler = factory.createHandlers(
         );
       }
 
-      return c.json({ data: instance });
+      return c.json({ data: applyInternalSourceVisibility(instance, roles) });
     } catch (err) {
       return handleEntityError(c, err);
     }
