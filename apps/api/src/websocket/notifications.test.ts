@@ -87,10 +87,12 @@ vi.mock("@platform/db", () => ({
 // of the entityInstances row shape above.
 let accessGranted = true;
 let accessChecks = 0;
+// A test holds this open so later frames arrive while the first check is still running.
+let accessGate: Promise<void> = Promise.resolve();
 vi.mock("../lib/entity-access.js", () => ({
   hasEntityAccess: () => {
     accessChecks += 1;
-    return Promise.resolve(accessGranted);
+    return accessGate.then(() => accessGranted);
   },
 }));
 
@@ -415,11 +417,15 @@ describe("notifications websocket — access checks (#1686)", () => {
 
   it("starts one access check for a burst of the same ticket id", async () => {
     accessChecks = 0;
+    let release: () => void = () => {};
+    accessGate = new Promise((resolve) => (release = resolve));
     const ws = await connect();
     for (let i = 0; i < 15; i++)
       ws.send(JSON.stringify({ type: "subscribe_ticket", instanceId: "i-1" }));
     await new Promise((r) => setTimeout(r, 100));
     expect(accessChecks).toBe(1);
+    release();
+    accessGate = Promise.resolve();
     ws.close();
   });
 
