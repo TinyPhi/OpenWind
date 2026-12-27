@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull, or } from "drizzle-orm";
 import type { DbOrTx } from "@platform/db";
 import { entityInstances, entityTypes } from "@platform/db";
 
@@ -21,6 +21,7 @@ export async function buildRecordLink(
       and(
         eq(entityInstances.id, instanceId),
         eq(entityInstances.tenantId, tenantId),
+        or(eq(entityTypes.tenantId, tenantId), isNull(entityTypes.tenantId)),
       ),
     )
     .limit(1);

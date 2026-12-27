@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 
 vi.mock("@platform/db", () => ({
   entityInstances: { id: "id", tenantId: "tenant_id", entityTypeId: "type_id" },
-  entityTypes: { id: "id", name: "name" },
+  entityTypes: { id: "id", tenantId: "tenant_id", name: "name" },
 }));
 
 const { buildRecordLink } = await import("./record-link.js");

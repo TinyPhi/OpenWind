@@ -403,11 +403,12 @@ async function handleFailedJob(
         .returning({ type: notifications.type }),
     );
 
-    // The transaction that queued this job was rolled back: nothing to deliver or report.
+    // Usually the transaction that queued this job was rolled back, so there is nothing to
+    // deliver. A rule that is still not committed looks the same from here (#1695).
     if (!failedNotification) {
       logger.warn(
         { notificationId },
-        "Notification outbound: notification was never saved — nothing to send",
+        "Notification outbound: notification not found after the last attempt — not sent",
       );
       return;
     }
