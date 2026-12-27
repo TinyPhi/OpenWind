@@ -87,9 +87,11 @@ With these in place, an assignment to a team can resolve to whoever is on call.
   and notifications. Where a member's stored name is an e-mail address, "Member" and four characters are shown
   instead (in notification text, to every recipient). Text that people type is shown as written (comments, field
   values, alert notes and rule-written notifications), and notifications already sent keep their text.
+- **Settings → Data Register:** the flows that send personal data to endpoints your administrators installed, for
+  data-protection requests. Export it as CSV or JSON.
 - **API Keys:** create keys for other systems (name, scopes, expiry), see when each was last used, and **Revoke** one.
   An **API Access Logs** tab shows outside use.
-- **System Logs:** system activity and audit logs for your organisation, with a search box.
+- **System Logs:** system activity and audit logs for your organisation, newest first.
 - **Overview, Reporting and Analytics:** dashboards of workload, performance and trends. **Reporting** embeds detailed
   reports (**Explore Detailed Report →**) where reporting is switched on for your installation.
 
