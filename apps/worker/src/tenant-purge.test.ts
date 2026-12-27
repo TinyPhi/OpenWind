@@ -183,6 +183,8 @@ vi.mock("@platform/db", () => {
     "tenantMessagingCredentials",
     "tenantModuleVersions",
     "tenantPackVersions",
+    "outboundDataRegisterNotices",
+    "outboundDataRegisterEntries",
   ];
   return {
     ...Object.fromEntries(tableNames.map((name) => [name, { table: name }])),
@@ -626,6 +628,8 @@ describe("tenant-purge audit writes", () => {
       "update:scheduleRules",
       "delete:scheduleExecutions",
       "delete:savedViews",
+      "delete:outboundDataRegisterNotices",
+      "delete:outboundDataRegisterEntries",
     ]);
     // app_user cannot delete workflow events (migration 0147): only the maintenance context does.
     expect(writes.eventLog).toEqual(["delete:workflowEvents"]);

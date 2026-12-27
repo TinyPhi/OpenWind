@@ -7,6 +7,8 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NOTIFICATION_PUSH_CHANNEL } from "@platform/redis";
+import { resolveRecipients } from "./notification-recipients.js";
+import { buildNotificationContent } from "./notification-templates.js";
 
 let capturedProcessor:
   | ((job: {
@@ -52,6 +54,8 @@ const mockInsertValues = vi.fn().mockReturnValue({
 const workflowEventsTable = "workflow_events_table";
 const accessRequestsTable = "access_requests_table";
 let currentFromTable: unknown;
+let actorRow: { displayName: string } | null = null;
+let settingsRow: { visible: boolean } | null = null;
 let commentRow: {
   metadata: unknown;
   actorId: string;
@@ -80,6 +84,12 @@ const mockTx = {
     if (currentFromTable === accessRequestsTable) {
       return Promise.resolve(accessRequestRow ? [accessRequestRow] : []);
     }
+    if (currentFromTable === "tenant_users_table") {
+      return Promise.resolve(actorRow ? [actorRow] : []);
+    }
+    if (currentFromTable === "tenant_settings_table") {
+      return Promise.resolve(settingsRow ? [settingsRow] : []);
+    }
     return Promise.resolve([]);
   },
 };
@@ -91,6 +101,7 @@ vi.mock("@platform/db", () => ({
   notifications: "notifications_table",
   notificationRecipients: "notification_recipients_table",
   tenantUsers: "tenant_users_table",
+  tenantSettings: "tenant_settings_table",
   deadLetterEvents: "dead_letter_events_table",
   workflowEvents: workflowEventsTable,
   accessRequests: accessRequestsTable,
@@ -311,5 +322,45 @@ describe("notificationWorker processor — ticket-room live push (docs/specs/tic
       ([, body]) => typeof body === "string" && body.includes('"kind":"room"'),
     );
     expect(roomPush).toBeUndefined();
+  });
+});
+
+describe("notificationWorker processor — actor name while member details are hidden (#1701)", () => {
+  async function actorNameFor(displayName: string, visible: boolean) {
+    actorRow = { displayName };
+    settingsRow = { visible };
+    vi.mocked(resolveRecipients).mockResolvedValueOnce({
+      recipients: ["u-1"],
+      actorId: "user-000abcd",
+      instanceId: "i-1",
+      reason: "assigned",
+    });
+    vi.mocked(buildNotificationContent).mockClear();
+    await capturedProcessor?.({
+      data: {
+        outboxEventId: "evt-1701",
+        tenantId: "t-1",
+        eventType: "entity.assigned",
+        version: 1,
+        payload: { instanceId: "i-1" },
+      },
+    });
+    return vi.mocked(buildNotificationContent).mock.calls[0]?.[1].actorName;
+  }
+
+  it("replaces a name that is an address when details are hidden", async () => {
+    await expect(actorNameFor("priya@example.test", false)).resolves.toBe(
+      "Member abcd",
+    );
+  });
+
+  it("keeps the address when details are visible", async () => {
+    await expect(actorNameFor("priya@example.test", true)).resolves.toBe(
+      "priya@example.test",
+    );
+  });
+
+  it("keeps a real name when details are hidden", async () => {
+    await expect(actorNameFor("Priya Rao", false)).resolves.toBe("Priya Rao");
   });
 });

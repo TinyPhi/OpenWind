@@ -8,6 +8,8 @@ export interface AuthContext {
   email: string;
   displayName: string;
   orgId?: string | undefined;
+  /** How this identity authenticated. Allow-list checks for human-only routes require `"jwt"`. */
+  authMethod?: "jwt" | "api_key" | undefined;
 }
 
 /**
