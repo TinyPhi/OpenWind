@@ -326,18 +326,20 @@ export interface VersionRegisterEntryInput {
   tenantId: string;
   flowKind: RegisterFlowKind;
   flowId: string;
-  recipientName?: string;
-  recipientHosts?: readonly string[];
-  categories?: readonly string[];
+  /** Optional optimistic-concurrency guard: fails with 409 REGISTER_CONFLICT if the active row changed. */
+  expectedCurrentId?: string | undefined;
+  recipientName?: string | undefined;
+  recipientHosts?: readonly string[] | undefined;
+  categories?: readonly string[] | undefined;
   actorId: string;
   actorKind: RegisterActorKind;
-  legalBasis?: LegalBasisCode | null;
-  legalBasisNote?: string | null;
-  transferCountry?: string | null;
-  transferSafeguard?: string | null;
-  adminNote?: string | null;
-  connectorInstallationId?: string | null;
-  registeredServiceId?: string | null;
+  legalBasis?: LegalBasisCode | null | undefined;
+  legalBasisNote?: string | null | undefined;
+  transferCountry?: string | null | undefined;
+  transferSafeguard?: string | null | undefined;
+  adminNote?: string | null | undefined;
+  connectorInstallationId?: string | null | undefined;
+  registeredServiceId?: string | null | undefined;
 }
 
 /**
@@ -368,9 +370,24 @@ export async function versionRegisterEntry(
       "No active outbound data register entry found for this flow",
     );
   }
+  if (
+    input.expectedCurrentId !== undefined &&
+    current.id !== input.expectedCurrentId
+  ) {
+    throw new DataRegisterError(
+      "REGISTER_CONFLICT",
+      "Another concurrent change already superseded this entry",
+    );
+  }
+
+  // Drop categories no longer emitted by the catalog on the flow's next version (spec R4),
+  // unless the caller supplied an explicit list or dropping would leave zero categories.
+  const deprecated = new Set(deprecatedCategoriesForEntry(current.categories));
+  const kept = current.categories.filter((c) => !deprecated.has(c));
+  const defaultCategories = kept.length > 0 ? kept : current.categories;
 
   const categories = validateAndNormalizeCategories(
-    input.categories ?? current.categories,
+    input.categories ?? defaultCategories,
   );
   const recipientHosts = normalizeHosts(
     input.recipientHosts ?? current.recipientHosts,
@@ -594,11 +611,11 @@ export interface UpdateEntryDetailsInput {
   tenantId: string;
   entryId: string;
   actorUserId: string;
-  legalBasis: LegalBasisCode | null;
-  legalBasisNote: string | null;
-  transferCountry: string | null;
-  transferSafeguard: string | null;
-  adminNote: string | null;
+  legalBasis?: LegalBasisCode | null | undefined;
+  legalBasisNote?: string | null | undefined;
+  transferCountry?: string | null | undefined;
+  transferSafeguard?: string | null | undefined;
+  adminNote?: string | null | undefined;
 }
 
 /**
@@ -633,6 +650,7 @@ export async function updateEntryDetails(
     tenantId: input.tenantId,
     flowKind: existing.flowKind,
     flowId: existing.flowId,
+    expectedCurrentId: existing.id,
     actorId: input.actorUserId,
     actorKind: "user",
     legalBasis: input.legalBasis,

@@ -291,7 +291,7 @@ Concretely:
 ## Implementation status
 
 - #680 (merged 2026-09-28) is the first application of Decisions 1 and 3: `@modules/vendor-approval`,
-  `category: "optional"`, config only. Its live walk-through is still open (#691).
+  `category: "optional"`, config only. Its live walk-through passed and #691 closed on 2026-12-25.
 - There are no code or schema changes for this ADR itself. `MODULE_CATALOG` categories are
   unchanged. The #622 acceptance item "module-service.ts category updates (if any)" resolves to
   "none" unless a Deferred reclassification is later accepted.

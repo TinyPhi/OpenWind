@@ -14,6 +14,7 @@ let currentAuth: AuthContext = {
   roles: ["admin"],
   email: "admin@example.com",
   displayName: "Admin User",
+  authMethod: "jwt",
 };
 
 const listRegisterEntriesMock = vi.fn();
@@ -106,6 +107,7 @@ describe("outboundDataRegisterRouter", () => {
       roles: ["admin"],
       email: "admin@example.com",
       displayName: "Admin User",
+      authMethod: "jwt",
     };
   });
 
@@ -113,8 +115,24 @@ describe("outboundDataRegisterRouter", () => {
     const app = createTestApp();
     const unauthorizedIdentities: AuthContext[] = [
       { ...currentAuth, roles: ["agent"] },
-      { ...currentAuth, userId: "apikey:key-1", roles: ["admin"] },
-      { ...currentAuth, userId: "service:svc-1", roles: ["admin"] },
+      {
+        ...currentAuth,
+        userId: "apikey:key-1",
+        roles: ["admin"],
+        authMethod: "api_key",
+      },
+      {
+        ...currentAuth,
+        userId: "service:svc-1",
+        roles: ["admin"],
+        authMethod: undefined,
+      },
+      {
+        ...currentAuth,
+        userId: "future-machine-kind",
+        roles: ["admin"],
+        authMethod: undefined,
+      },
     ];
     const routes = [
       { method: "GET", path: "/outbound-data-register" },
@@ -245,5 +263,28 @@ describe("outboundDataRegisterRouter", () => {
       },
     );
     expect(res.status).toBe(400);
+  });
+
+  it("preserves omitted controller fields on partial details update", async () => {
+    updateEntryDetailsMock.mockResolvedValue({ id: ENTRY_ID });
+    const app = createTestApp();
+    const res = await app.request(
+      `/outbound-data-register/${ENTRY_ID}/details`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ adminNote: "updated note only" }),
+      },
+    );
+    expect(res.status).toBe(200);
+    const passed = updateEntryDetailsMock.mock.calls[0]?.[1] as Record<
+      string,
+      unknown
+    >;
+    expect(passed["adminNote"]).toBe("updated note only");
+    expect("legalBasis" in passed).toBe(false);
+    expect("legalBasisNote" in passed).toBe(false);
+    expect("transferCountry" in passed).toBe(false);
+    expect("transferSafeguard" in passed).toBe(false);
   });
 });

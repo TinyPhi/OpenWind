@@ -23,8 +23,8 @@ vi.mock("../lib/api.js", () => ({
 describe("OutboundDataRegisterSection", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    fetchWithAuthMock.mockImplementation((url: string) => {
-      if (url.includes("/notices")) {
+    fetchWithAuthMock.mockImplementation((url: unknown) => {
+      if (typeof url === "string" && url.includes("/notices")) {
         return Promise.resolve({
           data: [
             {

@@ -494,6 +494,11 @@ export interface TableCase {
   /** Computed cells expected per row (only the keys listed are compared). */
   expectRows: Array<Record<string, number | null>>;
   expectTotals: Record<string, number | null>;
+  /** Exact text per row and per total, for values a JS number cannot hold (#1338). */
+  expectExact?: {
+    rows: Array<Record<string, string | null>>;
+    totals: Record<string, string | null>;
+  };
 }
 
 const consignment: LineItemsConfig = {
@@ -635,6 +640,29 @@ export const TABLE_CASES: readonly TableCase[] = [
     expectRows: [{ amount: null }],
     expectTotals: { qty: 0, amount: 0 },
   },
+  {
+    name: "a total past 15 digits still equals the sum of its lines",
+    config: consignment,
+    rows: [
+      { qty: 1, unit_price: "1234567890123456.78" },
+      { qty: 1, unit_price: "0.01" },
+      { qty: 1, unit_price: "-0.02" },
+    ],
+    expectRows: [
+      { amount: Number("1234567890123456.78") },
+      { amount: 0.01 },
+      { amount: -0.02 },
+    ],
+    expectTotals: { qty: 3, amount: Number("1234567890123456.77") },
+    expectExact: {
+      rows: [
+        { amount: "1234567890123456.78" },
+        { amount: "0.01" },
+        { amount: "-0.02" },
+      ],
+      totals: { qty: "3", amount: "1234567890123456.77" },
+    },
+  },
 ];
 
 export interface ValidationCase {
@@ -709,7 +737,7 @@ export interface ConformanceReport {
 
 function sameCells(
   actual: Record<string, unknown>,
-  expected: Record<string, number | null>,
+  expected: Record<string, number | string | null>,
 ): boolean {
   return Object.entries(expected).every(([k, want]) => actual[k] === want);
 }
@@ -752,9 +780,16 @@ export function runConformance(): ConformanceReport {
     const totalsOk = Object.entries(c.expectTotals).every(
       ([k, want]) => result.totals[k] === want,
     );
-    if (!rowsOk || !totalsOk) {
+    const exactOk =
+      c.expectExact === undefined ||
+      (result.exact.rows.length === c.expectExact.rows.length &&
+        c.expectExact.rows.every((want, i) =>
+          sameCells(result.exact.rows[i] ?? {}, want),
+        ) &&
+        sameCells(result.exact.totals, c.expectExact.totals));
+    if (!rowsOk || !totalsOk || !exactOk) {
       failures.push(
-        `table: ${c.name}: got rows ${JSON.stringify(result.rows)} totals ${JSON.stringify(result.totals)}`,
+        `table: ${c.name}: got rows ${JSON.stringify(result.rows)} totals ${JSON.stringify(result.totals)} exact ${JSON.stringify(result.exact)}`,
       );
     }
   }

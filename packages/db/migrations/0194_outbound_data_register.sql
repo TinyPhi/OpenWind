@@ -1,5 +1,5 @@
 -- ============================================================
--- Migration: 0193_outbound_data_register
+-- Migration: 0194_outbound_data_register
 -- Integration contract T21 (#1599, docs/specs/outbound-personal-data-register.md):
 -- per-tenant outbound personal-data register entries and notice markers.
 -- ============================================================
@@ -24,8 +24,9 @@
 --   - connector_credentials is a small per-tenant install table (not in LARGE_TABLES);
 --     adding UNIQUE (tenant_id, id) is brief and guarded by lock_timeout.
 --   - outbound_data_register_entries and outbound_data_register_notices are new empty tables.
---   - admin_audit_log DROP/ADD CONSTRAINT ... NOT VALID + VALIDATE CONSTRAINT takes ACCESS
---     EXCLUSIVE for the scan; guarded by SET LOCAL lock_timeout = '5s' (same pattern as 0191).
+--   - admin_audit_log is not in LARGE_TABLES; DROP/ADD CONSTRAINT ... NOT VALID + VALIDATE
+--     CONSTRAINT takes ACCESS EXCLUSIVE for the scan, guarded by SET LOCAL lock_timeout = '5s'
+--     (same pattern as 0191).
 --
 -- analytics: excluded (compliance record of outbound flows; holds admin user ids; not a reporting source)
 
@@ -173,10 +174,14 @@ CREATE POLICY "tenant_write" ON "outbound_data_register_entries"
 
 -- Identity and retired-row immutability guard (copied from workflow_events_identity_guard, 0147).
 -- Must match REDACTED in apps/api/src/services/user-erasure.ts.
+-- Uses an allow-list copy of OLD for retired rows so any column added in the future is
+-- immutable on retired rows automatically (PR #1697 G-2).
 CREATE OR REPLACE FUNCTION "outbound_data_register_entries_guard"()
 RETURNS trigger
 LANGUAGE plpgsql
 AS $$
+DECLARE
+  allowed outbound_data_register_entries%ROWTYPE;
 BEGIN
   -- 1. created_by may only transition from a non-null 'user'-kind value to '[REDACTED]'.
   IF NEW.created_by IS DISTINCT FROM OLD.created_by THEN
@@ -190,46 +195,34 @@ BEGIN
     END IF;
   END IF;
 
-  -- 2. On an already-retired row, refuse every change except FK ON DELETE SET NULL
-  --    clearing connector_installation_id / registered_service_id, or user-erasure
-  --    redacting created_by / retired_by to '[REDACTED]'.
+  -- 2. On an already-retired row, allow ONLY:
+  --    - FK ON DELETE SET NULL clearing connector_installation_id / registered_service_id
+  --    - user-erasure redacting created_by / retired_by (when kind = 'user') to '[REDACTED]'
+  --    Every other column (including columns added later) must match OLD exactly.
   IF OLD.status = 'retired' THEN
-    IF NEW.retired_by IS DISTINCT FROM OLD.retired_by THEN
-      IF NOT (
-        OLD.retired_by_kind = 'user'
-        AND OLD.retired_by IS NOT NULL
-        AND NEW.retired_by = '[REDACTED]'
-      ) THEN
-        RAISE EXCEPTION 'outbound_data_register_entries.retired_by may only be redacted for user actors'
-          USING ERRCODE = '42501';
-      END IF;
+    allowed := OLD;
+
+    IF NEW.connector_installation_id IS NULL THEN
+      allowed.connector_installation_id := NULL;
     END IF;
 
-    IF NEW.id IS DISTINCT FROM OLD.id
-       OR NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
-       OR NEW.flow_kind IS DISTINCT FROM OLD.flow_kind
-       OR NEW.flow_id IS DISTINCT FROM OLD.flow_id
-       OR NEW.recipient_name IS DISTINCT FROM OLD.recipient_name
-       OR NEW.recipient_hosts IS DISTINCT FROM OLD.recipient_hosts
-       OR NEW.categories IS DISTINCT FROM OLD.categories
-       OR NEW.data_subjects IS DISTINCT FROM OLD.data_subjects
-       OR NEW.purpose IS DISTINCT FROM OLD.purpose
-       OR NEW.receiver_keeps_copy IS DISTINCT FROM OLD.receiver_keeps_copy
-       OR NEW.legal_basis IS DISTINCT FROM OLD.legal_basis
-       OR NEW.legal_basis_note IS DISTINCT FROM OLD.legal_basis_note
-       OR NEW.transfer_country IS DISTINCT FROM OLD.transfer_country
-       OR NEW.transfer_safeguard IS DISTINCT FROM OLD.transfer_safeguard
-       OR NEW.admin_note IS DISTINCT FROM OLD.admin_note
-       OR NEW.status IS DISTINCT FROM OLD.status
-       OR NEW.supersedes_id IS DISTINCT FROM OLD.supersedes_id
-       OR NEW.created_by_kind IS DISTINCT FROM OLD.created_by_kind
-       OR NEW.created_at IS DISTINCT FROM OLD.created_at
-       OR NEW.retired_by_kind IS DISTINCT FROM OLD.retired_by_kind
-       OR NEW.retired_at IS DISTINCT FROM OLD.retired_at
-       OR NEW.retire_reason IS DISTINCT FROM OLD.retire_reason
-       OR (NEW.connector_installation_id IS DISTINCT FROM OLD.connector_installation_id AND NEW.connector_installation_id IS NOT NULL)
-       OR (NEW.registered_service_id IS DISTINCT FROM OLD.registered_service_id AND NEW.registered_service_id IS NOT NULL)
-    THEN
+    IF NEW.registered_service_id IS NULL THEN
+      allowed.registered_service_id := NULL;
+    END IF;
+
+    IF OLD.created_by_kind = 'user'
+       AND OLD.created_by IS NOT NULL
+       AND NEW.created_by = '[REDACTED]' THEN
+      allowed.created_by := '[REDACTED]';
+    END IF;
+
+    IF OLD.retired_by_kind = 'user'
+       AND OLD.retired_by IS NOT NULL
+       AND NEW.retired_by = '[REDACTED]' THEN
+      allowed.retired_by := '[REDACTED]';
+    END IF;
+
+    IF NEW IS DISTINCT FROM allowed THEN
       RAISE EXCEPTION 'retired outbound_data_register_entries rows are immutable except for FK clearing and user erasure redaction'
         USING ERRCODE = '42501';
     END IF;
@@ -274,16 +267,21 @@ CREATE POLICY "tenant_write" ON "outbound_data_register_notices"
   USING      (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
   WITH CHECK (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
 
--- ── 3. Grants (no DELETE for app_user on entries; purge uses tenant_purge_role)
+-- ── 3. Grants (REVOKE default privileges first; docker/postgres/init/001_setup.sql
+--    grants app_user full rights on new tables by default — PR #1697 review #1)
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_user') THEN
+    EXECUTE 'REVOKE ALL ON outbound_data_register_entries FROM app_user';
     EXECUTE 'GRANT SELECT, INSERT ON outbound_data_register_entries TO app_user';
     EXECUTE 'GRANT UPDATE (status, retired_by, retired_by_kind, retired_at, retire_reason, created_by) ON outbound_data_register_entries TO app_user';
+    EXECUTE 'REVOKE ALL ON outbound_data_register_notices FROM app_user';
     EXECUTE 'GRANT SELECT, INSERT, DELETE ON outbound_data_register_notices TO app_user';
   END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'tenant_purge_role') THEN
+    EXECUTE 'REVOKE ALL ON outbound_data_register_entries FROM tenant_purge_role';
     EXECUTE 'GRANT SELECT, DELETE ON outbound_data_register_entries TO tenant_purge_role';
+    EXECUTE 'REVOKE ALL ON outbound_data_register_notices FROM tenant_purge_role';
     EXECUTE 'GRANT SELECT, DELETE ON outbound_data_register_notices TO tenant_purge_role';
   END IF;
 END

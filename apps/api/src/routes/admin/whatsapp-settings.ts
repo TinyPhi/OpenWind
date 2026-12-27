@@ -8,7 +8,9 @@
  *                                                (never the key: only that one is set)
  * PUT    /admin/whatsapp-settings              — turn it on or off; on needs credentials
  * PUT    /admin/whatsapp-settings/credentials  — save or replace the NMS key, sender
- *                                                number and template mapping
+ *                                                number and template mapping; when a key
+ *                                                was sent, also says how many users
+ *                                                already had WhatsApp on
  * DELETE /admin/whatsapp-settings/credentials  — remove them (turns WhatsApp off)
  *
  * Off = no WhatsApp alerts, no summaries and no consent pop-up for anyone in
@@ -24,6 +26,7 @@ import { logger } from "@platform/logger";
 import {
   WhatsAppCredentialsError,
   WhatsAppCredentialsInputSchema,
+  countWhatsAppConsents,
   encryptWhatsAppApiKey,
   getWhatsAppCredentialsMetadata,
   isWhatsAppEnabledForTenant,
@@ -50,6 +53,16 @@ interface WhatsAppSettingsResponse {
   serverAvailable: boolean;
   /** The saved settings without the key; null = none saved (WhatsApp unavailable). */
   credentials: WhatsAppCredentialsMetadata | null;
+}
+
+interface SaveCredentialsResponse extends WhatsAppSettingsResponse {
+  /**
+   * How many users had WhatsApp on before this key was saved; 0 when no key
+   * was sent. Their numbers are opted in at the project of the earlier key
+   * only. The server cannot tell whether the new key is for the same project,
+   * so the form warns the admin (#1407). A count only, never who they are.
+   */
+  consentsBeforeKey: number;
 }
 
 async function readSettings(
@@ -235,7 +248,15 @@ export const saveWhatsAppCredentialsHandler = factory.createHandlers(
             "credentials.created",
           );
         }
-        return { saved, data: await readSettings(tx, tenantId) };
+        // Consents outlive a removed key, so this also covers removing the
+        // credentials and adding them again ("created").
+        const data: SaveCredentialsResponse = {
+          ...(await readSettings(tx, tenantId)),
+          consentsBeforeKey: keyChanged
+            ? await countWhatsAppConsents(tx, tenantId)
+            : 0,
+        };
+        return { saved, data };
       });
     } catch (err) {
       if (err instanceof WhatsAppCredentialsError) {

@@ -105,14 +105,26 @@ export function Settings(): React.ReactElement {
   const [timezoneSaving, setTimezoneSaving] = useState(false);
   const [timezoneError, setTimezoneError] = useState<string | null>(null);
   const timezoneDirtyRef = useRef(false);
+  const [memberDetailsVisible, setMemberDetailsVisible] = useState(true);
+  const [memberDetailsSaving, setMemberDetailsSaving] = useState(false);
+  const [memberDetailsError, setMemberDetailsError] = useState<string | null>(
+    null,
+  );
 
   useEffect(() => {
     setTimezoneLoading(true);
     void fetchWithAuth(`${API_URL}/admin/tenant-settings`)
       .then((res) => {
+        const data = (
+          res as {
+            data?: {
+              defaultTimezone?: string | null;
+              memberDetailsVisible?: boolean;
+            };
+          }
+        ).data;
+        setMemberDetailsVisible(data?.memberDetailsVisible !== false);
         if (timezoneDirtyRef.current) return;
-        const data = (res as { data?: { defaultTimezone?: string | null } })
-          .data;
         setDefaultTimezone(data?.defaultTimezone ?? "");
       })
       .catch(() => {
@@ -120,6 +132,28 @@ export function Settings(): React.ReactElement {
       })
       .finally(() => setTimezoneLoading(false));
   }, []);
+
+  async function handleMemberDetailsChange(next: boolean): Promise<void> {
+    if (!isAdmin) return;
+    setMemberDetailsVisible(next);
+    setMemberDetailsSaving(true);
+    setMemberDetailsError(null);
+    try {
+      await fetchWithAuth(`${API_URL}/admin/tenant-settings`, {
+        method: "PATCH",
+        body: JSON.stringify({ memberDetailsVisible: next }),
+      });
+    } catch (err) {
+      setMemberDetailsVisible(!next);
+      setMemberDetailsError(
+        err instanceof Error
+          ? err.message
+          : t("settings.memberDetailsSaveFailed"),
+      );
+    } finally {
+      setMemberDetailsSaving(false);
+    }
+  }
 
   async function handleTimezoneChange(nextTz: string): Promise<void> {
     if (!isAdmin) return;
@@ -752,6 +786,36 @@ export function Settings(): React.ReactElement {
         {/* Organization — default timezone (#1158) */}
         {activeTab === "organization" && (
           <div className="settings-section-body">
+            {isAdmin && (
+              <div
+                className="settings-field"
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: "16px",
+                }}
+              >
+                <div className="settings-field-label">
+                  <span>{t("settings.memberDetails")}</span>
+                  <span className="settings-field-hint">
+                    {t("settings.memberDetailsHint")}
+                  </span>
+                  {memberDetailsError && (
+                    <span role="alert">{memberDetailsError}</span>
+                  )}
+                </div>
+                <input
+                  type="checkbox"
+                  aria-label={t("settings.memberDetails")}
+                  checked={memberDetailsVisible}
+                  disabled={timezoneLoading || memberDetailsSaving}
+                  onChange={(e) =>
+                    void handleMemberDetailsChange(e.target.checked)
+                  }
+                />
+              </div>
+            )}
             <div
               className="settings-field"
               style={{

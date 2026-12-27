@@ -222,6 +222,7 @@ export async function includeNoticeCategory(
       tenantId: input.tenantId,
       flowKind: notice.flowKind,
       flowId: notice.flowId,
+      expectedCurrentId: activeEntry.id,
       categories: nextCategories,
       actorId: input.actorUserId,
       actorKind: "user",
@@ -230,7 +231,7 @@ export async function includeNoticeCategory(
     if (!input.flowSnapshot) {
       throw new DataRegisterError(
         "ENTRY_NOT_FOUND",
-        "Flow has no active register entry; recipient details are required to create its first entry",
+        "Flow has no active register entry; recipient details must be resolved from the flow record",
       );
     }
     updatedEntry = await writeRegisterEntry(tx, {
@@ -248,14 +249,22 @@ export async function includeNoticeCategory(
     });
   }
 
-  await tx
+  const deleted = await tx
     .delete(outboundDataRegisterNotices)
     .where(
       and(
         eq(outboundDataRegisterNotices.tenantId, input.tenantId),
         eq(outboundDataRegisterNotices.id, notice.id),
       ),
+    )
+    .returning({ id: outboundDataRegisterNotices.id });
+
+  if (deleted.length === 0) {
+    throw new DataRegisterError(
+      "REGISTER_CONFLICT",
+      "Notice was already consumed by a concurrent request",
     );
+  }
 
   return updatedEntry;
 }

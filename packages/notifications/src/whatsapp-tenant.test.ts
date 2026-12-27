@@ -9,6 +9,7 @@ import {
   whatsAppSendablePhone,
   parseSummarySchedule,
   parseWhatsAppConsent,
+  parseWhatsAppConsentCount,
   parseWhatsAppOrgEnabled,
   summaryScheduleToCron,
 } from "./whatsapp-tenant.js";
@@ -165,6 +166,38 @@ describe("whatsAppSendablePhone", () => {
     };
     expect(whatsAppSendablePhone(config, "u")).toBe("+919876543210");
   });
+});
+
+describe("parseWhatsAppConsentCount (#1407)", () => {
+  const on = {
+    enabled: true,
+    phone: "+15550100001",
+    updatedAt: "2026-12-01T10:00:00.000Z",
+    policyVersion: DEFAULT_COMMUNICATION_POLICY.version,
+  };
+
+  it("counts only users who have WhatsApp on, also while the organisation has it off", () => {
+    expect(
+      parseWhatsAppConsentCount({
+        whatsapp_enabled: false,
+        whatsapp_consent: {
+          "u-on-1": on,
+          "u-on-2": { ...on, phone: "+15550100002" },
+          "u-withdrawn": { ...on, enabled: false, phone: null },
+          // Asked again by the sign-in pop-up, which opts them in anew.
+          "u-old-policy": { ...on, policyVersion: "1" },
+          "u-malformed": { enabled: "yes" },
+        },
+      }),
+    ).toBe(2);
+  });
+
+  it.each([[undefined], [{}], [{ whatsapp_consent: 5 }]])(
+    "is 0 for %o",
+    (config) => {
+      expect(parseWhatsAppConsentCount(config)).toBe(0);
+    },
+  );
 });
 
 describe("DEFAULT_COMMUNICATION_POLICY (ADR-025 OQ-1 (a))", () => {

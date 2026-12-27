@@ -21,14 +21,14 @@ type Vars = { Variables: { auth: AuthContext; requestId: string } };
 const factory = createFactory<Vars>();
 
 /**
- * Spec R3, R5, R6, Q-6: every register route requires a *person* with the
- * tenant `admin` role. `requireRole("admin")` alone also admits API keys
- * whose scopes include `"admin"` (`userId = "apikey:<id>"`), so this guard
- * explicitly rejects API keys and service keys with 403.
+ * Spec R3, R5, R6, Q-6 (PR #1697 G-1): every register route requires a *person*
+ * with the tenant `admin` role. Uses an allow-list (`authMethod === "jwt"`) so
+ * API keys, service keys, and any future non-person identity kind are rejected
+ * with 403.
  */
 const requireHumanAdmin = factory.createMiddleware(async (c, next) => {
-  const { userId } = c.get("auth");
-  if (userId.startsWith("apikey:") || userId.startsWith("service:")) {
+  const { authMethod } = c.get("auth");
+  if (authMethod !== "jwt") {
     return c.json(
       {
         error: "FORBIDDEN",
@@ -67,13 +67,6 @@ const UpdateDetailsBodySchema = z.object({
   transferCountry: z.string().max(200).nullable().optional(),
   transferSafeguard: z.string().max(200).nullable().optional(),
   adminNote: z.string().max(1000).nullable().optional(),
-});
-
-const IncludeNoticeBodySchema = z.object({
-  recipientName: z.string().trim().min(1).max(200),
-  recipientHosts: z.array(z.string().trim().min(1)).min(1),
-  connectorInstallationId: z.guid().nullable().optional(),
-  registeredServiceId: z.guid().nullable().optional(),
 });
 
 function toOptionalFlowKind(
@@ -182,6 +175,9 @@ outboundDataRegisterRouter.get(
 );
 
 // ── POST /outbound-data-register/notices/:noticeId/include ────────────────────
+// Recipient details are never accepted from the HTTP caller (PR #1697 review #4):
+// creating a flow's first entry derives them server-side from the flow row once
+// event subscriptions (#1237) and write-back connectors (#368) are wired.
 outboundDataRegisterRouter.post(
   "/notices/:noticeId/include",
   requireAuth(),
@@ -192,51 +188,11 @@ outboundDataRegisterRouter.post(
     const { tenantId, userId } = c.get("auth");
     const { noticeId } = c.req.valid("param");
 
-    // Body is optional: required only when including a notice for a flow with no existing entry.
-    const rawBody = await c.req.text();
-    let parsedBody: z.infer<typeof IncludeNoticeBodySchema> | undefined;
-    if (rawBody.trim().length > 0) {
-      let json: unknown;
-      try {
-        json = JSON.parse(rawBody);
-      } catch {
-        return c.json(
-          { error: "VALIDATION_ERROR", message: "Invalid JSON body" },
-          400,
-        );
-      }
-      const result = IncludeNoticeBodySchema.safeParse(json);
-      if (!result.success) {
-        return c.json(
-          {
-            error: "VALIDATION_ERROR",
-            message: "Request validation failed",
-            fields: result.error.issues.map((e) => ({
-              field: e.path.join("."),
-              code: e.code,
-              message: e.message,
-            })),
-          },
-          400,
-        );
-      }
-      parsedBody = result.data;
-    }
-
     const updated = await withTenantContext(tenantId, (tx) =>
       includeNoticeCategory(tx, {
         tenantId,
         noticeId,
         actorUserId: userId,
-        flowSnapshot: parsedBody
-          ? {
-              recipientName: parsedBody.recipientName,
-              recipientHosts: parsedBody.recipientHosts,
-              connectorInstallationId:
-                parsedBody.connectorInstallationId ?? null,
-              registeredServiceId: parsedBody.registeredServiceId ?? null,
-            }
-          : undefined,
       }),
     );
 
@@ -285,11 +241,17 @@ outboundDataRegisterRouter.post(
         tenantId,
         entryId: id,
         actorUserId: userId,
-        legalBasis: body.legalBasis ?? null,
-        legalBasisNote: body.legalBasisNote ?? null,
-        transferCountry: body.transferCountry ?? null,
-        transferSafeguard: body.transferSafeguard ?? null,
-        adminNote: body.adminNote ?? null,
+        ...(body.legalBasis !== undefined && { legalBasis: body.legalBasis }),
+        ...(body.legalBasisNote !== undefined && {
+          legalBasisNote: body.legalBasisNote,
+        }),
+        ...(body.transferCountry !== undefined && {
+          transferCountry: body.transferCountry,
+        }),
+        ...(body.transferSafeguard !== undefined && {
+          transferSafeguard: body.transferSafeguard,
+        }),
+        ...(body.adminNote !== undefined && { adminNote: body.adminNote }),
       }),
     );
 

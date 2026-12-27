@@ -291,7 +291,8 @@ export function OutboundDataRegisterSection(): React.ReactElement {
                   {t("dataRegister.noticeLine", {
                     category: n.category,
                     flowKind: n.flowKind,
-                  })}
+                  })}{" "}
+                  <code style={{ fontSize: 12 }}>{n.flowId}</code>
                 </span>
                 <button
                   type="button"

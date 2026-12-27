@@ -33,13 +33,16 @@ const router = new Hono<Vars>();
 router.use("*", requireAuth(db));
 
 const UserIdParamSchema = z.object({ userId: z.string().min(1) });
+import { hidesMemberDetails, namesOnly } from "../lib/member-details.js";
 
 const importer = new ZitadelOrgSourceImporter();
 
 router.get("/tree", async (c) => {
   const auth = c.get("auth");
   const tree = await getOrgTree(auth.tenantId);
-  return c.json({ data: tree });
+  return c.json({
+    data: (await hidesMemberDetails(auth)) ? namesOnly(tree) : tree,
+  });
 });
 
 router.get(
@@ -49,7 +52,9 @@ router.get(
     const auth = c.get("auth");
     const { userId } = c.req.valid("param");
     const chain = await getChainToRoot(auth.tenantId, userId);
-    return c.json({ data: chain });
+    return c.json({
+      data: (await hidesMemberDetails(auth)) ? namesOnly(chain) : chain,
+    });
   },
 );
 
@@ -60,7 +65,9 @@ router.get(
     const auth = c.get("auth");
     const { userId } = c.req.valid("param");
     const levels = await getReportsByLevel(auth.tenantId, userId);
-    return c.json({ data: levels });
+    return c.json({
+      data: (await hidesMemberDetails(auth)) ? namesOnly(levels) : levels,
+    });
   },
 );
 

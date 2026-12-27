@@ -10,6 +10,7 @@ import {
   boundDashboardScope,
   buildScopedDashboardSections,
 } from "./view-builder.js";
+import { memberNameFilter } from "../../lib/member-details.js";
 
 // "View as subordinate" (docs/specs/my-org-view.md R9): a manager sees a report's own
 // dashboard, read-only -- the same ticket pipeline My View uses, pointed at :userId.
@@ -45,7 +46,11 @@ export const teamMemberViewHandler = factory.createHandlers(
         savedViews: [],
         pendingApprovals: { items: [], totalQualifying: 0 },
       };
-      const targetUser = { userId: targetUserId, name: target.name };
+      const safeName = await memberNameFilter(c.get("auth"), [target.name]);
+      const targetUser = {
+        userId: targetUserId,
+        name: safeName(target.name, targetUserId),
+      };
 
       const resolvedIds = await resolveUserScopedEntityIds(
         tenantId,

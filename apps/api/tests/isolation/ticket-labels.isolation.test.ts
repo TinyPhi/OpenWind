@@ -7,6 +7,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { eq, and, inArray, sql } from "drizzle-orm";
+import { Hono } from "hono";
 import {
   db,
   withTenantContext,
@@ -15,7 +16,11 @@ import {
   entityTypes,
   entityInstances,
   tenants,
+  adminAuditLog,
 } from "@platform/db";
+import type { AuthContext } from "@platform/auth";
+import { createLabelHandler } from "../../src/routes/entities/create-label.js";
+import { deleteLabelHandler } from "../../src/routes/entities/delete-label.js";
 
 const TENANT_A = "aaaaaaaa-7777-4000-a000-000000000001";
 const TENANT_B = "bbbbbbbb-7777-4000-b000-000000000002";
@@ -202,5 +207,88 @@ describe("ticket_labels — cross-tenant WRITE isolation", () => {
           eq(ticketLabels.labelId, labelBId),
         ),
       );
+  });
+});
+
+describe("ticket label routes", () => {
+  function appFor(tenantId: string, userId: string) {
+    const app = new Hono<{ Variables: { auth: AuthContext } }>();
+    app.use("*", async (c, next) => {
+      c.set("auth", {
+        tenantId,
+        userId,
+        roles: ["agent"],
+        email: "test@example.com",
+      });
+      await next();
+    });
+    app.post("/entities/:id/labels", ...createLabelHandler);
+    app.delete("/entities/:id/labels/:labelId", ...deleteLabelHandler);
+    return app;
+  }
+
+  // The unit tests mock writeAuditEntry, so only a real database shows whether the audit row is
+  // accepted: admin_audit_log.resource_id is a uuid column.
+  it("assigns and removes a label, audits both on the ticket, and refuses another tenant", async () => {
+    const [label] = await db
+      .insert(labels)
+      .values({
+        tenantId: TENANT_A,
+        name: "route-test",
+        color: "#e11d48",
+        createdBy: USER_A,
+      })
+      .returning({ id: labels.id });
+    const labelId = label!.id;
+    const appA = appFor(TENANT_A, USER_A);
+    const appB = appFor(TENANT_B, USER_B);
+    const assign = {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ labelId }),
+    };
+    const labelPath = `/entities/${ticketAId}/labels/${labelId}`;
+
+    expect(
+      (await appB.request(`/entities/${ticketAId}/labels`, assign)).status,
+    ).toBe(404);
+    expect(
+      (await appA.request(`/entities/${ticketAId}/labels`, assign)).status,
+    ).toBe(201);
+    expect((await appB.request(labelPath, { method: "DELETE" })).status).toBe(
+      404,
+    );
+    expect((await appA.request(labelPath, { method: "DELETE" })).status).toBe(
+      204,
+    );
+
+    const audit = await db
+      .select({
+        tenantId: adminAuditLog.tenantId,
+        action: adminAuditLog.action,
+        before: adminAuditLog.beforeSnapshot,
+        after: adminAuditLog.afterSnapshot,
+      })
+      .from(adminAuditLog)
+      .where(
+        and(
+          eq(adminAuditLog.resourceType, "ticket_label"),
+          eq(adminAuditLog.resourceId, ticketAId),
+        ),
+      );
+    const snapshot = { ticketInstanceId: ticketAId, labelId };
+    expect(audit).toHaveLength(2);
+    expect(audit).toContainEqual({
+      tenantId: TENANT_A,
+      action: "label.assigned",
+      before: null,
+      after: snapshot,
+    });
+    expect(audit).toContainEqual({
+      tenantId: TENANT_A,
+      action: "label.removed",
+      before: snapshot,
+      after: null,
+    });
   });
 });

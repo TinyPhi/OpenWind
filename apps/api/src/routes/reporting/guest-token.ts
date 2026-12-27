@@ -267,6 +267,15 @@ export const guestTokenHandler = factory.createHandlers(
         { err, tenantId, dashboard, durationMs: Date.now() - startedAt },
         "reporting: Superset call failed",
       );
+      // No Superset is expected here, so say so. Only after a failed call: a
+      // local stack may run Superset without setting SUPERSET_DEPLOYMENT. Not
+      // a 5xx, because the web app shows an error toast for those.
+      if (env.SUPERSET_DEPLOYMENT === "off") {
+        return c.json(
+          { error: "REPORTING_DISABLED", message: "Reporting is turned off" },
+          409,
+        );
+      }
       // Flat, identical message on every failure path. No host, status code or
       // service-account identity reaches the browser — a detailed error here
       // would describe the internal topology to an unauthenticated-ish surface.

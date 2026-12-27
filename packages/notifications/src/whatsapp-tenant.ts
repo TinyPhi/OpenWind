@@ -208,6 +208,24 @@ export async function getWhatsAppRecipientIds(
   );
 }
 
+/** How many users have WhatsApp on: agreed to the current policy, with a number. */
+export function parseWhatsAppConsentCount(config: unknown): number {
+  return Object.keys(consentMap(config)).filter(
+    (userId) => whatsAppSendablePhone(config, userId) !== null,
+  ).length;
+}
+
+/**
+ * How many users have WhatsApp on, whatever the organisation switch says: a
+ * switch that is off keeps their consent. Only a number, never who they are.
+ */
+export async function countWhatsAppConsents(
+  db: DbOrTx,
+  tenantId: string,
+): Promise<number> {
+  return parseWhatsAppConsentCount(await readConfig(db, tenantId, false));
+}
+
 /**
  * Everything the flush job needs at send time for one user: the number to
  * use (null = do not send: the organisation turned WhatsApp off, or the user

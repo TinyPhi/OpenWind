@@ -9,6 +9,7 @@ import {
   buildScopedDashboardSections,
   buildTeamMembersSection,
 } from "./view-builder.js";
+import { maskMemberNames } from "../../lib/member-details.js";
 
 // My Org View (docs/specs/my-org-view.md). The caller's own tickets plus every direct and
 // indirect report's, using the same ticket predicate My View uses (scoped-access.ts) -- only
@@ -68,6 +69,7 @@ export const orgViewHandler = factory.createHandlers(
       const nameByUserId = new Map<string, string>(
         members.map((m) => [m.userId, m.name]),
       );
+      await maskMemberNames(c.get("auth"), nameByUserId);
       nameByUserId.set(userId, displayName);
 
       const resolvedIds = await resolveUserScopedEntityIds(

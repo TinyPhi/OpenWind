@@ -26,6 +26,7 @@ import {
   batchLookupPerformerNames,
   toOriginDisplay,
 } from "../../lib/resolve-origin-display.js";
+import { maskMemberNames } from "../../lib/member-details.js";
 
 // M-1: hard cap on the primary query — this endpoint aggregates across
 // parents/children/workflow-summary rather than a single cursor-paginated
@@ -318,6 +319,7 @@ export const myTicketsHandler = factory.createHandlers(
         batchLookupApplicationNames(tenantId, accessibleRows),
         batchLookupPerformerNames(accessibleRows),
       ]);
+      await maskMemberNames(c.get("auth"), performerNameByUserId);
 
       // ── Step 5: split into parents and children, compute access reasons ────
       const parentTickets = [];

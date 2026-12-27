@@ -102,4 +102,14 @@ describe("TicketLabelsPanel", () => {
       ),
     );
   });
+
+  it("shows a plain user the labels only, and never asks for the label list (#1679)", async () => {
+    mockFetchWithAuth.mockResolvedValueOnce({ data: [ASSIGNED_LABEL] });
+    render(<TicketLabelsPanel ticketId="ticket-1" canManage={false} />);
+
+    await waitFor(() => expect(screen.getByText("Urgent")).toBeTruthy());
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(mockFetchWithAuth).toHaveBeenCalledTimes(1);
+    expect(mockFetchWithAuth).not.toHaveBeenCalledWith("/api/admin/labels");
+  });
 });

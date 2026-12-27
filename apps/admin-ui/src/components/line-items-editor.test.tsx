@@ -20,7 +20,7 @@ import {
 import en from "../locales/en/common.json";
 import indexCss from "../index.css?inline";
 import { LineItemsEditor } from "./line-items-editor.js";
-import { LineItemsView } from "./line-items-view.js";
+import { LineItemsView, type LineItemsReadValue } from "./line-items-view.js";
 
 const i18n = i18next.createInstance();
 await i18n.use(initReactI18next).init({
@@ -184,6 +184,23 @@ describe("LineItemsEditor", () => {
     expect(server.totals["amount"]).toBe(9600.3);
   });
 
+  it("shows every digit of a long computed cell and total (#1338)", () => {
+    editor([
+      { id: "a", code: "A", qty: "1", price: "1234567890123456.78" },
+      { id: "b", code: "B", qty: "1", price: "0.01" },
+      { id: "c", code: "C", qty: "-3", price: "3333333333333333.33" },
+    ]);
+    const cells = [...document.querySelectorAll("output")];
+    expect(cells.map((c) => c.textContent)).toEqual([
+      "1,234,567,890,123,456.78",
+      "0.01",
+      "-9,999,999,999,999,999.99",
+    ]);
+    expect(screen.getByText("Billed").nextSibling?.textContent).toBe(
+      "-8,765,432,109,876,543.20",
+    );
+  });
+
   it("points an error at the row and column, and marks the input invalid", () => {
     const rows: StoredRow[] = [{ id: "a", qty: "1.5" }];
     const errors = validateRows(config, rows);
@@ -287,6 +304,63 @@ describe("LineItemsView", () => {
       ),
     );
     expect(screen.queryByText("Old column")).toBeNull();
+  });
+
+  describe("with values a JS number cannot hold (#1338)", () => {
+    const stored = [
+      { id: "a", code: "A", qty: "1", price: "1234567890123456.78" },
+      { id: "b", code: "B", qty: "1", price: "0.01" },
+    ];
+    // What the API sends after JSON: the stored cells as text, computed cells and totals as numbers.
+    const server = computeTable(config, stored);
+    const long = JSON.parse(
+      JSON.stringify({
+        rev: 1,
+        rows: server.rows,
+        rowCount: server.rowCount,
+        totals: server.totals,
+      }),
+    ) as LineItemsReadValue;
+    const billed = (): string | null | undefined =>
+      screen.getByText("Billed").nextSibling?.textContent;
+
+    it("shows every digit of the computed cells and the totals", () => {
+      render(wrap(<LineItemsView config={config} value={long} />));
+      const rows = document.querySelectorAll(".line-items-list li");
+      expect(rows[0]?.lastElementChild?.textContent).toContain(
+        "Amount1,234,567,890,123,456.78",
+      );
+      expect(billed()).toBe("1,234,567,890,123,456.79");
+    });
+
+    it("compares the stored amount with the total to the last digit", () => {
+      const at = (amount: string): React.ReactElement =>
+        wrap(
+          <LineItemsView
+            config={config}
+            value={long}
+            prefilled={{ stored: amount, total: "amount" }}
+          />,
+        );
+      const { rerender } = render(at("1234567890123456.78"));
+      expect(screen.getByRole("note").textContent).toBe(
+        "The stored amount 1,234,567,890,123,456.78 differs from the items total 1,234,567,890,123,456.79",
+      );
+      rerender(at("1234567890123456.790"));
+      expect(screen.queryByRole("note")).toBeNull();
+    });
+
+    it("keeps the server's value where its own rows do not give the same number", () => {
+      render(
+        wrap(
+          <LineItemsView
+            config={config}
+            value={{ ...long, totals: { qty: 2, amount: 500 } }}
+          />,
+        ),
+      );
+      expect(billed()).toBe("500.00");
+    });
   });
 });
 

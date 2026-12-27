@@ -206,6 +206,23 @@ describe("outbound personal-data register — real Postgres isolation & invarian
       }),
     );
 
+    // Verify effective privileges directly, independent of which role ran the migration
+    const [privs] = await db.execute<{
+      can_delete: boolean;
+      can_update_recipient: boolean;
+      can_update_created_by: boolean;
+    }>(sql`
+      SELECT
+        has_table_privilege('app_user', 'outbound_data_register_entries', 'DELETE') AS can_delete,
+        has_column_privilege('app_user', 'outbound_data_register_entries', 'recipient_name', 'UPDATE') AS can_update_recipient,
+        has_column_privilege('app_user', 'outbound_data_register_entries', 'created_by', 'UPDATE') AS can_update_created_by
+    `);
+    expect(privs).toEqual({
+      can_delete: false,
+      can_update_recipient: false,
+      can_update_created_by: true,
+    });
+
     // app_user cannot DELETE entries
     await expect(
       withTenantContext(tenantAId, (tx) =>

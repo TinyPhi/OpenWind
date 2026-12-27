@@ -1357,7 +1357,14 @@
       "idx": 193,
       "version": "7",
       "when": 1796169600000,
-      "tag": "0193_outbound_data_register",
+      "tag": "0193_tenant_settings_member_details_visible",
+      "breakpoints": false
+    },
+    {
+      "idx": 194,
+      "version": "7",
+      "when": 1796256000000,
+      "tag": "0194_outbound_data_register",
       "breakpoints": false
     }
   ]
