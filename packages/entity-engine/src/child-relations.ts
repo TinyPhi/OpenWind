@@ -8,6 +8,8 @@ import {
   outboxEvents,
 } from "@platform/db";
 import {
+  afterCursor,
+  cursorTime,
   encodeCursor,
   decodeCursor,
   DEFAULT_PAGE_SIZE,
@@ -817,12 +819,16 @@ export async function listChildInstances(
         isNull(entityRelations.deletedAt),
         ...(decoded
           ? [
-              sql`(${entityRelations.createdAt}, ${entityRelations.id}) > (${decoded.createdAt.toISOString()}::timestamptz, ${decoded.id})`,
+              afterCursor(
+                entityRelations.createdAt,
+                entityRelations.id,
+                decoded,
+              ),
             ]
           : []),
       ),
     )
-    .orderBy(entityRelations.createdAt, entityRelations.id)
+    .orderBy(cursorTime(entityRelations.createdAt), entityRelations.id)
     .limit(limit + 1);
 
   const hasMore = relRows.length > limit;

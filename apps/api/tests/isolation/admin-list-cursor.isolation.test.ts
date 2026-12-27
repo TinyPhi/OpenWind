@@ -1,6 +1,7 @@
 /**
  * The admin lists that page oldest first (labels, services, teams, notification
- * policies, schedule rules) must not repeat the cursor's own row on the next
+ * policies, schedule rules), and the engine's lists of sub-tasks, linked
+ * tickets and record types, must not repeat the cursor's own row on the next
  * page. created_at keeps microseconds; a cursor cut to milliseconds sorts
  * before its own row.
  *
@@ -14,12 +15,19 @@ import {
   db,
   tenants,
   entityTypes,
+  entityInstances,
+  entityRelations,
   labels,
   services,
   teams,
   notificationPolicies,
   scheduleRules,
 } from "@platform/db";
+import {
+  listChildInstances,
+  listEntityTypes,
+  listRelations,
+} from "@platform/entity-engine";
 import type { AuthContext } from "@platform/auth";
 import { labelsRouter } from "../../src/routes/admin/labels.js";
 import { servicesRouter } from "../../src/routes/admin/services.js";
@@ -28,6 +36,7 @@ import { notificationPoliciesRouter } from "../../src/routes/admin/notification-
 import { scheduleRulesRouter } from "../../src/routes/admin/schedule-rules.js";
 
 const TENANT = "aaaaaaaa-7777-4000-a000-000000000037";
+const MODULE = "aaaaaaaa-7777-4000-a000-000000000038";
 
 const app = new Hono<{ Variables: { auth: AuthContext } }>();
 app.use("*", async (c, next) => {
@@ -105,6 +114,9 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  await db.delete(entityRelations).where(eq(entityRelations.tenantId, TENANT));
+  await db.delete(entityInstances).where(eq(entityInstances.tenantId, TENANT));
+  await db.delete(entityTypes).where(eq(entityTypes.tenantId, TENANT));
   for (const table of [
     labels,
     services,
@@ -141,6 +153,95 @@ describe.each([
       cursor = body.meta.nextCursor;
       if (cursor === null) break;
     }
+    expect(seen).toHaveLength(3);
+    expect(new Set(seen).size).toBe(3);
+  });
+});
+
+type Page = { data: { id: string }[]; nextCursor: string | null };
+
+/** Reads page by page, one row at a time; the page cap ends a list that never does. */
+async function readAll(
+  list: (cursor: string | undefined) => Promise<Page>,
+): Promise<string[]> {
+  const seen: string[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < 50; page++) {
+    const { data, nextCursor } = await list(cursor);
+    seen.push(...data.map((r) => r.id));
+    if (nextCursor === null) return seen;
+    cursor = nextCursor;
+  }
+  throw new Error("the list never ended");
+}
+
+describe("entity-engine lists", () => {
+  let parentId: string;
+
+  beforeAll(async () => {
+    const instances = await db
+      .insert(entityInstances)
+      .values(
+        [0, 1, 2, 3].map(() => ({
+          tenantId: TENANT,
+          entityTypeId,
+          fields: {},
+          createdBy: "u-test",
+        })),
+      )
+      .returning({ id: entityInstances.id });
+    const [parent, ...others] = instances;
+    if (!parent) throw new Error("record insert failed");
+    parentId = parent.id;
+    await db.insert(entityRelations).values(
+      ["parent_of", "references"].flatMap((relationType) =>
+        others.map((other, i) => ({
+          tenantId: TENANT,
+          fromInstanceId: parentId,
+          toInstanceId: other.id,
+          relationType,
+          createdAt: rows[i]?.common.createdAt,
+        })),
+      ),
+    );
+    await db.insert(entityTypes).values(
+      rows.map((r, i) => ({
+        tenantId: TENANT,
+        name: `cursor_type_${i}`,
+        plural: `cursor_types_${i}`,
+        moduleId: MODULE,
+        createdAt: r.common.createdAt,
+      })),
+    );
+  });
+
+  it.each([
+    [
+      "sub-tasks",
+      (cursor?: string) =>
+        listChildInstances(db, TENANT, parentId, { limit: 1, cursor }),
+    ],
+    [
+      "linked tickets",
+      (cursor?: string) =>
+        listRelations(db, TENANT, parentId, {
+          relationType: "references",
+          direction: "from",
+          limit: 1,
+          cursor,
+        }),
+    ],
+    [
+      "record types",
+      (cursor?: string) =>
+        listEntityTypes(db, TENANT, {
+          moduleId: MODULE,
+          limit: 1,
+          cursor,
+        }),
+    ],
+  ])("lists every row of %s once, page by page", async (_name, list) => {
+    const seen = await readAll(list);
     expect(seen).toHaveLength(3);
     expect(new Set(seen).size).toBe(3);
   });
