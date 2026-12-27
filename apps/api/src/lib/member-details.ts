@@ -18,7 +18,8 @@ export async function hidesMemberDetails(auth: AuthContext): Promise<boolean> {
 
 /** A name that is really an address is replaced: it would give away what is being hidden. */
 export function safeMemberName(name: string, userId: string): string {
-  return name.includes("@") ? `Member ${userId.slice(-4)}` : name;
+  if (!name.includes("@")) return name;
+  return userId ? `Member ${userId.slice(-4)}` : "A member";
 }
 
 /**
