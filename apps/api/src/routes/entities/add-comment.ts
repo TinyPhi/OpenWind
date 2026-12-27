@@ -17,6 +17,7 @@ import { isNull } from "drizzle-orm";
 import { listOrgUsers } from "../../lib/zitadel-management.js";
 import { resolveTenantMembers } from "../../lib/ensure-user-refs.js";
 import { getWorkflow, isWorkflowAdmin } from "@platform/workflow-engine";
+import { isFieldFile } from "../../lib/is-field-file.js";
 import { factory } from "./factory.js";
 import { handleEntityError } from "../../lib/handle-entity-error.js";
 import { auditTicketAccessDenied } from "../../lib/audit-ticket-denial.js";
@@ -62,6 +63,7 @@ export const addCommentHandler = factory.createHandlers(
           assignedTo: entityInstances.assignedTo,
           createdBy: entityInstances.createdBy,
           fields: entityInstances.fields,
+          entityTypeId: entityInstances.entityTypeId,
         })
         .from(entityInstances)
         .where(
@@ -169,6 +171,19 @@ export const addCommentHandler = factory.createHandlers(
             {
               error: "FILE_BELONGS_TO_OTHER_ENTITY",
               message: "File is attached to a different record",
+            },
+            409,
+          );
+        }
+        if (
+          await withTenantContext(tenantId, (tx) =>
+            isFieldFile(tx, tenantId, instance, fileId),
+          )
+        ) {
+          return c.json(
+            {
+              error: "FILE_IS_A_FIELD_VALUE",
+              message: "This file is already a value of the record",
             },
             409,
           );
