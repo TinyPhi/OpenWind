@@ -80,6 +80,7 @@ vi.mock("@platform/audit", () => ({
 const mockCounterAdd = vi.fn();
 const mockDurationRecord = vi.fn();
 vi.mock("@platform/telemetry", () => ({
+  currentTraceparent: () => undefined,
   oncallResolutionsTotal: {
     add: (...args: unknown[]) => mockCounterAdd(...args),
   },

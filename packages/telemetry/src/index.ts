@@ -25,4 +25,5 @@ export {
   getSerializedMetrics,
 } from "./metrics.js";
 export { Queue, Worker } from "./bullmq.js";
+export { currentTraceparent, runWithTraceparent } from "./trace-context.js";
 export { startErrorTracking, captureException } from "./errors.js";

@@ -2,6 +2,7 @@ import { sql, inArray } from "drizzle-orm";
 import { db, outboxEvents, setOutboxSweeperRole } from "@platform/db";
 import { logger } from "@platform/logger";
 import { OUTBOUND_HANDOFF_EVENT } from "@platform/automation-engine";
+import { runWithTraceparent } from "@platform/telemetry";
 import { automationQueue, notifyOutboundQueue } from "./queues.js";
 
 const BATCH_SIZE = 100;
@@ -69,13 +70,16 @@ async function tick(): Promise<void> {
         rows.map((row) => {
           if (row.event_type === OUTBOUND_HANDOFF_EVENT) {
             // Written by requestOutboundHandoff, so the payload has this shape.
-            const { notificationId } = row.payload as {
+            const { notificationId, traceparent } = row.payload as {
               notificationId: string;
+              traceparent?: string;
             };
-            return notifyOutboundQueue.add(
-              "dispatch",
-              { notificationId, tenantId: row.tenant_id },
-              { jobId: notificationId },
+            return runWithTraceparent(traceparent, () =>
+              notifyOutboundQueue.add(
+                "dispatch",
+                { notificationId, tenantId: row.tenant_id },
+                { jobId: notificationId },
+              ),
             );
           }
           return automationQueue.add(
