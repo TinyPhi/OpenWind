@@ -62,4 +62,16 @@ describe("fetchAllPages", () => {
       "Request failed (500)",
     );
   });
+
+  it("stops when the server returns the same page again", async () => {
+    mockFetchWithAuth.mockResolvedValue({
+      data: [{ id: "a" }, { id: "b" }],
+      meta: { nextCursor: "b" },
+    });
+
+    await expect(fetchAllPages("/admin/teams")).rejects.toThrow(
+      "makes no progress",
+    );
+    expect(mockFetchWithAuth).toHaveBeenCalledTimes(2);
+  });
 });
