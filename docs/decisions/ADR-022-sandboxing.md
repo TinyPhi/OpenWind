@@ -9,7 +9,7 @@ code involved), ADR-013 (unified rate-limiting strategy), `docs/specs/multi-org-
 spec this ADR unblocks).
 **Supersedes:** —
 **Superseded by:** —
-**Amended by:** Amendment 1 (2026-12-08) and Amendment 2 (2026-12-23, accepted 2026-12-23), at the end of this document
+**Amended by:** Amendment 1 (2026-12-08), Amendment 2 (2026-12-23, accepted 2026-12-23) and Amendment 3 (2026-12-27, accepted 2026-12-27), at the end of this document
 
 ---
 
@@ -444,3 +444,52 @@ The lint refuses an outbound action (a webhook or a connector call) in a solutio
 **Q-2: is the lint, together with code review in a private repository, enough for a production tenant?** Status: answered (owner, 2026-12-23). No. Add a dry run and a second reviewer before the first production apply, as Decision 5 now says.
 
 **Q-3: what may a later version of a pack do to rows an earlier version created, and how is a bad pack backed out?** Status: answered (owner, 2026-12-23). A later version may update a row by its stable key when the row is unchanged since apply and refuses otherwise; a bad pack is backed out by a new version that switches its rules off, as Decision 3 says.
+
+---
+
+## Amendment 3 (2026-12-27): moving a solution pack's configuration to a new owner
+
+**Status:** Accepted (2026-12-27, abmish, as this ADR's accepter ([Who accepts](README.md#who-accepts));
+[comment on #1711](https://github.com/TinyPhi/OpenWind/pull/1711#issuecomment-8122942045)). It records abmish's decision of 2026-12-27 on
+[#1540](https://github.com/TinyPhi/OpenWind/issues/1540#issuecomment-8117954044). The commands it describes were built
+in #1696.
+
+**Amends:** Amendment 2, Decision 4, which names an owner at apply time and says nothing about what happens when that
+person leaves.
+
+### Context
+
+A solution pack's rows are owned by the tenant admin named at apply time. ADR-017 Decision 5 needs a schedule rule's
+`created_by` to stay active in the tenant, so when that admin is deactivated, locked, erased or loses the admin role,
+the rule stops creating tickets.
+
+### Decision 1 — Ownership moves only by an explicit platform command
+
+`demo:reassign-owner <pack-id> --tenant <uuid> --to <userId> --actor <sub or email>`, with `--dry-run`, run by platform
+staff. `demo:stale-owners` lists what needs it and changes nothing. Deactivation and erasure move nothing by
+themselves, and neither does a later `demo:apply --owner`: choosing a new owner is an authority decision.
+
+### Decision 2 — Only pack-managed schedule rules move, for now
+
+The command moves `created_by`, and a `template.assignedTo` that names the old owner or a person who can no longer be
+assigned. It includes rules the tenant has edited, because ownership is not content; the stored content hash is
+updated only for unedited rules, so an edited rule stays flagged for later pack versions. Teams, services, on-call
+schedules and automation rules are not moved. Rows outside the pack are never touched.
+
+### Decision 3 — A named, active tenant admin, or nothing
+
+The new owner must be a member of the tenant, an active account and hold the admin role. With no owner named the
+command refuses; it never picks another admin. It refuses a sandbox. Each reassignment writes
+`pack.owner_reassigned` to the tenant's `admin_audit_log` and to the platform audit log.
+
+### Decision 4 — `tenant_pack_versions.applied_by` stays as history
+
+A reassignment does not change it. It holds a user id, so per-user erasure redacts it (built in #1714). Ids of people
+erased before that are #1715.
+
+### Consequences
+
+- Nothing is moved until someone runs the command, so a tenant whose owner left has rules that fail until then.
+- Pack rules are found by name. A rule the tenant has renamed is not listed or moved.
+- Ownership of other kinds of pack row is decided when one is found to depend on an active owner.
+- Erasing a person still leaves their user id in a rule's `template.assignedTo`. That gap is #1713.

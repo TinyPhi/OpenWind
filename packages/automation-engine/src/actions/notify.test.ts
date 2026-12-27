@@ -16,26 +16,13 @@ let outboundEnabled = true;
 vi.mock("@platform/db", () => ({
   notifications: "notifications_table",
   notificationRecipients: "notification_recipients_table",
+  outboxEvents: "outbox_events_table",
   isOutboundNotificationsEnabled: () => Promise.resolve(outboundEnabled),
 }));
 
 const mockLoggerWarn = vi.fn();
 vi.mock("@platform/logger", () => ({
   logger: { info: vi.fn(), warn: mockLoggerWarn, error: vi.fn() },
-}));
-
-const mockQueueAdd = vi.fn().mockResolvedValue(undefined);
-const mockQueueClose = vi.fn().mockResolvedValue(undefined);
-vi.mock("bullmq", () => ({
-  Queue: class {
-    add(...args: unknown[]) {
-      return mockQueueAdd(...args);
-    }
-    close(...args: unknown[]) {
-      return mockQueueClose(...args);
-    }
-  },
-  Worker: class {},
 }));
 
 vi.mock("../ssrf-guard.js", () => ({
@@ -49,6 +36,9 @@ vi.mock("@platform/config", () => ({
   },
 }));
 
+const handoffs = () =>
+  insertedRows.filter((r) => r.table === "outbox_events_table");
+
 const { executeNotifyAction } = await import("./notify.js");
 
 const EVENT = {} as TriggerEvent;
@@ -58,7 +48,6 @@ const EXEC_ID = "exec-bbb";
 describe("executeNotifyAction", () => {
   beforeEach(() => {
     insertedRows.length = 0;
-    mockQueueAdd.mockClear();
     outboundEnabled = true;
   });
 
@@ -76,7 +65,7 @@ describe("executeNotifyAction", () => {
       payload: { title: "Custom title", body: "Custom body", link: "/x" },
     } as never);
 
-    expect(insertedRows).toHaveLength(2);
+    expect(insertedRows).toHaveLength(3);
     expect(insertedRows[0]?.table).toBe("notifications_table");
     expect(insertedRows[0]?.values).toMatchObject({
       tenantId: "t-1",
@@ -102,7 +91,6 @@ describe("executeNotifyAction", () => {
       "exec-attempt-1",
       EVENT,
       { recipientId: "u-target" } as never,
-      undefined,
       OUTBOX_ID,
     );
     const idFirst = (insertedRows[0]?.values as { id?: string })?.id;
@@ -116,7 +104,6 @@ describe("executeNotifyAction", () => {
       "exec-attempt-2",
       EVENT,
       { recipientId: "u-target" } as never,
-      undefined,
       OUTBOX_ID,
     );
     const idSecond = (insertedRows[0]?.values as { id?: string })?.id;
@@ -153,7 +140,6 @@ describe("executeNotifyAction", () => {
       EXEC_ID,
       EVENT,
       { recipientId: "u-target" } as never,
-      undefined,
       "outbox-evt-aaa",
     );
     const idA = (insertedRows[0]?.values as { id?: string })?.id;
@@ -166,7 +152,6 @@ describe("executeNotifyAction", () => {
       EXEC_ID,
       EVENT,
       { recipientId: "u-target" } as never,
-      undefined,
       "outbox-evt-bbb",
     );
     const idB = (insertedRows[0]?.values as { id?: string })?.id;
@@ -186,48 +171,29 @@ describe("executeNotifyAction", () => {
     });
   });
 
-  it("enqueues the outbound handoff job when a redis connection is provided", async () => {
-    await executeNotifyAction(
-      dbMock as never,
-      "t-1",
-      RULE_ID,
-      EXEC_ID,
-      EVENT,
-      { recipientId: "u-target" } as never,
-      {} as never,
-    );
-
-    expect(mockQueueAdd).toHaveBeenCalledWith(
-      "dispatch",
-      expect.objectContaining({ tenantId: "t-1" }),
-      expect.objectContaining({ jobId: expect.any(String), attempts: 3 }),
-    );
-    // Vijit review, PR #597 G1: same Queue-leak fix applied to notify.ts as
-    // resolve-oncall.ts's backup notification path.
-    expect(mockQueueClose).toHaveBeenCalledTimes(1);
-  });
-
-  it("does not enqueue an outbound job when no redis connection is provided", async () => {
+  it("asks for the outbound handoff with an outbox row for this notification (#1695)", async () => {
     await executeNotifyAction(dbMock as never, "t-1", RULE_ID, EXEC_ID, EVENT, {
       recipientId: "u-target",
     } as never);
 
-    expect(mockQueueAdd).not.toHaveBeenCalled();
+    expect(handoffs()).toHaveLength(1);
+    expect(handoffs()[0]?.values).toMatchObject({
+      tenantId: "t-1",
+      eventType: "notification.outbound_requested",
+      payload: {
+        notificationId: (insertedRows[0]?.values as { id: string }).id,
+      },
+      notifiedDeliveredAt: expect.any(Date),
+    });
   });
 
-  it("does not enqueue an outbound job when the global kill switch is disabled, but still delivers in-app", async () => {
+  it("asks for no handoff when the global kill switch is disabled, but still delivers in-app", async () => {
     outboundEnabled = false;
-    await executeNotifyAction(
-      dbMock as never,
-      "t-1",
-      RULE_ID,
-      EXEC_ID,
-      EVENT,
-      { recipientId: "u-target" } as never,
-      {} as never,
-    );
+    await executeNotifyAction(dbMock as never, "t-1", RULE_ID, EXEC_ID, EVENT, {
+      recipientId: "u-target",
+    } as never);
 
-    expect(mockQueueAdd).not.toHaveBeenCalled();
+    expect(handoffs()).toHaveLength(0);
     expect(insertedRows).toHaveLength(2);
   });
 

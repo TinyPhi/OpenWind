@@ -58,7 +58,12 @@ import {
   workflows,
 } from "@platform/db";
 
-type UserColumnSpec = { key: string; array?: true };
+type UserColumnSpec = {
+  key: string;
+  array?: true;
+  /** The id may be any value inside this jsonb column. */
+  jsonValue?: true;
+};
 
 type SectionSpec = {
   /** Key of the section's rows in the bundle. */
@@ -487,7 +492,7 @@ function buildSectionList(): readonly SectionSpec[] {
         "createdBy",
         "createdAt",
       ],
-      userColumns: [{ key: "createdBy" }],
+      userColumns: [{ key: "createdBy" }, { key: "template", jsonValue: true }],
       orderBy: "id",
     },
     {
@@ -612,6 +617,8 @@ export const USER_DATA_EXPORT_EXCLUDED_COLUMNS: Readonly<
     "recipient list on an alert authored by someone else; the alert is that author's record (alerts the subject created are collected via ticket_alerts.created_by)",
   "workflow_events.triggered_by":
     "not a user reference: holds the trigger type ('user', 'automation', 'api', 'system'); the author is workflow_events.actor_id",
+  "workflow_transitions.service_permitted_cleared_by":
+    "workflow-definition config actor column recording which admin cleared service_permitted on a transition when switching its outcome to deciding; redacted on erasure and not personal data about the subject",
   "sandbox_provisioning_jobs.requested_by":
     "platform_admin who requested provisioning, not a tenant member; the table is platform-level and holds no tenant data",
 };
@@ -655,6 +662,9 @@ async function selectSection(
   const matches = spec.userColumns.map((u) => {
     const col = all[u.key];
     if (!col) throw new Error(`user-data export: ${spec.name} lacks ${u.key}`);
+    if (u.jsonValue) {
+      return sql`jsonb_path_exists(${col}, '$.** ? (@ == $id)', jsonb_build_object('id', ${userId}::text))`;
+    }
     return u.array ? sql`${userId} = ANY(${col})` : eq(col, userId);
   });
   const run = (q: DbOrTx): Promise<Record<string, unknown>[]> =>

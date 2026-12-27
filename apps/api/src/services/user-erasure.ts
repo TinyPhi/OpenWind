@@ -14,6 +14,7 @@ import {
   entityInstanceTags,
   workflows,
   workflowEvents,
+  workflowTransitions,
   attachments,
   files,
   idempotencyKeys,
@@ -39,6 +40,10 @@ import type { EntityField } from "@platform/entity-engine";
 import { compactTeamPositions } from "@platform/teams";
 import { removeWhatsAppUserEntries } from "@platform/notifications";
 import { logger } from "@platform/logger";
+import {
+  eraseFromScheduleTemplates,
+  lockTenantPacks,
+} from "./erase-template-assignee.js";
 
 const REDACTED = "[REDACTED]";
 
@@ -94,6 +99,7 @@ export const USER_REFERENCE_COLUMNS_HANDLED: readonly string[] = [
   // retired_by does not match USER_REFERENCE_PATTERN; listed here by hand (spec R8).
   "outbound_data_register_entries.retired_by",
   "tenant_pack_versions.applied_by",
+  "workflow_transitions.service_permitted_cleared_by",
 ];
 
 /** User-reference columns deliberately left untouched, with the reason. */
@@ -557,6 +563,15 @@ export async function eraseUserFromTenant(
         eq(connectorCredentials.disabledBy, targetUserId),
       ),
     );
+  await tx
+    .update(workflowTransitions)
+    .set({ servicePermittedClearedBy: REDACTED })
+    .where(
+      and(
+        eq(workflowTransitions.tenantId, tenantId),
+        eq(workflowTransitions.servicePermittedClearedBy, targetUserId),
+      ),
+    );
   // Bookkeeping only (who last saved the organisation's WhatsApp provider
   // settings, ADR-025); nulled, the row itself belongs to the organisation.
   await tx
@@ -710,6 +725,8 @@ export async function eraseUserFromTenant(
       ),
     );
 
+  await lockTenantPacks(tx, tenantId);
+
   // ADR-017 Decision 5: a rule whose creator is gone logs failed executions
   // until an admin reassigns created_by — the accepted behaviour for an
   // inactive creator, which is what an erased creator is.
@@ -722,6 +739,8 @@ export async function eraseUserFromTenant(
         eq(scheduleRules.createdBy, targetUserId),
       ),
     );
+
+  await eraseFromScheduleTemplates(tx, tenantId, targetUserId, REDACTED);
 
   // #1540: who applied a pack is kept as history, without the user id.
   await tx

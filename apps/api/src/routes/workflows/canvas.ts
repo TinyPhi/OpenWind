@@ -8,9 +8,11 @@ import {
   assertStateNotNamedByRule,
   assertStatesNotOccupied,
   lockStatesForDelete,
+  findServicePermittedInvalid,
   findServicePermittedTerminal,
   getWorkflow,
   isWorkflowAdmin,
+  throwServicePermittedDeciding,
   throwServicePermittedTerminal,
 } from "@platform/workflow-engine";
 import { logger } from "@platform/logger";
@@ -314,18 +316,30 @@ export const canvasSaveHandler = factory.createHandlers(
           servicePermitted?: boolean | undefined;
         }): boolean =>
           t.servicePermitted ?? priorById.get(t.id)?.servicePermitted ?? false;
+        const servicePermittedCandidates = [
+          ...newTransitions,
+          ...existingTransitions,
+        ].map((t) => ({
+          id: t.id.startsWith(NEW_PREFIX) ? null : t.id,
+          fromState: t.fromState,
+          toState: t.toState,
+          label: t.label || null,
+          servicePermitted: servicePermittedOf(t),
+          outcome: priorById.get(t.id)?.outcome ?? null,
+        }));
         const flaggedIntoTerminal = findServicePermittedTerminal(
-          [...newTransitions, ...existingTransitions].map((t) => ({
-            id: t.id.startsWith(NEW_PREFIX) ? null : t.id,
-            fromState: t.fromState,
-            toState: t.toState,
-            label: t.label || null,
-            servicePermitted: servicePermittedOf(t),
-          })),
+          servicePermittedCandidates,
           terminalAfterSave,
         );
         if (flaggedIntoTerminal.length > 0) {
           throwServicePermittedTerminal(flaggedIntoTerminal);
+        }
+        const flaggedDeciding = findServicePermittedInvalid(
+          servicePermittedCandidates,
+          terminalAfterSave,
+        );
+        if (flaggedDeciding.length > 0) {
+          throwServicePermittedDeciding(flaggedDeciding);
         }
 
         if (deletedTransitionIds.length > 0) {

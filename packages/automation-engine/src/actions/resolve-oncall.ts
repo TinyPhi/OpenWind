@@ -17,14 +17,13 @@ import {
 import { getWorkflowByEntityTypeId } from "@platform/workflow-engine";
 import { writeAuditEntry } from "@platform/audit";
 import {
-  Queue,
   oncallResolutionsTotal,
   oncallResolutionDurationSeconds,
 } from "@platform/telemetry";
 import { logger } from "@platform/logger";
 import type { TriggerEvent } from "../event-schemas.js";
 import type { ResolveOncallConfig } from "../types.js";
-import { OUTBOUND_RETRY } from "./outbound-handoff.js";
+import { requestOutboundHandoff } from "./outbound-handoff.js";
 import { postOncallComment } from "./post-oncall-comment.js";
 import { buildRecordLink } from "./record-link.js";
 
@@ -462,24 +461,8 @@ export async function executeResolveOncallAction(
       })
       .onConflictDoNothing();
 
-    if (redis && (await isOutboundNotificationsEnabled())) {
-      const queue = new Queue("notify-outbound", { connection: redis });
-      try {
-        await queue
-          .add(
-            "dispatch",
-            { notificationId, tenantId },
-            { jobId: notificationId, ...OUTBOUND_RETRY },
-          )
-          .catch((err: unknown) => {
-            logger.error(
-              { err, tenantId, notificationId },
-              "Automation: failed to enqueue backup on-call notification outbound handoff",
-            );
-          });
-      } finally {
-        await queue.close();
-      }
+    if (await isOutboundNotificationsEnabled()) {
+      await requestOutboundHandoff(db, tenantId, notificationId);
     }
   }
 

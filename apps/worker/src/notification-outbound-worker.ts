@@ -233,9 +233,9 @@ export const notificationOutboundWorker = new Worker<OutboundJobData>(
     );
 
     if (claimed.length === 0) {
-      // No claim means "already sent" or "not there yet": automation actions queue this job
-      // inside a transaction that may still be open, or that commits between the claim and this
-      // read. Only "sent" is done; anything else fails, so BullMQ retries.
+      // No claim means "already sent", or a row this read cannot account for. Only "sent" is
+      // done; anything else fails, so BullMQ retries. Automation actions queue this job after
+      // their commit (#1695), so for them a missing row means it was since removed.
       const [existing] = await withTenantContext(tenantId, (tx) =>
         tx
           .select({ outboundStatus: notifications.outboundStatus })
@@ -403,8 +403,7 @@ async function handleFailedJob(
         .returning({ type: notifications.type }),
     );
 
-    // Usually the transaction that queued this job was rolled back, so there is nothing to
-    // deliver. A rule that is still not committed looks the same from here (#1695).
+    // The row is not there, so there is nothing to deliver.
     if (!failedNotification) {
       logger.warn(
         { notificationId },

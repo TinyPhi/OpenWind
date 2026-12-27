@@ -7,7 +7,6 @@
  * routes use (TeamFieldsSchema, ServiceFieldsSchema, OnCallLabelSchema, ScheduleRuleFieldsSchema,
  * TemplateSchema) and the shared checks (assertMinFireInterval, validateScheduleRuleRefs) (#1300).
  */
-import { createHash } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
 import type { z } from "zod";
 import { env } from "@platform/config";
@@ -26,7 +25,11 @@ import {
   TemplateSchema,
   validateScheduleRuleRefs,
   type Template,
+  scheduleRuleContentHash,
+  stableContentHash,
 } from "@platform/scheduler";
+
+export { scheduleRuleContentHash, stableContentHash };
 import {
   OnCallLabelSchema,
   replaceTeamMembers,
@@ -122,49 +125,6 @@ export function trackOrphanedRows(
     tracking.orphanedRows.push({ kind, name: hashKey.slice(sep + 1) });
     tracking.nextHashes[hashKey] = hash;
   }
-}
-
-function canonicalize(value: unknown): unknown {
-  if (value === null || value === undefined) return value;
-  if (value instanceof Date) return value.toISOString();
-  if (Array.isArray(value)) return value.map(canonicalize);
-  if (typeof value === "object") {
-    const sorted: Record<string, unknown> = {};
-    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
-      sorted[key] = canonicalize((value as Record<string, unknown>)[key]);
-    }
-    return sorted;
-  }
-  return value;
-}
-
-/** Deterministic SHA-256 hash of a config row's content (catches same-second 1-field edits). */
-export function stableContentHash(value: unknown): string {
-  return createHash("sha256")
-    .update(JSON.stringify(canonicalize(value)) || "")
-    .digest("hex");
-}
-
-export function scheduleRuleContentHash(row: {
-  description: string | null;
-  cronExpr: string;
-  timezone: string;
-  entityTypeId: string;
-  workflowId: string | null;
-  template: unknown;
-  status: string;
-  catchUp: boolean;
-}): string {
-  return stableContentHash({
-    description: row.description,
-    cronExpr: row.cronExpr,
-    timezone: row.timezone,
-    entityTypeId: row.entityTypeId,
-    workflowId: row.workflowId,
-    template: row.template,
-    status: row.status,
-    catchUp: row.catchUp,
-  });
 }
 
 export function automationRuleContentHash(row: {

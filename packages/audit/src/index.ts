@@ -258,7 +258,10 @@ export type AuditAction =
   // #1599, contract T21 — outbound personal-data register version written or retired.
   // Migration 0195 extends the DB CHECK constraint in the same commit.
   | "data_register.entry_written"
-  | "data_register.entry_retired";
+  | "data_register.entry_retired"
+  // #1592, transition-outcomes — outcome set, changed, or cleared on a transition.
+  // Migration 0196 extends the DB CHECK constraint in the same commit.
+  | "workflow.transition_outcome_updated";
 
 export type AuditEntryInput = {
   tenantId: string;

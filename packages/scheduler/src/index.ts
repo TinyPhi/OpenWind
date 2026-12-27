@@ -21,6 +21,7 @@ export {
 } from "./rules-below-floor.js";
 export { ScheduleRuleFieldsSchema } from "./rule-fields.js";
 export { isValidTimezone } from "./timezone.js";
+export { scheduleRuleContentHash, stableContentHash } from "./content-hash.js";
 export {
   TemplateSchema,
   buildTemplateVariables,

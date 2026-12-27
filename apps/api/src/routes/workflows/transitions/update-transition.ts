@@ -4,6 +4,7 @@ import { requireAuth, requireRole } from "@platform/auth";
 import { workflowTransitions, withTenantContext } from "@platform/db";
 import { and, eq } from "drizzle-orm";
 import {
+  TRANSITION_OUTCOMES,
   assertWorkflowOwned,
   updateWorkflowTransition,
 } from "@platform/workflow-engine";
@@ -22,7 +23,10 @@ import {
   sameJson,
   sameMembers,
 } from "../../../lib/audit-workflow-access.js";
-import { auditServicePermittedChanges } from "../../../lib/audit-definition-edits.js";
+import {
+  auditServicePermittedChanges,
+  auditTransitionOutcomeChanges,
+} from "../../../lib/audit-definition-edits.js";
 
 const UpdateTransitionSchema = z.object({
   label: z.string().max(200).nullable().optional(),
@@ -31,6 +35,7 @@ const UpdateTransitionSchema = z.object({
   requiresComment: z.boolean().optional(),
   requiresFields: z.array(z.string()).optional(),
   servicePermitted: z.boolean().optional(),
+  outcome: z.enum(TRANSITION_OUTCOMES).nullable().optional(),
 });
 
 export const updateTransitionHandler = factory.createHandlers(
@@ -101,9 +106,16 @@ export const updateTransitionHandler = factory.createHandlers(
         // Read before the write so the audit entry has the old value; ownership is asserted by
         // updateWorkflowTransition, and nothing read here is returned to the caller.
         let priorServicePermitted: boolean | undefined;
-        if (input.servicePermitted !== undefined) {
+        let priorOutcome: string | null | undefined;
+        if (
+          input.servicePermitted !== undefined ||
+          input.outcome !== undefined
+        ) {
           const [prior] = await tx
-            .select({ servicePermitted: workflowTransitions.servicePermitted })
+            .select({
+              servicePermitted: workflowTransitions.servicePermitted,
+              outcome: workflowTransitions.outcome,
+            })
             .from(workflowTransitions)
             .where(
               and(
@@ -114,6 +126,7 @@ export const updateTransitionHandler = factory.createHandlers(
             )
             .limit(1);
           priorServicePermitted = prior?.servicePermitted;
+          priorOutcome = prior?.outcome ?? null;
         }
         const updated = await updateWorkflowTransition(
           tx,
@@ -128,6 +141,7 @@ export const updateTransitionHandler = factory.createHandlers(
             requiresComment: input.requiresComment,
             requiresFields: input.requiresFields,
             servicePermitted: input.servicePermitted,
+            outcome: input.outcome,
           },
         );
         if (before) {
@@ -158,6 +172,22 @@ export const updateTransitionHandler = factory.createHandlers(
                 toState: updated.toState,
                 before: priorServicePermitted,
                 after: updated.servicePermitted,
+              },
+            ],
+          });
+        }
+        if (priorOutcome !== undefined && input.outcome !== undefined) {
+          await auditTransitionOutcomeChanges(tx, {
+            tenantId,
+            actorId: auth.userId,
+            workflowId,
+            changes: [
+              {
+                transitionId,
+                fromState: updated.fromState,
+                toState: updated.toState,
+                before: priorOutcome,
+                after: updated.outcome,
               },
             ],
           });
