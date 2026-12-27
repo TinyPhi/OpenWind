@@ -35,5 +35,6 @@ export {
   WRITE_BACK_MAX_STATE_LENGTH,
   WRITE_BACK_MAX_LINK_LENGTH,
   WriteBackPayloadSchema,
+  assertWriteBackAction,
   assertWriteBackOutputSchema,
 } from "./write-back.js";
