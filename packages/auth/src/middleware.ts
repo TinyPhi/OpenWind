@@ -440,9 +440,8 @@ async function resolvePlatformAdmin(
   }
 
   let platformAdmin = platformAdminContextFromIdentity(identity);
-  // Same generic 403 whether the token is well-formed but lacks the platform_admin role, or
-  // is missing `sub` entirely -- this route tree never distinguishes "wrong role" from
-  // "malformed token" to the caller (security.md's 404-not-403 rule's own reasoning: don't
+  // A generic 403 for a valid token without the platform_admin role (a token with no `sub` is
+  // already refused above as invalid) -- this route tree never says why to the caller (security.md's 404-not-403 rule's own reasoning: don't
   // hand an attacker information about why a request failed).
   if (!platformAdmin) {
     return c.json({ error: "FORBIDDEN", message: "Not authorized" }, 403);
@@ -744,7 +743,7 @@ export const requireAuth = (db?: DbOrTx): MiddlewareHandler =>
             sub: identity.subject,
             orgId: identity.organisationId ?? "(missing)",
           },
-          "JWT missing required claims — sub or urn:zitadel:iam:user:resourceowner:id not present",
+          "JWT missing required claims — urn:zitadel:iam:user:resourceowner:id not present",
         );
         return c.json(
           { error: "UNAUTHORIZED", message: "Missing required claims" },
