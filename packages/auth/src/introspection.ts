@@ -3,7 +3,10 @@ import { request as nodeHttpsRequest } from "node:https";
 import { createHash } from "node:crypto";
 import { env } from "@platform/config";
 import { logger } from "@platform/logger";
-import type { IntrospectionResult } from "./types.js";
+import {
+  IntrospectionResultSchema,
+  type IntrospectionResult,
+} from "./types.js";
 
 // 60-second cache: token hash → { result, expiresAt }
 const cache = new Map<
@@ -127,8 +130,9 @@ async function callIntrospectionEndpoint(
     return { active: false };
   }
 
+  let body: unknown;
   try {
-    return JSON.parse(result.text) as IntrospectionResult;
+    body = JSON.parse(result.text);
   } catch {
     logger.warn(
       { status: result.status },
@@ -136,6 +140,15 @@ async function callIntrospectionEndpoint(
     );
     return { active: false };
   }
+  const parsed = IntrospectionResultSchema.safeParse(body);
+  if (!parsed.success) {
+    logger.warn(
+      { status: result.status },
+      "Token introspection returned an unexpected shape — treating as inactive",
+    );
+    return { active: false };
+  }
+  return parsed.data;
 }
 
 // SHA-256 — a 32-bit djb2 hash previously used here has a large enough

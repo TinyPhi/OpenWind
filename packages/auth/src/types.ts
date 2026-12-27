@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { ORG_ID_CLAIM, ROLES_CLAIM } from "./claims.js";
 
 export interface AuthContext {
@@ -46,13 +47,22 @@ export interface ZitadelClaims {
   amr?: string[];
 }
 
-export interface IntrospectionResult {
-  active: boolean;
-  sub?: string;
-  email?: string;
-  "urn:zitadel:iam:user:resourceowner:id"?: string;
-  "urn:zitadel:iam:org:project:roles"?: Record<
-    string,
-    Record<string, Record<string, string>>
-  >;
-}
+/**
+ * The provider's introspection answer, as far as it is read. `active` decides access, so anything but a
+ * boolean rejects the whole answer; a mistyped detail is dropped.
+ */
+export const IntrospectionResultSchema = z.object({
+  active: z.boolean(),
+  sub: z.string().optional().catch(undefined),
+  email: z.string().optional().catch(undefined),
+  "urn:zitadel:iam:user:resourceowner:id": z
+    .string()
+    .optional()
+    .catch(undefined),
+  "urn:zitadel:iam:org:project:roles": z
+    .record(z.string(), z.unknown())
+    .optional()
+    .catch(undefined),
+});
+
+export type IntrospectionResult = z.infer<typeof IntrospectionResultSchema>;
