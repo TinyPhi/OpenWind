@@ -14,7 +14,7 @@ import {
 
 // Naming conventions for columns holding a (Zitadel) user id.
 const USER_REFERENCE_PATTERN =
-  "(^|_)(created_by|updated_by|deleted_by|assigned_to|assigned_by|actor_id|acting_person_id|requester_id|resolved_by|revoked_by|disabled_by|uploaded_by|triggered_by|granted_by|approved_by|owner_id|recipient_id|user_id|recipients_snapshot)$|_user_id$";
+  "(^|_)(created_by|updated_by|deleted_by|assigned_to|assigned_by|actor_id|acting_person_id|requester_id|resolved_by|revoked_by|disabled_by|uploaded_by|triggered_by|applied_by|granted_by|approved_by|owner_id|recipient_id|user_id|recipients_snapshot)$|_user_id$";
 
 async function userReferenceColumns(): Promise<string[]> {
   const rows = await db.execute<{ ref: string }>(sql`

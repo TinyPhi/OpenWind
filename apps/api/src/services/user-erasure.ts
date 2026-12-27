@@ -29,6 +29,7 @@ import {
   onCallRotations,
   onCallScheduleNotices,
   scheduleRules,
+  tenantPackVersions,
   orgEmployees,
   orgDirectorySyncRuns,
   withTenantPurgeRoleSavepoint,
@@ -88,6 +89,7 @@ export const USER_REFERENCE_COLUMNS_HANDLED: readonly string[] = [
   "schedule_rules.created_by",
   "org_employees.user_id",
   "org_directory_sync_runs.triggered_by",
+  "tenant_pack_versions.applied_by",
 ];
 
 /** User-reference columns deliberately left untouched, with the reason. */
@@ -714,6 +716,17 @@ export async function eraseUserFromTenant(
       and(
         eq(scheduleRules.tenantId, tenantId),
         eq(scheduleRules.createdBy, targetUserId),
+      ),
+    );
+
+  // #1540: who applied a pack is kept as history, without the user id.
+  await tx
+    .update(tenantPackVersions)
+    .set({ appliedBy: REDACTED })
+    .where(
+      and(
+        eq(tenantPackVersions.tenantId, tenantId),
+        eq(tenantPackVersions.appliedBy, targetUserId),
       ),
     );
 
