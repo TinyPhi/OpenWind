@@ -198,6 +198,10 @@ export async function eraseUserFromTenant(
   tenantId: string,
   targetUserId: string,
 ): Promise<UserErasureResult> {
+  // Before the first write: a pack apply or owner reassignment takes its pack lock first and then
+  // writes, so an erasure taking it after its own writes can deadlock with them (#1722).
+  await lockTenantPacks(tx, tenantId);
+
   // Read before tenant_users is deleted below: the text rewrite needs them.
   const [member] = await tx
     .select({ displayName: tenantUsers.displayName, email: tenantUsers.email })
@@ -713,8 +717,6 @@ export async function eraseUserFromTenant(
         eq(onCallScheduleNotices.userId, targetUserId),
       ),
     );
-
-  await lockTenantPacks(tx, tenantId);
 
   // ADR-017 Decision 5: a rule whose creator is gone logs failed executions
   // until an admin reassigns created_by — the accepted behaviour for an
