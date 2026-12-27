@@ -7,6 +7,7 @@ import {
   AlertDialogFooter,
   AlertDialogAction,
 } from "@platform/ui";
+import { useTranslation } from "react-i18next";
 import { fetchWithAuth, API_URL } from "../lib/api.js";
 import type { WhatsAppPreference } from "../lib/whatsapp-preference.js";
 
@@ -64,6 +65,7 @@ export function WhatsAppConsentGate({
 }: {
   children: React.ReactNode;
 }): React.ReactElement {
+  const { t } = useTranslation();
   const [pref, setPref] = useState<WhatsAppPreference | null>(null);
   const [agreed, setAgreed] = useState(false);
   const [policyOpen, setPolicyOpen] = useState(false);
@@ -103,9 +105,7 @@ export function WhatsAppConsentGate({
       // newer policy than the one shown): say why and load the current
       // policy, so the user reads it and answers again.
       setError(
-        err instanceof Error
-          ? err.message
-          : "Could not save. Please try again.",
+        err instanceof Error ? err.message : t("whatsappConsent.saveFailed"),
       );
       setAgreed(false);
       await load().catch(() => undefined);
@@ -115,6 +115,17 @@ export function WhatsAppConsentGate({
   }
 
   const required = pref?.consentRequired === true;
+  const version = pref?.policy.version ?? "";
+  const to = pref?.profilePhone;
+  const from = pref?.senderNumber;
+
+  /** One whole sentence per case, so a translation never joins parts. */
+  function intro(): string {
+    if (to && from) return t("whatsappConsent.introToFrom", { to, from });
+    if (to) return t("whatsappConsent.introTo", { to });
+    if (from) return t("whatsappConsent.introFrom", { from });
+    return t("whatsappConsent.intro");
+  }
 
   return (
     <>
@@ -128,7 +139,7 @@ export function WhatsAppConsentGate({
           {policyOpen ? (
             <>
               <AlertDialogTitle>
-                Company communication policy (version {pref?.policy.version})
+                {t("whatsappConsent.policyTitle", { version })}
               </AlertDialogTitle>
               <div id="whatsapp-consent-description" style={policyTextStyle}>
                 {pref?.policy.text}
@@ -139,20 +150,15 @@ export function WhatsAppConsentGate({
                   className="btn btn-secondary"
                   onClick={() => setPolicyOpen(false)}
                 >
-                  Back
+                  {t("whatsappConsent.back")}
                 </button>
               </AlertDialogFooter>
             </>
           ) : (
             <>
-              <AlertDialogTitle>Communication consent</AlertDialogTitle>
+              <AlertDialogTitle>{t("whatsappConsent.title")}</AlertDialogTitle>
               <AlertDialogDescription id="whatsapp-consent-description">
-                OpenWind sends ticket alerts and your ticket summary on WhatsApp
-                {pref?.profilePhone ? ` to ${pref.profilePhone}` : ""}
-                {pref?.senderNumber ? `, from ${pref.senderNumber}` : ""}. It is
-                your choice: you can say no, and you can turn WhatsApp alerts
-                off at any time in Settings → Notifications. Your alerts in
-                OpenWind and by email do not change.
+                {`${intro()} ${t("whatsappConsent.yourChoice")}`}
               </AlertDialogDescription>
 
               <button
@@ -160,7 +166,7 @@ export function WhatsAppConsentGate({
                 style={linkStyle}
                 onClick={() => setPolicyOpen(true)}
               >
-                Read the company communication policy
+                {t("whatsappConsent.readPolicy")}
               </button>
 
               <label style={checkboxRowStyle}>
@@ -171,11 +177,7 @@ export function WhatsAppConsentGate({
                   onChange={(e) => setAgreed(e.target.checked)}
                   style={{ marginTop: 3 }}
                 />
-                <span>
-                  I agree to receive OpenWind notifications on WhatsApp, as
-                  described in the company communication policy (version{" "}
-                  {pref?.policy.version}).
-                </span>
+                <span>{t("whatsappConsent.agree", { version })}</span>
               </label>
 
               {error && (
@@ -198,7 +200,7 @@ export function WhatsAppConsentGate({
                   disabled={saving}
                   onClick={() => void answer(false)}
                 >
-                  No thanks
+                  {t("whatsappConsent.noThanks")}
                 </button>
                 <AlertDialogAction
                   disabled={!agreed || saving}
@@ -208,7 +210,9 @@ export function WhatsAppConsentGate({
                     void answer(true);
                   }}
                 >
-                  {saving ? "Saving…" : "Continue"}
+                  {saving
+                    ? t("whatsappConsent.saving")
+                    : t("whatsappConsent.continue")}
                 </AlertDialogAction>
               </AlertDialogFooter>
             </>

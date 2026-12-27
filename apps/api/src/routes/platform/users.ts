@@ -29,6 +29,10 @@ import {
 import { resolveTenantMembers } from "../../lib/ensure-user-refs.js";
 import { enforceErasureRateLimit } from "../../lib/rate-limit-tiers.js";
 import { userExportRouter } from "./user-export.js";
+import {
+  hidesMemberDetails,
+  safeMemberName,
+} from "../../lib/member-details.js";
 import { optOutWhatsAppNumber } from "../../lib/whatsapp-opt-out.js";
 
 type AppVars = { Variables: { auth: AuthContext } };
@@ -136,13 +140,26 @@ usersRouter.get(
   requireAuth(db),
   requireRole("admin", "agent", "user"),
   async (c) => {
-    const { tenantId, orgId } = c.get("auth");
+    const auth = c.get("auth");
+    const { tenantId, orgId } = auth;
     const merged = await listMergedOrgUsersByRole(
       tenantId,
       orgId,
       ["user"],
       c.req.query("bust") === "1",
     );
+    // The mention and assignee pickers need the names, so they stay when details are hidden.
+    if (await hidesMemberDetails(auth)) {
+      return c.json({
+        data: merged.map((u) => ({
+          userId: u.userId,
+          displayName: safeMemberName(u.displayName, u.userId),
+          email: "",
+          loginName: "",
+          roles: [],
+        })),
+      });
+    }
     return c.json({ data: merged });
   },
 );

@@ -18,6 +18,7 @@ import { ConfirmDeleteDialog } from "../components/confirm-delete-dialog.js";
 import { showAlert } from "../components/global-alert-dialog.js";
 import { showToast, type ToastTone } from "../components/toast.js";
 import { rolesFromProfile } from "../lib/identity-claims.js";
+import { useMemberDetailsVisible } from "../lib/use-member-details.js";
 
 function getRolesFromProfile(
   profile: Record<string, unknown> | undefined,
@@ -252,6 +253,8 @@ export function UsersPage(): React.ReactElement {
   const [eraseTarget, setEraseTarget] = useState<User | null>(null);
   const [erasingId, setErasingId] = useState<string | null>(null);
   const isAdmin = roles.includes("admin");
+  const memberDetailsVisible = useMemberDetailsVisible();
+  const hidden = !memberDetailsVisible && !isAdmin && !roles.includes("agent");
 
   useEffect(() => {
     void userManager.getUser().then((u) => {
@@ -322,6 +325,14 @@ export function UsersPage(): React.ReactElement {
           u.loginName.toLowerCase().includes(query.toLowerCase()),
       )
     : users;
+
+  if (hidden) {
+    return (
+      <div className="page-container">
+        <p>{t("users.detailsHidden")}</p>
+      </div>
+    );
+  }
 
   return (
     <div>

@@ -19,7 +19,10 @@ export {
   resolveTenantIpAllowlist,
   checkIpInAllowlist,
   isTenantTrialActive,
+  clientIpFrom,
+  tenantAccessRefusal,
 } from "./middleware.js";
+export type { TenantAccessRefusal } from "./middleware.js";
 export {
   invalidateTenantStatusCache,
   getCachedTenantPlan,
@@ -50,6 +53,7 @@ export {
   verifyJwt,
   verifyJwtWithAudience,
   extractAuthContext,
+  authContextFromIdentity,
   extractPlatformAdminContext,
   PLATFORM_ADMIN_ROLE,
 } from "./jwks.js";
@@ -64,11 +68,7 @@ export {
 export type { ActingPersonContext } from "./dual-identity.js";
 export { introspectToken } from "./introspection.js";
 export {
-  listProjectRoles,
   listOrgUsers,
-  listUserIdsWithRole,
-  listUserRolesByUserId,
-  readUserRoles,
   getUserById,
   readUserState,
   getOrgMetadataForUser,
@@ -79,12 +79,18 @@ export {
   deleteOrg,
   createHumanUser,
   grantProjectToOrg,
-  authorizeUser,
-  ensureSandboxUserRoles,
   setUserOrgMetadata,
   SANDBOX_GRANTED_ROLE_KEYS,
   listMachineKeys,
 } from "./zitadel-management.js";
+export {
+  listProjectRoles,
+  readUserRoles,
+  listUserRolesByUserId,
+  listUserIdsWithRole,
+  authorizeUser,
+  ensureSandboxUserRoles,
+} from "./identity-provider/roles.js";
 export {
   checkMachineKeyExpiry,
   parseMachineKeyRef,

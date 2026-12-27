@@ -3,9 +3,12 @@ import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
 import { eq, and } from "drizzle-orm";
 import {
-  verifyJwt,
-  extractAuthContext,
+  getIdentityProvider,
+  authContextFromIdentity,
   resolveTenantIdForAuth,
+  tenantAccessRefusal,
+  clientIpFrom,
+  PLATFORM_ADMIN_ROLE,
 } from "@platform/auth";
 import { getRedis, NOTIFICATION_PUSH_CHANNEL } from "@platform/redis";
 import { logger } from "@platform/logger";
@@ -19,6 +22,9 @@ const WS_PATH = "/ws/notifications";
 // (e.g. a multi-tab agent workflow) fits well under this; a flood beyond it
 // is either a broken client or abuse, not a real use case.
 const MAX_ROOMS_PER_CONNECTION = 10;
+// setTimeout cannot wait longer than this.
+const MAX_TIMER_MS = 2 ** 31 - 1;
+const TOKEN_EXPIRED_CLOSE_CODE = 4001;
 
 // Keyed by (tenantId, userId) together, never userId alone — the tenant is
 // already known from the JWT at handshake time, so this costs nothing extra
@@ -360,6 +366,14 @@ function extractToken(req: IncomingMessage): string | null {
   return url.searchParams.get("token");
 }
 
+function pathOf(req: IncomingMessage): string | null {
+  try {
+    return new URL(req.url ?? "", "http://internal").pathname;
+  } catch {
+    return null;
+  }
+}
+
 // Structural type covering only what's used here — avoids depending on the
 // exact Server<...> generic @hono/node-server's serve() returns (which
 // varies between plain http.Server and Http2Server).
@@ -377,8 +391,10 @@ export function attachNotificationWebSocket(
   startPushSubscriber();
 
   server.on("upgrade", (req, socket, head) => {
-    const url = new URL(req.url ?? "", "http://internal");
-    if (url.pathname !== WS_PATH) {
+    // Node leaves an upgrade socket with no error listener: a reset during the checks below, or a
+    // path that is not a URL, would otherwise end the process.
+    socket.on("error", () => socket.destroy());
+    if (pathOf(req) !== WS_PATH) {
       socket.destroy();
       return;
     }
@@ -390,15 +406,19 @@ export function attachNotificationWebSocket(
         return;
       }
 
-      const claims = await verifyJwt(token);
-      const auth = claims ? extractAuthContext(claims) : null;
-      if (!auth) {
+      const identity = await getIdentityProvider().verify.token(token);
+      // A platform operator has no tenant, and requireAuth refuses it on tenant routes.
+      const auth =
+        identity && !identity.roles.includes(PLATFORM_ADMIN_ROLE)
+          ? authContextFromIdentity(identity)
+          : null;
+      if (!identity || !auth) {
         socket.destroy();
         return;
       }
 
       // Same org -> tenant resolution as requireAuth() (resolveTenantIdForAuth):
-      // extractAuthContext's tenantId is the raw Zitadel org id in production (or the dev
+      // the context's tenantId is the raw Zitadel org id in production (or the dev
       // tenant outside it), not the tenants.id that notification_recipients.tenant_id
       // stores. Without this, a connection registers under the wrong key -- or, for a
       // sandbox user outside production, under the dev tenant.
@@ -408,7 +428,33 @@ export function attachNotificationWebSocket(
         return;
       }
 
+      const clientIp = clientIpFrom(
+        req.socket.remoteAddress ?? "unknown",
+        (name) => {
+          const value = req.headers[name];
+          return Array.isArray(value) ? value[0] : value;
+        },
+      );
+      const refusal = await tenantAccessRefusal(tenantId, clientIp);
+      if (refusal) {
+        logger.warn(
+          { tenantId, userId: auth.userId, refusal },
+          "Notification websocket: connection refused",
+        );
+        socket.destroy();
+        return;
+      }
+
       wss.handleUpgrade(req, socket, head, (ws) => {
+        const expiry =
+          identity.expiresAt === null
+            ? undefined
+            : setTimeout(
+                () => ws.close(TOKEN_EXPIRED_CLOSE_CODE, "token expired"),
+                Math.min(identity.expiresAt * 1000 - Date.now(), MAX_TIMER_MS),
+              );
+        // Rooms being checked count against the cap, so a burst cannot pass it.
+        const pendingRooms = new Set<string>();
         addConnection(tenantId, auth.userId, ws);
         wsMeta.set(ws, { userId: auth.userId, roles: auth.roles });
         logger.info(
@@ -430,11 +476,13 @@ export function attachNotificationWebSocket(
             if (!parsed.instanceId) return;
 
             if (parsed.type === "subscribe_ticket") {
+              // Repeats of one id would not grow the set, so each would start its own check.
+              if (pendingRooms.has(parsed.instanceId)) return;
               // M2 (PR #376 review): cap rooms per connection so a flood of
               // subscribe_ticket frames (buggy client reconnect loop or a
               // malicious authenticated user) can't grow `wsRooms` and fire
               // unbounded DB access checks.
-              const joined = wsRooms.get(ws)?.size ?? 0;
+              const joined = (wsRooms.get(ws)?.size ?? 0) + pendingRooms.size;
               if (joined >= MAX_ROOMS_PER_CONNECTION) {
                 logger.warn(
                   { tenantId, userId: auth.userId, joined },
@@ -442,28 +490,26 @@ export function attachNotificationWebSocket(
                 );
                 return;
               }
+              const instanceId = parsed.instanceId;
+              pendingRooms.add(instanceId);
               const allowed = await checkTicketRoomAccess(
                 tenantId,
-                parsed.instanceId,
+                instanceId,
                 auth.userId,
                 auth.roles,
-              );
+              ).finally(() => pendingRooms.delete(instanceId));
               // Silently not joined on failure — mirrors the platform's
               // "404 not 403" convention (never confirm/deny the instance's
               // existence to a caller without read access to it). On
               // success, echo a confirmation so callers (including tests,
               // PR #376 review L2) have a deterministic signal that the room
               // join has actually completed instead of racing a fixed delay.
-              if (allowed) {
-                addToRoom(tenantId, parsed.instanceId, ws);
-                if (ws.readyState === ws.OPEN) {
-                  ws.send(
-                    JSON.stringify({
-                      type: "subscribed_ticket",
-                      instanceId: parsed.instanceId,
-                    }),
-                  );
-                }
+              // A socket that closed during the check must not be put back in a room.
+              if (allowed && ws.readyState === ws.OPEN) {
+                addToRoom(tenantId, instanceId, ws);
+                ws.send(
+                  JSON.stringify({ type: "subscribed_ticket", instanceId }),
+                );
               }
               return;
             }
@@ -478,6 +524,7 @@ export function attachNotificationWebSocket(
           });
         });
         ws.on("close", () => {
+          clearTimeout(expiry);
           removeConnection(tenantId, auth.userId, ws);
           removeFromAllRooms(ws);
           wsMeta.delete(ws);

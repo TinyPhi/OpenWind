@@ -9,6 +9,7 @@ import { NotificationBell } from "./notification-bell.js";
 import { HeaderBrand } from "./header-brand.js";
 import { useOrgBranding } from "../hooks/use-org-branding.js";
 import { rolesFromProfile } from "../lib/identity-claims.js";
+import { useMemberDetailsVisible } from "../lib/use-member-details.js";
 
 // ── Admin nav items ──────────────────────────────────────────────────────────
 
@@ -488,6 +489,7 @@ export function Layout({
   //   admin  = super admin — full access including Users page
   //   agent  = workflow admin — Workflows + Templates + Records, no Users/Dashboard
   //   user   = record assignee — Records only, no Templates (portal-like view)
+  const memberDetailsVisible = useMemberDetailsVisible();
   const isAdmin = roles.includes("admin");
   const isAgent = roles.includes("agent") && !isAdmin;
   const isCustomer =
@@ -925,16 +927,18 @@ export function Layout({
               )}
 
               {/* Users — org member list (read-only for customers, no admin actions) */}
-              <Link
-                to={USERS_NAV.route}
-                className={`menu-item ${!sidebarOpen && !mobileNavOpen ? "menu-item-icon-only" : ""} ${isActive(USERS_NAV.route) ? "active" : ""}`}
-                title={!sidebarOpen ? t(USERS_NAV.label) : undefined}
-              >
-                {USERS_NAV.icon}
-                {(sidebarOpen || mobileNavOpen) && (
-                  <span>{t(USERS_NAV.label)}</span>
-                )}
-              </Link>
+              {memberDetailsVisible && (
+                <Link
+                  to={USERS_NAV.route}
+                  className={`menu-item ${!sidebarOpen && !mobileNavOpen ? "menu-item-icon-only" : ""} ${isActive(USERS_NAV.route) ? "active" : ""}`}
+                  title={!sidebarOpen ? t(USERS_NAV.label) : undefined}
+                >
+                  {USERS_NAV.icon}
+                  {(sidebarOpen || mobileNavOpen) && (
+                    <span>{t(USERS_NAV.label)}</span>
+                  )}
+                </Link>
+              )}
             </nav>
 
             <div className="sidebar-footer">

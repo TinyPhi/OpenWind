@@ -56,6 +56,12 @@ vi.mock("@platform/org-directory", () => ({
   ZitadelOrgSourceImporter: class {},
 }));
 
+const mockHidesMemberDetails = vi.fn().mockResolvedValue(false);
+vi.mock("../lib/member-details.js", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  hidesMemberDetails: (...args: unknown[]) => mockHidesMemberDetails(...args),
+}));
+
 const mockWriteAuditEntry = vi.fn();
 vi.mock("@platform/audit", () => ({
   writeAuditEntry: (...args: unknown[]) => mockWriteAuditEntry(...args),
@@ -69,6 +75,7 @@ const { orgDirectoryRouter } = await import("./org-directory.js");
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockHidesMemberDetails.mockResolvedValue(false);
   mockAuth.roles = ["agent"];
 });
 
@@ -196,5 +203,33 @@ describe("POST /org-directory/sync", () => {
       expect.anything(),
       expect.objectContaining({ action: "org_directory.sync_failed" }),
     );
+  });
+});
+
+describe("member details hidden (#1687)", () => {
+  const person = {
+    userId: "u1",
+    name: "Asha Rao",
+    title: "Lead",
+    department: "Legal",
+    email: "asha@example.test",
+  };
+  const blank = { ...person, title: "", department: "", email: "" };
+
+  it("blanks e-mail, title and department on the tree, chain and reports", async () => {
+    mockHidesMemberDetails.mockResolvedValue(true);
+    mockGetOrgTree.mockResolvedValue({ root: person, nodesByParentId: {} });
+    mockGetChainToRoot.mockResolvedValue([person]);
+    mockGetReportsByLevel.mockResolvedValue([[person]]);
+    const data = async (path: string): Promise<unknown> =>
+      ((await (await buildApp().request(path)).json()) as { data: unknown })
+        .data;
+
+    expect(await data("/org-directory/tree")).toEqual({
+      root: blank,
+      nodesByParentId: {},
+    });
+    expect(await data("/org-directory/chain/u1")).toEqual([blank]);
+    expect(await data("/org-directory/reports/u1")).toEqual([[blank]]);
   });
 });

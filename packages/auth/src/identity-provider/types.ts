@@ -79,6 +79,10 @@ export interface VerifiedIdentity {
   displayName: string;
   /** How the person authenticated (what `hasMfaFactor` reads from `amr`). Dormant today; kept for MFA. */
   authenticationMethods: string[];
+  /** When the token was issued, in seconds since the epoch; a freshness rule of the caller reads it. */
+  issuedAt: number | null;
+  /** When it stops being valid; a connection that outlives the request closes then. */
+  expiresAt: number | null;
 }
 
 /** An introspection answer in the neutral shape; `active: false` is a revoked or expired token. */
@@ -92,8 +96,11 @@ export interface IntrospectedIdentity {
 
 /** How an adapter reads a provider's claims into the neutral shape. */
 export interface ClaimMappingOptions {
-  /** The claim that names the organisation, for a token from an issuer that does not use the default one. */
-  organisationClaim?: string;
+  /**
+   * The claim that names the organisation, or several tried in order, for a token from an issuer that does
+   * not use the default one.
+   */
+  organisationClaim?: string | readonly string[];
 }
 
 export type SandboxRoleKey = (typeof SANDBOX_GRANTED_ROLE_KEYS)[number];
@@ -105,6 +112,7 @@ export interface IdentityVerify {
   tokenForAudience(
     token: string,
     audience: string,
+    options?: ClaimMappingOptions,
   ): Promise<VerifiedIdentity | null>;
   /** Verifies a token from a specific external issuer (partner key external-org mapping). */
   tokenForIssuer(
