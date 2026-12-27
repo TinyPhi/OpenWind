@@ -9,6 +9,8 @@ vi.mock("drizzle-orm", () => ({ eq: () => ({}) }));
 
 import {
   hidesMemberDetails,
+  maskMemberNames,
+  memberNameFilter,
   namesOnly,
   safeMemberName,
 } from "./member-details.js";
@@ -65,5 +67,40 @@ describe("what stays when details are hidden", () => {
       namesOnly({ root: person, nodesByParentId: { a: [person] } }),
     ).toEqual({ root: blank, nodesByParentId: { a: [blank] } });
     expect(namesOnly(null)).toBeNull();
+  });
+});
+
+describe("after review of #1689", () => {
+  it("drops a node field nobody has listed", () => {
+    const out = namesOnly([
+      { userId: "u-1234", name: "Ana", phone: "555", location: "Pune" },
+    ]);
+    expect(out[0]).not.toHaveProperty("phone");
+    expect(out[0]).not.toHaveProperty("location");
+  });
+
+  it("leaves names alone, without reading the setting, when none is an address", async () => {
+    const filter = await memberNameFilter(
+      { tenantId: "t", userId: "u", roles: ["user"] } as never,
+      ["Ana", null, undefined],
+    );
+    expect(filter("Ana", "u-1234")).toBe("Ana");
+  });
+
+  it("replaces an address for a plain user when the tenant hides details", async () => {
+    mockWithTenantContext.mockResolvedValueOnce([{ visible: false }]);
+    const filter = await memberNameFilter(caller("user"), ["a@example.com"]);
+    expect(filter("a@example.com", "user-1234")).toBe("Member 1234");
+    expect(filter("Ana", "user-1234")).toBe("Ana");
+  });
+
+  it("masks address-shaped names in a map in place", async () => {
+    mockWithTenantContext.mockResolvedValueOnce([{ visible: false }]);
+    const names = new Map([
+      ["user-1234", "a@example.com"],
+      ["user-5678", "Ana"],
+    ]);
+    await maskMemberNames(caller("user"), names);
+    expect([...names.values()]).toEqual(["Member 1234", "Ana"]);
   });
 });

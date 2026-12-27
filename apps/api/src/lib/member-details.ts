@@ -22,21 +22,51 @@ export function safeMemberName(name: string, userId: string): string {
 }
 
 /**
- * Blanks e-mail, title and department, and any name that is an address, at every depth of an org
- * directory answer. Ids, names and the shape of the tree stay.
+ * Rebuilds every person in an org directory answer from the fields that may be shown, so a field
+ * added to the node later stays hidden until someone lists it here. E-mail, title and department
+ * stay as empty strings for the clients that read them.
  */
 export function namesOnly<T>(value: T): T {
   if (Array.isArray(value)) return value.map(namesOnly) as T;
   if (typeof value !== "object" || value === null) return value;
   const source = value as Record<string, unknown>;
-  const userId = typeof source["userId"] === "string" ? source["userId"] : "";
-  const out: Record<string, unknown> = {};
-  for (const [key, entry] of Object.entries(source)) {
-    if (key === "email" || key === "title" || key === "department")
-      out[key] = "";
-    else if (key === "name" && typeof entry === "string")
-      out[key] = safeMemberName(entry, userId);
-    else out[key] = namesOnly(entry);
+  const userId = source["userId"];
+  if (typeof userId === "string") {
+    const name = source["name"];
+    return {
+      userId,
+      parentId: source["parentId"],
+      name: typeof name === "string" ? safeMemberName(name, userId) : "",
+      isRoot: source["isRoot"],
+      title: "",
+      department: "",
+      email: "",
+    } as T;
   }
-  return out as T;
+  return Object.fromEntries(
+    Object.entries(source).map(([key, entry]) => [key, namesOnly(entry)]),
+  ) as T;
+}
+
+/**
+ * For names resolved on read (record history, who raised a record), which fall back to a login
+ * name or an address. The setting is only read when one of them looks like an address.
+ */
+export async function memberNameFilter(
+  auth: AuthContext,
+  names: readonly unknown[],
+): Promise<(name: string, userId: string) => string> {
+  const hidden =
+    names.some((n) => typeof n === "string" && n.includes("@")) &&
+    (await hidesMemberDetails(auth));
+  return hidden ? safeMemberName : (name) => name;
+}
+
+/** The same, for a userId -> name map built by a route. Changes it in place. */
+export async function maskMemberNames(
+  auth: AuthContext,
+  names: Map<string, string>,
+): Promise<void> {
+  const safeName = await memberNameFilter(auth, [...names.values()]);
+  for (const [userId, name] of names) names.set(userId, safeName(name, userId));
 }
