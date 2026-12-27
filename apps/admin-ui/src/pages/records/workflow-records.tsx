@@ -1405,6 +1405,12 @@ export function WorkflowRecords(): React.ReactElement {
         />
       )}
       <TransitionModal
+        // A new dialog per move: its comment and field values belong to one card and one step.
+        key={
+          pendingDrop
+            ? `${pendingDrop.recordId}:${pendingDrop.transition.id}`
+            : "none"
+        }
         open={pendingDrop !== null && pendingRecord !== null}
         record={pendingRecord ?? { fields: {} }}
         transition={
