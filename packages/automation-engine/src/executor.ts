@@ -344,7 +344,6 @@ async function runAction(
           execId,
           event,
           action.config,
-          redis,
           outboxEventId,
         );
         break;

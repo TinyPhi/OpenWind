@@ -65,6 +65,7 @@ const mockAdd = vi.fn();
 
 vi.mock("../../src/queues.js", () => ({
   automationQueue: { add: (...args: unknown[]) => mockAdd(...args) },
+  notifyOutboundQueue: { add: vi.fn().mockResolvedValue(undefined) },
 }));
 
 const { startOutboxPoller, stopOutboxPoller } =

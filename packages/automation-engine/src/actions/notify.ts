@@ -1,6 +1,4 @@
 import { createHash } from "node:crypto";
-import type { Redis } from "ioredis";
-import { Queue } from "@platform/telemetry";
 import type { DbOrTx } from "@platform/db";
 import {
   notifications,
@@ -13,7 +11,7 @@ import type { NotifyConfig } from "../types.js";
 import { validateWebhookUrl } from "../ssrf-guard.js";
 import { env } from "@platform/config";
 import { AutomationError } from "../types.js";
-import { OUTBOUND_RETRY } from "./outbound-handoff.js";
+import { requestOutboundHandoff } from "./outbound-handoff.js";
 
 export type { NotifyConfig };
 
@@ -122,7 +120,6 @@ export async function executeNotifyAction(
   execId: string,
   _event: TriggerEvent,
   config: NotifyConfig,
-  redis?: Redis,
   outboxEventId?: string,
 ): Promise<void> {
   const recipientId = config.recipientId;
@@ -175,34 +172,13 @@ export async function executeNotifyAction(
     })
     .onConflictDoNothing();
 
-  if (redis) {
-    if (await isOutboundNotificationsEnabled()) {
-      // Same outbound queue apps/worker's notificationOutboundWorker already
-      // consumes — jobId dedupes at the queue level if this exact call somehow
-      // ran twice with the same notificationId.
-      const queue = new Queue("notify-outbound", { connection: redis });
-      try {
-        await queue
-          .add(
-            "dispatch",
-            { notificationId, tenantId },
-            { jobId: notificationId, ...OUTBOUND_RETRY },
-          )
-          .catch((err: unknown) => {
-            logger.error(
-              { err, tenantId, notificationId },
-              "Automation: failed to enqueue outbound handoff for notify action",
-            );
-          });
-      } finally {
-        await queue.close();
-      }
-    } else {
-      logger.info(
-        { tenantId, notificationId },
-        "Automation: outbound handoff skipped — global kill switch is disabled",
-      );
-    }
+  if (await isOutboundNotificationsEnabled()) {
+    await requestOutboundHandoff(db, tenantId, notificationId);
+  } else {
+    logger.info(
+      { tenantId, notificationId },
+      "Automation: outbound handoff skipped — global kill switch is disabled",
+    );
   }
 
   logger.info(

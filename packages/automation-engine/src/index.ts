@@ -14,3 +14,7 @@ export {
   registerFallbackAssigneeResolver,
   type FallbackAssigneeResolver,
 } from "./actions/ticket-template.js";
+export {
+  OUTBOUND_HANDOFF_EVENT,
+  requestOutboundHandoff,
+} from "./actions/outbound-handoff.js";
