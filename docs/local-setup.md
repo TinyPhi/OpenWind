@@ -839,8 +839,10 @@ BACKUP_DIR=/var/backups/openwind ./scripts/backup.sh
 The script uses `pg_dump --format=custom` (compressed, restorable with
 `pg_restore`) and a plain recursive copy of the host's
 `FILES_STORAGE_PATH_HOST` directory (default `../openwind-files`, same
-variable `docker-compose.yml` bind-mounts into `ow-backend`/`ow-worker`). See
-the script's own header comment for the full list of overridable env vars.
+variable `docker-compose.yml` bind-mounts into `ow-backend`/`ow-worker`). Like
+Compose, it takes that variable from the shell first and then from `.env`, so
+the cron and systemd examples below need not set it. See the script's own
+header comment for the full list of overridable env vars.
 
 **Version-bump policy applies here too**: this script assumes the `pg_dump`
 client version bundled in this repo's pinned `postgres` image (see the
@@ -932,7 +934,9 @@ file mid-ClamAV-scan gets clobbered:
 # Stop the application before restoring files to avoid write conflicts
 docker compose stop ow-backend ow-worker
 
-cp -a ./backups/<timestamp>/files/. "${FILES_STORAGE_PATH_HOST:-../openwind-files}/"
+# Prints the directory the containers use (from the shell, else .env, else the default). Check it before copying.
+FILES_PATH="$(bash scripts/files-storage-path.sh)" && echo "$FILES_PATH"
+cp -a ./backups/<timestamp>/files/. "${FILES_PATH:?no storage path}/"
 
 # Restart after restore is verified
 docker compose start ow-backend ow-worker
