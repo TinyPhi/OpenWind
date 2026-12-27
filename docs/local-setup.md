@@ -115,9 +115,14 @@ baked into `docker-compose.yml`:
 export COMPOSE_PROJECT_NAME=openwind-xxxxxxxx   # value from the setup summary
 ```
 
-(The `../zitadel/` project doesn't need this — its generated `docker-compose.yml`
-has the isolated name baked in directly, so plain `docker compose` commands
-there are always correctly scoped.)
+The `../zitadel/` project has its own name (`zitadel-xxxxxxxx`) baked into its
+generated `docker-compose.yml`, but an exported `COMPOSE_PROJECT_NAME` beats
+that. In a terminal where you exported the OpenWind name, put
+`env -u COMPOSE_PROJECT_NAME` in front of `docker compose` commands there, or use
+another terminal.
+
+Checkouts in the same parent folder share one `../zitadel/` folder, and it holds
+what the last setup run wrote.
 
 ### Antivirus scanning (ClamAV) is off locally
 
@@ -165,13 +170,19 @@ has the previous OIDC app/client secret, which no longer matches what the
 fresh bootstrap will write to `.env.local`, and login breaks. Same problem in
 reverse if only Zitadel is wiped.
 
-If you'd rather run the steps yourself (e.g. a non-default checkout where
-`COMPOSE_PROJECT_NAME` isn't exported — see above):
+It prints the two project names before it asks. It refuses, and deletes nothing,
+unless both belong to this checkout: for example when `../zitadel/` was set up
+last by another checkout, when this checkout's containers run under a different
+name, or when `COMPOSE_PROJECT_NAME` is set to a name nothing ties to it.
+
+If you'd rather run the steps yourself, use the name setup printed (see above),
+and check that the `name:` on the first line of `../zitadel/docker-compose.yml`
+is this checkout's: it ends in the same letters and digits.
 
 ```bash
-docker compose down -v                              # stop app containers, wipe their volumes
-(cd ../zitadel && docker compose down -v)            # wipe Zitadel's volume too
-rm .env.local                                        # remove generated credentials
+docker compose -p openwind-xxxxxxxx down -v                                # stop app containers, wipe their volumes
+(cd ../zitadel && env -u COMPOSE_PROJECT_NAME docker compose down -v)      # wipe Zitadel's volume too
+rm .env.local                                                              # remove generated credentials
 ```
 
 ### Day-to-day commands
@@ -968,7 +979,7 @@ _before_ running setup again. See the first-time setup warning in the
 
 ```bash
 export ZITADEL_EXTERNALSECURE=true   # plus the rest of the deployment env vars
-(cd ../zitadel && docker compose down -v)
+(cd ../zitadel && env -u COMPOSE_PROJECT_NAME docker compose down -v)
 rm .env.local
 ./setup.sh
 ```
