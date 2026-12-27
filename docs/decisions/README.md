@@ -25,6 +25,18 @@ status and what amends it. Update it, including the routing table below, in the 
   `scripts/adr-reference-allowlist.json` with a reason; the entry must be removed in the PR that adds the file.
   Running it in CI is a `.github/` change for a human (#1258).
 
+## Who accepts
+
+Each ADR has one accepter for it and its amendments; the other maintainer reviews. The split follows the open
+issues assigned to each of them on 2026-12-27.
+
+| Accepter    | ADRs                                        | From the open issues on                                                |
+| ----------- | ------------------------------------------- | ---------------------------------------------------------------------- |
+| PrabhuVijit | 009, 010, 012, 015, 016, 018, 031           | the integration contract, GDPR, on-call dispatch and AI usage metering |
+| abmish      | every other ADR in the index, and new areas | everything else                                                        |
+
+A new ADR goes to whoever is assigned its tracking issue. One that changes decisions in both rows needs both.
+
 ## Index
 
 | ADR                                                              | Title                                      | Status                                | Amended by                            | Track         |
