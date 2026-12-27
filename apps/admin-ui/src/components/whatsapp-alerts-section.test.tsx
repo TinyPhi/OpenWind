@@ -7,6 +7,11 @@ import {
   cleanup,
 } from "@testing-library/react";
 import type { WhatsAppPreference } from "../lib/whatsapp-preference.js";
+import {
+  restoreEnglish,
+  untranslated,
+  switchToBracketedLanguage,
+} from "./whatsapp-test-fixtures.js";
 
 const mockFetchWithAuth =
   vi.fn<(url: string, options?: RequestInit) => Promise<unknown>>();
@@ -386,5 +391,206 @@ describe("WhatsAppAlertsSection (each user's own setting)", () => {
     ) as HTMLSelectElement;
     expect(days.options).toHaveLength(28);
     expect(days.options[27]?.value).toBe("28");
+  });
+});
+
+describe("WhatsAppAlertsSection in another language (#1412)", () => {
+  afterEach(async () => {
+    cleanup();
+    await restoreEnglish();
+  });
+
+  it("changes the open screen when the language changes", async () => {
+    render(<WhatsAppAlertsSection />);
+    expect(await screen.findByText("Your WhatsApp number")).toBeTruthy();
+    await switchToBracketedLanguage();
+    expect(screen.getByText("[Your WhatsApp number]")).toBeTruthy();
+    expect(
+      screen.getByText(
+        /\[Organisation default: \[every \[Monday\] at 10:00\]\.\]/,
+      ),
+    ).toBeTruthy();
+    expect(untranslated()).toEqual([]);
+  });
+
+  it.each<[string, Partial<WhatsAppPreference>]>([
+    ["on, number changed", { phone: "+919000000001" }],
+    ["off", { enabled: false, phone: null, consentStored: false }],
+    [
+      "paused, no number",
+      {
+        enabled: false,
+        phone: null,
+        profilePhone: null,
+        policy: { version: "2", text: "Policy text" },
+      },
+    ],
+    ["off for the organisation", { available: false, orgEnabled: false }],
+    ["not set up on the server", { available: false }],
+    ["with an unreadable default schedule", { defaultSummaryCron: "bad" }],
+    [
+      "with a daily summary",
+      { summary: { frequency: "daily", time: "09:00" } },
+    ],
+    [
+      "with a monthly summary",
+      { summary: { frequency: "monthly", time: "09:00", dayOfMonth: 1 } },
+    ],
+    ["with the summary off", { summary: { frequency: "off" } }],
+  ])("has no English text left in the code: %s", async (_label, patch) => {
+    await switchToBracketedLanguage();
+    pref = { ...pref, ...patch };
+    render(<WhatsAppAlertsSection />);
+    expect(untranslated()).toEqual([]); // still loading
+    await screen.findByText("[WhatsApp notifications]");
+    expect(untranslated()).toEqual([]);
+  });
+
+  it("translates every activity line", async () => {
+    await switchToBracketedLanguage();
+    const at = "2026-10-30T09:00:00.000Z";
+    activity = [
+      { event: "agreed", policyVersion: "1" },
+      { event: "agreed" },
+      { event: "enabled", phone: "+91*******0119" },
+      { event: "enabled" },
+      { event: "disabled" },
+      { event: "declined" },
+      { event: "number_changed", phone: "+91*******0119" },
+      { event: "number_changed" },
+      { event: "updated" },
+    ].map((row, i) => ({
+      id: `a${i}`,
+      at,
+      phone: null,
+      actorId: USER_ID,
+      actorName: null,
+      ...row,
+    }));
+    render(<WhatsAppAlertsSection />);
+    expect(
+      await screen.findByText(
+        "[Agreed to the communication policy (version 1)]",
+      ),
+    ).toBeTruthy();
+    expect(screen.getAllByRole("listitem")).toHaveLength(activity.length);
+    expect(untranslated([new Date(at).toLocaleString()])).toEqual([]);
+  });
+
+  it("translates the turn-on dialog around the company's policy, and the messages", async () => {
+    await switchToBracketedLanguage();
+    pref = { ...pref, enabled: false, phone: null, agreedPolicyVersion: null };
+    render(<WhatsAppAlertsSection />);
+    fireEvent.click(await screen.findByRole("button", { name: "[Turn on]" }));
+    expect(untranslated()).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "[Read the policy]" }));
+    expect(untranslated(["Policy text"])).toEqual([]);
+
+    mockFetchWithAuth.mockRejectedValueOnce("no reason");
+    fireEvent.click(
+      screen
+        .getAllByRole("button", { name: "[Turn on]" })
+        .at(-1) as HTMLButtonElement,
+    );
+    expect(
+      await screen.findByText("[Could not save. Please try again.]"),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "[Turn on]" }));
+    fireEvent.click(
+      screen
+        .getAllByRole("button", { name: "[Turn on]" })
+        .at(-1) as HTMLButtonElement,
+    );
+    expect(await screen.findByText("[WhatsApp alerts are on.]")).toBeTruthy();
+    // The agreement recorded is the policy version, whatever the language.
+    expect(putBodies).toEqual([{ enabled: true, policyVersion: "1" }]);
+  });
+
+  it("translates the dialog for a changed number", async () => {
+    await switchToBracketedLanguage();
+    pref = { ...pref, phone: "+919000000001" };
+    render(<WhatsAppAlertsSection />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "[Use +918744810119]" }),
+    );
+    expect(
+      screen.getByText("[Send WhatsApp alerts to your new number?]"),
+    ).toBeTruthy();
+    expect(untranslated()).toEqual([]);
+  });
+
+  it.each<[string, Partial<WhatsAppPreference>]>([
+    ["opts out a known number", {}],
+    ["opts out an unknown number", { phone: null }],
+    ["cannot opt out", { optOutAvailable: false }],
+  ])("translates the turn-off dialog: %s", async (_label, patch) => {
+    await switchToBracketedLanguage();
+    pref = { ...pref, ...patch };
+    render(<WhatsAppAlertsSection />);
+    fireEvent.click(await screen.findByRole("button", { name: "[Turn off]" }));
+    expect(screen.getByText("[Turn off WhatsApp alerts?]")).toBeTruthy();
+    expect(untranslated()).toEqual([]);
+    fireEvent.click(
+      screen
+        .getAllByRole("button", { name: "[Turn off]" })
+        .at(-1) as HTMLButtonElement,
+    );
+    expect(
+      await screen.findByText(
+        "[WhatsApp alerts are off. Your alerts in OpenWind and by email continue.]",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("translates the message for a profile without a number", async () => {
+    await switchToBracketedLanguage();
+    pref = { ...pref, enabled: false, phone: null, profilePhone: null };
+    render(<WhatsAppAlertsSection />);
+    fireEvent.click(await screen.findByRole("button", { name: "[Turn on]" }));
+    expect(
+      await screen.findByText(
+        "[Your profile has no WhatsApp number yet. Ask your admin to add it.]",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("translates the load error", async () => {
+    await switchToBracketedLanguage();
+    mockFetchWithAuth.mockRejectedValueOnce(new Error("network"));
+    render(<WhatsAppAlertsSection />);
+    expect(
+      await screen.findByText("[Could not load WhatsApp alert settings.]"),
+    ).toBeTruthy();
+  });
+
+  it("translates the summary picker, and saves the same values", async () => {
+    await switchToBracketedLanguage();
+    render(<WhatsAppAlertsSection />);
+    const frequency = await screen.findByLabelText("[Summary frequency]");
+    fireEvent.change(screen.getByLabelText("[Summary day of the week]"), {
+      target: { value: "3" },
+    });
+    mockFetchWithAuth.mockRejectedValueOnce("no reason");
+    fireEvent.click(screen.getByRole("button", { name: "[Save]" }));
+    expect(untranslated()).toEqual([]); // "Saving…"
+    expect(
+      await screen.findByText("[Could not save. Please try again.]"),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "[Save]" }));
+    expect(await screen.findByText("[Summary schedule saved.]")).toBeTruthy();
+    expect(summaryBodies).toEqual([
+      { frequency: "weekly", time: "10:00", dayOfWeek: 3 },
+    ]);
+    expect(
+      screen.getByText(
+        /\[Your summary comes \[every \[Wednesday\] at 10:00\]\.\]/,
+      ),
+    ).toBeTruthy();
+
+    fireEvent.change(frequency, { target: { value: "monthly" } });
+    expect(screen.getByLabelText("[Summary day of the month]")).toBeTruthy();
+    expect(untranslated()).toEqual([]);
   });
 });

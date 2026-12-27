@@ -47,15 +47,19 @@ vi.mock("./superset-client.js", async () => {
   };
 });
 
+const mockEnv = vi.hoisted(() => ({
+  SUPERSET_DEPLOYMENT: "on" as "on" | "off",
+}));
+
 vi.mock("@platform/config", () => ({
-  env: {
+  env: Object.assign(mockEnv, {
     SUPERSET_SITE_URL: "http://localhost:8088",
     SUPERSET_INTERNAL_URL: "http://superset:8088",
     SUPERSET_DASHBOARD_TENANT_SLUG: "openwind-tenant-overview",
     SUPERSET_DASHBOARD_USER_SLUG: "openwind-my-performance",
     SUPERSET_SERVICE_ACCOUNT_USER: "service_account",
     SUPERSET_SERVICE_ACCOUNT_PASSWORD: "pw",
-  },
+  }),
 }));
 
 vi.mock("@platform/logger", () => ({
@@ -86,6 +90,7 @@ function buildApp() {
 beforeEach(() => {
   vi.clearAllMocks();
   authState.roles = ["agent"];
+  mockEnv.SUPERSET_DEPLOYMENT = "on";
   mintDashboardPass.mockResolvedValue({
     token: "guest-token-value",
     embeddedId: "023c70fc-fe94-40cc-a625-e9532cefe4d3",
@@ -389,6 +394,32 @@ describe("failure handling", () => {
     expect(raw).not.toContain("superset:8088");
     expect(raw).not.toContain("service_account");
     expect(raw).not.toContain("ECONNREFUSED");
+  });
+
+  it("says reporting is turned off when this install runs no Superset", async () => {
+    mockEnv.SUPERSET_DEPLOYMENT = "off";
+    mintDashboardPass.mockRejectedValue(
+      new Error("connect ECONNREFUSED superset:8088 — service_account"),
+    );
+    const res = await buildApp().request(
+      "/superset/guest-token?dashboard=tenant",
+    );
+    // Not a 5xx: the web app shows an error toast for every one of those.
+    expect(res.status).toBe(409);
+
+    const raw = await res.text();
+    expect(raw).toContain("REPORTING_DISABLED");
+    expect(raw).not.toContain("superset:8088");
+    expect(raw).not.toContain("service_account");
+    expect(raw).not.toContain("ECONNREFUSED");
+  });
+
+  it("still mints a pass when Superset runs but SUPERSET_DEPLOYMENT was left off", async () => {
+    mockEnv.SUPERSET_DEPLOYMENT = "off";
+    const res = await buildApp().request(
+      "/superset/guest-token?dashboard=tenant",
+    );
+    expect(res.status).toBe(200);
   });
 });
 

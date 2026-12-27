@@ -25,10 +25,16 @@
  */
 
 import type { ConnectorDefinition } from "./types.js";
+import { assertWriteBackOutputSchema } from "./write-back.js";
 
 const registry = new Map<string, ConnectorDefinition>();
 
 export function registerConnector(definition: ConnectorDefinition): void {
+  // Validate every action before mutating the registry so a rejected
+  // write-back definition is never left partially registered (R4).
+  for (const action of definition.actions) {
+    assertWriteBackOutputSchema(definition.meta.id, action);
+  }
   registry.set(definition.meta.id, definition);
 }
 

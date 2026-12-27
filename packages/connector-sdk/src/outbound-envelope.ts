@@ -26,6 +26,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { ActionDefinition } from "./types.js";
 import { DEFAULT_MAX_OUTPUT_BYTES } from "./types.js";
+import { WriteBackPayloadSchema } from "./write-back.js";
 
 export const OUTBOUND_ENVELOPE_VERSION = 1;
 export const OUTBOUND_SIGNATURE_HEADER = "X-OpenWind-Signature";
@@ -163,7 +164,7 @@ export type PayloadValidationResult =
  * zod validation work against an arbitrarily large candidate payload.
  */
 export function validateActionOutput(
-  action: Pick<ActionDefinition, "output" | "maxOutputBytes">,
+  action: Pick<ActionDefinition, "output" | "maxOutputBytes" | "kind">,
   candidate: unknown,
 ): PayloadValidationResult {
   const maxBytes = action.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
@@ -188,6 +189,17 @@ export function validateActionOutput(
       ok: false,
       reason: `payload failed schema validation: ${parsed.error.message}`,
     };
+  }
+
+  if (action.kind === "write_back") {
+    const rawKeyCheck = WriteBackPayloadSchema.safeParse(candidate);
+    if (!rawKeyCheck.success) {
+      return {
+        ok: false,
+        reason: `write-back payload failed contract validation: ${rawKeyCheck.error.message}`,
+      };
+    }
+    return { ok: true, data: rawKeyCheck.data, sizeBytes };
   }
 
   return { ok: true, data: parsed.data, sizeBytes };

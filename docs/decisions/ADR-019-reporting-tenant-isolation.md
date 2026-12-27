@@ -542,7 +542,7 @@ off pending review" in the client-onboarding table when enabled.
 
 ## Amendment 1 (2026-12-26): records the edit of 2026-11-02
 
-**Status:** Accepted (owner, 2026-12-26, [comment on #1629](https://github.com/TinyPhi/OpenWind/pull/1629#issuecomment-8098503715)), as a record of a change already made.
+**Status:** Accepted by both accepters, as a record of a change already made: abmish (2026-12-27, [comment on #1629](https://github.com/TinyPhi/OpenWind/pull/1629#issuecomment-8115368143)) and PrabhuVijit (by the approving review of #1629).
 
 **Amends:** nothing. The header has carried an **Amended:** line for the edit below since 2026-11-02; this section
 gives it the same form as every other amendment, so the register is complete.

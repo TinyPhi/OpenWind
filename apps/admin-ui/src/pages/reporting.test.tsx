@@ -254,6 +254,26 @@ describe("failure handling", () => {
     // this asserts the retry actually reaches the API again.
     await waitFor(() => expect(embedDashboard).toHaveBeenCalled());
   });
+
+  it("says reporting is turned off, with no retry and no tabs, when the install runs no Superset", async () => {
+    fetchWithAuth.mockRejectedValue(
+      Object.assign(new Error("Reporting is turned off"), {
+        code: "REPORTING_DISABLED",
+      }),
+    );
+    render(<ReportingPage />);
+
+    expect(
+      await screen.findByText(
+        "Reporting is turned off on this OpenWind. Please contact your admin.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText("Try again")).toBeNull();
+    expect(screen.queryAllByRole("tab")).toHaveLength(0);
+    expect(
+      screen.queryByText("Reporting is not available right now."),
+    ).toBeNull();
+  });
 });
 
 describe("theme", () => {
