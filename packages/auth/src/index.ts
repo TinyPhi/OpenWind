@@ -19,7 +19,10 @@ export {
   resolveTenantIpAllowlist,
   checkIpInAllowlist,
   isTenantTrialActive,
+  clientIpFrom,
+  tenantAccessRefusal,
 } from "./middleware.js";
+export type { TenantAccessRefusal } from "./middleware.js";
 export {
   invalidateTenantStatusCache,
   getCachedTenantPlan,
@@ -65,17 +68,11 @@ export {
 export type { ActingPersonContext } from "./dual-identity.js";
 export { introspectToken } from "./introspection.js";
 export {
-  listProjectRoles,
-  listUserIdsWithRole,
-  listUserRolesByUserId,
-  readUserRoles,
   getOrgMetadataForUser,
   parseProvisioningServiceAccountKey,
   createOrg,
   deleteOrg,
   grantProjectToOrg,
-  authorizeUser,
-  ensureSandboxUserRoles,
   setUserOrgMetadata,
   SANDBOX_GRANTED_ROLE_KEYS,
   listMachineKeys,
@@ -88,6 +85,14 @@ export {
   deleteUser,
   createHumanUser,
 } from "./identity-provider/users.js";
+export {
+  listProjectRoles,
+  readUserRoles,
+  listUserRolesByUserId,
+  listUserIdsWithRole,
+  authorizeUser,
+  ensureSandboxUserRoles,
+} from "./identity-provider/roles.js";
 export {
   checkMachineKeyExpiry,
   parseMachineKeyRef,

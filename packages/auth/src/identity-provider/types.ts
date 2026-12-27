@@ -81,6 +81,8 @@ export interface VerifiedIdentity {
   authenticationMethods: string[];
   /** When the token was issued, in seconds since the epoch; a freshness rule of the caller reads it. */
   issuedAt: number | null;
+  /** When it stops being valid; a connection that outlives the request closes then. */
+  expiresAt: number | null;
 }
 
 /** An introspection answer in the neutral shape; `active: false` is a revoked or expired token. */

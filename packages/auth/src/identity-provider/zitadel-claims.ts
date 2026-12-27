@@ -60,5 +60,6 @@ export function identityFromZitadelClaims(
       subject,
     authenticationMethods: stringList(claims["amr"]),
     issuedAt: typeof claims["iat"] === "number" ? claims["iat"] : null,
+    expiresAt: typeof claims["exp"] === "number" ? claims["exp"] : null,
   };
 }
