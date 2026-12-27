@@ -62,9 +62,9 @@ touches them.
   `-f docker-compose.secret-files.yml` to the compose command, and for each service that logs in move
   the value of `OPENBAO_SECRET_ID` out of `<role>.env` into `<role>.secret-id` (the value only). The
   service refuses to start with both. Compose mounts the file with its host owner and mode, so it must
-  be readable by the user the container runs as: for `backend`, `worker`, `superset` and
-  `superset-init`, `chown 1000` and mode `0400`. Check the Novu images' user before moving `novu`.
-  `bootstrap` runs as root. Then:
+  be readable by the user the container runs as: for every role except `bootstrap`, whose
+  container runs as root, `chown 1000` and mode `0400` (the backend, worker, Superset and Novu images
+  all run as uid 1000). Then:
   - set `DC="docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.secret-files.yml"`
     everywhere this page uses `$DC`, rollback included: without the overlay a service gets no secret ID;
   - start the first time with `$DC up -d --build`, because an older image's loader does not know the
