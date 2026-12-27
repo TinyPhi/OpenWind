@@ -24,6 +24,7 @@ import {
   humanizeWorkflowName,
   toWorkflowSlug,
   relativeTime,
+  formatDateOnly,
 } from "../../lib/format.js";
 import { BoardStepDialog } from "../../components/board-step-dialog.js";
 import { TransitionModal } from "../../components/transition-modal.js";
@@ -116,6 +117,8 @@ function fieldDisplay(value: unknown, fieldType: string, t: TFunction): string {
       ? t("workflowRecords.yes")
       : t("workflowRecords.no");
   if (fieldType === "date" || fieldType === "datetime") {
+    const dateOnly = formatDateOnly(value);
+    if (dateOnly !== null) return dateOnly;
     const d = new Date(value as string);
     return isNaN(d.getTime()) ? String(value) : d.toLocaleDateString();
   }

@@ -51,6 +51,18 @@ export function initials(name: string): string {
   );
 }
 
+/**
+ * A `date` field's `YYYY-MM-DD` in the viewer's date format; null for anything else. `new Date` reads that
+ * form as midnight UTC, which is the day before west of UTC and "5:30 AM" in India.
+ */
+export function formatDateOnly(value: unknown): string | null {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return null;
+  }
+  const d = new Date(`${value}T00:00:00`);
+  return isNaN(d.getTime()) ? null : d.toLocaleDateString();
+}
+
 export interface AttachmentLike {
   id: string;
   originalName?: string;
