@@ -376,18 +376,18 @@ location with access logging (`TBD: not decided`). Only the empty templates belo
 the repo. Registers must not contain personal data of data subjects. The platform's own records
 (audit log, usage metering) are inputs to the registers, not substitutes.
 
-| #    | Register                                     | Owner | Review cadence                   | What the platform already records                                                                                                                      |
-| ---- | -------------------------------------------- | ----- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 6.1  | Record of processing activities (Art. 30(2)) | `TBD` | Yearly and on any change         | Nothing automatic. Module list per tenant in tenant config. Tenant lifecycle audit actions                                                             |
-| 6.2  | Sub-processor register                       | `TBD` | Quarterly, and before any change | Nothing                                                                                                                                                |
-| 6.3  | DPA and contract register                    | `TBD` | Quarterly                        | Nothing                                                                                                                                                |
-| 6.4  | Transfer register                            | `TBD` | Yearly and on any change         | Nothing                                                                                                                                                |
-| 6.5  | Breach and incident register (Art. 33(5))    | `TBD` | Per incident; yearly review      | Audit log, export audit entries. Fields defined in the [breach runbook](runbooks/breach-notification.md#breach-register-art-335)                       |
-| 6.6  | Data-subject request and erasure log         | `TBD` | Monthly                          | Audit actions `deleted` and `purge.completed`; `export.requested`, `export.completed`, `export.downloaded`; `superset_erasure.completed` and `.failed` |
-| 6.7  | DPIA register                                | `TBD` | Per processing change            | Nothing                                                                                                                                                |
-| 6.8  | Access and privilege review log              | `TBD` | Quarterly                        | `tenant_users`, Zitadel role grants, API key records with `revoked_at`. Role-change auditing is #640                                                   |
-| 6.9  | Retention schedule                           | `TBD` | Yearly                           | Per-tenant policy snapshots in `admin_audit_log` on every retention change                                                                             |
-| 6.10 | Training log                                 | `TBD` | Yearly                           | Nothing                                                                                                                                                |
+| #    | Register                                     | Owner | Review cadence                   | What the platform already records                                                                                                                                               |
+| ---- | -------------------------------------------- | ----- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 6.1  | Record of processing activities (Art. 30(2)) | `TBD` | Yearly and on any change         | Per-tenant outbound personal-data register (`Settings → Data Register`, exportable as CSV/JSON; #1599). Module list per tenant in tenant config. Tenant lifecycle audit actions |
+| 6.2  | Sub-processor register                       | `TBD` | Quarterly, and before any change | Nothing                                                                                                                                                                         |
+| 6.3  | DPA and contract register                    | `TBD` | Quarterly                        | Nothing                                                                                                                                                                         |
+| 6.4  | Transfer register                            | `TBD` | Yearly and on any change         | Transfer country and safeguard fields in the tenant's outbound personal-data register (`Settings → Data Register`, exportable), where an admin recorded a country (#1599)       |
+| 6.5  | Breach and incident register (Art. 33(5))    | `TBD` | Per incident; yearly review      | Audit log, export audit entries. Fields defined in the [breach runbook](runbooks/breach-notification.md#breach-register-art-335)                                                |
+| 6.6  | Data-subject request and erasure log         | `TBD` | Monthly                          | Audit actions `deleted` and `purge.completed`; `export.requested`, `export.completed`, `export.downloaded`; `superset_erasure.completed` and `.failed`                          |
+| 6.7  | DPIA register                                | `TBD` | Per processing change            | Nothing                                                                                                                                                                         |
+| 6.8  | Access and privilege review log              | `TBD` | Quarterly                        | `tenant_users`, Zitadel role grants, API key records with `revoked_at`. Role-change auditing is #640                                                                            |
+| 6.9  | Retention schedule                           | `TBD` | Yearly                           | Per-tenant policy snapshots in `admin_audit_log` on every retention change                                                                                                      |
+| 6.10 | Training log                                 | `TBD` | Yearly                           | Nothing                                                                                                                                                                         |
 
 ### 6.1 Record of processing activities (processor), Art. 30(2)
 
@@ -407,6 +407,11 @@ Table template:
 | Controller (name, contact, DPO) | Categories of processing                | Transfers (country, safeguard) | Security measures (ref)  | Sub-processors (ref) | DPA ref | Last reviewed |
 | ------------------------------- | --------------------------------------- | ------------------------------ | ------------------------ | -------------------- | ------- | ------------- |
 | `TBD`                           | `TBD: e.g. hosting of helpdesk records` | `TBD`                          | Section 4.6 of this page | Register 6.2         | `TBD`   | `TBD`         |
+
+**Outbound personal-data processing category (contract R12, #1599):** Delivery of tenant users'
+work contact data (assignee e-mail; evidence links and references; notes written back) to endpoints
+the controller's administrator installed. Recipients, purposes and data: the tenant's outbound
+personal-data register (Settings → Data Register, exportable as CSV or JSON).
 
 OpenWind's **own** controller activities (section 2) need a separate Art. 30(1) record with:
 purposes, categories of data subjects and data, recipients, transfers, retention periods, and the

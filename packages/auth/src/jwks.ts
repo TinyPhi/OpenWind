@@ -319,6 +319,7 @@ export function authContextFromIdentity(
     email: identity.email ?? "",
     displayName: identity.displayName,
     orgId,
+    authMethod: "jwt",
   };
 }
 

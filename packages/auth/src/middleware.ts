@@ -1338,6 +1338,7 @@ async function resolveApiKey(
       email: "",
       displayName: `API Key ${row.id.slice(0, 8)}`,
       orgId: orgId ?? undefined,
+      authMethod: "api_key",
     },
     expiresAt: toDate(row.expires_at),
   };

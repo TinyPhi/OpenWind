@@ -104,3 +104,9 @@ describe("after review of #1689", () => {
     expect([...names.values()]).toEqual(["Member 1234", "Ana"]);
   });
 });
+
+describe("safeMemberName without a user id (#1701)", () => {
+  it("does not leave a bare 'Member '", () => {
+    expect(safeMemberName("priya@example.test", "")).toBe("A member");
+  });
+});

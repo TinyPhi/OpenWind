@@ -32,6 +32,7 @@ import {
   tenantPackVersions,
   orgEmployees,
   orgDirectorySyncRuns,
+  outboundDataRegisterEntries,
   withTenantPurgeRoleSavepoint,
 } from "@platform/db";
 import type { EntityField } from "@platform/entity-engine";
@@ -89,6 +90,9 @@ export const USER_REFERENCE_COLUMNS_HANDLED: readonly string[] = [
   "schedule_rules.created_by",
   "org_employees.user_id",
   "org_directory_sync_runs.triggered_by",
+  "outbound_data_register_entries.created_by",
+  // retired_by does not match USER_REFERENCE_PATTERN; listed here by hand (spec R8).
+  "outbound_data_register_entries.retired_by",
   "tenant_pack_versions.applied_by",
 ];
 
@@ -806,6 +810,31 @@ export async function eraseUserFromTenant(
       and(
         eq(orgDirectorySyncRuns.tenantId, tenantId),
         eq(orgDirectorySyncRuns.triggeredBy, targetUserId),
+      ),
+    );
+
+  // Outbound personal-data register (#1599, contract T21, spec R8):
+  // Redact user-kind actor ids on both active and retired rows; never touch
+  // service: actors (ADR-012 S10). Two targeted UPDATEs keep untouched columns
+  // clean under the identity/immutability trigger (migration 0193).
+  await tx
+    .update(outboundDataRegisterEntries)
+    .set({ createdBy: REDACTED })
+    .where(
+      and(
+        eq(outboundDataRegisterEntries.tenantId, tenantId),
+        eq(outboundDataRegisterEntries.createdByKind, "user"),
+        eq(outboundDataRegisterEntries.createdBy, targetUserId),
+      ),
+    );
+  await tx
+    .update(outboundDataRegisterEntries)
+    .set({ retiredBy: REDACTED })
+    .where(
+      and(
+        eq(outboundDataRegisterEntries.tenantId, tenantId),
+        eq(outboundDataRegisterEntries.retiredByKind, "user"),
+        eq(outboundDataRegisterEntries.retiredBy, targetUserId),
       ),
     );
 
