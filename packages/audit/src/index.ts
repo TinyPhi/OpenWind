@@ -254,7 +254,11 @@ export type AuditAction =
   | "pack.applied"
   // #1540, ADR-022 Amendment 2 — pack-managed schedule_rules reassigned to a new active tenant
   // admin. Migration 0194 extends the DB CHECK constraint in the same commit.
-  | "pack.owner_reassigned";
+  | "pack.owner_reassigned"
+  // #1599, contract T21 — outbound personal-data register version written or retired.
+  // Migration 0195 extends the DB CHECK constraint in the same commit.
+  | "data_register.entry_written"
+  | "data_register.entry_retired";
 
 export type AuditEntryInput = {
   tenantId: string;

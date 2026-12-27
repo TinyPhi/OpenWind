@@ -93,6 +93,8 @@ import {
   tenantMessagingCredentials,
   tenantModuleVersions,
   tenantPackVersions,
+  outboundDataRegisterEntries,
+  outboundDataRegisterNotices,
 } from "@platform/db";
 import { env, supersetErasureMode } from "@platform/config";
 import { logger } from "@platform/logger";
@@ -191,6 +193,8 @@ export const PURGED_TENANT_TABLES: readonly string[] = [
   "tenant_messaging_credentials",
   "tenant_module_versions",
   "tenant_pack_versions",
+  "outbound_data_register_notices",
+  "outbound_data_register_entries",
 ];
 
 /**
@@ -416,6 +420,15 @@ export const tenantPurgeWorker = new Worker<PurgeJobData>(
         .delete(scheduleExecutions)
         .where(eq(scheduleExecutions.tenantId, tenantId));
       await tx.delete(savedViews).where(eq(savedViews.tenantId, tenantId));
+      // Outbound personal-data register (#1599, contract T21): app_user has no DELETE
+      // on outbound_data_register_entries, so both tables are purged here before
+      // connector_credentials and registered_services are deleted below.
+      await tx
+        .delete(outboundDataRegisterNotices)
+        .where(eq(outboundDataRegisterNotices.tenantId, tenantId));
+      await tx
+        .delete(outboundDataRegisterEntries)
+        .where(eq(outboundDataRegisterEntries.tenantId, tenantId));
 
       await anonymizeAuditLogForTenant(tx, tenantId);
     });

@@ -43,6 +43,10 @@ BEGIN
     VALUES (t, key, u, 'idem', 'c', 200, '{}', now() + interval '1 day');
   INSERT INTO connector_credentials (tenant_id, connector_id, disabled_by) VALUES (t, conn, u);
   INSERT INTO connector_delivery_attempts (tenant_id, delivery_id, status, attempt_number, connector_id) VALUES (t, gen_random_uuid(), 'success', 1, conn);
+  INSERT INTO outbound_data_register_entries (tenant_id, flow_kind, flow_id, recipient_name, recipient_hosts, categories, data_subjects, purpose, status, created_by, created_by_kind, retired_by, retired_by_kind, retired_at, retire_reason)
+    VALUES (t, 'connector', gen_random_uuid(), 'Seed Connector', ARRAY['example.invalid'], ARRAY['free_text_note'], ARRAY['The tenant''s users'], 'Syncing work-item notes back to the source system', 'retired', u, 'user', u, 'user', now(), 'flow_deleted');
+  INSERT INTO outbound_data_register_notices (tenant_id, flow_kind, flow_id, category)
+    VALUES (t, 'connector', gen_random_uuid(), 'free_text_note');
   INSERT INTO plugin_errors (tenant_id, kind, detail) VALUES (t, 'runtime_exception', '{}');
 
   INSERT INTO tenant_users (tenant_id, user_id) VALUES (t, u);
