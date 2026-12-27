@@ -49,7 +49,7 @@ export const workflows = pgTable(
       .default(false)
       .notNull(),
     /**
-     * Integration contract D2 / R3 / V2 (migration 0195) — declared list of field names
+     * Integration contract D2 / R3 / V2 (migration 0197) — declared list of field names
      * copied from and owned by the source system (read-only in OpenWind).
      */
     copiedFields: text("copied_fields").array().default([]).notNull(),

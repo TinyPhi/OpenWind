@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   eq,
   and,
@@ -812,11 +813,15 @@ export async function updateEntity(
     }
 
     // Integration contract D2 / R3 / V2: copied fields declared on the workflow
-    // are read-only in OpenWind (users, internal API, and automation actions).
+    // are read-only in OpenWind (users, internal API, and automation actions) on
+    // source-linked items. Unchanged values echoed back by full-form edit UIs
+    // are allowed.
     const readOnlyErrors = await checkCopiedFieldsReadOnly(
       db,
       tenantId,
       existing.workflowId,
+      existing.sourceSystem ?? null,
+      (existing.fields ?? {}) as Record<string, unknown>,
       input.fields,
     );
     if (readOnlyErrors.length > 0) {
@@ -1828,6 +1833,19 @@ export async function listEntities(
     );
     if (scopeCondition) conditions.push(scopeCondition);
   }
+  if (input.serviceScope !== undefined) {
+    const ownUnlinked = and(
+      isNull(entityInstances.sourceSystem),
+      eq(entityInstances.createdBy, input.serviceScope.actorId),
+    );
+    const serviceCondition = input.serviceScope.sourceSlug
+      ? or(
+          eq(entityInstances.sourceSystem, input.serviceScope.sourceSlug),
+          ownUnlinked,
+        )
+      : ownUnlinked;
+    if (serviceCondition) conditions.push(serviceCondition);
+  }
   if (
     input.fieldFilters !== undefined &&
     Object.keys(input.fieldFilters).length > 0
@@ -2101,14 +2119,16 @@ export async function shapeFieldsForList(
   );
 }
 
-async function checkCopiedFieldsReadOnly(
+export async function checkCopiedFieldsReadOnly(
   db: DbOrTx,
   tenantId: string,
   workflowId: string | null,
+  sourceSystem: string | null,
+  existingFields: Record<string, unknown>,
   fields: Record<string, unknown>,
 ): Promise<FieldError[]> {
   const fieldKeys = Object.keys(fields);
-  if (!workflowId || fieldKeys.length === 0) return [];
+  if (!sourceSystem || !workflowId || fieldKeys.length === 0) return [];
   const [wf] = await db
     .select({ copiedFields: workflows.copiedFields })
     .from(workflows)
@@ -2122,7 +2142,10 @@ async function checkCopiedFieldsReadOnly(
   const copiedSet = new Set(wf?.copiedFields ?? []);
   if (copiedSet.size === 0) return [];
   return fieldKeys
-    .filter((k) => copiedSet.has(k))
+    .filter(
+      (k) =>
+        copiedSet.has(k) && !isDeepStrictEqual(existingFields[k], fields[k]),
+    )
     .map((field) => ({
       field,
       code: "COPIED_FIELD_READ_ONLY",
@@ -2691,6 +2714,8 @@ export async function bulkUpdateEntities(
           db,
           tenantId,
           existing.workflowId,
+          existing.sourceSystem ?? null,
+          (existing.fields ?? {}) as Record<string, unknown>,
           input.fields,
         );
         if (readOnlyErrors.length > 0) {

@@ -233,6 +233,26 @@ export const notificationOutboundWorker = new Worker<OutboundJobData>(
     );
 
     if (claimed.length === 0) {
+      // No claim means "already sent" or "not there yet": automation actions queue this job
+      // inside a transaction that may still be open, or that commits between the claim and this
+      // read. Only "sent" is done; anything else fails, so BullMQ retries.
+      const [existing] = await withTenantContext(tenantId, (tx) =>
+        tx
+          .select({ outboundStatus: notifications.outboundStatus })
+          .from(notifications)
+          .where(
+            and(
+              eq(notifications.id, notificationId),
+              eq(notifications.tenantId, tenantId),
+            ),
+          ),
+      );
+      if (!existing) {
+        throw new Error("Notification not found (not committed yet?)");
+      }
+      if (existing.outboundStatus !== "sent") {
+        throw new Error("Notification not claimed (committed just now?)");
+      }
       logger.info(
         { notificationId },
         "Notification outbound: already sent — skipping",
@@ -383,11 +403,21 @@ async function handleFailedJob(
         .returning({ type: notifications.type }),
     );
 
+    // Usually the transaction that queued this job was rolled back, so there is nothing to
+    // deliver. A rule that is still not committed looks the same from here (#1695).
+    if (!failedNotification) {
+      logger.warn(
+        { notificationId },
+        "Notification outbound: notification not found after the last attempt — not sent",
+      );
+      return;
+    }
+
     // A system.error notification's own outbound handoff can fail too (the
     // external service being down affects every notification alike) — never
     // re-emit system.error for that, or a downed outbound service cascades
     // into an unbounded system.error -> outbound-fails -> system.error loop.
-    if (failedNotification?.type === "system.error") {
+    if (failedNotification.type === "system.error") {
       logger.warn(
         { notificationId },
         "Notification outbound: system.error's own outbound handoff failed — not re-reporting to avoid a feedback loop",

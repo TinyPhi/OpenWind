@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { and, desc, eq, gt, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { requireAuth, requireRole, requireIntrospection } from "@platform/auth";
 import {
   withTenantContext,
@@ -24,12 +24,13 @@ const UpdateRegisteredServiceSchema = z
     // unexpired keys back into use, so the caller must confirm it explicitly.
     confirmReactivateKeys: z.boolean().optional(),
     // Integration contract D3 / T3: set source_slug on an existing service that has none.
+    // Strict subset of registered_services_source_slug_format CHECK (matches create.ts).
     sourceSlug: z
       .string()
       .trim()
       .regex(
-        /^[a-z0-9-]{1,64}$/,
-        "sourceSlug must be 1-64 lowercase alphanumeric characters or hyphens",
+        /^[a-z0-9](?:[a-z0-9]|-(?!-)){0,62}[a-z0-9]$|^[a-z0-9]$/,
+        "sourceSlug must be 1-64 lowercase alphanumeric or single hyphen characters (no leading, trailing, or consecutive hyphens)",
       )
       .optional(),
   })
@@ -184,6 +185,25 @@ export const updateRegisteredServiceHandler = factory.createHandlers(
         }
       }
 
+      // If claiming a sourceSlug that already has closed work items (e.g. after a
+      // release -> re-claim or transfer -> release -> set), stamp the DB-clock
+      // transfer cutoff so pre-claim closed items remain read-only (D3 / R2).
+      let hasPriorClosedItems = false;
+      if (input.sourceSlug !== undefined) {
+        const [closedItem] = await tx
+          .select({ id: entityInstances.id })
+          .from(entityInstances)
+          .where(
+            and(
+              eq(entityInstances.tenantId, tenantId),
+              eq(entityInstances.sourceSystem, input.sourceSlug),
+              isNotNull(entityInstances.closedAt),
+            ),
+          )
+          .limit(1);
+        hasPriorClosedItems = Boolean(closedItem);
+      }
+
       let updated;
       try {
         [updated] = await tx
@@ -197,7 +217,9 @@ export const updateRegisteredServiceHandler = factory.createHandlers(
             ...(input.sourceSlug !== undefined
               ? {
                   sourceSlug: input.sourceSlug,
-                  sourceSlugTransferredAt: null,
+                  ...(hasPriorClosedItems
+                    ? { sourceSlugTransferredAt: sql`now()` }
+                    : {}),
                 }
               : {}),
             updatedAt: new Date(),
@@ -433,7 +455,6 @@ export const transferRegisteredServiceSlugHandler = factory.createHandlers(
           .update(registeredServices)
           .set({
             sourceSlug: null,
-            sourceSlugTransferredAt: null,
             status: "disabled",
             updatedAt: now,
           })
@@ -456,7 +477,8 @@ export const transferRegisteredServiceSlugHandler = factory.createHandlers(
             .update(registeredServices)
             .set({
               sourceSlug: slug,
-              sourceSlugTransferredAt: now,
+              // Use Postgres DB clock so cutoff aligns with entity_instances.closed_at.
+              sourceSlugTransferredAt: sql`now()`,
               updatedAt: now,
             })
             .where(
@@ -641,7 +663,6 @@ export const releaseRegisteredServiceSlugHandler = factory.createHandlers(
         .update(registeredServices)
         .set({
           sourceSlug: null,
-          sourceSlugTransferredAt: null,
           updatedAt: new Date(),
         })
         .where(

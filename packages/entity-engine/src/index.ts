@@ -28,6 +28,7 @@ export {
   removeEntityInstanceTag,
   listEntityInstanceTags,
   shapeFieldsForList,
+  checkCopiedFieldsReadOnly,
   STALE_DUE_DATE_THRESHOLD_MS,
 } from "./engine.js";
 export {

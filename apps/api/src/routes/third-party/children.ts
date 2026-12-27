@@ -7,7 +7,10 @@ import { zValidator } from "../../lib/validator.js";
 import { factory } from "./factory.js";
 import { requireTicketScope } from "./require-ticket-scope.js";
 import { forwardResponseHeaders } from "./utils.js";
-import { hasEntityAccess } from "../../lib/entity-access.js";
+import {
+  hasEntityAccess,
+  isTransferredClosedItem,
+} from "../../lib/entity-access.js";
 import { handleEntityError } from "../../lib/handle-entity-error.js";
 import { validateFieldsPayload } from "./validate-fields-payload.js";
 import { notFound } from "./not-found.js";
@@ -135,6 +138,7 @@ export const createThirdPartyChildHandler = factory.createHandlers(
           assignedTo: entityInstances.assignedTo,
           createdBy: entityInstances.createdBy,
           sourceSystem: entityInstances.sourceSystem,
+          closedAt: entityInstances.closedAt,
           fields: entityInstances.fields,
         })
         .from(entityInstances)
@@ -152,12 +156,13 @@ export const createThirdPartyChildHandler = factory.createHandlers(
       return notFound(c);
     }
 
+    const serviceAccess = {
+      isService,
+      serviceSourceSlug,
+      serviceSlugTransferredAt,
+    };
     const allowed = await withTenantContext(tenantId, (tx) =>
-      hasEntityAccess(tx, tenantId, parent, actingPersonId, [], {
-        isService,
-        serviceSourceSlug,
-        serviceSlugTransferredAt,
-      }),
+      hasEntityAccess(tx, tenantId, parent, actingPersonId, [], serviceAccess),
     );
     if (!allowed) {
       // Best-effort: nothing has mutated yet on this path, so a failure here
@@ -183,6 +188,19 @@ export const createThirdPartyChildHandler = factory.createHandlers(
         );
       }
       return notFound(c);
+    }
+
+    // Integration contract D3 / R2: work items closed before (or at) a slug transfer
+    // are read-only to the successor service.
+    if (isTransferredClosedItem(parent, serviceAccess)) {
+      return c.json(
+        {
+          error: "SOURCE_TRANSFERRED_READ_ONLY",
+          message:
+            "Work item closed before or at slug transfer is read-only to the successor service",
+        },
+        403,
+      );
     }
 
     // assignedTo resolution -- same rationale/behavior as tickets.ts's

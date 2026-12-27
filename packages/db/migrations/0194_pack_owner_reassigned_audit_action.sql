@@ -1,38 +1,45 @@
--- analytics: excluded (copied_fields is workflow integration configuration, no business data)
---
 -- ============================================================
--- Migration: 0195_workflows_copied_fields
--- Integration contract T4 (docs/specs/integration-contract.md D2, R3, V2):
--- declares which entity_fields keys are source-owned copied fields on a workflow.
--- Copied fields are writable only by the owning source service and read-only to
--- OpenWind users, internal API routes, and automation actions.
+-- Migration: 0194_pack_owner_reassigned_audit_action
+-- #1540 -- ADR-022 Amendment 2: allow action = 'pack.owner_reassigned'
+-- on admin_audit_log and platform_admin_audit_log
 -- ============================================================
 --
 -- DOWN MIGRATION (rollback):
---   ALTER TABLE workflows
---     DROP COLUMN IF EXISTS copied_fields;
+-- -- Only while no action = 'pack.owner_reassigned' row exists. Once one does, keep the CHECK
+-- -- widened: narrowing it would fail on those rows, and audit rows are never deleted.
+-- -- Restore the 0186_tenant_pack_versions definitions if rolling back before any write.
 --
--- RLS: no new table. workflows is already covered by ADR-007 RLS policies.
--- No user id column; GDPR erasure needs no change.
+-- Additive CHECK widening only: no table rewrite, no new column, no RLS change,
+-- and no new GRANTs to platform_admin_role.
 --
--- Locking: workflows is a small configuration table. Adding a NOT NULL column with
--- a constant default ('{}') is metadata-only in Postgres 11+.
--- DROP CONSTRAINT and ADD CONSTRAINT ... NOT VALID take ACCESS EXCLUSIVE on admin_audit_log, and
--- because the runner applies every pending file in one transaction, VALIDATE CONSTRAINT then scans
--- the existing rows while that lock is still held. Deploy at a quiet time (same as 0191).
+-- Locking: the migration runner (drizzle) applies every pending file in ONE transaction.
+-- DROP CONSTRAINT and ADD CONSTRAINT ... NOT VALID take ACCESS EXCLUSIVE on
+-- platform_admin_audit_log and admin_audit_log until commit; NOT VALID + VALIDATE is kept
+-- so the file remains correct if run standalone. Deploy at a quiet time.
+--
+-- SET LOCAL lock_timeout = '5s' bounds the wait to acquire the lock, and is reset to
+-- DEFAULT at the end of this file so it does not leak to later migrations in the same run.
 
 SET LOCAL lock_timeout = '5s';
 
-ALTER TABLE workflows
-  ADD COLUMN IF NOT EXISTS copied_fields text[] NOT NULL DEFAULT '{}';
+ALTER TABLE "platform_admin_audit_log"
+  DROP CONSTRAINT IF EXISTS "platform_admin_audit_log_action_check";
+ALTER TABLE "platform_admin_audit_log"
+  ADD CONSTRAINT "platform_admin_audit_log_action_check" CHECK (
+    action IN (
+      'sandbox.created', 'sandbox.reset', 'sandbox.deleted',
+      'sandbox.trial_changed', 'sandbox.trial_ended',
+      'sandbox.branding_changed', 'pack.applied',
+      'pack.owner_reassigned'
+    )
+  ) NOT VALID;
+ALTER TABLE "platform_admin_audit_log"
+  VALIDATE CONSTRAINT "platform_admin_audit_log_action_check";
 
-COMMENT ON COLUMN workflows.copied_fields IS
-  'Declared list of entity_fields names that are copied from and owned by the source system (read-only in OpenWind, integration contract D2/R3/V2).';
-
--- Extend admin_audit_log's action CHECK for Phase 1 audit actions (same pattern as 0191).
--- admin_audit_log is append-only; leave widened CHECK in place on rollback.
-ALTER TABLE admin_audit_log DROP CONSTRAINT IF EXISTS audit_log_action_check;
-ALTER TABLE admin_audit_log ADD CONSTRAINT audit_log_action_check CHECK (
+ALTER TABLE "admin_audit_log"
+  DROP CONSTRAINT IF EXISTS "audit_log_action_check";
+ALTER TABLE "admin_audit_log"
+  ADD CONSTRAINT "audit_log_action_check" CHECK (
     action = ANY (ARRAY[
         'created', 'updated', 'deleted', 'transitioned', 'restored', 'purge.completed',
         'purge.failed', 'tag.resolved_existing_access', 'tag.auto_granted',
@@ -60,11 +67,10 @@ ALTER TABLE admin_audit_log ADD CONSTRAINT audit_log_action_check CHECK (
         'workflow.state_removed', 'workflow.sla_hours_updated', 'workflow.transition_added',
         'workflow.transition_removed', 'entity_field.added', 'entity_field.updated',
         'entity_field.removed', 'pack.applied',
-        'workflow.transition_service_permitted_updated',
-        'workflow.copied_fields_updated', 'source.updated', 'source.revision_reset'
+        'workflow.transition_service_permitted_updated', 'pack.owner_reassigned'
     ])
-) NOT VALID;
-
-ALTER TABLE admin_audit_log VALIDATE CONSTRAINT audit_log_action_check;
+  ) NOT VALID;
+ALTER TABLE "admin_audit_log"
+  VALIDATE CONSTRAINT "audit_log_action_check";
 
 SET LOCAL lock_timeout = DEFAULT;

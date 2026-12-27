@@ -153,10 +153,17 @@ export const listThirdPartyTicketsHandler = factory.createHandlers(
           const page = await listEntities(tx, tenantId, {
             entityTypeId: workflow.entityTypeId,
             state,
-            // Service callers using D3 slug precedence may reach items created by a
-            // predecessor service; filtering by createdBy alone would hide them.
+            // Service callers use D3 slug precedence in SQL so nextCursor never
+            // covers records belonging to other callers.
             scopeToUserId:
               admin || isService === true ? undefined : actingPersonId,
+            serviceScope:
+              isService === true
+                ? {
+                    sourceSlug: serviceSourceSlug ?? null,
+                    actorId: actingPersonId,
+                  }
+                : undefined,
             limit,
             cursor,
           });

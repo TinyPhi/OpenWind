@@ -17,7 +17,10 @@ import { zValidator } from "../../lib/validator.js";
 import { factory } from "./factory.js";
 import { requireTicketScope } from "./require-ticket-scope.js";
 import { forwardResponseHeaders } from "./utils.js";
-import { hasEntityCommentAccessFull } from "../../lib/entity-access.js";
+import {
+  hasEntityCommentAccessFull,
+  isTransferredClosedItem,
+} from "../../lib/entity-access.js";
 import { mentionResolutionQueue } from "../../lib/mention-resolution-queue.js";
 import {
   referenceAttachments,
@@ -102,6 +105,7 @@ export const createThirdPartyCommentHandler = factory.createHandlers(
           assignedTo: entityInstances.assignedTo,
           createdBy: entityInstances.createdBy,
           sourceSystem: entityInstances.sourceSystem,
+          closedAt: entityInstances.closedAt,
           fields: entityInstances.fields,
         })
         .from(entityInstances)
@@ -138,14 +142,22 @@ export const createThirdPartyCommentHandler = factory.createHandlers(
     // denial on this route returns — this route's own isolation tests assert
     // an identical 404 body regardless of cause, stricter than
     // handleEntityError's differently-shaped WORKFLOW_NOT_FOUND body.
+    const serviceAccess = {
+      isService,
+      serviceSourceSlug,
+      serviceSlugTransferredAt,
+    };
     let allowed: boolean;
     try {
       allowed = await withTenantContext(tenantId, (tx) =>
-        hasEntityCommentAccessFull(tx, tenantId, instance, actingPersonId, [], {
-          isService,
-          serviceSourceSlug,
-          serviceSlugTransferredAt,
-        }),
+        hasEntityCommentAccessFull(
+          tx,
+          tenantId,
+          instance,
+          actingPersonId,
+          [],
+          serviceAccess,
+        ),
       );
     } catch {
       return notFound(c);
@@ -174,6 +186,19 @@ export const createThirdPartyCommentHandler = factory.createHandlers(
         );
       }
       return notFound(c);
+    }
+
+    // Integration contract D3 / R2: work items closed before (or at) a slug transfer
+    // are read-only to the successor service.
+    if (isTransferredClosedItem(instance, serviceAccess)) {
+      return c.json(
+        {
+          error: "SOURCE_TRANSFERRED_READ_ONLY",
+          message:
+            "Work item closed before or at slug transfer is read-only to the successor service",
+        },
+        403,
+      );
     }
 
     // ADR-012 Phase G, spec R3/R4/R5 -- everything from here down (attachment

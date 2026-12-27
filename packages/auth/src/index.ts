@@ -68,21 +68,23 @@ export {
 export type { ActingPersonContext } from "./dual-identity.js";
 export { introspectToken } from "./introspection.js";
 export {
-  listOrgUsers,
-  getUserById,
-  readUserState,
   getOrgMetadataForUser,
-  invalidateUserCache,
-  deleteUser,
   parseProvisioningServiceAccountKey,
   createOrg,
   deleteOrg,
-  createHumanUser,
   grantProjectToOrg,
   setUserOrgMetadata,
   SANDBOX_GRANTED_ROLE_KEYS,
   listMachineKeys,
 } from "./zitadel-management.js";
+export {
+  listOrgUsers,
+  getUserById,
+  readUserState,
+  invalidateUserCache,
+  deleteUser,
+  createHumanUser,
+} from "./identity-provider/users.js";
 export {
   listProjectRoles,
   readUserRoles,

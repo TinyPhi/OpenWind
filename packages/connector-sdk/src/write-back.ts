@@ -68,6 +68,24 @@ export const WriteBackPayloadSchema = z
 export type WriteBackPayload = z.infer<typeof WriteBackPayloadSchema>;
 
 /**
+ * Ensures a resolved connector action is explicitly marked `kind: "write_back"`
+ * before a write-back delivery proceeds (issue #1708, R4, ADR-012 Amendment 2 C8).
+ *
+ * Fails closed so an unmarked action cannot silently bypass
+ * `WriteBackPayloadSchema` in `validateActionOutput()`.
+ */
+export function assertWriteBackAction(
+  connectorId: string,
+  action: Pick<ActionDefinition, "id" | "kind">,
+): void {
+  if (action.kind !== "write_back") {
+    throw new Error(
+      `Connector "${connectorId}" action "${action.id}" is not marked kind: "write_back" and cannot be used for write-back delivery`,
+    );
+  }
+}
+
+/**
  * Validates that a connector action's declared `output` schema allows only
  * the §I write-back keys (R4, ADR-012 Amendment 2 C8).
  *

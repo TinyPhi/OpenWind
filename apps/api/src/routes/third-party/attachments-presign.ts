@@ -11,7 +11,10 @@ import {
 import { zValidator } from "../../lib/validator.js";
 import { factory } from "./factory.js";
 import { requireTicketScope } from "./require-ticket-scope.js";
-import { hasEntityCommentAccessFull } from "../../lib/entity-access.js";
+import {
+  hasEntityCommentAccessFull,
+  isTransferredClosedItem,
+} from "../../lib/entity-access.js";
 
 // Mirrors apps/api/src/routes/files/initiate.ts's allowlist -- third-party
 // attachments go through the exact same MIME gate as human-UI uploads, no
@@ -72,7 +75,12 @@ export const presignAttachmentHandler = factory.createHandlers(
   zValidator("json", PresignAttachmentSchema),
   async (c) => {
     const { tenantId } = c.get("auth");
-    const { userId: actingPersonId } = c.get("actingPerson");
+    const {
+      userId: actingPersonId,
+      isService,
+      serviceSourceSlug,
+      serviceSlugTransferredAt,
+    } = c.get("actingPerson");
     const input = c.req.valid("json");
 
     if (!ALLOWED_MIME_TYPES.has(input.mimeType)) {
@@ -104,6 +112,8 @@ export const presignAttachmentHandler = factory.createHandlers(
             currentState: entityInstances.currentState,
             assignedTo: entityInstances.assignedTo,
             createdBy: entityInstances.createdBy,
+            sourceSystem: entityInstances.sourceSystem,
+            closedAt: entityInstances.closedAt,
             fields: entityInstances.fields,
           })
           .from(entityInstances)
@@ -118,11 +128,33 @@ export const presignAttachmentHandler = factory.createHandlers(
       if (!instance?.workflowId) {
         return notFound(c);
       }
+      const serviceAccess = {
+        isService,
+        serviceSourceSlug,
+        serviceSlugTransferredAt,
+      };
       const allowed = await withTenantContext(tenantId, (tx) =>
-        hasEntityCommentAccessFull(tx, tenantId, instance, actingPersonId, []),
+        hasEntityCommentAccessFull(
+          tx,
+          tenantId,
+          instance,
+          actingPersonId,
+          [],
+          serviceAccess,
+        ),
       );
       if (!allowed) {
         return notFound(c);
+      }
+      if (isTransferredClosedItem(instance, serviceAccess)) {
+        return c.json(
+          {
+            error: "SOURCE_TRANSFERRED_READ_ONLY",
+            message:
+              "Work item closed before or at slug transfer is read-only to the successor service",
+          },
+          403,
+        );
       }
     }
 

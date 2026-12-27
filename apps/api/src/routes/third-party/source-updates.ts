@@ -10,6 +10,10 @@ import {
   workflows,
 } from "@platform/db";
 import { writeAuditEntry } from "@platform/audit";
+import {
+  getValidationSchema,
+  transformZodErrors,
+} from "@platform/entity-engine";
 import { zValidator } from "../../lib/validator.js";
 import { factory } from "./factory.js";
 import { requireTicketScope } from "./require-ticket-scope.js";
@@ -189,11 +193,58 @@ async function applySourceUpdateInTx(
     return { kind: "invalid_summary", fields: summaryCheck.fields };
   }
 
-  const now = new Date();
+  const summaryKeys = new Set(Object.keys(summaryCheck.sanitized));
   const nextFields = {
     ...(instance.fields as Record<string, unknown>),
     ...summaryCheck.sanitized,
   };
+
+  // Validate updated summary values against the entity type's Zod schema
+  // (type/format/enum checks on the partial payload, plus required-field checks
+  // scoped to keys touched by this update so legacy records missing unrelated
+  // fields are not blocked).
+  if (summaryKeys.size > 0) {
+    const partialSchema = await getValidationSchema(
+      tx,
+      instance.entityTypeId,
+      tenantId,
+      "update",
+    );
+    const partialResult = partialSchema.safeParse(summaryCheck.sanitized, {
+      reportInput: true,
+    });
+    if (!partialResult.success) {
+      const fields: Record<string, string> = {};
+      for (const e of transformZodErrors(partialResult.error)) {
+        fields[e.field] = e.message;
+      }
+      return { kind: "invalid_summary", fields };
+    }
+
+    const fullSchema = await getValidationSchema(
+      tx,
+      instance.entityTypeId,
+      tenantId,
+      "create",
+    );
+    const fullResult = fullSchema.safeParse(nextFields, {
+      reportInput: true,
+    });
+    if (!fullResult.success) {
+      const touchedErrors = transformZodErrors(fullResult.error).filter((e) =>
+        summaryKeys.has(e.field),
+      );
+      if (touchedErrors.length > 0) {
+        const fields: Record<string, string> = {};
+        for (const e of touchedErrors) {
+          fields[e.field] = e.message;
+        }
+        return { kind: "invalid_summary", fields };
+      }
+    }
+  }
+
+  const now = new Date();
 
   await tx
     .update(entityInstances)

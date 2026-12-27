@@ -1,7 +1,7 @@
 -- analytics: excluded (service source-update health counters, no business data)
 --
 -- ============================================================
--- Migration: 0196_source_update_counters
+-- Migration: 0198_source_update_counters
 -- Integration contract T5 (docs/specs/integration-contract.md R5, V10):
 -- per-service counters for ignored source updates and revision conflicts,
 -- plus the timestamp of the last applied source update (for R14 health).

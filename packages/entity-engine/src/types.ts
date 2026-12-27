@@ -258,6 +258,18 @@ export type ListEntitiesInput = {
    * scope" guard) — passing it alongside `assignedTo` applies both as an AND.
    */
   scopeToUserId?: string | undefined;
+  /**
+   * Integration contract D3 / R2 — SQL-level ownership scope for registered
+   * service callers (`service:<id>`). Matches `(source_system = sourceSlug) OR
+   * (source_system IS NULL AND created_by = actorId)` so pagination cursors
+   * never span or expose other callers' records.
+   */
+  serviceScope?:
+    | {
+        sourceSlug: string | null;
+        actorId: string;
+      }
+    | undefined;
   fieldFilters?: Record<string, unknown> | undefined;
   /** docs/specs/ticket-severity-and-tags.md R6 — one or more severity levels (OR'd). */
   severity?: TicketSeverity[] | undefined;
