@@ -449,9 +449,9 @@ The lint refuses an outbound action (a webhook or a connector call) in a solutio
 
 ## Amendment 3 (2026-12-27): moving a solution pack's configuration to a new owner
 
-**Status:** Proposed. It records the owner's decision of 2026-12-27 on
-[#1540](https://github.com/TinyPhi/OpenWind/issues/1540#issuecomment-8117954044), and waits for the owner's
-acceptance. The commands it describes were built in #1696.
+**Status:** Proposed. It records the decision of abmish, 2026-12-27, on
+[#1540](https://github.com/TinyPhi/OpenWind/issues/1540#issuecomment-8117954044), and waits for abmish's acceptance,
+as this ADR's accepter ([Who accepts](README.md#who-accepts)). The commands it describes were built in #1696.
 
 **Amends:** Amendment 2, Decision 4, which names an owner at apply time and says nothing about what happens when that
 person leaves.
@@ -491,3 +491,4 @@ built yet.
 - Nothing is moved until someone runs the command, so a tenant whose owner left has rules that fail until then.
 - Pack rules are found by name. A rule the tenant has renamed is not listed or moved.
 - Ownership of other kinds of pack row is decided when one is found to depend on an active owner.
+- Erasing a person still leaves their user id in a rule's `template.assignedTo`. That gap is #1713.
