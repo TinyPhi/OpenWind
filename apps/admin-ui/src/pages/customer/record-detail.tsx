@@ -1368,7 +1368,16 @@ function AccessUserRow({
 }
 
 /* ══════════════════════════════════════════════════════════════ */
+/**
+ * One ticket per mounted page. Moving between tickets (parent chip, linked ticket, sub-task) keeps the
+ * same route element, so without the key a half-made edit of one ticket stays open on the next and saves there.
+ */
 export function CustomerRecordDetail(): React.ReactElement {
+  const { id } = useParams<{ id: string }>();
+  return <RecordDetailPage key={id} />;
+}
+
+function RecordDetailPage(): React.ReactElement {
   const { t } = useTranslation();
   const { typeSlug, id } = useParams<{ typeSlug: string; id: string }>();
   const navigate = useNavigate();
