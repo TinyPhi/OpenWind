@@ -19,7 +19,10 @@ export {
   resolveTenantIpAllowlist,
   checkIpInAllowlist,
   isTenantTrialActive,
+  clientIpFrom,
+  tenantAccessRefusal,
 } from "./middleware.js";
+export type { TenantAccessRefusal } from "./middleware.js";
 export {
   invalidateTenantStatusCache,
   getCachedTenantPlan,

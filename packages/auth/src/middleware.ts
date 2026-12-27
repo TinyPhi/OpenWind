@@ -95,7 +95,17 @@ function getClientIp(c: Context): string {
   } catch {
     // Ignore error if connection info is not resolvable
   }
+  return clientIpFrom(peerIp, (name) => c.req.header(name));
+}
 
+/**
+ * The caller's address: the peer, or what a trusted proxy (TRUST_PROXY) says it forwarded for.
+ * Shared with connections that have no Hono context, such as a websocket upgrade.
+ */
+export function clientIpFrom(
+  peerIp: string,
+  header: (name: string) => string | undefined,
+): string {
   const trustProxy = env.TRUST_PROXY;
   let isTrusted = false;
 
@@ -115,10 +125,10 @@ function getClientIp(c: Context): string {
   }
 
   if (isTrusted) {
-    const realIp = c.req.header("x-real-ip")?.trim();
+    const realIp = header("x-real-ip")?.trim();
     if (realIp && realIp.length > 0) return realIp;
 
-    const forwardedFor = c.req.header("x-forwarded-for");
+    const forwardedFor = header("x-forwarded-for");
     const fromForwarded = forwardedFor
       ? forwardedFor.split(",")[0]?.trim()
       : null;
@@ -1011,6 +1021,29 @@ async function resolveTenantStatus(
  */
 export function isTenantTrialActive(trialEndsAt: number | null): boolean {
   return trialEndsAt === null || trialEndsAt > Date.now();
+}
+
+export type TenantAccessRefusal =
+  | "TENANT_SUSPENDED"
+  | "TENANT_NOT_FOUND"
+  | "TENANT_TRIAL_EXPIRED"
+  | "IP_NOT_ALLOWED";
+
+/**
+ * The tenant gates requireAuth applies to a signed-in person (status, sandbox trial, IP allowlist),
+ * for a connection that does not pass through it (#1686). Keep the two in step. Throws when a
+ * check cannot be made; the caller refuses.
+ */
+export async function tenantAccessRefusal(
+  tenantId: string,
+  clientIp: string,
+): Promise<TenantAccessRefusal | null> {
+  const { status, trialEndsAt } = await resolveTenantStatus(tenantId);
+  if (status === "suspended") return "TENANT_SUSPENDED";
+  if (status === "deleted" || status === "purged") return "TENANT_NOT_FOUND";
+  if (!isTenantTrialActive(trialEndsAt)) return "TENANT_TRIAL_EXPIRED";
+  const allowlist = await resolveTenantIpAllowlist(tenantId);
+  return checkIpInAllowlist(clientIp, allowlist) ? null : "IP_NOT_ALLOWED";
 }
 
 /**
