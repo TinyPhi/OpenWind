@@ -10,6 +10,17 @@ OUTPUT_DIR="$ZITA_DIR/output"
 PAT_FILE="$OUTPUT_DIR/pat.txt"
 GEN_PAT_SRC="$OW_DIR/scripts/gen-pat.mjs"
 
+# The env file is looked up by relative path below. From another directory it would look missing,
+# and this script would make new secrets and remove the Zitadel volume.
+cd "$OW_DIR"
+
+# ── Colours ───────────────────────────────────────────────────────────────────
+C='\033[0;36m'; G='\033[0;32m'; Y='\033[0;33m'; R='\033[0m'; DIM='\033[2m'
+banner() { echo -e "\n  ${C}$1${R}"; }
+ok()     { echo -e "  ${G}[+]${R} $1"; }
+info()   { echo -e "  ${DIM}-->  $1${R}"; }
+fail()   { echo -e "\n  ${Y}[!] $1${R}\n"; exit 1; }
+
 # ── Compose project isolation ───────────────────────────────────────────────
 # Docker volumes/networks are named "{project}_{resource}" — a GLOBAL engine
 # namespace, not scoped to this checkout's path. Without a unique project name,
@@ -65,23 +76,19 @@ else
   #   • No $ or % so Docker Compose variable interpolation can't mangle the YAML value
   ZITADEL_ADMIN_PASSWORD="$(LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 22 || true)@!"
 
-  # Remove stale Zitadel DB volume if it exists.  If we generated NEW secrets above,
-  # an old volume would cause start-from-init to skip re-initialization, leaving the
-  # old (different) password in the DB — gen-pat.mjs would then fail with "Password
-  # is invalid".  Safe to remove: the volume is purely Zitadel bootstrap state; all
-  # OpenWind business data lives in the separate postgres volume.
-  if docker volume inspect zitadel_zitadel_db_data > /dev/null 2>&1; then
-    info "Removing stale Zitadel DB volume so Zitadel can reinitialise with new credentials…"
-    docker volume rm zitadel_zitadel_db_data > /dev/null 2>&1 || true
+  # An old Zitadel volume cannot be used with new secrets: Zitadel would skip its first-time
+  # setup, keep the old password, and gen-pat.mjs would fail with "Password is invalid".
+  # Never remove it here. It holds every Zitadel user, and a missing .env.local does not prove
+  # it is stale: docs/runbooks/openbao-secrets.md tells servers to delete that file.
+  # Only this checkout's volume: another checkout has its own project name.
+  ZITA_DB_VOLUME="${ZITA_PROJECT_NAME}_zitadel_db_data"
+  if docker volume inspect "$ZITA_DB_VOLUME" > /dev/null 2>&1; then
+    fail "The Zitadel volume $ZITA_DB_VOLUME exists, but .env.local has no ZITADEL_MASTERKEY for it.
+      To keep its users, restore .env.local (on a server, from your secret store) and run setup again.
+      To start over and DELETE all its users, remove Zitadel's containers, then run:
+        docker volume rm $ZITA_DB_VOLUME"
   fi
 fi
-
-# ── Colours ───────────────────────────────────────────────────────────────────
-C='\033[0;36m'; G='\033[0;32m'; Y='\033[0;33m'; R='\033[0m'; DIM='\033[2m'
-banner() { echo -e "\n  ${C}$1${R}"; }
-ok()     { echo -e "  ${G}[+]${R} $1"; }
-info()   { echo -e "  ${DIM}-->  $1${R}"; }
-fail()   { echo -e "\n  ${Y}[!] $1${R}\n"; exit 1; }
 
 echo ""
 echo "  ============================================="

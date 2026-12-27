@@ -1022,14 +1022,17 @@ Zitadel takes up to 90s on first boot (runs its own database initialisation).
 Check logs from inside the Zitadel compose project:
 
 ```bash
-cd ../zitadel && docker compose logs zitadel --tail=50
+cd ../zitadel && env -u COMPOSE_PROJECT_NAME docker compose logs zitadel --tail=50
 ```
 
-Common causes: a stale `zitadel_zitadel_db_data` volume left over from a
-previous run with _different_ generated credentials (the script tries to
-remove this automatically — if it can't, `docker volume rm
-zitadel_zitadel_db_data` manually and re-run setup), or Postgres inside that
-project not yet healthy.
+Common causes: a stale Zitadel database volume left over from a previous run
+with _different_ generated credentials, or Postgres inside that project not yet
+healthy. Setup stops when it finds such a volume and `.env.local` has no key for
+it; it never deletes one, because it holds every Zitadel user. Restore
+`.env.local` to keep those users, or remove Zitadel's containers and volume as in
+[Resetting everything](#resetting-everything), then re-run setup. The volume is
+called `<project>_zitadel_db_data`, where `<project>` is the `name:` on the
+first line of `../zitadel/docker-compose.yml`; other checkouts have their own.
 
 ### Setup fails at "Running OpenWind bootstrap"
 
