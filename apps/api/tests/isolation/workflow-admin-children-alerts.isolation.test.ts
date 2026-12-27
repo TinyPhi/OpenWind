@@ -14,6 +14,7 @@ import {
   entityInstances,
   outboxEvents,
   ticketAlerts,
+  workflowEvents,
   workflows,
   workflowStates,
 } from "@platform/db";
@@ -70,6 +71,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await db.delete(ticketAlerts).where(eq(ticketAlerts.tenantId, TENANT));
   await db.delete(outboxEvents).where(eq(outboxEvents.tenantId, TENANT));
+  await db.delete(workflowEvents).where(eq(workflowEvents.tenantId, TENANT));
   await db.delete(entityInstances).where(eq(entityInstances.tenantId, TENANT));
   await db.delete(workflowStates).where(eq(workflowStates.tenantId, TENANT));
   await db.delete(workflows).where(eq(workflows.tenantId, TENANT));
