@@ -483,8 +483,8 @@ command refuses; it never picks another admin. It refuses a sandbox. Each reassi
 
 ### Decision 4 — `tenant_pack_versions.applied_by` stays as history
 
-A reassignment does not change it. It holds a user id, so per-user erasure should redact it; that is #1710 and is not
-built yet.
+A reassignment does not change it. It holds a user id, so per-user erasure redacts it (built in #1714). Ids of people
+erased before that are #1715.
 
 ### Consequences
 
