@@ -17,7 +17,8 @@ export type PlatformAdminAction =
   | "sandbox.trial_changed"
   | "sandbox.trial_ended"
   | "sandbox.branding_changed"
-  | "pack.applied";
+  | "pack.applied"
+  | "pack.owner_reassigned";
 
 export interface RecordPlatformAdminActionInput {
   actorSub: string;
@@ -77,7 +78,8 @@ function asPlatformAdminAction(action: string): PlatformAdminAction {
     action === "sandbox.trial_changed" ||
     action === "sandbox.trial_ended" ||
     action === "sandbox.branding_changed" ||
-    action === "pack.applied"
+    action === "pack.applied" ||
+    action === "pack.owner_reassigned"
   )
     return action;
   // The DB CHECK constraint (migrations 0141, 0142, 0155, 0186) already guarantees this is unreachable --

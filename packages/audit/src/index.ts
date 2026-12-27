@@ -251,7 +251,10 @@ export type AuditAction =
   | "entity_field.removed"
   // #1474, ADR-022 Amendment 2 — solution pack applied to a real tenant. Migration 0186 extends
   // the DB CHECK constraint in the same commit.
-  | "pack.applied";
+  | "pack.applied"
+  // #1540, ADR-022 Amendment 2 — pack-managed schedule_rules reassigned to a new active tenant
+  // admin. Migration 0194 extends the DB CHECK constraint in the same commit.
+  | "pack.owner_reassigned";
 
 export type AuditEntryInput = {
   tenantId: string;
