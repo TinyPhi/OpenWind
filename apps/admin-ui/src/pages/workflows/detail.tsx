@@ -113,6 +113,11 @@ import {
   type RoleNotice,
 } from "../../lib/workflow-roles-client.js";
 import { reorderFields } from "../../lib/field-order.js";
+import {
+  EnumOptionsList,
+  enumOptions,
+  type EnumRow,
+} from "../../components/enum-options-list.js";
 import { useEntityTypes } from "../../entity-type-context.js";
 import { userManager } from "../../authProvider.js";
 import { MultiUserPicker } from "../../components/user-picker.js";
@@ -176,6 +181,7 @@ type AddFieldForm = {
   label: string;
   fieldType: string;
   isRequired: boolean;
+  enumRows: EnumRow[];
 };
 
 const EMPTY_FIELD: AddFieldForm = {
@@ -183,6 +189,7 @@ const EMPTY_FIELD: AddFieldForm = {
   label: "",
   fieldType: "text",
   isRequired: false,
+  enumRows: [{ label: "" }],
 };
 
 const FIELD_TYPES = [
@@ -1317,6 +1324,8 @@ export function WorkflowDetail(): React.ReactElement {
             label: editing.label,
             fieldType: editing.fieldType,
             isRequired: editing.isRequired,
+            // The edit form leaves the options as they are.
+            enumRows: [],
           }
         : EMPTY_FIELD,
     }));
@@ -1787,6 +1796,9 @@ export function WorkflowDetail(): React.ReactElement {
             label: fieldForm.label.trim(),
             fieldType: fieldForm.fieldType,
             isRequired: fieldForm.isRequired,
+            ...(fieldForm.fieldType === "enum" && {
+              config: { options: enumOptions(fieldForm.enumRows) },
+            }),
           }),
         },
       );
@@ -3264,6 +3276,8 @@ export function WorkflowDetail(): React.ReactElement {
                                         label: f.label,
                                         fieldType: f.fieldType,
                                         isRequired: f.isRequired,
+                                        // The edit form leaves the options as they are.
+                                        enumRows: [],
                                       });
                                       setFieldError(null);
                                     }}
@@ -3933,6 +3947,19 @@ export function WorkflowDetail(): React.ReactElement {
                   ))}
                 </select>
               </div>
+              {fieldForm.fieldType === "enum" && (
+                <div className="form-group">
+                  <label className="form-label">
+                    {t("entityTypes.options")}
+                  </label>
+                  <EnumOptionsList
+                    rows={fieldForm.enumRows}
+                    onChange={(rows) =>
+                      setFieldForm((f) => ({ ...f, enumRows: rows }))
+                    }
+                  />
+                </div>
+              )}
               <label className="form-checkbox">
                 <input
                   type="checkbox"
