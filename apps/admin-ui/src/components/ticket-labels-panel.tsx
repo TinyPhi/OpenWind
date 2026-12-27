@@ -25,8 +25,11 @@ interface AvailableLabel {
  */
 export function TicketLabelsPanel({
   ticketId,
+  canManage = true,
 }: {
   ticketId: string;
+  /** Agent or admin: the label list and removal are theirs only, so others just see the labels. */
+  canManage?: boolean;
 }): React.ReactElement {
   const [assigned, setAssigned] = useState<TicketLabel[]>([]);
   const [available, setAvailable] = useState<AvailableLabel[]>([]);
@@ -46,6 +49,7 @@ export function TicketLabelsPanel({
 
   useEffect(() => {
     refresh();
+    if (!canManage) return;
     const requestId = requestIdRef.current;
     fetchWithAuth(`${API_URL}/admin/labels`)
       .then((res) => {
@@ -53,7 +57,7 @@ export function TicketLabelsPanel({
         setAvailable((res as { data: AvailableLabel[] }).data);
       })
       .catch(() => undefined);
-  }, [refresh]);
+  }, [refresh, canManage]);
 
   useOutsideClick(pickerRef, () => {
     setPickerOpen(false);
@@ -122,82 +126,86 @@ export function TicketLabelsPanel({
             }}
           >
             {label.name}
-            <span
-              role="button"
-              aria-label={`Remove ${label.name}`}
-              onClick={() => void unassign(label.labelId)}
-              style={{ cursor: "pointer", lineHeight: 1 }}
-            >
-              ×
-            </span>
+            {canManage && (
+              <span
+                role="button"
+                aria-label={`Remove ${label.name}`}
+                onClick={() => void unassign(label.labelId)}
+                style={{ cursor: "pointer", lineHeight: 1 }}
+              >
+                ×
+              </span>
+            )}
           </span>
         ))}
 
-        <div ref={pickerRef} style={{ position: "relative" }}>
-          <button
-            type="button"
-            className="portal-btn-secondary"
-            style={{ padding: "3px 10px", fontSize: "12px" }}
-            onClick={() => setPickerOpen((o) => !o)}
-          >
-            + Add label
-          </button>
-          {pickerOpen && (
-            <div
-              style={{
-                position: "absolute",
-                top: "calc(100% + 4px)",
-                left: 0,
-                zIndex: 50,
-                minWidth: "180px",
-                background: "var(--bg-primary)",
-                border: "1.5px solid var(--border-primary)",
-                borderRadius: "var(--radius-sm)",
-                boxShadow: "0 8px 24px rgba(0,0,0,0.12)",
-                maxHeight: "220px",
-                overflowY: "auto",
-              }}
+        {canManage && (
+          <div ref={pickerRef} style={{ position: "relative" }}>
+            <button
+              type="button"
+              className="portal-btn-secondary"
+              style={{ padding: "3px 10px", fontSize: "12px" }}
+              onClick={() => setPickerOpen((o) => !o)}
             >
-              {pickable.length === 0 ? (
-                <div
-                  style={{
-                    padding: "10px 12px",
-                    fontSize: "12px",
-                    color: "var(--text-tertiary)",
-                  }}
-                >
-                  No more labels to add
-                </div>
-              ) : (
-                pickable.map((label) => (
+              + Add label
+            </button>
+            {pickerOpen && (
+              <div
+                style={{
+                  position: "absolute",
+                  top: "calc(100% + 4px)",
+                  left: 0,
+                  zIndex: 50,
+                  minWidth: "180px",
+                  background: "var(--bg-primary)",
+                  border: "1.5px solid var(--border-primary)",
+                  borderRadius: "var(--radius-sm)",
+                  boxShadow: "0 8px 24px rgba(0,0,0,0.12)",
+                  maxHeight: "220px",
+                  overflowY: "auto",
+                }}
+              >
+                {pickable.length === 0 ? (
                   <div
-                    key={label.id}
-                    onClick={() => void assign(label.id)}
                     style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "8px",
-                      padding: "8px 12px",
-                      cursor: "pointer",
-                      fontSize: "13px",
+                      padding: "10px 12px",
+                      fontSize: "12px",
+                      color: "var(--text-tertiary)",
                     }}
                   >
-                    <span
-                      style={{
-                        width: "10px",
-                        height: "10px",
-                        borderRadius: "50%",
-                        background: label.color,
-                        flexShrink: 0,
-                      }}
-                    />
-                    {label.name}
+                    No more labels to add
                   </div>
-                ))
-              )}
-            </div>
-          )}
-        </div>
+                ) : (
+                  pickable.map((label) => (
+                    <div
+                      key={label.id}
+                      onClick={() => void assign(label.id)}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "8px",
+                        padding: "8px 12px",
+                        cursor: "pointer",
+                        fontSize: "13px",
+                      }}
+                    >
+                      <span
+                        style={{
+                          width: "10px",
+                          height: "10px",
+                          borderRadius: "50%",
+                          background: label.color,
+                          flexShrink: 0,
+                        }}
+                      />
+                      {label.name}
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

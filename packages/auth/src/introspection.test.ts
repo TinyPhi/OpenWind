@@ -244,4 +244,35 @@ describe("introspectToken — scheme selection (https vs http)", () => {
         "https://zitadel.example.com/oauth/v2/introspect";
     }
   });
+
+  it.each([
+    ['{"active":"false","sub":"u"}'],
+    ['{"active":1}'],
+    ['{"sub":"u"}'],
+    ["null"],
+    ["[]"],
+  ])("treats the answer %s as inactive (#1693)", async (body) => {
+    const res = makeHttpResponse();
+    makeHttpRequest(res);
+    const promise = introspectToken(`shape-${body}`);
+    setTimeout(() => {
+      res.emit("data", Buffer.from(body));
+      res.emit("end");
+    }, 1);
+    expect((await promise).active).toBe(false);
+  });
+
+  it("drops a mistyped detail and keeps the answer (#1693)", async () => {
+    const res = makeHttpResponse();
+    makeHttpRequest(res);
+    const promise = introspectToken("mistyped-detail");
+    setTimeout(() => {
+      res.emit("data", Buffer.from('{"active":true,"sub":7,"email":null}'));
+      res.emit("end");
+    }, 1);
+    const result = await promise;
+    expect(result.active).toBe(true);
+    expect(result.sub).toBeUndefined();
+    expect(result.email).toBeUndefined();
+  });
 });

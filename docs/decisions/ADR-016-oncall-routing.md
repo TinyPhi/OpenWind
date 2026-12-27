@@ -215,7 +215,7 @@ ends_at`) on a GIST-indexed column; p99 target ≤ 100 ms enforced by an integra
 
 **Status:** Accepted default. Trigger: a concrete requirement for service-level schedules
 
-v1: services inherit routing from their team only. A service-level schedule is a natural extension but adds complexity without a clear customer requirement yet. Review 2026-09-28: confirmed unchanged — no `serviceId`/`service_id` scoping on any schedule-related type in `packages/teams/src`. **Recommended (2026-09-28), pending acceptance:** keep the v1 default; revisit only when a concrete requirement surfaces.
+v1: services inherit routing from their team only. A service-level schedule is a natural extension but adds complexity without a clear customer requirement yet. Review 2026-09-28: confirmed unchanged — no `serviceId`/`service_id` scoping on any schedule-related type in `packages/teams/src`. **Recommended (2026-09-28):** keep the v1 default; revisit only when a concrete requirement surfaces.
 
 **Owner decision (2026-12-23, in conversation; linked from the index):** the recommendation is accepted.
 

@@ -1,4 +1,4 @@
-import { inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { requireAuth } from "@platform/auth";
 import { tenantUsers, withTenantContext } from "@platform/db";
 import { getEntity, EntityError } from "@platform/entity-engine";
@@ -20,6 +20,7 @@ import {
   batchLookupPerformerNames,
   toOriginDisplay,
 } from "../../lib/resolve-origin-display.js";
+import { memberNameFilter } from "../../lib/member-details.js";
 
 function resolveDisplayName(
   userId: string,
@@ -79,7 +80,12 @@ export const listWorkflowEventsHandler = factory.createHandlers(
                 email: tenantUsers.email,
               })
               .from(tenantUsers)
-              .where(inArray(tenantUsers.userId, [...userIds])),
+              .where(
+                and(
+                  eq(tenantUsers.tenantId, tenantId),
+                  inArray(tenantUsers.userId, [...userIds]),
+                ),
+              ),
           ),
         ]);
 
@@ -138,6 +144,15 @@ export const listWorkflowEventsHandler = factory.createHandlers(
           batchLookupPerformerNames(events),
         ]);
 
+      // A resolved name can be a login or an address (#1687).
+      const safeName = await memberNameFilter(c.get("auth"), [
+        ...nameMap.values(),
+        ...originPerformerNameByUserId.values(),
+        ...events.map((e) => (e.metadata as { actorName?: unknown }).actorName),
+      ]);
+      for (const names of [nameMap, originPerformerNameByUserId])
+        for (const [uid, name] of names) names.set(uid, safeName(name, uid));
+
       // Enrich events with resolved display names
       const enriched = events.map((e) => {
         // Prefer snapshot stored in metadata (immutable truth for new events),
@@ -147,7 +162,7 @@ export const listWorkflowEventsHandler = factory.createHandlers(
         const snapshotName =
           rawSnapshot && rawSnapshot !== e.actorId ? rawSnapshot : null;
         const actorDisplayName =
-          snapshotName ??
+          (snapshotName && safeName(snapshotName, e.actorId ?? "")) ??
           (e.actorId ? resolveDisplayName(e.actorId, nameMap) : null);
 
         const changed = (
@@ -177,7 +192,13 @@ export const listWorkflowEventsHandler = factory.createHandlers(
         return {
           ...e,
           actorDisplayName,
-          metadata: { ...e.metadata, changed: enrichedChanged },
+          metadata: {
+            ...e.metadata,
+            changed: enrichedChanged,
+            ...(rawSnapshot
+              ? { actorName: safeName(rawSnapshot, e.actorId ?? "") }
+              : {}),
+          },
           origin: toOriginDisplay(
             e,
             originNameByClientId,

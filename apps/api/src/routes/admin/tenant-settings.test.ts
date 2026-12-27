@@ -44,7 +44,13 @@ vi.mock("@platform/db", () => ({
       insert: () => tx,
       values: (val: { defaultTimezone: string | null }) => {
         lastInsertedValues = val as Record<string, unknown>;
-        storedSetting = { defaultTimezone: val.defaultTimezone };
+        // As the upsert does: the named columns change, the rest keep their value or default.
+        storedSetting = {
+          defaultTimezone: null,
+          memberDetailsVisible: true,
+          ...storedSetting,
+          ...val,
+        };
         return tx;
       },
       onConflictDoUpdate: () => tx,
@@ -87,7 +93,11 @@ describe("GET /admin/tenant-settings", () => {
     const res = await makeApp().request("/admin/tenant-settings");
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
-      data: { defaultTimezone: null, capabilities: { lineItems: false } },
+      data: {
+        defaultTimezone: null,
+        memberDetailsVisible: true,
+        capabilities: { lineItems: false },
+      },
     });
   });
 
@@ -95,7 +105,11 @@ describe("GET /admin/tenant-settings", () => {
     storedSetting = { defaultTimezone: null, lineItemsEnabled: true };
     const res = await makeApp().request("/admin/tenant-settings");
     expect(await res.json()).toEqual({
-      data: { defaultTimezone: null, capabilities: { lineItems: true } },
+      data: {
+        defaultTimezone: null,
+        memberDetailsVisible: true,
+        capabilities: { lineItems: true },
+      },
     });
   });
 
@@ -106,6 +120,7 @@ describe("GET /admin/tenant-settings", () => {
     expect(await res.json()).toEqual({
       data: {
         defaultTimezone: "Europe/Berlin",
+        memberDetailsVisible: true,
         capabilities: { lineItems: false },
       },
     });
@@ -119,6 +134,7 @@ describe("GET /admin/tenant-settings", () => {
     expect(await res.json()).toEqual({
       data: {
         defaultTimezone: "Asia/Kolkata",
+        memberDetailsVisible: true,
         capabilities: { lineItems: false },
       },
     });
@@ -155,7 +171,7 @@ describe("PATCH /admin/tenant-settings", () => {
 
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
-      data: { defaultTimezone: "America/New_York" },
+      data: { defaultTimezone: "America/New_York", memberDetailsVisible: true },
     });
     expect(mockAudit).toHaveBeenCalledWith(
       expect.anything(),
@@ -164,8 +180,14 @@ describe("PATCH /admin/tenant-settings", () => {
         actorId: "u-admin",
         action: "updated",
         resourceType: "tenant_settings",
-        beforeSnapshot: { defaultTimezone: null },
-        afterSnapshot: { defaultTimezone: "America/New_York" },
+        beforeSnapshot: {
+          defaultTimezone: null,
+          memberDetailsVisible: true,
+        },
+        afterSnapshot: {
+          defaultTimezone: "America/New_York",
+          memberDetailsVisible: true,
+        },
       }),
     );
   });
@@ -180,7 +202,7 @@ describe("PATCH /admin/tenant-settings", () => {
 
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
-      data: { defaultTimezone: null },
+      data: { defaultTimezone: null, memberDetailsVisible: true },
     });
   });
 
@@ -217,7 +239,7 @@ describe("PATCH /admin/tenant-settings", () => {
 
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
-      data: { defaultTimezone: "UTC" },
+      data: { defaultTimezone: "UTC", memberDetailsVisible: true },
     });
   });
 
@@ -237,7 +259,7 @@ describe("PATCH /admin/tenant-settings", () => {
 
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({
-        data: { defaultTimezone: tz },
+        data: { defaultTimezone: tz, memberDetailsVisible: true },
       });
     }
   });

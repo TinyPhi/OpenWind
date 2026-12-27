@@ -14,6 +14,7 @@ let mockTrustProxy = "true";
 let mockMfaDevBypass = false;
 vi.mock("@platform/config", () => ({
   env: {
+    IDENTITY_PROVIDER: "zitadel",
     ZITADEL_ISSUER: "https://zitadel.example.com",
     ZITADEL_AUDIENCE: "platform-api",
     ZITADEL_INTROSPECTION_URL:
@@ -108,8 +109,9 @@ vi.mock("./jwks.js", async (importOriginal) => {
   return {
     ...actual,
     verifyJwt: (...args: unknown[]) => mockVerifyJwt(...args),
-    extractAuthContext: (...args: unknown[]) => mockExtractAuthContext(...args),
-    extractPlatformAdminContext: (...args: unknown[]) =>
+    authContextFromIdentity: (...args: unknown[]) =>
+      mockExtractAuthContext(...args),
+    platformAdminContextFromIdentity: (...args: unknown[]) =>
       mockExtractPlatformAdminContext(...args),
   };
 });
@@ -1100,7 +1102,7 @@ describe("requireRole", () => {
   }
 
   it("returns 403 when actor does not have required role", async () => {
-    mockVerifyJwt.mockResolvedValueOnce({});
+    mockVerifyJwt.mockResolvedValueOnce({ sub: "user-123" });
     mockExtractAuthContext.mockReturnValueOnce({
       ...VALID_AUTH,
       roles: ["agent"],
@@ -1112,7 +1114,7 @@ describe("requireRole", () => {
   });
 
   it("allows request when actor has one of the required roles", async () => {
-    mockVerifyJwt.mockResolvedValueOnce({});
+    mockVerifyJwt.mockResolvedValueOnce({ sub: "user-123" });
     mockExtractAuthContext.mockReturnValueOnce({
       ...VALID_AUTH,
       roles: ["agent", "admin"],
@@ -1136,7 +1138,7 @@ describe("requireIntrospection", () => {
   }
 
   it("returns 401 when introspection reports token inactive", async () => {
-    mockVerifyJwt.mockResolvedValueOnce({});
+    mockVerifyJwt.mockResolvedValueOnce({ sub: "user-123" });
     mockExtractAuthContext.mockReturnValueOnce(VALID_AUTH);
     mockIntrospectToken.mockResolvedValueOnce({ active: false });
 
@@ -1146,7 +1148,7 @@ describe("requireIntrospection", () => {
   });
 
   it("allows request when introspection reports token active", async () => {
-    mockVerifyJwt.mockResolvedValueOnce({});
+    mockVerifyJwt.mockResolvedValueOnce({ sub: "user-123" });
     mockExtractAuthContext.mockReturnValueOnce(VALID_AUTH);
     mockIntrospectToken.mockResolvedValueOnce({ active: true });
 

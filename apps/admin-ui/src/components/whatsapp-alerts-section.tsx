@@ -8,6 +8,8 @@ import {
   AlertDialogAction,
   AlertDialogCancel,
 } from "@platform/ui";
+import type { TFunction } from "i18next";
+import { useTranslation } from "react-i18next";
 import { fetchWithAuth, API_URL } from "../lib/api.js";
 import type { WhatsAppPreference } from "../lib/whatsapp-preference.js";
 import { SettingsIconRow } from "./settings-icon-row.js";
@@ -36,32 +38,29 @@ interface ActivityRow {
 
 const TOAST_MS = 4000;
 
-const MESSAGES = {
-  numberMissing:
-    "Your profile has no WhatsApp number yet. Ask your admin to add it.",
-  turnedOn: "WhatsApp alerts are on.",
-  turnedOff:
-    "WhatsApp alerts are off. Your alerts in OpenWind and by email continue.",
-  summarySaved: "Summary schedule saved.",
-} as const;
-
-function describeActivity(row: ActivityRow): string {
-  const number = row.phone ?? "your number";
+function describeActivity(row: ActivityRow, t: TFunction): string {
+  const number = row.phone;
   switch (row.event) {
     case "agreed":
       return row.policyVersion
-        ? `Agreed to the communication policy (version ${row.policyVersion})`
-        : "Agreed to the communication policy";
+        ? t("whatsappAlerts.activity.agreedVersion", {
+            version: row.policyVersion,
+          })
+        : t("whatsappAlerts.activity.agreed");
     case "enabled":
-      return `WhatsApp alerts turned on for ${number}`;
+      return number === null
+        ? t("whatsappAlerts.activity.enabledNoNumber")
+        : t("whatsappAlerts.activity.enabled", { number });
     case "disabled":
-      return "WhatsApp alerts turned off";
+      return t("whatsappAlerts.activity.disabled");
     case "declined":
-      return "Said no thanks to WhatsApp alerts";
+      return t("whatsappAlerts.activity.declined");
     case "number_changed":
-      return `WhatsApp alerts moved to ${number}`;
+      return number === null
+        ? t("whatsappAlerts.activity.numberChangedNoNumber")
+        : t("whatsappAlerts.activity.numberChanged", { number });
     default:
-      return "WhatsApp alerts updated";
+      return t("whatsappAlerts.activity.updated");
   }
 }
 
@@ -246,12 +245,13 @@ function DetailRow({
 }
 
 export function WhatsAppAlertsSection(): React.ReactElement {
+  const { t } = useTranslation();
   const [state, setState] = useState<WhatsAppPreference | null>(null);
   const [activity, setActivity] = useState<ActivityRow[]>([]);
   const [dialog, setDialog] = useState<"on" | "off" | null>(null);
   const [policyOpen, setPolicyOpen] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [toast, setToast] = useState<{ text: string; error: boolean } | null>(
     null,
   );
@@ -285,7 +285,7 @@ export function WhatsAppAlertsSection(): React.ReactElement {
         setState(data);
         if (data.available) void loadActivity().catch(() => undefined);
       })
-      .catch(() => setLoadError("Could not load WhatsApp alert settings."));
+      .catch(() => setLoadFailed(true));
   }, [loadActivity]);
 
   async function save(enabled: boolean): Promise<void> {
@@ -302,12 +302,12 @@ export function WhatsAppAlertsSection(): React.ReactElement {
       })) as { data?: WhatsAppPreference };
       if (res.data) setState(res.data);
       await loadActivity().catch(() => undefined);
-      showToast(enabled ? MESSAGES.turnedOn : MESSAGES.turnedOff);
+      showToast(
+        enabled ? t("whatsappAlerts.turnedOn") : t("whatsappAlerts.turnedOff"),
+      );
     } catch (err) {
       showToast(
-        err instanceof Error
-          ? err.message
-          : "Could not save. Please try again.",
+        err instanceof Error ? err.message : t("whatsappAlerts.saveFailed"),
         true,
       );
     } finally {
@@ -317,7 +317,7 @@ export function WhatsAppAlertsSection(): React.ReactElement {
 
   function onTurnOn(): void {
     if (!state?.profilePhone) {
-      showToast(MESSAGES.numberMissing, true);
+      showToast(t("whatsappAlerts.numberMissing"), true);
       return;
     }
     setPolicyOpen(false);
@@ -328,7 +328,9 @@ export function WhatsAppAlertsSection(): React.ReactElement {
     return (
       <div className="settings-field">
         <span className="settings-field-hint">
-          {loadError ?? "Loading WhatsApp alert settings…"}
+          {loadFailed
+            ? t("whatsappAlerts.loadFailed")
+            : t("whatsappAlerts.loading")}
         </span>
       </div>
     );
@@ -375,13 +377,15 @@ export function WhatsAppAlertsSection(): React.ReactElement {
   // organisation's key and the server switch, and turning on again needs
   // WhatsApp to be available.
   const turnOffText = [
-    state.optOutAvailable
-      ? `OpenWind stops sending you WhatsApp alerts and the ticket summary, and asks the WhatsApp service to stop messaging ${state.phone ?? "your number"}.`
-      : "OpenWind stops sending you WhatsApp alerts and the ticket summary.",
-    "Your alerts in OpenWind and by email continue.",
-    state.available
-      ? "You can turn WhatsApp alerts on again at any time."
-      : null,
+    !state.optOutAvailable
+      ? t("whatsappAlerts.turnOffDialog.stops")
+      : state.phone === null
+        ? t("whatsappAlerts.turnOffDialog.stopsAndOptsOutNoNumber")
+        : t("whatsappAlerts.turnOffDialog.stopsAndOptsOut", {
+            number: state.phone,
+          }),
+    t("whatsappAlerts.turnOffDialog.othersContinue"),
+    state.available ? t("whatsappAlerts.turnOffDialog.canTurnOnAgain") : null,
   ]
     .filter((part) => part !== null)
     .join(" ");
@@ -394,12 +398,16 @@ export function WhatsAppAlertsSection(): React.ReactElement {
       }}
     >
       <AlertDialogContent>
-        <AlertDialogTitle>Turn off WhatsApp alerts?</AlertDialogTitle>
+        <AlertDialogTitle>
+          {t("whatsappAlerts.turnOffDialog.title")}
+        </AlertDialogTitle>
         <AlertDialogDescription>{turnOffText}</AlertDialogDescription>
         <AlertDialogFooter>
-          <AlertDialogCancel>Keep on</AlertDialogCancel>
+          <AlertDialogCancel>
+            {t("whatsappAlerts.turnOffDialog.keepOn")}
+          </AlertDialogCancel>
           <AlertDialogAction onClick={() => void save(false)}>
-            Turn off
+            {t("whatsappAlerts.turnOff")}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -416,11 +424,11 @@ export function WhatsAppAlertsSection(): React.ReactElement {
           icon={<WhatsAppIcon />}
           iconBackground={WHATSAPP_GREEN}
           iconColor="#fff"
-          title="WhatsApp notifications"
+          title={t("whatsappAlerts.title")}
           hint={
             state.orgEnabled === false
-              ? "Your administrator turned WhatsApp notifications off for the organisation."
-              : "WhatsApp alerts aren't set up on this server yet."
+              ? t("whatsappAlerts.orgOff")
+              : t("whatsappAlerts.serverUnavailable")
           }
           control={
             state.consentStored ? (
@@ -430,7 +438,7 @@ export function WhatsAppAlertsSection(): React.ReactElement {
                 disabled={saving}
                 onClick={() => setDialog("off")}
               >
-                Turn off
+                {t("whatsappAlerts.turnOff")}
               </button>
             ) : undefined
           }
@@ -456,13 +464,13 @@ export function WhatsAppAlertsSection(): React.ReactElement {
         icon={<WhatsAppIcon />}
         iconBackground={WHATSAPP_GREEN}
         iconColor="#fff"
-        title="WhatsApp notifications"
+        title={t("whatsappAlerts.title")}
         hint={
           state.enabled
-            ? "On — you can turn WhatsApp alerts off at any time."
+            ? t("whatsappAlerts.hintOn")
             : state.consentStored
-              ? "Paused — the communication policy changed. Turn on to agree to the new version, or turn off to withdraw your consent."
-              : "Off — your alerts in OpenWind and by email continue."
+              ? t("whatsappAlerts.hintPaused")
+              : t("whatsappAlerts.hintOff")
         }
         control={
           state.enabled ? (
@@ -470,7 +478,7 @@ export function WhatsAppAlertsSection(): React.ReactElement {
               style={{ display: "inline-flex", alignItems: "center", gap: 10 }}
             >
               <span
-                aria-label="WhatsApp alerts"
+                aria-label={t("whatsappAlerts.statusLabel")}
                 style={{
                   fontSize: 13,
                   fontWeight: 600,
@@ -480,7 +488,7 @@ export function WhatsAppAlertsSection(): React.ReactElement {
                   color: "hsl(160, 70%, 35%)",
                 }}
               >
-                On
+                {t("whatsappAlerts.statusOn")}
               </span>
               <button
                 type="button"
@@ -488,7 +496,7 @@ export function WhatsAppAlertsSection(): React.ReactElement {
                 disabled={saving}
                 onClick={() => setDialog("off")}
               >
-                Turn off
+                {t("whatsappAlerts.turnOff")}
               </button>
             </span>
           ) : (
@@ -505,7 +513,7 @@ export function WhatsAppAlertsSection(): React.ReactElement {
                   disabled={saving}
                   onClick={() => setDialog("off")}
                 >
-                  Turn off
+                  {t("whatsappAlerts.turnOff")}
                 </button>
               ) : null}
               <button
@@ -514,7 +522,7 @@ export function WhatsAppAlertsSection(): React.ReactElement {
                 disabled={saving}
                 onClick={onTurnOn}
               >
-                Turn on
+                {t("whatsappAlerts.turnOn")}
               </button>
             </span>
           )
@@ -530,10 +538,10 @@ export function WhatsAppAlertsSection(): React.ReactElement {
                 color: "var(--text-primary)",
               }}
             >
-              Your WhatsApp number
+              {t("whatsappAlerts.number")}
             </span>
             <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-              Taken from your profile. Ask your admin to change it.
+              {t("whatsappAlerts.numberHint")}
             </span>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -546,7 +554,7 @@ export function WhatsAppAlertsSection(): React.ReactElement {
                   : "var(--text-secondary)",
               }}
             >
-              {shownNumber ?? "No number on your profile yet"}
+              {shownNumber ?? t("whatsappAlerts.noNumber")}
             </span>
             {numberMoved && (
               <button
@@ -555,21 +563,22 @@ export function WhatsAppAlertsSection(): React.ReactElement {
                 disabled={saving}
                 onClick={() => setDialog("on")}
               >
-                Use {state.profilePhone}
+                {t("whatsappAlerts.useNumber", { number: state.profilePhone })}
               </button>
             )}
           </div>
           {numberMoved && (
             <span style={{ ...hintStyle, color: "var(--warning, #f59e0b)" }}>
-              Your profile number changed. Alerts still go to the number you
-              agreed to until you confirm the new one.
+              {t("whatsappAlerts.numberChanged")}
             </span>
           )}
           <span style={hintStyle}>
             <ShieldIcon />
-            Used only for ticket alerts and your ticket summary.
+            {t("whatsappAlerts.usedOnlyFor")}
             {state.agreedPolicyVersion !== null &&
-              ` You agreed to the communication policy (version ${state.agreedPolicyVersion}).`}
+              ` ${t("whatsappAlerts.agreedVersion", {
+                version: state.agreedPolicyVersion,
+              })}`}
           </span>
         </div>
       </SettingsIconRow>
@@ -579,14 +588,14 @@ export function WhatsAppAlertsSection(): React.ReactElement {
         iconBackground="var(--bg-tertiary)"
         iconColor="var(--text-primary)"
         iconShape="round"
-        title="Ticket summary"
-        hint="Choose when your WhatsApp ticket summary comes."
+        title={t("whatsappAlerts.summary.title")}
+        hint={t("whatsappAlerts.summary.hint")}
       >
         <WhatsAppSummarySchedule
           pref={state}
           onSaved={(next) => {
             setState(next);
-            showToast(MESSAGES.summarySaved);
+            showToast(t("whatsappAlerts.summary.saved"));
           }}
           onError={(message) => showToast(message, true)}
         />
@@ -597,17 +606,17 @@ export function WhatsAppAlertsSection(): React.ReactElement {
         iconBackground="var(--bg-tertiary)"
         iconColor="var(--text-primary)"
         iconShape="round"
-        title="Activity"
-        hint="When you agreed to the policy and when alerts were turned on."
+        title={t("whatsappAlerts.activity.title")}
+        hint={t("whatsappAlerts.activity.hint")}
       >
         {activity.length === 0 ? (
           <span style={hintStyle}>
             <NoteIcon />
-            No changes yet.
+            {t("whatsappAlerts.activity.empty")}
           </span>
         ) : (
           <ul
-            aria-label="WhatsApp alerts activity"
+            aria-label={t("whatsappAlerts.activity.listLabel")}
             style={{ listStyle: "none", margin: 0, padding: 0 }}
           >
             {activity.map((row) => (
@@ -632,10 +641,10 @@ export function WhatsAppAlertsSection(): React.ReactElement {
                   {new Date(row.at).toLocaleString()}
                 </span>
                 <span style={{ flex: 1, color: "var(--text-primary)" }}>
-                  {describeActivity(row)}
+                  {describeActivity(row, t)}
                 </span>
                 <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>
-                  {`${row.actorName ?? "Unknown user"}/${row.actorId}`}
+                  {`${row.actorName ?? t("whatsappAlerts.activity.unknownUser")}/${row.actorId}`}
                 </span>
               </li>
             ))}
@@ -657,36 +666,39 @@ export function WhatsAppAlertsSection(): React.ReactElement {
           </DialogBadge>
           <AlertDialogTitle>
             {numberMoved
-              ? "Send WhatsApp alerts to your new number?"
-              : "Turn on WhatsApp alerts?"}
+              ? t("whatsappAlerts.turnOnDialog.newNumberTitle")
+              : t("whatsappAlerts.turnOnDialog.title")}
           </AlertDialogTitle>
           <AlertDialogDescription>
-            OpenWind will message you on WhatsApp when there's new activity on
-            your tickets.
+            {t("whatsappAlerts.turnOnDialog.description")}
           </AlertDialogDescription>
           <div style={detailsBoxStyle}>
             <DetailRow
-              label="Sent to"
+              label={t("whatsappAlerts.turnOnDialog.sentTo")}
               value={state.profilePhone ?? ""}
               strong
             />
             {state.senderNumber && (
-              <DetailRow label="Sent from" value={state.senderNumber} />
+              <DetailRow
+                label={t("whatsappAlerts.turnOnDialog.sentFrom")}
+                value={state.senderNumber}
+              />
             )}
             <DetailRow
-              label="Example"
-              value='"Ticket #e60c8865 assigned to you (High)"'
+              label={t("whatsappAlerts.turnOnDialog.example")}
+              value={t("whatsappAlerts.turnOnDialog.exampleText")}
             />
             <DetailRow
-              label="Used for"
-              value="Ticket alerts and your ticket summary. No marketing."
+              label={t("whatsappAlerts.turnOnDialog.usedFor")}
+              value={t("whatsappAlerts.turnOnDialog.usedForText")}
             />
           </div>
           {agreesToPolicy && (
             <>
               <p style={dialogNoteStyle}>
-                By turning on, you agree to the company communication policy
-                (version {state.policy.version}).{" "}
+                {t("whatsappAlerts.turnOnDialog.agreeNote", {
+                  version: state.policy.version,
+                })}{" "}
                 <button
                   type="button"
                   className="btn-link"
@@ -701,7 +713,9 @@ export function WhatsAppAlertsSection(): React.ReactElement {
                   }}
                   onClick={() => setPolicyOpen((open) => !open)}
                 >
-                  {policyOpen ? "Hide the policy" : "Read the policy"}
+                  {policyOpen
+                    ? t("whatsappAlerts.turnOnDialog.hidePolicy")
+                    : t("whatsappAlerts.turnOnDialog.readPolicy")}
                 </button>
               </p>
               {policyOpen && (
@@ -721,12 +735,16 @@ export function WhatsAppAlertsSection(): React.ReactElement {
             </>
           )}
           <p style={dialogNoteStyle}>
-            You can turn WhatsApp alerts off at any time here.
+            {t("whatsappAlerts.turnOnDialog.canTurnOff")}
           </p>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>
+              {t("whatsappAlerts.turnOnDialog.cancel")}
+            </AlertDialogCancel>
             <AlertDialogAction onClick={() => void save(true)}>
-              {numberMoved ? "Use this number" : "Turn on"}
+              {numberMoved
+                ? t("whatsappAlerts.turnOnDialog.useThisNumber")
+                : t("whatsappAlerts.turnOn")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
