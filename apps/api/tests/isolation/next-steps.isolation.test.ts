@@ -35,6 +35,7 @@ import {
   nextStepsHandler,
   NextStepsResponseSchema,
 } from "../../src/routes/entities/next-steps.js";
+import { addCommentAttachmentHandler } from "../../src/routes/entities/add-comment-attachment.js";
 
 const TENANT = "ffffffff-1582-4000-a000-000000000001";
 const OTHER_TENANT = "ffffffff-1582-4000-b000-000000000002";
@@ -492,5 +493,72 @@ describe("GET /entities/:id/next-steps", () => {
     const few = await count(await newInstance("final"));
     const many = await count(await newInstance("review"));
     expect(many).toBe(few);
+  });
+});
+
+describe("a comment attachment never fills a required file field (ADR-033 R5)", () => {
+  async function newComment(instanceId: string): Promise<string> {
+    const [row] = await db
+      .insert(workflowEvents)
+      .values({
+        tenantId: TENANT,
+        instanceId,
+        workflowId,
+        fromState: "draft",
+        toState: "draft",
+        triggeredBy: "user",
+        actorId: CREATOR,
+        eventType: "comment.created",
+        metadata: { type: "comment" },
+      })
+      .returning({ id: workflowEvents.id });
+    if (!row) throw new Error("comment insert failed");
+    return row.id;
+  }
+
+  function attach(instanceId: string, eventId: string, fileId: string) {
+    const app = new Hono<{ Variables: { auth: AuthContext } }>();
+    app.post(
+      "/:id/comments/:eventId/attachments",
+      async (c, next) => {
+        c.set("auth", caller(CREATOR, ["agent"]));
+        await next();
+      },
+      ...addCommentAttachmentHandler,
+    );
+    return app.request(`/${instanceId}/comments/${eventId}/attachments`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fileId }),
+    });
+  }
+
+  it("keeps the step needs_input and refuses the transition when the field names a comment's file", async () => {
+    const id = await newInstance("draft");
+    const fileId = await newFile(id, "clean");
+    const res = await attach(id, await newComment(id), fileId);
+    expect(res.status).toBe(201);
+    await db
+      .update(entityInstances)
+      .set({ fields: { evidence: fileId, lines: [{ id: "r1" }] } })
+      .where(eq(entityInstances.id, id));
+
+    const [step] = (await answer(caller(CREATOR, ["agent"]), id)).data.steps;
+    expect(step?.status).toBe("needs_input");
+    expect((await refusal(submit(id)))?.code).toBe("REQUIRED_FIELDS_MISSING");
+  });
+
+  it("refuses to attach to a comment a file that a record field already names", async () => {
+    const id = await newInstance("draft");
+    const fileId = await newFile(id, "clean");
+    await db
+      .update(entityInstances)
+      .set({ fields: { evidence: fileId, lines: [{ id: "r1" }] } })
+      .where(eq(entityInstances.id, id));
+
+    const res = await attach(id, await newComment(id), fileId);
+    expect(res.status).toBe(409);
+    const [step] = (await answer(caller(CREATOR, ["agent"]), id)).data.steps;
+    expect(step?.status).toBe("ready");
   });
 });
