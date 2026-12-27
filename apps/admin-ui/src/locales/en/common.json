@@ -122,7 +122,10 @@
     "defaultTimezone": "Default Timezone",
     "defaultTimezoneHint": "The organization default timezone used for schedule rules and on-call rotations.",
     "defaultTimezoneUtc": "UTC (System Default)",
-    "failedToSaveTimezone": "Failed to save default timezone"
+    "failedToSaveTimezone": "Failed to save default timezone",
+    "memberDetails": "Members' details for users",
+    "memberDetailsHint": "Users see other members' e-mail, login and roles. Off: they see names only and the Users page is hidden.",
+    "memberDetailsSaveFailed": "Could not save the setting"
   },
   "dashboard": {
     "myDashboard": "My Dashboard",
@@ -759,7 +762,8 @@
     "requestFailed": "the request failed",
     "close": "Close",
     "openInZitadel": "Open in Zitadel",
-    "orgChartAria": "Org chart"
+    "orgChartAria": "Org chart",
+    "detailsHidden": "Your administrator has turned off the list of members."
   },
   "teams": {
     "title": "Teams",

@@ -569,6 +569,13 @@ export const tenantSettings = pgTable("tenant_settings", {
    * can read it but not write it. A tenant with no row reads as off.
    */
   lineItemsEnabled: boolean("line_items_enabled").default(false).notNull(),
+  /**
+   * Whether a person holding only the `user` role sees other members' details (#1687). On by default.
+   * A tenant with no row reads as on. An admin changes it through PATCH /admin/tenant-settings.
+   */
+  memberDetailsVisible: boolean("member_details_visible")
+    .default(true)
+    .notNull(),
   createdAt: timestamp("created_at", { withTimezone: true })
     .defaultNow()
     .notNull(),

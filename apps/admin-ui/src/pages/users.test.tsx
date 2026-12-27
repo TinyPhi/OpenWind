@@ -13,6 +13,11 @@ vi.mock("../lib/api.js", () => ({
   fetchWithAuth: vi.fn(),
 }));
 
+const memberDetails = vi.hoisted(() => ({ visible: true }));
+vi.mock("../lib/use-member-details.js", () => ({
+  useMemberDetailsVisible: () => memberDetails.visible,
+}));
+
 vi.mock("./org-directory.js", () => ({
   OrgChartPanel: () => <div>org-chart-panel</div>,
 }));
@@ -35,6 +40,7 @@ const { showAlert } = await import("../components/global-alert-dialog.js");
 
 beforeEach(() => {
   fetchWithAuth.mockReset();
+  memberDetails.visible = true;
 });
 
 afterEach(() => cleanup());
@@ -308,5 +314,20 @@ describe("UsersPage — erase a user (#728)", () => {
     expect(
       fetchWithAuth.mock.calls.some(([, init]) => init?.method === "DELETE"),
     ).toBe(false);
+  });
+});
+
+describe("UsersPage — details turned off (#1687)", () => {
+  it("shows a plain user a notice instead of the list", async () => {
+    memberDetails.visible = false;
+    fetchWithAuth.mockResolvedValue({ data: [] });
+
+    render(<UsersPage />);
+
+    expect(
+      await screen.findByText(
+        "Your administrator has turned off the list of members.",
+      ),
+    ).not.toBeNull();
   });
 });
