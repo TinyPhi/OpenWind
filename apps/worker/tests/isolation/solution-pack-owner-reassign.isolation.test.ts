@@ -217,6 +217,25 @@ afterAll(async () => {
   await cleanup();
 });
 
+async function expectPgError(
+  fn: () => Promise<unknown>,
+  pattern: RegExp,
+): Promise<void> {
+  let caught: unknown;
+  try {
+    await fn();
+  } catch (err) {
+    caught = err;
+  }
+  expect(caught).toBeDefined();
+  const msg = caught instanceof Error ? caught.message : String(caught);
+  const causeMsg =
+    caught instanceof Error && caught.cause instanceof Error
+      ? caught.cause.message
+      : "";
+  expect(`${msg}\n${causeMsg}`).toMatch(pattern);
+}
+
 describe("solution pack owner reassignment isolation (#1540)", () => {
   it("lists only stale pack-managed rules for the target tenant and reassigns them safely", async () => {
     await applyPack(makePack(1), {
@@ -347,16 +366,20 @@ describe("solution pack owner reassignment isolation (#1540)", () => {
     );
     expect(crossTenantRuleRows).toHaveLength(0);
 
-    await expect(
-      withPlatformAdminContext((tx) =>
-        tx.execute(sql`SELECT * FROM tenant_pack_versions LIMIT 1`),
-      ),
-    ).rejects.toThrow(/permission denied/i);
+    await expectPgError(
+      () =>
+        withPlatformAdminContext((tx) =>
+          tx.execute(sql`SELECT * FROM tenant_pack_versions LIMIT 1`),
+        ),
+      /permission denied/i,
+    );
 
-    await expect(
-      withPlatformAdminContext((tx) =>
-        tx.execute(sql`SELECT * FROM schedule_rules LIMIT 1`),
-      ),
-    ).rejects.toThrow(/permission denied/i);
+    await expectPgError(
+      () =>
+        withPlatformAdminContext((tx) =>
+          tx.execute(sql`SELECT * FROM schedule_rules LIMIT 1`),
+        ),
+      /permission denied/i,
+    );
   });
 });
