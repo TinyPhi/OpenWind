@@ -937,7 +937,19 @@ describe("OpenBao — production guards (ADR-023)", () => {
         OPENBAO_ROLE_ID: " ",
         OPENBAO_SECRET_ID: "",
       }),
-    ).toThrow(/Either OPENBAO_TOKEN \(dev\) or both OPENBAO_ROLE_ID/);
+    ).toThrow(/Either OPENBAO_TOKEN \(dev\) or OPENBAO_ROLE_ID with/);
+  });
+
+  it("takes the secret ID from a file path, but not both ways at once (ADR-023 OQ-2)", () => {
+    const { OPENBAO_SECRET_ID: _inline, ...rest } = PRODUCTION_ENV;
+    const file = "/run/secrets/openbao_secret_id";
+    expect(
+      EnvSchema.parse({ ...rest, OPENBAO_SECRET_ID_FILE: file })
+        .OPENBAO_SECRET_ID_FILE,
+    ).toBe(file);
+    expect(() =>
+      EnvSchema.parse({ ...PRODUCTION_ENV, OPENBAO_SECRET_ID_FILE: file }),
+    ).toThrow(/not both/);
   });
 });
 

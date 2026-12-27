@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const mockEnv: Record<string, string | undefined> = {};
@@ -293,6 +296,24 @@ describe("openbaoRequest", () => {
 
     expect(callsTo("/auth/approle/login")).toHaveLength(1);
     expect(callsTo("/transit/decrypt/k")).toHaveLength(5);
+  });
+
+  it("logs in with the secret ID read from OPENBAO_SECRET_ID_FILE (ADR-023 OQ-2)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "bao-client-test-"));
+    const path = join(dir, "secret-id");
+    writeFileSync(path, "from-file\n");
+    delete mockEnv["OPENBAO_SECRET_ID"];
+    mockEnv["OPENBAO_SECRET_ID_FILE"] = path;
+    fetchMock
+      .mockResolvedValueOnce(loginOk("t1"))
+      .mockResolvedValueOnce(json(200, { data: { ok: true } }));
+
+    await openbaoRequest("POST", "transit/decrypt/k", {});
+
+    expect(
+      JSON.parse(String(callsTo("/auth/approle/login")[0]?.[1]?.body)),
+    ).toEqual({ role_id: "role-id", secret_id: "from-file" });
+    rmSync(dir, { recursive: true, force: true });
   });
 
   it("uses a static token without logging in", async () => {

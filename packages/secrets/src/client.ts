@@ -1,8 +1,14 @@
+import { readFileSync } from "node:fs";
 import { env } from "@platform/config";
 import { logger } from "@platform/logger";
 
 type TokenAuth = { type: "token"; token: string };
-type AppRoleAuth = { type: "approle"; roleId: string; secretId: string };
+type AppRoleAuth = {
+  type: "approle";
+  roleId: string;
+  secretId: string;
+  secretIdFile?: string;
+};
 type Auth = TokenAuth | AppRoleAuth;
 
 // A slow or unreachable OpenBao must not hang a webhook request or a worker job
@@ -96,12 +102,16 @@ function toCachedToken(data: AuthResponse): CachedToken {
 }
 
 async function login(auth: AppRoleAuth): Promise<CachedToken> {
+  // Read only when logging in, so an unreadable file cannot fail a call that holds a valid token.
+  const secretId = auth.secretIdFile
+    ? readSecretIdFile(auth.secretIdFile)
+    : auth.secretId;
   const res = await fetchWithRetry(
     `${env.OPENBAO_ADDR}/v1/auth/approle/login`,
     {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ role_id: auth.roleId, secret_id: auth.secretId }),
+      body: JSON.stringify({ role_id: auth.roleId, secret_id: secretId }),
     },
   );
 
@@ -160,6 +170,12 @@ async function getToken(auth: Auth): Promise<string> {
   return (await refreshInFlight).token;
 }
 
+function readSecretIdFile(path: string): string {
+  const value = readFileSync(path, "utf8").trim();
+  if (!value) throw new Error("OPENBAO_SECRET_ID_FILE is empty");
+  return value;
+}
+
 function buildAuth(): Auth {
   if (env.OPENBAO_TOKEN) {
     return { type: "token", token: env.OPENBAO_TOKEN };
@@ -167,7 +183,14 @@ function buildAuth(): Auth {
   // Zod refine in env.ts guarantees both are present when OPENBAO_TOKEN is absent
   const roleId = env.OPENBAO_ROLE_ID ?? "";
   const secretId = env.OPENBAO_SECRET_ID ?? "";
-  return { type: "approle", roleId, secretId };
+  return {
+    type: "approle",
+    roleId,
+    secretId,
+    ...(env.OPENBAO_SECRET_ID_FILE
+      ? { secretIdFile: env.OPENBAO_SECRET_ID_FILE }
+      : {}),
+  };
 }
 
 export async function openbaoRequest<T>(

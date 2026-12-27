@@ -58,6 +58,18 @@ touches them.
 
 - **Role files** in `OPENWIND_SECRETS_DIR`, one per row above, each mode `0600`, owned by the
   deploy user.
+- **Optional: the secret ID as a file** (ADR-023 OQ-2), so `docker inspect` does not show it. Add
+  `-f docker-compose.secret-files.yml` to the compose command, and for each service that logs in move
+  the value of `OPENBAO_SECRET_ID` out of `<role>.env` into `<role>.secret-id` (the value only). The
+  service refuses to start with both. Compose mounts the file with its host owner and mode, so it must
+  be readable by the user the container runs as: for `backend`, `worker`, `superset` and
+  `superset-init`, `chown 1000` and mode `0400`. Check the Novu images' user before moving `novu`.
+  `bootstrap` runs as root. Then:
+  - set `DC="docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.secret-files.yml"`
+    everywhere this page uses `$DC`, rollback included: without the overlay a service gets no secret ID;
+  - start the first time with `$DC up -d --build`, because an older image's loader does not know the
+    file setting;
+  - check with `pnpm --filter @platform/openbao-deploy check:prod-compose --secret-files`.
 - **`postgres.env`** in the same directory, with `POSTGRES_PASSWORD=...`. Postgres reads it only
   when its data volume is first created.
 - **A bootstrap output directory** (`OPENWIND_BOOTSTRAP_OUT_DIR`, mode `0700`), where bootstrap
@@ -358,6 +370,9 @@ cutover.
      -f docker-compose.rollback.yml up -d
    ```
 
+   With the secret-files overlay, add `-f docker-compose.secret-files.yml` before the rollback file and
+   `--secret-files` to the check.
+
    Never roll back by dropping `-f docker-compose.prod.yml`: that starts the dev OpenBao, and the
    base file's inline values would win over any `env_file`.
 
@@ -408,6 +423,18 @@ bao list auth/approle/role/$ROLE/secret-id                    # note the current
 $DC up -d --force-recreate ow-backend
 $DC logs --since 2m ow-backend | grep '\[bao-env\]'           # expect "applied <n> keys"
 bao write auth/approle/role/$ROLE/secret-id-accessor/destroy secret_id_accessor=<old-accessor>
+```
+
+**With the secret-files overlay**, do not write the ID into the `.env` file. Overwrite the secret
+file in place (a rename would leave a running container on the old file), with `$DC` including the
+overlay:
+
+```bash
+FILE="$OPENWIND_SECRETS_DIR/backend.secret-id"
+NEW=$(bao write -f -field=secret_id auth/approle/role/$ROLE/secret-id)
+sudo chmod u+w "$FILE" && printf '%s\n' "$NEW" | sudo tee "$FILE" >/dev/null && sudo chmod 0400 "$FILE"
+unset NEW
+$DC up -d --force-recreate ow-backend
 ```
 
 `--force-recreate` is needed because the role file is read when the container is created. Destroy
