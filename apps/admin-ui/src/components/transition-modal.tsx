@@ -49,6 +49,20 @@ export interface TransitionModalProps {
   onCancel: () => void;
 }
 
+/**
+ * The record's value as its input can show it, or "" when it cannot (a `datetime`, a currency amount, a list).
+ * A value kept in state but not shown would be sent back without the person seeing it.
+ */
+function shownValue(value: unknown, fieldType: string | undefined): string {
+  if (fieldType === "number") {
+    return typeof value === "number" ? String(value) : "";
+  }
+  if (typeof value !== "string" || fieldType === "datetime") return "";
+  if (fieldType === "date")
+    return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : "";
+  return value;
+}
+
 export function TransitionModal({
   open,
   record,
@@ -60,15 +74,18 @@ export function TransitionModal({
 }: TransitionModalProps): React.ReactElement {
   const { t } = useTranslation();
   const [comment, setComment] = useState("");
-  const [fieldValues, setFieldValues] = useState<Record<string, string>>(() => {
-    const init: Record<string, string> = {};
-    for (const name of transition.requiresFields) {
-      const existing = record.fields[name];
-      init[name] =
-        existing !== null && existing !== undefined ? String(existing) : "";
-    }
-    return init;
-  });
+  const [initialValues] = useState<Record<string, string>>(() =>
+    Object.fromEntries(
+      transition.requiresFields.map((name) => [
+        name,
+        shownValue(
+          record.fields[name],
+          allFields.find((f) => f.name === name)?.fieldType,
+        ),
+      ]),
+    ),
+  );
+  const [fieldValues, setFieldValues] = useState(initialValues);
 
   const requiredFields = transition.requiresFields
     .map((name) => allFields.find((f) => f.name === name))
@@ -87,7 +104,8 @@ export function TransitionModal({
   function handleSubmit(): void {
     const updates: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(fieldValues)) {
-      if (v.trim()) updates[k] = v.trim();
+      // An unchanged value is on the record already; sent back as text, a number would be refused.
+      if (v.trim() && v !== initialValues[k]) updates[k] = v.trim();
     }
     onConfirm(comment, updates);
   }
