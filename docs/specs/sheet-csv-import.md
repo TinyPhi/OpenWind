@@ -81,11 +81,15 @@ SOURCE_NOT_REGISTERED`), stores via `@platform/files` (AV scan queued), creates 
    cannot tie up HTTP memory/CPU (R6). Returns summary counts + per-row validation errors (duplicate
    headers, missing required fields, unknown `summary` keys, values > 4000 chars / `summary` > 16 KB,
    invalid `sourceRevision`, duplicate `externalRef` within file, `CONTRACT_VERSION_UNSUPPORTED`).
-3. `POST /api/v1/imports/:id/commit` — transitions `preview_ready` → `queued`, enqueues BullMQ job
-   on dedicated `sheet-import` queue, writes `admin_audit_log` entry (`202`).
+3. `POST /api/v1/imports/:id/commit` — atomically transitions `preview_ready` → `queued` with a
+   conditional update (`WHERE id = $1 AND tenant_id = $2 AND status = 'preview_ready' RETURNING *`,
+   returning `409` on concurrent double-click so it cannot queue twice), enqueues a BullMQ job on the
+   dedicated `sheet-import` queue, and writes an `admin_audit_log` entry (`202`). Preview counts are
+   advisory only — the worker re-validates every row at apply time (R3).
 4. `GET /api/v1/imports/:id` — job status, counts, and bounded `row_errors` (`404` on cross-tenant).
 5. `GET /api/v1/imports/:id/errors.csv` — streams sanitized error report with CSV formula-injection
-   neutralization (`=`, `+`, `-`, `@`, `\t`, `\r` prefixed with `'`) and
+   neutralization on **text cells** (prefix `'` when matching `/^[=+\-@\t\r]/` unless the value is a
+   plain numeric literal such as `-123.45`, so negative numbers stay numeric) and
    `Content-Security-Policy: sandbox`.
 
 ### Async worker (`apps/worker/src/import-worker.ts`)
@@ -106,13 +110,19 @@ SOURCE_NOT_REGISTERED`), stores via `@platform/files` (AV scan queued), creates 
   download imports. Cross-tenant access returns `404` (never `403`).
 - **R2 (T14 parity — no bypass):** Every imported row obeys R1–R5, R11, R12, R14, and R15.
   `sourceSystem` is never taken from a sheet column.
-- **R3 (Dry-run safety):** Preview performs zero writes to `entity_instances` or `workflow_events`.
+- **R3 (Dry-run safety & commit re-validation):** Preview performs zero writes to `entity_instances`
+  or `workflow_events`; its counts are advisory only. `commit` performs a conditional update
+  (`WHERE status = 'preview_ready'`) so a double-click cannot enqueue twice, and the worker
+  re-validates every row at apply time against current workflow, service, and record state.
 - **R4 (Parser hardening):** Rejects `.xlsm`, macros, oversized files/rows/cells, `.xlsx` uploads
   whose uncompressed size exceeds `IMPORT_MAX_UNCOMPRESSED_BYTES` (zip-bomb guard, checked before /
   during decompression alongside entry-count and ratio caps), duplicate headers, invalid UTF-8, and
-  non-https `sourceUrl`. Neutralizes formula-injection prefixes on any exported error CSV.
-- **R5 (AV & storage safety):** Bytes flow through `@platform/files` + ClamAV; commit refuses a
-  quarantined or pending file.
+  non-https `sourceUrl`. Neutralizes formula-injection prefixes on text cells in any exported error
+  CSV (leaving plain numeric literals such as `-45.67` unprefixed).
+- **R5 (AV & storage safety):** Bytes flow through `@platform/files` + ClamAV. Commit requires
+  `scan_status = 'clean'` and refuses every other status (`pending`, `quarantined`, `scan_failed`,
+  `deleted`, `unscanned`). Dev-only exception: when `SKIP_AV_SCAN=true` outside production, files
+  stored as `unscanned` may be imported; production always requires `clean`.
 - **R6 (Bounded resources & performance):** Streaming/chunked processing on a dedicated BullMQ queue
   with configurable caps from `@platform/config`; HTTP requests never parse large files inline.
 - **R7 (Audit & privacy):** Upload, commit, and completion are recorded in `admin_audit_log`.
@@ -124,9 +134,13 @@ SOURCE_NOT_REGISTERED`), stores via `@platform/files` (AV scan queued), creates 
 ## §V Invariants
 
 - V1: `sourceSystem` comes exclusively from `registered_services.source_slug`, never the file.
-- V2: Dry-run preview never mutates work items.
-- V3: Quarantined or unscanned files cannot be committed.
-- V4: Formula-injection prefixes are neutralized in exported error CSVs.
+- V2: Dry-run preview never mutates work items; `commit` is conditional (`status = 'preview_ready'`)
+  and the worker re-validates every row at apply time.
+- V3: In production, only files with `scan_status = 'clean'` may be committed (`pending`,
+  `quarantined`, `scan_failed`, `deleted`, and `unscanned` are refused); `unscanned` is allowed only
+  when dev-only `SKIP_AV_SCAN=true` outside production.
+- V4: Formula-injection prefixes are neutralized on text cells in exported error CSVs (plain numeric
+  literals such as `-45.67` remain numeric).
 - V5: Every row obeys the same R3 copied-field caps and R5 revision ordering as API/webhook writes.
 
 ## §STRIDE Abuse cases
