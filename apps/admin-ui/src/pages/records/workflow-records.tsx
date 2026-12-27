@@ -1123,7 +1123,8 @@ export function WorkflowRecords(): React.ReactElement {
     }
     if (filterDateField && filterDateValue) {
       const recDate = new Date(rec[filterDateField]);
-      const filterDate = new Date(filterDateValue);
+      // Midnight local time: the bare YYYY-MM-DD would be midnight UTC, the day before west of UTC.
+      const filterDate = new Date(`${filterDateValue}T00:00:00`);
       if (
         recDate.getFullYear() !== filterDate.getFullYear() ||
         recDate.getMonth() !== filterDate.getMonth() ||
