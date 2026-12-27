@@ -6,6 +6,7 @@ import {
   notifications,
   notificationRecipients,
   tenantUsers,
+  tenantSettings,
   deadLetterEvents,
   isOutboundNotificationsEnabled,
   workflowEvents,
@@ -170,7 +171,19 @@ async function resolveActorName(
   );
   // R17: a deleted/never-seen actor falls back to a placeholder rather than
   // failing the notification.
-  return user?.displayName ?? "A user";
+  const name = user?.displayName ?? "A user";
+  if (!name.includes("@")) return name;
+  // #1701: one notification row is shared by all its recipients, and also leaves by e-mail and
+  // live push, so an address is replaced for everyone while the organisation hides member details.
+  // The replacement matches safeMemberName in apps/api/src/lib/member-details.ts.
+  const [settings] = await withTenantContext(tenantId, (tx) =>
+    tx
+      .select({ visible: tenantSettings.memberDetailsVisible })
+      .from(tenantSettings)
+      .where(eq(tenantSettings.tenantId, tenantId))
+      .limit(1),
+  );
+  return settings?.visible === false ? `Member ${actorId.slice(-4)}` : name;
 }
 
 export const notificationWorker = new Worker<NotificationJobData>(

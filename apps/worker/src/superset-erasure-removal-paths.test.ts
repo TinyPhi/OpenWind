@@ -110,6 +110,8 @@ describe("user-removal sites match the runbook list (#1140 criterion 16)", () =>
       "apps/api/src/routes/platform/users.ts",
       "packages/auth/src/identity-provider/contract-suite.ts",
       "packages/auth/src/identity-provider/types.ts",
+      // The exported function: it asks the selected adapter, and adds no removal path (#1641).
+      "packages/auth/src/identity-provider/users.ts",
       "packages/auth/src/identity-provider/zitadel-adapter.ts",
       "packages/auth/src/index.ts",
       "packages/auth/src/zitadel-management.ts",

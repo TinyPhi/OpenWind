@@ -200,7 +200,7 @@ describe("executeNotifyAction", () => {
     expect(mockQueueAdd).toHaveBeenCalledWith(
       "dispatch",
       expect.objectContaining({ tenantId: "t-1" }),
-      expect.objectContaining({ jobId: expect.any(String) }),
+      expect.objectContaining({ jobId: expect.any(String), attempts: 3 }),
     );
     // Vijit review, PR #597 G1: same Queue-leak fix applied to notify.ts as
     // resolve-oncall.ts's backup notification path.

@@ -41,6 +41,7 @@ import {
   onCallSchedules,
   orgDirectorySyncRuns,
   orgEmployees,
+  outboundDataRegisterEntries,
   registeredServices,
   savedViews,
   scheduleRules,
@@ -48,6 +49,7 @@ import {
   teamMembers,
   teams,
   tenantMessagingCredentials,
+  tenantPackVersions,
   tenants,
   tenantUsers,
   ticketAlerts,
@@ -519,6 +521,40 @@ function buildSectionList(): readonly SectionSpec[] {
       ],
       userColumns: [{ key: "triggeredBy" }],
       orderBy: "id",
+    },
+    {
+      // Compliance record of outbound flows (#1599, contract T21). Records which
+      // tenant admins created or retired versions; holds no data-subject values.
+      name: "outboundDataRegisterEntries",
+      table: outboundDataRegisterEntries,
+      keys: [
+        "id",
+        "flowKind",
+        "flowId",
+        "recipientName",
+        "recipientHosts",
+        "categories",
+        "purpose",
+        "receiverKeepsCopy",
+        "status",
+        "createdBy",
+        "createdByKind",
+        "createdAt",
+        "retiredBy",
+        "retiredByKind",
+        "retiredAt",
+        "retireReason",
+      ],
+      userColumns: [{ key: "createdBy" }, { key: "retiredBy" }],
+      orderBy: "id",
+    },
+    {
+      // Not rowHashes: a fingerprint of the pack's configuration, not data about the person.
+      name: "tenantPackVersions",
+      table: tenantPackVersions,
+      keys: ["packId", "appliedVersion", "appliedAt", "appliedBy"],
+      userColumns: [{ key: "appliedBy" }],
+      orderBy: "packId",
     },
   ];
 }

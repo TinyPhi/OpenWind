@@ -708,7 +708,7 @@ const TENANT_ADMIN_ROLE = "admin";
  */
 const ACTIVE_USER_STATE = "USER_STATE_ACTIVE";
 
-async function assertOwnerIsTenantAdmin(
+export async function assertOwnerIsTenantAdmin(
   tenantId: string,
   ownerUserId: string,
 ): Promise<void> {
@@ -1141,6 +1141,7 @@ async function applySolutionPack(
           packId: pack.manifest.id,
           version: pack.manifest.version,
           mode: "solution",
+          ownerUserId,
         },
       });
     } catch (err) {
