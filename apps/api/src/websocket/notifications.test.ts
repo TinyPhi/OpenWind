@@ -1,14 +1,22 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createServer, type Server } from "node:http";
+import { createConnection } from "node:net";
 import { WebSocket as WsClient } from "ws";
 
 // ── Boundary mocks (matches the existing convention in add-comment.test.ts /
 // resolve-access-request.test.ts / notification-worker.test.ts — mock
 // @platform/db and @platform/auth at the module boundary, not the real DB) ──
 
-let claims: { sub: string; roles?: string[]; orgId?: string } | null = {
-  sub: "u-1",
-};
+let claims: {
+  sub: string;
+  roles?: string[];
+  orgId?: string;
+  expiresAt?: number;
+} | null = { sub: "u-1" };
+const mockTenantAccessRefusal = vi.fn(
+  (_tenantId: string, _ip: string): Promise<string | null> =>
+    Promise.resolve(null),
+);
 // Defaults to "the token's tenant"; individual tests override it to model an org mapped to
 // a sandbox tenant, or an unmapped org in production.
 const mockResolveTenantIdForAuth = vi.fn(
@@ -17,15 +25,30 @@ const mockResolveTenantIdForAuth = vi.fn(
 );
 
 vi.mock("@platform/auth", () => ({
-  verifyJwt: (_token: string) => Promise.resolve(claims),
-  extractAuthContext: (c: { sub: string; roles?: string[] }) => ({
+  getIdentityProvider: () => ({
+    verify: {
+      token: (_token: string) =>
+        Promise.resolve(
+          claims && {
+            ...claims,
+            roles: claims.roles ?? [],
+            expiresAt: claims.expiresAt ?? null,
+          },
+        ),
+    },
+  }),
+  authContextFromIdentity: (c: { sub: string; roles?: string[] }) => ({
     userId: c.sub,
     tenantId: "t-1",
-    roles: c.roles ?? ["user"],
+    roles: c.roles?.length ? c.roles : ["user"],
     orgId: undefined,
   }),
   resolveTenantIdForAuth: (auth: { tenantId: string }) =>
     mockResolveTenantIdForAuth(auth),
+  tenantAccessRefusal: (tenantId: string, ip: string) =>
+    mockTenantAccessRefusal(tenantId, ip),
+  clientIpFrom: (peerIp: string) => peerIp,
+  PLATFORM_ADMIN_ROLE: "platform_admin",
 }));
 
 vi.mock("@platform/config", () => ({
@@ -63,8 +86,14 @@ vi.mock("@platform/db", () => ({
 // controls whether the connecting user is allowed into the room, independent
 // of the entityInstances row shape above.
 let accessGranted = true;
+let accessChecks = 0;
+// A test holds this open so later frames arrive while the first check is still running.
+let accessGate: Promise<void> = Promise.resolve();
 vi.mock("../lib/entity-access.js", () => ({
-  hasEntityAccess: () => Promise.resolve(accessGranted),
+  hasEntityAccess: () => {
+    accessChecks += 1;
+    return accessGate.then(() => accessGranted);
+  },
 }));
 
 let redisSubscribeHandler: ((channel: string, message: string) => void) | null =
@@ -324,5 +353,109 @@ describe("notifications websocket — tenant resolution", () => {
     mockResolveTenantIdForAuth.mockResolvedValue(null);
 
     await expect(connect()).rejects.toBeDefined();
+  });
+});
+
+describe("notifications websocket — access checks (#1686)", () => {
+  beforeEach(async () => {
+    accessGranted = true;
+    claims = { sub: "u-1" };
+    mockTenantAccessRefusal.mockClear();
+    mockResolveTenantIdForAuth.mockImplementation((auth) =>
+      Promise.resolve(auth.tenantId),
+    );
+    await startServer();
+  });
+
+  afterEach(async () => {
+    await stopNotificationWebSocket();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  it.each([
+    "TENANT_SUSPENDED",
+    "TENANT_NOT_FOUND",
+    "TENANT_TRIAL_EXPIRED",
+    "IP_NOT_ALLOWED",
+  ])("refuses the connection on %s", async (refusal) => {
+    mockTenantAccessRefusal.mockResolvedValueOnce(refusal);
+    await expect(connect()).rejects.toThrow();
+    expect(mockTenantAccessRefusal).toHaveBeenCalledWith("t-1", "127.0.0.1");
+  });
+
+  it("refuses the connection when the check cannot be made", async () => {
+    mockTenantAccessRefusal.mockRejectedValueOnce(new Error("db down"));
+    await expect(connect()).rejects.toThrow();
+  });
+
+  it("refuses a platform operator's token", async () => {
+    claims = { sub: "op-1", roles: ["platform_admin"] };
+    await expect(connect()).rejects.toThrow();
+  });
+
+  it("closes the connection when the token expires", async () => {
+    claims = { sub: "u-1", expiresAt: Date.now() / 1000 + 0.2 };
+    const ws = await connect();
+    const code = await new Promise<number>((resolve) =>
+      ws.once("close", resolve),
+    );
+    expect(code).toBe(4001);
+  });
+
+  it("counts rooms still being checked against the cap", async () => {
+    const ws = await connect();
+    const joined: unknown[] = [];
+    ws.on("message", (data: Buffer) => joined.push(data.toString()));
+    for (let i = 0; i < 15; i++)
+      ws.send(
+        JSON.stringify({ type: "subscribe_ticket", instanceId: `i-${i}` }),
+      );
+    await new Promise((r) => setTimeout(r, 100));
+    expect(joined).toHaveLength(10);
+    ws.close();
+  });
+
+  it("starts one access check for a burst of the same ticket id", async () => {
+    accessChecks = 0;
+    let release: () => void = () => {};
+    accessGate = new Promise((resolve) => (release = resolve));
+    const ws = await connect();
+    for (let i = 0; i < 15; i++)
+      ws.send(JSON.stringify({ type: "subscribe_ticket", instanceId: "i-1" }));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(accessChecks).toBe(1);
+    release();
+    accessGate = Promise.resolve();
+    ws.close();
+  });
+
+  it("survives an upgrade path that is not a URL", async () => {
+    const reply = await new Promise<void>((resolve) => {
+      const socket = createConnection(port, "127.0.0.1", () =>
+        socket.write(
+          "GET //[ HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n",
+        ),
+      );
+      socket.on("close", () => resolve());
+    });
+    expect(reply).toBeUndefined();
+    (await connect()).close();
+  });
+
+  it("survives a connection reset while the checks are running", async () => {
+    let release: (value: string | null) => void = () => {};
+    mockTenantAccessRefusal.mockImplementationOnce(
+      () => new Promise((resolve) => (release = resolve)),
+    );
+    const socket = createConnection(port, "127.0.0.1", () =>
+      socket.write(
+        "GET /ws/notifications?token=fake HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n",
+      ),
+    );
+    await new Promise((r) => setTimeout(r, 30));
+    socket.resetAndDestroy();
+    await new Promise((r) => setTimeout(r, 30));
+    release(null);
+    (await connect()).close();
   });
 });

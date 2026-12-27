@@ -35,6 +35,7 @@ export {
   deleteWorkflowTransition,
   assertWorkflowOwned,
   assertStateNotNamedByRule,
+  assertStatesNotOccupied,
   assertServicePermittedValid,
 } from "./workflow-crud.js";
 export {

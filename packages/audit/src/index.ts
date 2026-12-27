@@ -246,7 +246,7 @@ export type AuditAction =
   // Integration contract R17: `servicePermitted` set or cleared on an existing transition.
   // Migration 0191 extends the DB CHECK constraint in the same commit.
   | "workflow.transition_service_permitted_updated"
-  // Integration contract Phase 1 (T4/T5, migration 0194): copied_fields edits, source updates,
+  // Integration contract Phase 1 (T4/T5, migration 0195): copied_fields edits, source updates,
   // and admin source_revision resets.
   | "workflow.copied_fields_updated"
   | "source.updated"

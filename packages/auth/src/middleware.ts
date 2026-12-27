@@ -15,13 +15,11 @@ import {
 import { logger } from "@platform/logger";
 import { getRedis, checkRateLimit } from "@platform/redis";
 import {
-  verifyJwt,
-  extractAuthContext,
-  extractPlatformAdminContext,
-  isPlatformAdminToken,
+  authContextFromIdentity,
+  platformAdminContextFromIdentity,
+  PLATFORM_ADMIN_ROLE,
 } from "./jwks.js";
-import { introspectToken } from "./introspection.js";
-import { orgIdFromClaims } from "./claims.js";
+import { getIdentityProvider } from "./identity-provider/index.js";
 import type { AuthContext, PlatformAdminAuthContext } from "./types.js";
 import {
   isMfaVerified,
@@ -97,7 +95,17 @@ function getClientIp(c: Context): string {
   } catch {
     // Ignore error if connection info is not resolvable
   }
+  return clientIpFrom(peerIp, (name) => c.req.header(name));
+}
 
+/**
+ * The caller's address: the peer, or what a trusted proxy (TRUST_PROXY) says it forwarded for.
+ * Shared with connections that have no Hono context, such as a websocket upgrade.
+ */
+export function clientIpFrom(
+  peerIp: string,
+  header: (name: string) => string | undefined,
+): string {
   const trustProxy = env.TRUST_PROXY;
   let isTrusted = false;
 
@@ -117,10 +125,10 @@ function getClientIp(c: Context): string {
   }
 
   if (isTrusted) {
-    const realIp = c.req.header("x-real-ip")?.trim();
+    const realIp = header("x-real-ip")?.trim();
     if (realIp && realIp.length > 0) return realIp;
 
-    const forwardedFor = c.req.header("x-forwarded-for");
+    const forwardedFor = header("x-forwarded-for");
     const fromForwarded = forwardedFor
       ? forwardedFor.split(",")[0]?.trim()
       : null;
@@ -434,15 +442,16 @@ async function resolvePlatformAdmin(
     return c.json({ error: "UNAUTHORIZED", message: "Missing token" }, 401);
   }
 
-  const claims = await verifyJwt(authHeader.slice(7));
-  if (!claims) {
+  const identity = await getIdentityProvider().verify.token(
+    authHeader.slice(7),
+  );
+  if (!identity) {
     return c.json({ error: "UNAUTHORIZED", message: "Invalid token" }, 401);
   }
 
-  let platformAdmin = extractPlatformAdminContext(claims);
-  // Same generic 403 whether the token is well-formed but lacks the platform_admin role, or
-  // is missing `sub` entirely -- this route tree never distinguishes "wrong role" from
-  // "malformed token" to the caller (security.md's 404-not-403 rule's own reasoning: don't
+  let platformAdmin = platformAdminContextFromIdentity(identity);
+  // A generic 403 for a valid token without the platform_admin role (a token with no `sub` is
+  // already refused above as invalid) -- this route tree never says why to the caller (security.md's 404-not-403 rule's own reasoning: don't
   // hand an attacker information about why a request failed).
   if (!platformAdmin) {
     return c.json({ error: "FORBIDDEN", message: "Not authorized" }, 403);
@@ -453,7 +462,7 @@ async function resolvePlatformAdmin(
   // handles below via fetchUserInfo. Needed here specifically because the MFA email
   // (platform-admin-mfa.ts's requestMfaCode) has nowhere else to get an address from; a
   // platform_admin token has no tenant_users row to fall back to the way a normal user's
-  // does. The display name has the same gap: extractPlatformAdminContext falls back to the
+  // does. The display name has the same gap: the adapter's display name falls back to the
   // raw user id when the token carries no name or email, which is what the dashboard's
   // "Signed in as" line then showed -- so fill it the way requireAuth does (name, then
   // email). fetchUserInfo is cached per token, so this is one lookup per session token.
@@ -715,17 +724,17 @@ export const requireAuth = (db?: DbOrTx): MiddlewareHandler =>
       }
 
       // JWT path
-      const claims = await verifyJwt(token);
-      if (!claims) {
+      const identity = await getIdentityProvider().verify.token(token);
+      if (!identity) {
         return c.json({ error: "UNAUTHORIZED", message: "Invalid token" }, 401);
       }
 
       // R1/R2 (docs/specs/multi-org-sandbox.md): platform_admin is a distinct operator
       // identity with no tenant. 403, not 401 -- the token is valid, so a 401 would push
       // the client into a refresh-then-logout loop instead of just refusing this route.
-      if (isPlatformAdminToken(claims)) {
+      if (identity.roles.includes(PLATFORM_ADMIN_ROLE)) {
         logger.warn(
-          { sub: claims.sub, path: c.req.path },
+          { sub: identity.subject, path: c.req.path },
           "platform_admin token rejected on a tenant route",
         );
         return c.json(
@@ -737,14 +746,14 @@ export const requireAuth = (db?: DbOrTx): MiddlewareHandler =>
         );
       }
 
-      let auth = extractAuthContext(claims);
+      let auth = authContextFromIdentity(identity);
       if (!auth) {
         logger.warn(
           {
-            sub: claims.sub,
-            orgId: orgIdFromClaims(claims) ?? "(missing)",
+            sub: identity.subject,
+            orgId: identity.organisationId ?? "(missing)",
           },
-          "JWT missing required claims — sub or urn:zitadel:iam:user:resourceowner:id not present",
+          "JWT missing required claims — urn:zitadel:iam:user:resourceowner:id not present",
         );
         return c.json(
           { error: "UNAUTHORIZED", message: "Missing required claims" },
@@ -955,7 +964,7 @@ export const requireIntrospection = (): MiddlewareHandler =>
         return;
       }
 
-      const result = await introspectToken(token);
+      const result = await getIdentityProvider().verify.introspect(token);
       if (!result.active) {
         return c.json(
           { error: "UNAUTHORIZED", message: "Token is not active" },
@@ -1012,6 +1021,29 @@ async function resolveTenantStatus(
  */
 export function isTenantTrialActive(trialEndsAt: number | null): boolean {
   return trialEndsAt === null || trialEndsAt > Date.now();
+}
+
+export type TenantAccessRefusal =
+  | "TENANT_SUSPENDED"
+  | "TENANT_NOT_FOUND"
+  | "TENANT_TRIAL_EXPIRED"
+  | "IP_NOT_ALLOWED";
+
+/**
+ * The tenant gates requireAuth applies to a signed-in person (status, sandbox trial, IP allowlist),
+ * for a connection that does not pass through it (#1686). Keep the two in step. Throws when a
+ * check cannot be made; the caller refuses.
+ */
+export async function tenantAccessRefusal(
+  tenantId: string,
+  clientIp: string,
+): Promise<TenantAccessRefusal | null> {
+  const { status, trialEndsAt } = await resolveTenantStatus(tenantId);
+  if (status === "suspended") return "TENANT_SUSPENDED";
+  if (status === "deleted" || status === "purged") return "TENANT_NOT_FOUND";
+  if (!isTenantTrialActive(trialEndsAt)) return "TENANT_TRIAL_EXPIRED";
+  const allowlist = await resolveTenantIpAllowlist(tenantId);
+  return checkIpInAllowlist(clientIp, allowlist) ? null : "IP_NOT_ALLOWED";
 }
 
 /**
@@ -1100,7 +1132,7 @@ function setCachedOrgTenantId(orgId: string, tenantId: string | null): void {
 /**
  * The tenant a Zitadel-authenticated request belongs to. The org the token's user lives in is
  * mapped to its tenant via tenants.zitadel_org_id, in every environment. Outside production an
- * unmapped org falls back to extractAuthContext's tenantId (DEV_TENANT_ID when set); in
+ * unmapped org falls back to the context's tenantId (DEV_TENANT_ID when set); in
  * production an unmapped org resolves to null and callers fail closed.
  *
  * The mapping must win even in development: a sandbox org is mapped to its own tenant, and

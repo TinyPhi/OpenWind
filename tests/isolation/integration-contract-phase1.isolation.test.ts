@@ -10,10 +10,10 @@ import { randomUUID } from "node:crypto";
 
 /**
  * Integration Contract Phase 1 isolation tests (T6, #1603; R15).
- * Verifies RLS and tenant scoping on columns added in migrations 0193-0195:
- *   - registered_services.source_slug_transferred_at (0193)
- *   - workflows.copied_fields (0194)
- *   - registered_services ignored_source_updates_count / revision_conflict_count / last_source_update_at (0195)
+ * Verifies RLS and tenant scoping on columns added in migrations 0194-0196:
+ *   - registered_services.source_slug_transferred_at (0194)
+ *   - workflows.copied_fields (0195)
+ *   - registered_services ignored_source_updates_count / revision_conflict_count / last_source_update_at (0196)
  */
 describe("integration contract Phase 1 — tenant isolation (RLS)", () => {
   const tenantA = randomUUID();

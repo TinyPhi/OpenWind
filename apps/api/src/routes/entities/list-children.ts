@@ -19,6 +19,7 @@ import {
 // record — not canUserReadInstance (which lacks createdBy/__accessUsers ACL
 // checks and would be stricter than get.ts's own gate on the parent).
 import { hasEntityReadAccess } from "../../lib/entity-access.js";
+import { maskMemberNames } from "../../lib/member-details.js";
 
 const ListChildrenQuerySchema = z.object({
   cursor: z.string().optional(),
@@ -59,6 +60,7 @@ export const listChildrenHandler = factory.createHandlers(
         batchLookupApplicationNames(tenantId, page.data),
         batchLookupPerformerNames(page.data),
       ]);
+      await maskMemberNames(c.get("auth"), performerNameByUserId);
       const data = page.data.map((row) => ({
         ...row,
         origin: toOriginDisplay(row, nameByClientId, performerNameByUserId),

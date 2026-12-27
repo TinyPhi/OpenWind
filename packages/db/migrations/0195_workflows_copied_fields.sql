@@ -1,7 +1,7 @@
 -- analytics: excluded (copied_fields is workflow integration configuration, no business data)
 --
 -- ============================================================
--- Migration: 0194_workflows_copied_fields
+-- Migration: 0195_workflows_copied_fields
 -- Integration contract T4 (docs/specs/integration-contract.md D2, R3, V2):
 -- declares which entity_fields keys are source-owned copied fields on a workflow.
 -- Copied fields are writable only by the owning source service and read-only to

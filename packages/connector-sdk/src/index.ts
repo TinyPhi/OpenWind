@@ -28,3 +28,12 @@ export {
   verifyOutboundSignature,
   validateActionOutput,
 } from "./outbound-envelope.js";
+export type { WriteBackPayload } from "./write-back.js";
+export {
+  WRITE_BACK_ALLOWED_FIELDS,
+  WRITE_BACK_MAX_NOTE_LENGTH,
+  WRITE_BACK_MAX_STATE_LENGTH,
+  WRITE_BACK_MAX_LINK_LENGTH,
+  WriteBackPayloadSchema,
+  assertWriteBackOutputSchema,
+} from "./write-back.js";

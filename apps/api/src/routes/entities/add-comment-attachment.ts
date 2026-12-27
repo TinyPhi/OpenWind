@@ -11,6 +11,7 @@ import {
 import { and, eq, sql } from "drizzle-orm";
 import { getWorkflow, isWorkflowAdmin } from "@platform/workflow-engine";
 import { factory } from "./factory.js";
+import { isFieldFile } from "../../lib/is-field-file.js";
 import { handleEntityError } from "../../lib/handle-entity-error.js";
 
 const AddCommentAttachmentSchema = z.object({
@@ -34,6 +35,8 @@ export const addCommentAttachmentHandler = factory.createHandlers(
           .select({
             id: entityInstances.id,
             workflowId: entityInstances.workflowId,
+            entityTypeId: entityInstances.entityTypeId,
+            fields: entityInstances.fields,
           })
           .from(entityInstances)
           .where(
@@ -131,6 +134,25 @@ export const addCommentAttachmentHandler = factory.createHandlers(
         );
       }
 
+      const existingFileIds: string[] = Array.isArray(metadata.fileIds)
+        ? (metadata.fileIds as string[])
+        : [];
+
+      if (
+        !existingFileIds.includes(fileId) &&
+        (await withTenantContext(tenantId, (tx) =>
+          isFieldFile(tx, tenantId, instance, fileId),
+        ))
+      ) {
+        return c.json(
+          {
+            error: "FILE_IS_A_FIELD_VALUE",
+            message: "This file is already a value of the record",
+          },
+          409,
+        );
+      }
+
       // Bind file to entity if not yet set
       if (file.entityId === null) {
         await withTenantContext(tenantId, (tx) =>
@@ -140,10 +162,6 @@ export const addCommentAttachmentHandler = factory.createHandlers(
             .where(and(eq(files.id, fileId), eq(files.tenantId, tenantId))),
         );
       }
-
-      const existingFileIds: string[] = Array.isArray(metadata.fileIds)
-        ? (metadata.fileIds as string[])
-        : [];
 
       if (existingFileIds.includes(fileId)) {
         // Already attached — idempotent

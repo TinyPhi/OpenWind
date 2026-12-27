@@ -6,9 +6,9 @@
 - Option C role visibility: `externalRef` and `sourceUrl` are returned only to tenant `admin` and the owning `service:<id>` caller (omitted for `agent`, `customer`, and non-owning partner keys).
 - `PATCH /api-keys/services/:id` can assign a `sourceSlug` when unset (`409 SOURCE_SLUG_TAKEN` on collision), and `POST /api-keys/services/:id/release-slug` releases a slug when no open work items exist.
 - Unified D3 slug-precedence access check across all third-party routes, `hasEntityAccess`, `hasTransitionAccess`, and `actor_is_creator`/`actor_not_creator` guards, with fail-closed `403 SOURCE_TRANSFERRED_READ_ONLY` on pre-transfer closed items.
-- Workflow `copied_fields` configuration (migration `0194`), `summary` allowlist and size caps (4000 chars per value / 16 KB total), and read-only enforcement in `updateEntity` (covering internal API/UI and automation `set_field`).
-- `PUT /api/v1/tickets/:id/source`, `POST /api/v1/workflows/:workflowId/source-updates` (by key with `externalRef` in body), atomic ignored/conflict counters (migration `0195`), timeline attribution to `service:<id>`, and human-admin `POST /entities/:id/reset-source-revision`.
+- Workflow `copied_fields` configuration (migration `0195`), `summary` allowlist and size caps (4000 chars per value / 16 KB total), and read-only enforcement in `updateEntity` (covering internal API/UI and automation `set_field`).
+- `PUT /api/v1/tickets/:id/source`, `POST /api/v1/workflows/:workflowId/source-updates` (by key with `externalRef` in body), atomic ignored/conflict counters (migration `0196`), timeline attribution to `service:<id>`, and human-admin `POST /entities/:id/reset-source-revision`.
 
 ### Upgrade notes
 
-- Migrations `0193`, `0194`, and `0195` add nullable/defaulted metadata columns on `registered_services` and `workflows` and extend `admin_audit_log`'s `audit_log_action_check` with `workflow.copied_fields_updated`, `source.updated`, and `source.revision_reset`.
+- Migrations `0194`, `0195`, and `0196` add nullable/defaulted metadata columns on `registered_services` and `workflows` and extend `admin_audit_log`'s `audit_log_action_check` with `workflow.copied_fields_updated`, `source.updated`, and `source.revision_reset`.
