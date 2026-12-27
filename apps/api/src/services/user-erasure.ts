@@ -14,6 +14,7 @@ import {
   entityInstanceTags,
   workflows,
   workflowEvents,
+  workflowTransitions,
   attachments,
   files,
   idempotencyKeys,
@@ -31,6 +32,7 @@ import {
   scheduleRules,
   orgEmployees,
   orgDirectorySyncRuns,
+  outboundDataRegisterEntries,
   withTenantPurgeRoleSavepoint,
 } from "@platform/db";
 import type { EntityField } from "@platform/entity-engine";
@@ -88,6 +90,9 @@ export const USER_REFERENCE_COLUMNS_HANDLED: readonly string[] = [
   "schedule_rules.created_by",
   "org_employees.user_id",
   "org_directory_sync_runs.triggered_by",
+  "outbound_data_register_entries.created_by",
+  "outbound_data_register_entries.retired_by",
+  "workflow_transitions.service_permitted_cleared_by",
 ];
 
 /** User-reference columns deliberately left untouched, with the reason. */
@@ -549,6 +554,37 @@ export async function eraseUserFromTenant(
       and(
         eq(connectorCredentials.tenantId, tenantId),
         eq(connectorCredentials.disabledBy, targetUserId),
+      ),
+    );
+  // T21 (R8): redact user-kind actor ids on both active and retired register versions;
+  // service-kind actors (`service:<id>`) are never touched (ADR-012 S10).
+  await tx
+    .update(outboundDataRegisterEntries)
+    .set({ createdBy: REDACTED })
+    .where(
+      and(
+        eq(outboundDataRegisterEntries.tenantId, tenantId),
+        eq(outboundDataRegisterEntries.createdByKind, "user"),
+        eq(outboundDataRegisterEntries.createdBy, targetUserId),
+      ),
+    );
+  await tx
+    .update(outboundDataRegisterEntries)
+    .set({ retiredBy: REDACTED })
+    .where(
+      and(
+        eq(outboundDataRegisterEntries.tenantId, tenantId),
+        eq(outboundDataRegisterEntries.retiredByKind, "user"),
+        eq(outboundDataRegisterEntries.retiredBy, targetUserId),
+      ),
+    );
+  await tx
+    .update(workflowTransitions)
+    .set({ servicePermittedClearedBy: REDACTED })
+    .where(
+      and(
+        eq(workflowTransitions.tenantId, tenantId),
+        eq(workflowTransitions.servicePermittedClearedBy, targetUserId),
       ),
     );
   // Bookkeeping only (who last saved the organisation's WhatsApp provider

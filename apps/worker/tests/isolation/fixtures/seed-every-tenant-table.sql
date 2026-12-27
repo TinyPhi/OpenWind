@@ -88,6 +88,10 @@ BEGIN
     VALUES (t, 'nms', 'fixture-placeholder-ciphertext', '+10000000000', '{}', u);
   INSERT INTO tenant_module_versions (tenant_id, module_slug) VALUES (t, 'helpdesk');
   INSERT INTO tenant_pack_versions (tenant_id, pack_id, applied_version) VALUES (t, 'seed-pack', 1);
+  INSERT INTO outbound_data_register_entries (tenant_id, flow_kind, flow_id, recipient_name, recipient_hosts, categories, data_subjects, purpose, receiver_keeps_copy, status, created_by, created_by_kind, retired_by, retired_by_kind, retired_at, retire_reason)
+    VALUES (t, 'connector', gen_random_uuid(), 'Seed Connector', ARRAY['example.invalid'], ARRAY['free_text_note'], ARRAY['Tenant users'], 'Writing status notes back to the source system', true, 'retired', u, 'user', u, 'user', now(), 'flow_deleted');
+  INSERT INTO outbound_data_register_notices (tenant_id, flow_kind, flow_id, category)
+    VALUES (t, 'connector', gen_random_uuid(), 'free_text_note');
   -- A tenant-kind request carries no user id, so per-user erasure checks on __USER__ stay clean (#1212).
   INSERT INTO superset_erasure_requests (tenant_id, kind, requested_at) VALUES (t, 'tenant', now());
 

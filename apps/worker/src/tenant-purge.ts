@@ -93,6 +93,8 @@ import {
   tenantMessagingCredentials,
   tenantModuleVersions,
   tenantPackVersions,
+  outboundDataRegisterEntries,
+  outboundDataRegisterNotices,
 } from "@platform/db";
 import { env, supersetErasureMode } from "@platform/config";
 import { logger } from "@platform/logger";
@@ -191,6 +193,8 @@ export const PURGED_TENANT_TABLES: readonly string[] = [
   "tenant_messaging_credentials",
   "tenant_module_versions",
   "tenant_pack_versions",
+  "outbound_data_register_notices",
+  "outbound_data_register_entries",
 ];
 
 /**
@@ -416,6 +420,14 @@ export const tenantPurgeWorker = new Worker<PurgeJobData>(
         .delete(scheduleExecutions)
         .where(eq(scheduleExecutions.tenantId, tenantId));
       await tx.delete(savedViews).where(eq(savedViews.tenantId, tenantId));
+      // app_user has NO DELETE on outbound_data_register_entries (T21 R7, migration 0193).
+      // Delete before connector_credentials / registered_services are removed below.
+      await tx
+        .delete(outboundDataRegisterNotices)
+        .where(eq(outboundDataRegisterNotices.tenantId, tenantId));
+      await tx
+        .delete(outboundDataRegisterEntries)
+        .where(eq(outboundDataRegisterEntries.tenantId, tenantId));
 
       await anonymizeAuditLogForTenant(tx, tenantId);
     });

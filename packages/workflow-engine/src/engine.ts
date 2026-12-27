@@ -14,6 +14,11 @@ import {
 import { redactMetadata, buildSensitivityMap } from "./redact.js";
 import { logger } from "@platform/logger";
 import { WorkflowError } from "./errors.js";
+import {
+  classifyStateChangeByTransitions,
+  isTransitionDeciding,
+  type TransitionOutcome,
+} from "./transition-outcome.js";
 import { fillStatus, loadFillContext } from "@platform/entity-engine";
 import {
   evaluateConditionTree,
@@ -169,6 +174,8 @@ interface StateChange {
   transitionEventId: string;
   /** Marks the outbox event as an override rather than a guarded transition. */
   override?: true | undefined;
+  /** Transition outcomes (#1592, T3 / R2 / R5): recorded immutably on event metadata & outbox. */
+  outcome?: TransitionOutcome | null | undefined;
 }
 
 /**
@@ -221,7 +228,10 @@ async function commitStateChange(
   // transitions the map will be empty (no pii/financial fields), making the
   // redactMetadata call a cheap no-op.  On sensitive entity types (HRMS,
   // health records) the map will contain a small number of entries.
-  const rawMetadata = change.metadata ?? {};
+  const rawMetadata: Record<string, unknown> = {
+    ...(change.metadata ?? {}),
+    ...(change.outcome ? { outcome: change.outcome } : {}),
+  };
   let safeMetadata: Record<string, unknown> = rawMetadata;
 
   if (Object.keys(rawMetadata).length > 0) {
@@ -308,6 +318,7 @@ async function commitStateChange(
     transitionEventId,
     ...(change.depth !== undefined && { depth: change.depth }),
     ...(change.override === true && { override: true as const }),
+    ...(change.outcome ? { outcome: change.outcome } : {}),
   };
 
   await db.insert(outboxEvents).values({
@@ -574,6 +585,7 @@ export async function executeTransition(
     metadata: request.metadata,
     depth: request.depth,
     transitionEventId,
+    outcome: (transition.outcome as TransitionOutcome | null) ?? null,
   });
 }
 
@@ -645,7 +657,10 @@ export async function overrideWorkflowState(
   }
 
   const states = await db
-    .select({ name: workflowStates.name })
+    .select({
+      name: workflowStates.name,
+      isTerminal: workflowStates.isTerminal,
+    })
     .from(workflowStates)
     .where(
       and(
@@ -653,7 +668,8 @@ export async function overrideWorkflowState(
         eq(workflowStates.tenantId, tenantId),
       ),
     );
-  if (!states.some((st) => st.name === request.state)) {
+  const targetStateRow = states.find((st) => st.name === request.state);
+  if (!targetStateRow) {
     throw new WorkflowError("WORKFLOW_STATE_NOT_FOUND", {
       name: request.state,
     });
@@ -662,14 +678,34 @@ export async function overrideWorkflowState(
     throw new WorkflowError("OVERRIDE_NO_CHANGE", { state: request.state });
   }
 
+  // R5: classify the override using declared transitions joining currentState -> targetState.
+  const matchingTransitions = await db
+    .select({ outcome: workflowTransitions.outcome })
+    .from(workflowTransitions)
+    .where(
+      and(
+        eq(workflowTransitions.workflowId, instance.workflowId),
+        eq(workflowTransitions.tenantId, tenantId),
+        eq(workflowTransitions.fromState, instance.currentState),
+        eq(workflowTransitions.toState, request.state),
+      ),
+    );
+  const classified = classifyStateChangeByTransitions(
+    matchingTransitions.map((t) => ({
+      outcome: (t.outcome as TransitionOutcome | null) ?? null,
+    })),
+    targetStateRow.isTerminal,
+  );
+
   return commitStateChange(db, tenantId, instance, {
     toState: request.state,
     triggeredBy: "user",
     actorId,
     comment: `Override: ${reason}`,
-    metadata: { kind: "override", reason },
+    metadata: { kind: "override", reason, deciding: classified.deciding },
     transitionEventId: randomUUID(),
     override: true,
+    outcome: classified.outcome,
   });
 }
 
@@ -717,6 +753,18 @@ export async function getAvailableTransitions(
     transitions.map((t) => t.conditions as TransitionConditionTree | null),
   );
 
+  const terminalRows = await db
+    .select({ name: workflowStates.name })
+    .from(workflowStates)
+    .where(
+      and(
+        eq(workflowStates.workflowId, instance.workflowId),
+        eq(workflowStates.tenantId, tenantId),
+        eq(workflowStates.isTerminal, true),
+      ),
+    );
+  const terminalSet = new Set(terminalRows.map((r) => r.name));
+
   return transitions
     .filter((t) => {
       if (
@@ -734,19 +782,26 @@ export async function getAvailableTransitions(
         return false;
       return true;
     })
-    .map((t) => ({
-      id: t.id,
-      workflowId: t.workflowId,
-      fromState: t.fromState,
-      toState: t.toState,
-      label: t.label ?? null,
-      allowedRoles: t.allowedRoles,
-      conditions: t.conditions as TransitionConditionTree | null,
-      requiresComment: t.requiresComment,
-      requiresFields: t.requiresFields,
-      servicePermitted: t.servicePermitted,
-      sortOrder: t.sortOrder,
-    }));
+    .map((t) => {
+      const outcome = (t.outcome as TransitionOutcome | null) ?? null;
+      return {
+        id: t.id,
+        workflowId: t.workflowId,
+        fromState: t.fromState,
+        toState: t.toState,
+        label: t.label ?? null,
+        allowedRoles: t.allowedRoles,
+        conditions: t.conditions as TransitionConditionTree | null,
+        requiresComment: t.requiresComment,
+        requiresFields: t.requiresFields,
+        servicePermitted: t.servicePermitted,
+        outcome,
+        deciding: isTransitionDeciding(outcome, terminalSet.has(t.toState)),
+        servicePermittedClearedAt: t.servicePermittedClearedAt ?? null,
+        servicePermittedClearedBy: t.servicePermittedClearedBy ?? null,
+        sortOrder: t.sortOrder,
+      };
+    });
 }
 
 // `mentionIdentifiers` maps a user id to the login names/emails third parties

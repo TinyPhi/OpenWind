@@ -69,6 +69,8 @@ export {
   isUniqueViolation,
   isCheckViolation,
   isOpenSourceRefViolation,
+  isRegisterConflictViolation,
+  OUTBOUND_DATA_REGISTER_ONE_ACTIVE_INDEX,
 } from "./errors.js";
 export {
   toPlatformAdminSandboxView,

@@ -11,3 +11,4 @@ export * from "./notification-policies.js";
 export * from "./schedules.js";
 export * from "./org-directory.js";
 export * from "./superset-erasure-requests.js";
+export * from "./outbound-data-register.js";

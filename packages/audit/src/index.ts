@@ -251,7 +251,14 @@ export type AuditAction =
   | "entity_field.removed"
   // #1474, ADR-022 Amendment 2 — solution pack applied to a real tenant. Migration 0186 extends
   // the DB CHECK constraint in the same commit.
-  | "pack.applied";
+  | "pack.applied"
+  // #1599, contract T21 — outbound personal-data register version written / retired.
+  // Migration 0193 extends the DB CHECK constraint in the same commit.
+  | "data_register.entry_written"
+  | "data_register.entry_retired"
+  // #1592, transition-outcomes — outcome set, changed, or cleared on a transition.
+  // Migration 0194 extends the DB CHECK constraint in the same commit.
+  | "workflow.transition_outcome_updated";
 
 export type AuditEntryInput = {
   tenantId: string;

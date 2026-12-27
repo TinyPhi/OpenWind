@@ -28,3 +28,18 @@ export {
   verifyOutboundSignature,
   validateActionOutput,
 } from "./outbound-envelope.js";
+export type {
+  OutboundDataCategory,
+  OutboundDataCategoryDefinition,
+} from "./outbound-data-categories.js";
+export {
+  OUTBOUND_DATA_CATEGORIES,
+  OUTBOUND_DATA_CATEGORY_CATALOG,
+  OUTBOUND_EVENT_PERSONAL_DATA_FIELDS,
+  CONNECTOR_WRITEBACK_PERSONAL_DATA_FIELDS,
+  isOutboundDataCategory,
+  categoriesForEventTypes,
+  categoriesForConnectorOutputs,
+  dataSubjectsForCategories,
+  purposeForCategories,
+} from "./outbound-data-categories.js";

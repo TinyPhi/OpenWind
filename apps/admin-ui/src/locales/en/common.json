@@ -122,7 +122,8 @@
     "defaultTimezone": "Default Timezone",
     "defaultTimezoneHint": "The organization default timezone used for schedule rules and on-call rotations.",
     "defaultTimezoneUtc": "UTC (System Default)",
-    "failedToSaveTimezone": "Failed to save default timezone"
+    "failedToSaveTimezone": "Failed to save default timezone",
+    "tabDataRegister": "Data Register"
   },
   "dashboard": {
     "myDashboard": "My Dashboard",
@@ -2353,5 +2354,40 @@
     "ticketName": "Include the ticket name in WhatsApp alerts",
     "ticketNameOn": "On — alerts show the ticket name as well as its short id and severity.",
     "ticketNameOff": "Off — alerts show only the ticket's short id, alert type and severity."
+  },
+  "dataRegister": {
+    "title": "Outbound personal-data register",
+    "description": "Record of every personal-data flow sent to systems your administrators installed.",
+    "statusFilterLabel": "Status filter",
+    "statusActive": "Active",
+    "statusRetired": "Retired",
+    "statusAll": "All versions",
+    "exportCsv": "Export CSV",
+    "exportJson": "Export JSON",
+    "noticesTitle": "New data available",
+    "noticesHint": "Review and explicitly include newly added categories before they are sent.",
+    "noticeItem": "New data available for {{recipient}}: {{category}}",
+    "includeButton": "Include",
+    "loading": "Loading data register…",
+    "empty": "No outbound personal-data flows recorded.",
+    "legalBasisMissing": "Legal basis not recorded",
+    "recordDetails": "Record details",
+    "categoriesLabel": "Categories",
+    "purposeLabel": "Purpose",
+    "dataSubjectsLabel": "Data subjects",
+    "legalBasisLabel": "Legal basis",
+    "legalBasisNone": "Not recorded",
+    "legalBasisNotePlaceholder": "Legal basis note (max 500 chars)",
+    "transferLabel": "Transfer",
+    "transferCountryPlaceholder": "Transfer country (max 200 chars)",
+    "transferSafeguardPlaceholder": "Transfer safeguard (max 200 chars)",
+    "noteLabel": "Note",
+    "notePlaceholder": "Admin note (max 1000 chars)",
+    "saveDetails": "Save new version",
+    "cancel": "Cancel",
+    "loadFailed": "Failed to load outbound data register",
+    "exportFailed": "Failed to export outbound data register",
+    "includeFailed": "Failed to include category",
+    "saveFailed": "Failed to save register details"
   }
 }

@@ -141,6 +141,11 @@ const ALL_AUDIT_ACTIONS_EXHAUSTIVE: Record<AuditAction, true> = {
   "entity_field.removed": true,
   // #1474: applying a solution pack to a tenant; never a caller denial.
   "pack.applied": true,
+  // #1599: outbound personal-data register writes/retirements; never a caller denial.
+  "data_register.entry_written": true,
+  "data_register.entry_retired": true,
+  // #1592: editing a transition's outcome; never a caller denial.
+  "workflow.transition_outcome_updated": true,
 };
 
 // Object.keys() widens to string[] -- safe to narrow back since

@@ -4,6 +4,7 @@ import { requireAuth, requireRole } from "@platform/auth";
 import { workflowTransitions, withTenantContext } from "@platform/db";
 import { and, eq } from "drizzle-orm";
 import {
+  TRANSITION_OUTCOMES,
   addWorkflowTransition,
   assertWorkflowOwned,
 } from "@platform/workflow-engine";
@@ -31,6 +32,7 @@ const CreateTransitionSchema = z.object({
   requiresComment: z.boolean().optional(),
   requiresFields: z.array(z.string()).optional(),
   servicePermitted: z.boolean().optional(),
+  outcome: z.enum(TRANSITION_OUTCOMES).nullable().optional(),
 });
 
 export const createTransitionHandler = factory.createHandlers(
@@ -77,6 +79,7 @@ export const createTransitionHandler = factory.createHandlers(
             requiresComment: input.requiresComment,
             requiresFields: input.requiresFields,
             servicePermitted: input.servicePermitted,
+            outcome: input.outcome,
           },
         );
         await auditTransitionsAdded(tx, {

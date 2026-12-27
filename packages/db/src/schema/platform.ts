@@ -765,6 +765,10 @@ export const connectorCredentials = pgTable(
     tenantConnectorUnique: unique(
       "connector_credentials_tenant_connector_unique",
     ).on(t.tenantId, t.connectorId),
+    tenantIdIdUnique: unique("connector_credentials_tenant_id_id_unique").on(
+      t.tenantId,
+      t.id,
+    ),
   }),
 );
 

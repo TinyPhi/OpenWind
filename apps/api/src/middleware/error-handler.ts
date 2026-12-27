@@ -49,6 +49,8 @@ const WORKFLOW_STATUS: Record<string, number> = {
   WORKFLOW_STATE_IN_USE: 409,
   ENTITY_TYPE_ALREADY_GOVERNED: 409,
   SOURCE_REF_OPEN: 409,
+  SERVICE_PERMITTED_TERMINAL: 422,
+  SERVICE_PERMITTED_DECIDING: 422,
 };
 
 const WORKFLOW_MESSAGES: Record<string, string> = {
@@ -72,6 +74,10 @@ const WORKFLOW_MESSAGES: Record<string, string> = {
     "This entity type already has a workflow — a second workflow cannot be created for the same entity type",
   SOURCE_REF_OPEN:
     "Another open work item already carries this source reference in this workflow",
+  SERVICE_PERMITTED_TERMINAL:
+    "A transition into a final step cannot be marked as one a service may make",
+  SERVICE_PERMITTED_DECIDING:
+    "A deciding transition cannot be marked as one a service may make",
 };
 
 const ENTITY_STATUS: Record<string, number> = {
@@ -211,6 +217,28 @@ export function handleError(err: unknown, c: Context): Response {
 
   if (err instanceof HTTPException) {
     return c.json({ error: "HTTP_ERROR", message: err.message }, err.status);
+  }
+
+  if (err instanceof Error && err.name === "RegisterConflictError") {
+    return c.json(
+      {
+        error: "REGISTER_CONFLICT",
+        message:
+          "Another change to this flow's register entry conflicted; retry",
+      },
+      409,
+    );
+  }
+
+  if (err instanceof Error && err.name === "RegisterNotFoundError") {
+    return c.json({ error: "NOT_FOUND", message: err.message }, 404);
+  }
+
+  if (err instanceof Error && err.name === "RegisterEntryRetiredError") {
+    return c.json(
+      { error: "REGISTER_ENTRY_NOT_ACTIVE", message: err.message },
+      409,
+    );
   }
 
   if (isOpenSourceRefViolation(err)) {

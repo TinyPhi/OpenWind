@@ -27,6 +27,18 @@ export function isOpenSourceRefViolation(err: unknown): boolean {
   return isUniqueViolation(err, OPEN_SOURCE_REF_INDEX);
 }
 
+/** Partial unique index holding at most one active register version per flow (T21 R2/R7). */
+export const OUTBOUND_DATA_REGISTER_ONE_ACTIVE_INDEX =
+  "outbound_data_register_one_active";
+
+/**
+ * True when two concurrent writes tried to create an active outbound-data-register
+ * version for the same (tenant_id, flow_kind, flow_id). Callers map this to 409 REGISTER_CONFLICT.
+ */
+export function isRegisterConflictViolation(err: unknown): boolean {
+  return isUniqueViolation(err, OUTBOUND_DATA_REGISTER_ONE_ACTIVE_INDEX);
+}
+
 /**
  * Helper to identify check constraint violations on a specific constraint (or matching a prefix/suffix).
  */
