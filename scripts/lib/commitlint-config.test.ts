@@ -10,7 +10,13 @@ function lint(message: string): { ok: boolean; output: string } {
   const run = spawnSync(
     "pnpm",
     ["exec", "commitlint", "--config", "commitlint.config.ts"],
-    { cwd: ROOT, input: message, encoding: "utf8" },
+    {
+      cwd: ROOT,
+      input: message,
+      encoding: "utf8",
+      // On Windows pnpm is a .cmd file, which only a shell can start. The arguments above are fixed.
+      shell: process.platform === "win32",
+    },
   );
   return { ok: run.status === 0, output: run.stdout + run.stderr };
 }
