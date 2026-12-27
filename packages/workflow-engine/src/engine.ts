@@ -10,6 +10,7 @@ import {
   workflowStates,
   workflowEvents,
   outboxEvents,
+  registeredServices,
 } from "@platform/db";
 import { redactMetadata, buildSensitivityMap } from "./redact.js";
 import { logger } from "@platform/logger";
@@ -61,14 +62,39 @@ function userActorId(actorId: string | null | undefined): string | null {
 export async function loadActorContext(
   db: DbOrTx,
   tenantId: string,
-  instance: { id: string; createdBy: string | null; assignedTo: string | null },
+  instance: {
+    id: string;
+    createdBy: string | null;
+    assignedTo: string | null;
+    sourceSystem?: string | null;
+  },
   actorId: string | null | undefined,
   trees: ReadonlyArray<TransitionConditionTree | null>,
 ): Promise<ActorContext> {
+  const normalizedActorId = userActorId(actorId);
+  let actorSourceSlug: string | null | undefined;
+  // Load the calling service's slug only when a service acts on a source-linked item.
+  if (normalizedActorId?.startsWith("service:") && instance.sourceSystem) {
+    const serviceId = normalizedActorId.slice("service:".length);
+    const [svc] = await db
+      .select({ sourceSlug: registeredServices.sourceSlug })
+      .from(registeredServices)
+      .where(
+        and(
+          eq(registeredServices.id, serviceId),
+          eq(registeredServices.tenantId, tenantId),
+          eq(registeredServices.status, "active"),
+        ),
+      )
+      .limit(1);
+    actorSourceSlug = svc?.sourceSlug ?? null;
+  }
   const context: ActorContext = {
-    actorId: userActorId(actorId),
+    actorId: normalizedActorId,
     createdBy: instance.createdBy,
     assignedTo: instance.assignedTo,
+    sourceSystem: instance.sourceSystem ?? null,
+    ...(actorSourceSlug !== undefined ? { actorSourceSlug } : {}),
   };
   if (!trees.some(treeNeedsPriorActors)) return context;
 

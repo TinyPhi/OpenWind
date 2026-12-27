@@ -570,6 +570,14 @@ export async function createEntity(
       originOidcClientId: input.originOidcClientId ?? null,
       originPerformerUserId: input.originPerformerUserId ?? null,
       severity: input.severity ?? null,
+      sourceSystem: input.sourceSystem ?? null,
+      externalRef: input.externalRef ?? null,
+      sourceUrl: input.sourceUrl ?? null,
+      sourceVersion: input.sourceVersion ?? null,
+      sourceRevision: input.sourceRevision ?? null,
+      sourceUpdatedAt: input.sourceUpdatedAt
+        ? new Date(input.sourceUpdatedAt)
+        : null,
     })
     .returning();
 
@@ -801,6 +809,18 @@ export async function updateEntity(
         );
       }
       throw err;
+    }
+
+    // Integration contract D2 / R3 / V2: copied fields declared on the workflow
+    // are read-only in OpenWind (users, internal API, and automation actions).
+    const readOnlyErrors = await checkCopiedFieldsReadOnly(
+      db,
+      tenantId,
+      existing.workflowId,
+      input.fields,
+    );
+    if (readOnlyErrors.length > 0) {
+      throw new ValidationError(readOnlyErrors);
     }
 
     // Step 1: validate only the provided fields (type/format checks)
@@ -2081,6 +2101,35 @@ export async function shapeFieldsForList(
   );
 }
 
+async function checkCopiedFieldsReadOnly(
+  db: DbOrTx,
+  tenantId: string,
+  workflowId: string | null,
+  fields: Record<string, unknown>,
+): Promise<FieldError[]> {
+  const fieldKeys = Object.keys(fields);
+  if (!workflowId || fieldKeys.length === 0) return [];
+  const [wf] = await db
+    .select({ copiedFields: workflows.copiedFields })
+    .from(workflows)
+    .where(
+      and(
+        eq(workflows.id, workflowId),
+        or(eq(workflows.tenantId, tenantId), isNull(workflows.tenantId)),
+      ),
+    )
+    .limit(1);
+  const copiedSet = new Set(wf?.copiedFields ?? []);
+  if (copiedSet.size === 0) return [];
+  return fieldKeys
+    .filter((k) => copiedSet.has(k))
+    .map((field) => ({
+      field,
+      code: "COPIED_FIELD_READ_ONLY",
+      message: `Field '${field}' is owned by the source system and is read-only in OpenWind`,
+    }));
+}
+
 async function resolveInitialState(
   db: DbOrTx,
   tenantId: string,
@@ -2134,6 +2183,13 @@ function rowToInstance(
     originOidcClientId: row.originOidcClientId ?? null,
     originPerformerUserId: row.originPerformerUserId ?? null,
     severity: row.severity ?? null,
+    sourceSystem: row.sourceSystem ?? null,
+    externalRef: row.externalRef ?? null,
+    sourceUrl: row.sourceUrl ?? null,
+    sourceVersion: row.sourceVersion ?? null,
+    sourceRevision: row.sourceRevision ?? null,
+    sourceUpdatedAt: row.sourceUpdatedAt ?? null,
+    closedAt: row.closedAt ?? null,
   };
 }
 
@@ -2629,6 +2685,22 @@ export async function bulkUpdateEntities(
             return;
           }
           throw err;
+        }
+
+        const readOnlyErrors = await checkCopiedFieldsReadOnly(
+          db,
+          tenantId,
+          existing.workflowId,
+          input.fields,
+        );
+        if (readOnlyErrors.length > 0) {
+          errors.push({
+            index: i,
+            id,
+            code: "VALIDATION_ERROR",
+            fields: readOnlyErrors,
+          });
+          return;
         }
 
         const partialSchema = await getValidationSchema(

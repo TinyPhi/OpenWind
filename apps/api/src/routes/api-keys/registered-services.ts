@@ -5,6 +5,7 @@ import {
   withTenantContext,
   registeredServices,
   apiKeys,
+  entityInstances,
   isUniqueViolation,
 } from "@platform/db";
 import { writeAuditEntry } from "@platform/audit";
@@ -22,13 +23,26 @@ const UpdateRegisteredServiceSchema = z
     // G-3 (#1473): re-enabling a disabled service brings its unrevoked,
     // unexpired keys back into use, so the caller must confirm it explicitly.
     confirmReactivateKeys: z.boolean().optional(),
+    // Integration contract D3 / T3: set source_slug on an existing service that has none.
+    sourceSlug: z
+      .string()
+      .trim()
+      .regex(
+        /^[a-z0-9-]{1,64}$/,
+        "sourceSlug must be 1-64 lowercase alphanumeric characters or hyphens",
+      )
+      .optional(),
   })
   .refine(
     (v) =>
       v.name !== undefined ||
       v.contactEmail !== undefined ||
-      v.status !== undefined,
-    { message: "At least one of name, contactEmail, or status is required" },
+      v.status !== undefined ||
+      v.sourceSlug !== undefined,
+    {
+      message:
+        "At least one of name, contactEmail, status, or sourceSlug is required",
+    },
   );
 
 // keyCount stays exact; the list is capped so the 409 body stays small.
@@ -70,6 +84,11 @@ export const listRegisteredServicesHandler = factory.createHandlers(
           id: registeredServices.id,
           name: registeredServices.name,
           sourceSlug: registeredServices.sourceSlug,
+          sourceSlugTransferredAt: registeredServices.sourceSlugTransferredAt,
+          ignoredSourceUpdatesCount:
+            registeredServices.ignoredSourceUpdatesCount,
+          revisionConflictCount: registeredServices.revisionConflictCount,
+          lastSourceUpdateAt: registeredServices.lastSourceUpdateAt,
           contactEmail: registeredServices.contactEmail,
           status: registeredServices.status,
           createdBy: registeredServices.createdBy,
@@ -127,6 +146,10 @@ export const updateRegisteredServiceHandler = factory.createHandlers(
 
       if (!existing) return { error: "not_found" as const };
 
+      if (input.sourceSlug !== undefined && existing.sourceSlug !== null) {
+        return { error: "slug_already_set" as const };
+      }
+
       const reactivating =
         input.status === "active" && existing.status === "disabled";
       let reactivatedKeyCount: number | undefined;
@@ -171,6 +194,12 @@ export const updateRegisteredServiceHandler = factory.createHandlers(
               ? { contactEmail: input.contactEmail }
               : {}),
             ...(input.status !== undefined ? { status: input.status } : {}),
+            ...(input.sourceSlug !== undefined
+              ? {
+                  sourceSlug: input.sourceSlug,
+                  sourceSlugTransferredAt: null,
+                }
+              : {}),
             updatedAt: new Date(),
           })
           .where(
@@ -183,6 +212,7 @@ export const updateRegisteredServiceHandler = factory.createHandlers(
             id: registeredServices.id,
             name: registeredServices.name,
             sourceSlug: registeredServices.sourceSlug,
+            sourceSlugTransferredAt: registeredServices.sourceSlugTransferredAt,
             contactEmail: registeredServices.contactEmail,
             status: registeredServices.status,
             createdBy: registeredServices.createdBy,
@@ -198,6 +228,14 @@ export const updateRegisteredServiceHandler = factory.createHandlers(
         ) {
           return { error: "name_in_use" as const };
         }
+        if (
+          isUniqueViolation(
+            err,
+            "registered_services_tenant_source_slug_unique",
+          )
+        ) {
+          return { error: "slug_taken" as const };
+        }
         throw err;
       }
       if (!updated) return { error: "not_found" as const };
@@ -211,11 +249,13 @@ export const updateRegisteredServiceHandler = factory.createHandlers(
         action: "updated",
         beforeSnapshot: {
           name: existing.name,
+          sourceSlug: existing.sourceSlug,
           contactEmail: existing.contactEmail,
           status: existing.status,
         },
         afterSnapshot: {
           name: updated.name,
+          sourceSlug: updated.sourceSlug,
           contactEmail: updated.contactEmail,
           status: updated.status,
         },
@@ -235,6 +275,25 @@ export const updateRegisteredServiceHandler = factory.createHandlers(
             message: `Re-enabling this service brings ${result.keyCount} unrevoked API key(s) back into use. Revoke any compromised key first, then resend with confirmReactivateKeys: true.`,
             keyCount: result.keyCount,
             keys: result.keys,
+          },
+          409,
+        );
+      }
+      if (result.error === "slug_already_set") {
+        return c.json(
+          {
+            error: "SOURCE_SLUG_ALREADY_SET",
+            message:
+              "This service already has a sourceSlug. Use transfer-slug or release-slug instead.",
+          },
+          409,
+        );
+      }
+      if (result.error === "slug_taken") {
+        return c.json(
+          {
+            error: "SOURCE_SLUG_TAKEN",
+            message: `sourceSlug "${input.sourceSlug ?? ""}" is already registered in this tenant`,
           },
           409,
         );
@@ -374,6 +433,7 @@ export const transferRegisteredServiceSlugHandler = factory.createHandlers(
           .update(registeredServices)
           .set({
             sourceSlug: null,
+            sourceSlugTransferredAt: null,
             status: "disabled",
             updatedAt: now,
           })
@@ -396,6 +456,7 @@ export const transferRegisteredServiceSlugHandler = factory.createHandlers(
             .update(registeredServices)
             .set({
               sourceSlug: slug,
+              sourceSlugTransferredAt: now,
               updatedAt: now,
             })
             .where(
@@ -510,5 +571,137 @@ export const transferRegisteredServiceSlugHandler = factory.createHandlers(
         note: "Source service has been disabled; its existing API keys stop authenticating immediately.",
       },
     });
+  },
+);
+
+/**
+ * POST /api-keys/services/:id/release-slug
+ *
+ * Releases a service's source_slug ONLY when none of its work items is open
+ * (integration contract D3, R2). Human admin only; refuses apikey: callers.
+ */
+export const releaseRegisteredServiceSlugHandler = factory.createHandlers(
+  requireAuth(),
+  requireRole("admin"),
+  requireIntrospection(),
+  zValidator("param", ServiceIdParamSchema),
+  async (c) => {
+    const { id } = c.req.valid("param");
+    const { tenantId, userId } = c.get("auth");
+    if (refuseApiKeyCaller(userId)) {
+      return c.json(
+        {
+          error: "FORBIDDEN",
+          message:
+            "API keys cannot release service source slugs; a signed-in person is required.",
+        },
+        403,
+      );
+    }
+
+    const result = await withTenantContext(tenantId, async (tx) => {
+      const [service] = await tx
+        .select({
+          id: registeredServices.id,
+          name: registeredServices.name,
+          sourceSlug: registeredServices.sourceSlug,
+          status: registeredServices.status,
+        })
+        .from(registeredServices)
+        .where(
+          and(
+            eq(registeredServices.id, id),
+            eq(registeredServices.tenantId, tenantId),
+          ),
+        )
+        .for("update")
+        .limit(1);
+
+      if (!service) return { error: "not_found" as const };
+      if (!service.sourceSlug) return { error: "slug_missing" as const };
+
+      const [openItem] = await tx
+        .select({ id: entityInstances.id })
+        .from(entityInstances)
+        .where(
+          and(
+            eq(entityInstances.tenantId, tenantId),
+            eq(entityInstances.sourceSystem, service.sourceSlug),
+            isNull(entityInstances.closedAt),
+            isNull(entityInstances.deletedAt),
+          ),
+        )
+        .limit(1);
+
+      if (openItem) {
+        return { error: "has_open_items" as const };
+      }
+
+      const [updated] = await tx
+        .update(registeredServices)
+        .set({
+          sourceSlug: null,
+          sourceSlugTransferredAt: null,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(registeredServices.id, id),
+            eq(registeredServices.tenantId, tenantId),
+          ),
+        )
+        .returning({
+          id: registeredServices.id,
+          name: registeredServices.name,
+          sourceSlug: registeredServices.sourceSlug,
+          sourceSlugTransferredAt: registeredServices.sourceSlugTransferredAt,
+          status: registeredServices.status,
+        });
+
+      await writeAuditEntry(tx, {
+        tenantId,
+        actorId: userId,
+        actorType: "user",
+        resourceType: "registered_service",
+        resourceId: id,
+        action: "updated",
+        beforeSnapshot: { sourceSlug: service.sourceSlug },
+        afterSnapshot: { sourceSlug: null },
+        metadata: { releasedSlug: service.sourceSlug },
+      });
+
+      return { updated, releasedSlug: service.sourceSlug };
+    });
+
+    if ("error" in result) {
+      if (result.error === "slug_missing") {
+        return c.json(
+          {
+            error: "SOURCE_SLUG_MISSING",
+            message: "Service has no sourceSlug to release",
+          },
+          422,
+        );
+      }
+      if (result.error === "has_open_items") {
+        return c.json(
+          {
+            error: "SOURCE_SLUG_HAS_OPEN_ITEMS",
+            message:
+              "Cannot release sourceSlug while open work items exist for this source",
+          },
+          409,
+        );
+      }
+      return c.json(
+        {
+          error: "NOT_FOUND",
+          message: "Registered service not found for this tenant",
+        },
+        404,
+      );
+    }
+
+    return c.json({ data: result });
   },
 );

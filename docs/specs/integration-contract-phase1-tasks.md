@@ -3,8 +3,7 @@
 **Spec:** [docs/specs/integration-contract.md](integration-contract.md) (T3 #1600, T4 #1601, T5 #1602, T6 #1603; R1, R2, R3, R5, R11, R15, V2, V3, V10)
 **ADRs:** ADR-012 (Amendment 1 S2, S5, S8; Amendment 2 C1, C2, C4, C6), ADR-001 Amendment 1 and ADR-019 (RLS, analytics grants), ADR-006 (access), ADR-007 (workflow config RLS)
 **Generated:** 2026-12-26
-**Status:** PR A built on `feat/PLAT-1600-t3-source-columns` (2026-12-26); PRs B to E not started. The owner signed off the
-Phase 1 scope on 2026-12-26, and each PR needs its own `approve-plan`.
+**Status:** PR A merged (`62812201`, #1656); Slices B–E built on `feat/PLAT-1600-contract-phase1` (2026-12-26).
 
 **Owner decisions for PR A (2026-12-26, with `approve-plan`):** `closed_at` is kept by a trigger on `entity_instances`
 and one on `workflow_states`, so every state write is covered, raw SQL included; a reopening that collides with an
@@ -38,10 +37,10 @@ is a database constraint.
 
 | task | what                                                                                                                                                                                                                                                                                     | requirement | status |
 | ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | ------ |
-| T3f  | `source` block on `POST /api/v1/tickets` (Zod, §I shapes); `sourceSystem` from the caller's `source_slug`, a different one sent is 422 naming it; partner key with a block, or a service with no slug, 422 `SOURCE_NOT_REGISTERED`; a service create without a block 422 naming `source` | R1          | todo   |
-| T3g  | `contractVersion` check, 422 `CONTRACT_VERSION_UNSUPPORTED` naming the supported versions                                                                                                                                                                                                | R11         | todo   |
-| T3h  | Duplicate open pair: 409 `SOURCE_REF_OPEN` with the existing id, scoped to the caller's own source, tenant and workflow; idempotent retries unchanged                                                                                                                                    | R2          | todo   |
-| T3i  | Read returns the source block on the ticket read and list routes; error codes in the error handler; isolation tests for the routes. Decide and test which roles (customer, agent, partner) may read `external_ref` and `source_url`, rather than inheriting PR A's search select         | R1, R15     | todo   |
+| T3f  | `source` block on `POST /api/v1/tickets` (Zod, §I shapes); `sourceSystem` from the caller's `source_slug`, a different one sent is 422 naming it; partner key with a block, or a service with no slug, 422 `SOURCE_NOT_REGISTERED`; a service create without a block 422 naming `source` | R1          | done   |
+| T3g  | `contractVersion` check, 422 `CONTRACT_VERSION_UNSUPPORTED` naming the supported versions                                                                                                                                                                                                | R11         | done   |
+| T3h  | Duplicate open pair: 409 `SOURCE_REF_OPEN` with the existing id, scoped to the caller's own source, tenant and workflow; idempotent retries unchanged                                                                                                                                    | R2          | done   |
+| T3i  | Read returns the source block on the ticket read and list routes; error codes in the error handler; isolation tests for the routes. Decide and test which roles (customer, agent, partner) may read `external_ref` and `source_url`, rather than inheriting PR A's search select         | R1, R15     | done   |
 
 `summary` is accepted on create only once PR D lands; until then a create that sends one is 422.
 
@@ -49,24 +48,24 @@ is a database constraint.
 
 | task | what                                                                                                                                                           | requirement | status |
 | ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | ------ |
-| T3j  | Set `source_slug` on an existing registered service (409 `SOURCE_SLUG_TAKEN`); release a slug only when none of the service's work items is open; both audited | D3, R2      | todo   |
-| T3k  | The D3 precedence rule as one shared check, used by every third-party route and the service branch of `hasEntityAccess`                                        | D3, R2, V9  | todo   |
-| T3l  | `actor_is_creator` / `actor_not_creator` for a service actor resolve by slug                                                                                   | D3, R2      | todo   |
-| T3m  | 403 `SOURCE_TRANSFERRED_READ_ONLY` on a transition of an item that closed before the transfer; isolation and route tests for every R2 transfer criterion       | D3, R2, R15 | todo   |
+| T3j  | Set `source_slug` on an existing registered service (409 `SOURCE_SLUG_TAKEN`); release a slug only when none of the service's work items is open; both audited | D3, R2      | done   |
+| T3k  | The D3 precedence rule as one shared check, used by every third-party route and the service branch of `hasEntityAccess`                                        | D3, R2, V9  | done   |
+| T3l  | `actor_is_creator` / `actor_not_creator` for a service actor resolve by slug                                                                                   | D3, R2      | done   |
+| T3m  | 403 `SOURCE_TRANSFERRED_READ_ONLY` on a transition of an item that closed before the transfer; isolation and route tests for every R2 transfer criterion       | D3, R2, R15 | done   |
 
 ## PR D — T4 copied fields (#1601)
 
 | task | what                                                                                                                                                      | requirement | status |
 | ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | ------ |
-| T4a  | The declared copied-field list on a workflow (configuration, seed SQL or admin UI); `summary` on create checked against it, 4000 a value and 16 KB in all | R3          | todo   |
-| T4b  | Copied fields read-only: user, internal API and automation writes refused, field unchanged                                                                | R3, V2      | todo   |
-| T4c  | `pii` / `financial` copied fields redacted on every third-party read; isolation tests                                                                     | R3, R15     | todo   |
+| T4a  | The declared copied-field list on a workflow (configuration, seed SQL or admin UI); `summary` on create checked against it, 4000 a value and 16 KB in all | R3          | done   |
+| T4b  | Copied fields read-only: user, internal API and automation writes refused, field unchanged                                                                | R3, V2      | done   |
+| T4c  | `pii` / `financial` copied fields redacted on every third-party read; isolation tests                                                                     | R3, R15     | done   |
 
 ## PR E — T5 source updates (#1602), closes T6 (#1603)
 
 | task | what                                                                                                                                                                                          | requirement | status |
 | ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | ------ |
-| T5a  | `PUT /api/v1/tickets/{id}/source` and `POST /api/v1/workflows/{workflowId}/source-updates` (by key: open, else most recently closed, else 404); `transition` verb required                    | R5          | todo   |
-| T5b  | Revision ordering: `applied`, `older_revision`, `same_revision`, 409 `SOURCE_REVISION_CONFLICT`; timeline entry attributed to the service; 403 `SOURCE_TRANSFERRED_READ_ONLY` and by-key skip | R5, D3      | todo   |
-| T5c  | Every not-applied update and every 409 counted (a per-connection counter the R14 health screen will read); admin revision reset, audited                                                      | R5, V10     | todo   |
-| T5d  | Isolation tests for every new row and route; T6 closed                                                                                                                                        | R15         | todo   |
+| T5a  | `PUT /api/v1/tickets/{id}/source` and `POST /api/v1/workflows/{workflowId}/source-updates` (by key: open, else most recently closed, else 404); `transition` verb required                    | R5          | done   |
+| T5b  | Revision ordering: `applied`, `older_revision`, `same_revision`, 409 `SOURCE_REVISION_CONFLICT`; timeline entry attributed to the service; 403 `SOURCE_TRANSFERRED_READ_ONLY` and by-key skip | R5, D3      | done   |
+| T5c  | Every not-applied update and every 409 counted (a per-connection counter the R14 health screen will read); admin revision reset, audited                                                      | R5, V10     | done   |
+| T5d  | Isolation tests for every new row and route; T6 closed                                                                                                                                        | R15         | done   |

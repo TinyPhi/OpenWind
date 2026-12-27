@@ -48,6 +48,9 @@ export {
   hasEntityCommentAccess,
   hasEntityAccess,
   hasEntityCommentAccessFull,
+  matchesServiceOwner,
+  isTransferredClosedItem,
+  type ServiceAccessContext,
 } from "./entity-access.js";
 export {
   resolveWorkflowContext,

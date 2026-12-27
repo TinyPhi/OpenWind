@@ -19,18 +19,25 @@ const TRANSITION_ID = "33333333-3333-4333-8333-333333333333";
 const ATTACHMENT_ID = "44444444-4444-4444-8444-444444444444";
 const ENTITY_TYPE_ID = "55555555-5555-4555-8555-555555555555";
 
-const actingPerson: { userId: string; isService?: boolean } = {
+const actingPerson: {
+  userId: string;
+  isService?: boolean;
+  serviceSourceSlug?: string;
+} = {
   userId: SERVICE_ACTOR,
   isService: true,
+  serviceSourceSlug: "assetflow",
 };
 
 function asService(): void {
   actingPerson.userId = SERVICE_ACTOR;
   actingPerson.isService = true;
+  actingPerson.serviceSourceSlug = "assetflow";
 }
 function asPerson(): void {
   actingPerson.userId = PERSON_ID;
   delete actingPerson.isService;
+  delete actingPerson.serviceSourceSlug;
 }
 
 vi.mock("@platform/auth", () => ({
@@ -68,6 +75,7 @@ const access = vi.hoisted(() => ({ allowed: true }));
 vi.mock("../../lib/entity-access.js", () => ({
   hasEntityAccess: vi.fn(async () => access.allowed),
   hasEntityCommentAccessFull: vi.fn(async () => access.allowed),
+  isTransferredClosedItem: vi.fn(() => false),
 }));
 vi.mock("../../lib/transition-access.js", () => ({
   hasTransitionAccess: vi.fn(async () => access.allowed),
@@ -321,6 +329,12 @@ describe("third-party audit attribution for a service key (#1473)", () => {
         assignedTo: "u-1",
         dueDate: "2027-01-01T00:00:00.000Z",
         remark: "Created by service",
+        source: {
+          contractVersion: 1,
+          externalRef: "ASSET-1",
+          sourceVersion: "v1",
+          sourceRevision: 1,
+        },
       }),
     });
     expect(res.status).toBe(201);

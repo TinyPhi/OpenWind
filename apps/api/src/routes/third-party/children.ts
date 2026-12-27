@@ -74,7 +74,12 @@ export const createThirdPartyChildHandler = factory.createHandlers(
   async (c) => {
     const parentId = c.req.param("id") ?? "";
     const { tenantId, orgId, userId: authUserId } = c.get("auth");
-    const { userId: actingPersonId, isService } = c.get("actingPerson");
+    const {
+      userId: actingPersonId,
+      isService,
+      serviceSourceSlug,
+      serviceSlugTransferredAt,
+    } = c.get("actingPerson");
     const input = c.req.valid("json");
     const applicationActorId = applicationActorIdFromUserId(authUserId);
     const idempotencyKey = c.req.header("Idempotency-Key");
@@ -129,6 +134,7 @@ export const createThirdPartyChildHandler = factory.createHandlers(
           currentState: entityInstances.currentState,
           assignedTo: entityInstances.assignedTo,
           createdBy: entityInstances.createdBy,
+          sourceSystem: entityInstances.sourceSystem,
           fields: entityInstances.fields,
         })
         .from(entityInstances)
@@ -147,7 +153,11 @@ export const createThirdPartyChildHandler = factory.createHandlers(
     }
 
     const allowed = await withTenantContext(tenantId, (tx) =>
-      hasEntityAccess(tx, tenantId, parent, actingPersonId, []),
+      hasEntityAccess(tx, tenantId, parent, actingPersonId, [], {
+        isService,
+        serviceSourceSlug,
+        serviceSlugTransferredAt,
+      }),
     );
     if (!allowed) {
       // Best-effort: nothing has mutated yet on this path, so a failure here

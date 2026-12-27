@@ -1352,6 +1352,27 @@
       "when": 1796083200000,
       "tag": "0192_entity_instances_source_block",
       "breakpoints": false
+    },
+    {
+      "idx": 193,
+      "version": "7",
+      "when": 1796169600000,
+      "tag": "0193_registered_services_slug_transferred_at",
+      "breakpoints": false
+    },
+    {
+      "idx": 194,
+      "version": "7",
+      "when": 1796256000000,
+      "tag": "0194_workflows_copied_fields",
+      "breakpoints": false
+    },
+    {
+      "idx": 195,
+      "version": "7",
+      "when": 1796342400000,
+      "tag": "0195_source_update_counters",
+      "breakpoints": false
     }
   ]
 }

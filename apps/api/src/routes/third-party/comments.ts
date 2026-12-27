@@ -83,7 +83,12 @@ export const createThirdPartyCommentHandler = factory.createHandlers(
   async (c) => {
     const id = c.req.param("id") ?? "";
     const { tenantId, orgId, userId: authUserId } = c.get("auth");
-    const { userId: actingPersonId, isService } = c.get("actingPerson");
+    const {
+      userId: actingPersonId,
+      isService,
+      serviceSourceSlug,
+      serviceSlugTransferredAt,
+    } = c.get("actingPerson");
     const { text, mentions, attachmentIds } = c.req.valid("json");
     const applicationActorId = applicationActorIdFromUserId(authUserId);
     const idempotencyKey = c.req.header("Idempotency-Key");
@@ -96,6 +101,7 @@ export const createThirdPartyCommentHandler = factory.createHandlers(
           currentState: entityInstances.currentState,
           assignedTo: entityInstances.assignedTo,
           createdBy: entityInstances.createdBy,
+          sourceSystem: entityInstances.sourceSystem,
           fields: entityInstances.fields,
         })
         .from(entityInstances)
@@ -135,7 +141,11 @@ export const createThirdPartyCommentHandler = factory.createHandlers(
     let allowed: boolean;
     try {
       allowed = await withTenantContext(tenantId, (tx) =>
-        hasEntityCommentAccessFull(tx, tenantId, instance, actingPersonId, []),
+        hasEntityCommentAccessFull(tx, tenantId, instance, actingPersonId, [], {
+          isService,
+          serviceSourceSlug,
+          serviceSlugTransferredAt,
+        }),
       );
     } catch {
       return notFound(c);

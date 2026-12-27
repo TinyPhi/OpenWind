@@ -9,6 +9,7 @@ import { factory } from "./factory.js";
 import { handleEntityError } from "../../lib/handle-entity-error.js";
 import { ensureUserRefsKnown } from "../../lib/ensure-user-refs.js";
 import { bindUploadedFiles } from "../../lib/bind-uploaded-files.js";
+import { applyInternalSourceVisibility } from "../third-party/source-block.js";
 
 const UpdateEntitySchema = z.object({
   fields: z.record(z.string(), z.unknown()).optional(),
@@ -157,7 +158,7 @@ export const updateEntityHandler = factory.createHandlers(
         });
         return updated;
       });
-      return c.json({ data: instance });
+      return c.json({ data: applyInternalSourceVisibility(instance, roles) });
     } catch (err) {
       return handleEntityError(c, err);
     }

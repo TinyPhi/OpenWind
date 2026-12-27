@@ -24,8 +24,11 @@ import { notFound } from "./not-found.js";
 import { stripInternalFields } from "../../lib/strip-internal-fields.js";
 import { writeAuditEntry } from "@platform/audit";
 import { thirdPartyAuditActor } from "./audit-actor.js";
+import { matchesServiceOwner } from "../../lib/entity-access.js";
+import type { ServiceAccessContext } from "../../lib/entity-access.js";
 import { logger } from "@platform/logger";
 import { applicationActorIdFromUserId } from "../../lib/application-actor-id.js";
+import { formatSourceBlock } from "./source-block.js";
 
 function isWorkflowNotFound(err: unknown): boolean {
   return err instanceof WorkflowError && err.code === "WORKFLOW_NOT_FOUND";
@@ -59,7 +62,11 @@ const RECOGNIZED_ACCESS_LEVELS = new Set([
 function passesListGetParity(
   instance: EntityInstance,
   actingPersonId: string,
+  service?: ServiceAccessContext,
 ): boolean {
+  if (service?.isService === true || actingPersonId.startsWith("service:")) {
+    return matchesServiceOwner(instance, actingPersonId, service);
+  }
   if (instance.createdBy === actingPersonId) return true;
   if (instance.assignedTo === actingPersonId) return true;
   const accessUsers = (instance.fields as Record<string, unknown> | null)?.[
@@ -97,7 +104,17 @@ export const listThirdPartyTicketsHandler = factory.createHandlers(
   async (c) => {
     const workflowId = c.req.param("workflowId") ?? "";
     const { tenantId, userId: authUserId } = c.get("auth");
-    const { userId: actingPersonId, isService } = c.get("actingPerson");
+    const {
+      userId: actingPersonId,
+      isService,
+      serviceSourceSlug,
+      serviceSlugTransferredAt,
+    } = c.get("actingPerson");
+    const serviceAccess: ServiceAccessContext = {
+      isService,
+      serviceSourceSlug,
+      serviceSlugTransferredAt,
+    };
     const { state, limit, cursor } = c.req.valid("query");
     const applicationActorId = applicationActorIdFromUserId(authUserId);
 
@@ -136,7 +153,10 @@ export const listThirdPartyTicketsHandler = factory.createHandlers(
           const page = await listEntities(tx, tenantId, {
             entityTypeId: workflow.entityTypeId,
             state,
-            scopeToUserId: admin ? undefined : actingPersonId,
+            // Service callers using D3 slug precedence may reach items created by a
+            // predecessor service; filtering by createdBy alone would hide them.
+            scopeToUserId:
+              admin || isService === true ? undefined : actingPersonId,
             limit,
             cursor,
           });
@@ -151,7 +171,7 @@ export const listThirdPartyTicketsHandler = factory.createHandlers(
       const filtered = admin
         ? page.data
         : page.data.filter((instance) =>
-            passesListGetParity(instance, actingPersonId),
+            passesListGetParity(instance, actingPersonId, serviceAccess),
           );
 
       // Redaction sensitivity map computed once per page (entity-type-
@@ -180,19 +200,30 @@ export const listThirdPartyTicketsHandler = factory.createHandlers(
         })),
       );
 
-      const data = filtered.map((instance) => ({
-        id: instance.id,
-        entityTypeId: instance.entityTypeId,
-        workflowId: workflow.id,
-        currentState: instance.currentState,
-        fields: stripInternalFields(
-          redactMetadata(instance.fields, sensitivityMap),
-        ),
-        createdBy: instance.createdBy,
-        assignedTo: instance.assignedTo,
-        createdAt: instance.createdAt,
-        updatedAt: instance.updatedAt,
-      }));
+      const data = filtered.map((instance) => {
+        const includeExternalRefAndUrl =
+          isService === true &&
+          Boolean(serviceSourceSlug) &&
+          instance.sourceSystem === serviceSourceSlug;
+        const source = formatSourceBlock(instance, {
+          includeExternalRefAndUrl,
+        });
+        return {
+          id: instance.id,
+          entityTypeId: instance.entityTypeId,
+          workflowId: workflow.id,
+          currentState: instance.currentState,
+          fields: stripInternalFields(
+            redactMetadata(instance.fields, sensitivityMap),
+          ),
+          ...(source ? { source } : {}),
+          createdBy: instance.createdBy,
+          assignedTo: instance.assignedTo,
+          createdAt: instance.createdAt,
+          updatedAt: instance.updatedAt,
+          closedAt: instance.closedAt ?? null,
+        };
+      });
 
       // Best-effort -- a logging hiccup must never turn a successful list
       // into a 500. No single ticket resourceId applies to a list call, so

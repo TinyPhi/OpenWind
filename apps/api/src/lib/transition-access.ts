@@ -2,8 +2,10 @@ import type { DbOrTx } from "@platform/db";
 import {
   getWorkflow,
   isWorkflowAdmin,
+  matchesServiceOwner,
   WorkflowError,
 } from "@platform/workflow-engine";
+import type { ServiceAccessContext } from "@platform/workflow-engine";
 
 /**
  * ADR-012 Phase E — access check for third-party status transitions.
@@ -35,9 +37,14 @@ export async function hasTransitionAccess(
     createdBy: string | null;
     assignedTo: string | null;
     workflowId: string | null;
+    sourceSystem?: string | null;
   },
   userId: string,
+  service?: ServiceAccessContext,
 ): Promise<boolean> {
+  if (service?.isService === true || userId.startsWith("service:")) {
+    return matchesServiceOwner(instance, userId, service);
+  }
   if (instance.createdBy === userId || instance.assignedTo === userId) {
     return true;
   }

@@ -39,7 +39,12 @@ export const downloadAttachmentHandler = factory.createHandlers(
   async (c) => {
     const id = c.req.param("id") ?? "";
     const { tenantId, userId: authUserId } = c.get("auth");
-    const { userId: actingPersonId, isService } = c.get("actingPerson");
+    const {
+      userId: actingPersonId,
+      isService,
+      serviceSourceSlug,
+      serviceSlugTransferredAt,
+    } = c.get("actingPerson");
     const applicationActorId = applicationActorIdFromUserId(authUserId);
 
     const [attachment] = await withTenantContext(tenantId, (tx) =>
@@ -62,6 +67,7 @@ export const downloadAttachmentHandler = factory.createHandlers(
           currentState: entityInstances.currentState,
           assignedTo: entityInstances.assignedTo,
           createdBy: entityInstances.createdBy,
+          sourceSystem: entityInstances.sourceSystem,
           fields: entityInstances.fields,
         })
         .from(entityInstances)
@@ -77,7 +83,11 @@ export const downloadAttachmentHandler = factory.createHandlers(
       return notFound(c);
     }
     const allowed = await withTenantContext(tenantId, (tx) =>
-      hasEntityAccess(tx, tenantId, instance, actingPersonId, []),
+      hasEntityAccess(tx, tenantId, instance, actingPersonId, [], {
+        isService,
+        serviceSourceSlug,
+        serviceSlugTransferredAt,
+      }),
     );
     if (!allowed) {
       // Best-effort -- an audit-write failure must never turn a correct 404

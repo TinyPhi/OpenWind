@@ -57,6 +57,7 @@ vi.mock("../../lib/application-actor-id.js", () => ({
 vi.mock("../../lib/entity-access.js", () => ({
   hasEntityCommentAccessFull: vi.fn(async () => true),
   hasEntityAccess: vi.fn(async () => true),
+  isTransferredClosedItem: vi.fn(() => false),
 }));
 
 vi.mock("../../lib/transition-access.js", () => ({

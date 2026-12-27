@@ -20,6 +20,7 @@ import {
   batchLookupPerformerNames,
   toOriginDisplay,
 } from "../../lib/resolve-origin-display.js";
+import { applyInternalSourceVisibility } from "../third-party/source-block.js";
 
 const ListEntitiesQuerySchema = z.object({
   entityTypeId: z.guid(),
@@ -148,7 +149,7 @@ export const listEntitiesHandler = factory.createHandlers(
         batchLookupPerformerNames(page.data),
       ]);
       const data = page.data.map((row) => ({
-        ...row,
+        ...applyInternalSourceVisibility(row, roles),
         origin: toOriginDisplay(row, nameByClientId, performerNameByUserId),
       }));
 

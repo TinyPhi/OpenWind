@@ -9,4 +9,7 @@ export {
   hasEntityCommentAccess,
   hasEntityAccess,
   hasEntityCommentAccessFull,
+  matchesServiceOwner,
+  isTransferredClosedItem,
 } from "@platform/workflow-engine";
+export type { ServiceAccessContext } from "@platform/workflow-engine";
