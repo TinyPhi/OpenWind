@@ -33,8 +33,16 @@ vi.mock("drizzle-orm", () => ({
   inArray: vi.fn((col: unknown, vals: unknown) => ({ col, vals })),
 }));
 
+const mockOutboundAdd = vi.fn();
 vi.mock("./queues.js", () => ({
   automationQueue: { add: (...args: unknown[]) => mockAdd(...args) },
+  notifyOutboundQueue: {
+    add: (...args: unknown[]) => mockOutboundAdd(...args),
+  },
+}));
+
+vi.mock("@platform/automation-engine", () => ({
+  OUTBOUND_HANDOFF_EVENT: "notification.outbound_requested",
 }));
 
 vi.mock("@platform/logger", () => ({
@@ -54,6 +62,27 @@ const fakeRow = {
 
 describe("outbox poller tick", () => {
   beforeEach(() => vi.clearAllMocks());
+
+  it("turns an outbound handoff row into a notify-outbound job (#1695)", async () => {
+    mockExecute.mockResolvedValue([
+      {
+        ...fakeRow,
+        event_type: "notification.outbound_requested",
+        payload: { notificationId: "n-1" },
+      },
+    ]);
+
+    startOutboxPoller(50);
+    await new Promise((r) => setTimeout(r, 100));
+    await stopOutboxPoller();
+
+    expect(mockOutboundAdd).toHaveBeenCalledWith(
+      "dispatch",
+      { notificationId: "n-1", tenantId: "t-aaa" },
+      { jobId: "n-1" },
+    );
+    expect(mockAdd).not.toHaveBeenCalled();
+  });
 
   it("enqueues undelivered rows and marks them delivered", async () => {
     mockExecute.mockResolvedValue([fakeRow]);

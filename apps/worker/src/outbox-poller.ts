@@ -1,7 +1,8 @@
 import { sql, inArray } from "drizzle-orm";
 import { db, outboxEvents, setOutboxSweeperRole } from "@platform/db";
 import { logger } from "@platform/logger";
-import { automationQueue } from "./queues.js";
+import { OUTBOUND_HANDOFF_EVENT } from "@platform/automation-engine";
+import { automationQueue, notifyOutboundQueue } from "./queues.js";
 
 const BATCH_SIZE = 100;
 const DEFAULT_POLL_INTERVAL_MS = 2_000;
@@ -53,7 +54,7 @@ async function tick(): Promise<void> {
         SELECT id, tenant_id, event_type, version, payload
         FROM outbox_events
         WHERE delivered_at IS NULL
-          AND event_type IN ('workflow.transitioned', 'workflow.sla_breached', 'entity.created', 'entity.assigned', 'entity.unassigned', 'entity.updated', 'entity.due_date_overdue')
+          AND event_type IN ('workflow.transitioned', 'workflow.sla_breached', 'entity.created', 'entity.assigned', 'entity.unassigned', 'entity.updated', 'entity.due_date_overdue', ${OUTBOUND_HANDOFF_EVENT})
         ORDER BY created_at
         FOR UPDATE SKIP LOCKED
         LIMIT ${BATCH_SIZE}
@@ -65,8 +66,19 @@ async function tick(): Promise<void> {
       // delivered_at update below rolls back and this tick re-runs, re-adding the
       // same job is a no-op rather than producing a duplicate execution.
       await Promise.all(
-        rows.map((row) =>
-          automationQueue.add(
+        rows.map((row) => {
+          if (row.event_type === OUTBOUND_HANDOFF_EVENT) {
+            // Written by requestOutboundHandoff, so the payload has this shape.
+            const { notificationId } = row.payload as {
+              notificationId: string;
+            };
+            return notifyOutboundQueue.add(
+              "dispatch",
+              { notificationId, tenantId: row.tenant_id },
+              { jobId: notificationId },
+            );
+          }
+          return automationQueue.add(
             row.event_type,
             {
               outboxEventId: row.id,
@@ -76,8 +88,8 @@ async function tick(): Promise<void> {
               payload: row.payload,
             },
             { jobId: row.id },
-          ),
-        ),
+          );
+        }),
       );
 
       await tx

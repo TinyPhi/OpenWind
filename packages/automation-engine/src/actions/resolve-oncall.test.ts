@@ -54,6 +54,7 @@ vi.mock("@platform/db", () => ({
   teams: { id: "id", tenantId: "tenant_id", deletedAt: "deleted_at" },
   notifications: "notifications_table",
   notificationRecipients: "notification_recipients_table",
+  outboxEvents: "outbox_events_table",
   isOutboundNotificationsEnabled: () => Promise.resolve(true),
 }));
 
@@ -76,19 +77,9 @@ vi.mock("@platform/audit", () => ({
   writeAuditEntry: (...args: unknown[]) => mockWriteAuditEntry(...args),
 }));
 
-const mockQueueAdd = vi.fn().mockResolvedValue(undefined);
-const mockQueueClose = vi.fn().mockResolvedValue(undefined);
 const mockCounterAdd = vi.fn();
 const mockDurationRecord = vi.fn();
 vi.mock("@platform/telemetry", () => ({
-  Queue: class {
-    add(...args: unknown[]) {
-      return mockQueueAdd(...args);
-    }
-    close(...args: unknown[]) {
-      return mockQueueClose(...args);
-    }
-  },
   oncallResolutionsTotal: {
     add: (...args: unknown[]) => mockCounterAdd(...args),
   },
@@ -137,8 +128,6 @@ describe("executeResolveOncallAction", () => {
     mockGetActiveScheduleForTeam.mockReset();
     mockResolveOncallCascade.mockReset();
     mockWriteAuditEntry.mockClear();
-    mockQueueAdd.mockClear();
-    mockQueueClose.mockClear();
     mockCounterAdd.mockClear();
     mockDurationRecord.mockClear();
     onTeamLookup = undefined;
@@ -190,24 +179,16 @@ describe("executeResolveOncallAction", () => {
       cascade_exhausted: "false",
     });
     // Backup notification: backup exists and resolved tier isn't backup.
-    expect(insertedRows).toHaveLength(2);
+    expect(insertedRows).toHaveLength(3);
     expect(insertedRows[0]?.table).toBe("notifications_table");
-    // Vijit review, PR #597 G1 / PR #600 B1: the BullMQ Queue created for
-    // the outbound handoff must be closed, or every execution reaching this
-    // path leaks its subscriber/publisher IORedis clients.
-    expect(mockQueueAdd).toHaveBeenCalledTimes(1);
-    expect(mockQueueAdd).toHaveBeenCalledWith(
-      "dispatch",
-      expect.anything(),
-      expect.objectContaining({ attempts: 3 }),
-    );
+    // #1695: the hand-off is an outbox row in this transaction, not a job.
+    expect(insertedRows[2]?.table).toBe("outbox_events_table");
     expect(insertedRows).toContainEqual({
       table: "notifications_table",
       values: expect.objectContaining({
         link: expect.stringMatching(/^\/records\/ticket\//),
       }),
     });
-    expect(mockQueueClose).toHaveBeenCalledTimes(1);
   });
 
   it("falls back to backup tier (R8b) and skips the backup notification (already the assignee)", async () => {
