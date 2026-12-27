@@ -3,8 +3,8 @@ import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
 import { eq, and } from "drizzle-orm";
 import {
-  verifyJwt,
-  extractAuthContext,
+  getIdentityProvider,
+  authContextFromIdentity,
   resolveTenantIdForAuth,
 } from "@platform/auth";
 import { getRedis, NOTIFICATION_PUSH_CHANNEL } from "@platform/redis";
@@ -390,15 +390,15 @@ export function attachNotificationWebSocket(
         return;
       }
 
-      const claims = await verifyJwt(token);
-      const auth = claims ? extractAuthContext(claims) : null;
+      const identity = await getIdentityProvider().verify.token(token);
+      const auth = identity ? authContextFromIdentity(identity) : null;
       if (!auth) {
         socket.destroy();
         return;
       }
 
       // Same org -> tenant resolution as requireAuth() (resolveTenantIdForAuth):
-      // extractAuthContext's tenantId is the raw Zitadel org id in production (or the dev
+      // the context's tenantId is the raw Zitadel org id in production (or the dev
       // tenant outside it), not the tenants.id that notification_recipients.tenant_id
       // stores. Without this, a connection registers under the wrong key -- or, for a
       // sandbox user outside production, under the dev tenant.

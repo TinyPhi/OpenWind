@@ -41,3 +41,45 @@ describe("Zitadel claim mapping matches the platform-admin context extractor", (
     }).toEqual(existing);
   });
 });
+
+describe("claim mapping for callers that moved to the adapter", () => {
+  const base = { sub: "u1" };
+
+  it("tries several organisation claims in order", () => {
+    const names = ["urn:zitadel:iam:user:resourceowner:id", "org_id"];
+    const both = {
+      ...base,
+      "urn:zitadel:iam:user:resourceowner:id": "a",
+      org_id: "b",
+    };
+    expect(
+      identityFromZitadelClaims(both, { organisationClaim: names })
+        ?.organisationId,
+    ).toBe("a");
+    expect(
+      identityFromZitadelClaims(
+        { ...base, org_id: "b" },
+        { organisationClaim: names },
+      )?.organisationId,
+    ).toBe("b");
+  });
+
+  it("does not fall back to another claim when one name is given", () => {
+    expect(
+      identityFromZitadelClaims(
+        { ...base, "urn:zitadel:iam:user:resourceowner:id": "a" },
+        { organisationClaim: "org_id" },
+      )?.organisationId,
+    ).toBeNull();
+  });
+
+  it("reports when the token was issued, and null when it does not say", () => {
+    expect(identityFromZitadelClaims({ ...base, iat: 1700 })?.issuedAt).toBe(
+      1700,
+    );
+    expect(identityFromZitadelClaims(base)?.issuedAt).toBeNull();
+    expect(
+      identityFromZitadelClaims({ ...base, iat: "1700" })?.issuedAt,
+    ).toBeNull();
+  });
+});
