@@ -14,6 +14,7 @@ import {
   entityInstanceTags,
   workflows,
   workflowEvents,
+  workflowTransitions,
   attachments,
   files,
   idempotencyKeys,
@@ -98,6 +99,7 @@ export const USER_REFERENCE_COLUMNS_HANDLED: readonly string[] = [
   // retired_by does not match USER_REFERENCE_PATTERN; listed here by hand (spec R8).
   "outbound_data_register_entries.retired_by",
   "tenant_pack_versions.applied_by",
+  "workflow_transitions.service_permitted_cleared_by",
 ];
 
 /** User-reference columns deliberately left untouched, with the reason. */
@@ -559,6 +561,15 @@ export async function eraseUserFromTenant(
       and(
         eq(connectorCredentials.tenantId, tenantId),
         eq(connectorCredentials.disabledBy, targetUserId),
+      ),
+    );
+  await tx
+    .update(workflowTransitions)
+    .set({ servicePermittedClearedBy: REDACTED })
+    .where(
+      and(
+        eq(workflowTransitions.tenantId, tenantId),
+        eq(workflowTransitions.servicePermittedClearedBy, targetUserId),
       ),
     );
   // Bookkeeping only (who last saved the organisation's WhatsApp provider

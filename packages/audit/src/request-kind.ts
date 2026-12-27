@@ -108,6 +108,7 @@ const ALL_AUDIT_ACTIONS_EXHAUSTIVE: Record<AuditAction, true> = {
   "pack.owner_reassigned": true,
   "data_register.entry_written": true,
   "data_register.entry_retired": true,
+  "workflow.transition_outcome_updated": true,
 };
 
 export const ALL_AUDIT_ACTIONS_FOR_REQUEST_KIND: readonly AuditAction[] =
@@ -199,6 +200,7 @@ const WRITE_ACTIONS: ReadonlySet<AuditAction> = new Set<AuditAction>([
   "pack.owner_reassigned",
   "data_register.entry_written",
   "data_register.entry_retired",
+  "workflow.transition_outcome_updated",
   // Erasing personal data from Superset deletes rows; a breach marker records that it did not finish.
   "superset_erasure.completed",
   "superset_erasure.failed",

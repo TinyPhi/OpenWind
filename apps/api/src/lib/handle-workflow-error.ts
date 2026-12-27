@@ -117,6 +117,17 @@ export function handleWorkflowError(c: Context, err: unknown): Response {
           422,
         ) as Response;
 
+      case "SERVICE_PERMITTED_DECIDING":
+        return c.json(
+          {
+            error: err.code,
+            message:
+              "A deciding transition cannot be marked as one a service may make",
+            meta: { transitions: err.meta?.["transitions"] },
+          },
+          422,
+        ) as Response;
+
       case "OVERRIDE_NOT_ENABLED":
         return c.json(
           {
