@@ -250,7 +250,9 @@ vi.mock("node:http", () => ({
 
 const { registerConnector, __resetConnectorRegistryForTests } =
   await import("@platform/connector-sdk");
-await import("./connector-outbound-worker.js");
+const { connectorOutboundQueue } = await import("./queues.js");
+const { enqueueWriteBackDelivery } =
+  await import("./connector-outbound-worker.js");
 
 // ── Fixtures ───────────────────────────────────────────────────────────────────
 
@@ -617,5 +619,194 @@ describe("connector-outbound-worker: non-2xx response", () => {
     responseStatus = 500;
 
     await expect(capturedProcessor!(baseJob())).rejects.toThrow(/non-2xx/);
+  });
+});
+
+describe("connector-outbound-worker: write-back mark enforcement (#1708)", () => {
+  const WRITE_BACK_PAYLOAD = {
+    state: "Approved",
+    note: "Approved by finance lead",
+    link: "https://openwind.example.com/work-items/123",
+    sequence: 4,
+  };
+
+  function registerMarkedWriteBackConnector(): void {
+    const definition: ConnectorDefinition = {
+      meta: {
+        id: CONNECTOR_ID,
+        name: "Test Write-Back Connector",
+        version: "1.0.0",
+        description: "test",
+        iconUrl: "https://example.com/icon.png",
+        category: "crm",
+      },
+      allowedHosts: ["example.com"],
+      auth: { type: "apiKey", headerName: "X-Api-Key", credentialKey: "k" },
+      triggers: [],
+      actions: [
+        {
+          id: ACTION_ID,
+          name: "Post status",
+          description: "write-back action",
+          kind: "write_back",
+          input: z.object({}),
+          output: z.object({
+            state: z.string(),
+            note: z.string().nullable().optional(),
+            link: z.string(),
+            sequence: z.number(),
+          }),
+          execute: async () => ({}),
+        },
+      ],
+    };
+    registerConnector(definition);
+  }
+
+  it("rejects a write-back delivery targeting an unmarked action before redaction, SSRF, or decrypt", async () => {
+    registerTestConnector();
+
+    await expect(
+      capturedProcessor!(
+        baseJob({
+          deliveryKind: "write_back",
+          entityTypeId: "entity-type-1",
+          payload: WRITE_BACK_PAYLOAD,
+        }),
+      ),
+    ).rejects.toThrow(/not marked kind: "write_back"/);
+
+    expect(mockUpdateSet).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "failed" }),
+    );
+    expect(mockSelect).not.toHaveBeenCalled();
+    expect(mockAssertEgressAllowed).not.toHaveBeenCalled();
+    expect(mockDecryptCredential).not.toHaveBeenCalled();
+    expect(capturedRequestOptions).toBeUndefined();
+  });
+
+  it("dead-letters a safe stub instead of raw fields when an unmarked write-back job exhausts", async () => {
+    registerTestConnector();
+    const job = baseJob({
+      deliveryKind: "write_back",
+      entityTypeId: "entity-type-1",
+      payload: {
+        ...WRITE_BACK_PAYLOAD,
+        email: "secret-user@example.com",
+      },
+    });
+    job.attemptsMade = 11;
+
+    await expect(capturedProcessor!(job)).rejects.toThrow(
+      /not marked kind: "write_back"/,
+    );
+
+    expect(mockUpdateSet).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "exhausted" }),
+    );
+    expect(mockDeadLetterValues).toHaveBeenCalledTimes(1);
+    const call = mockDeadLetterValues.mock.calls[0]?.[0] as {
+      payload: { payload: Record<string, unknown> };
+    };
+    expect(call.payload.payload).toEqual({
+      withheld: true,
+      reason: "missing_write_back_mark",
+    });
+    expect(mockAssertEgressAllowed).not.toHaveBeenCalled();
+    expect(mockDecryptCredential).not.toHaveBeenCalled();
+  });
+
+  it("delivers a write-back job when the target action is marked kind=write_back and payload is valid", async () => {
+    registerMarkedWriteBackConnector();
+
+    await capturedProcessor!(
+      baseJob({
+        deliveryKind: "write_back",
+        eventType: "work_item.transitioned",
+        payload: WRITE_BACK_PAYLOAD,
+      }),
+    );
+
+    expect(mockUpdateSet).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "success" }),
+    );
+    const sentBody = JSON.parse(capturedRequestBody) as {
+      data: Record<string, unknown>;
+    };
+    expect(sentBody.data).toEqual(WRITE_BACK_PAYLOAD);
+  });
+
+  it("rejects a write-back job carrying a disallowed domain field even when the action is marked and withholds raw fields on exhaustion", async () => {
+    registerMarkedWriteBackConnector();
+    const job = baseJob({
+      deliveryKind: "write_back",
+      eventType: "work_item.transitioned",
+      payload: { ...WRITE_BACK_PAYLOAD, amount: 999 },
+    });
+    job.attemptsMade = 11;
+
+    await expect(capturedProcessor!(job)).rejects.toThrow(
+      /payload validation failed/,
+    );
+
+    expect(mockUpdateSet).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "exhausted" }),
+    );
+    expect(mockDeadLetterValues).toHaveBeenCalledTimes(1);
+    const call = mockDeadLetterValues.mock.calls[0]?.[0] as {
+      payload: { payload: Record<string, unknown> };
+    };
+    expect(call.payload.payload).toEqual({
+      withheld: true,
+      reason: "write_back_validation_failed",
+    });
+    expect(mockAssertEgressAllowed).not.toHaveBeenCalled();
+    expect(mockDecryptCredential).not.toHaveBeenCalled();
+  });
+
+  it("stamps deliveryKind=write_back when enqueueWriteBackDelivery enqueues a valid payload", async () => {
+    const queueAdd = vi.mocked(connectorOutboundQueue.add);
+    const deliveryId = await enqueueWriteBackDelivery({
+      tenantId: "tenant-1",
+      connectorId: CONNECTOR_ID,
+      actionId: ACTION_ID,
+      targetUrl: "https://example.com/webhook",
+      eventType: "work_item.transitioned",
+      payload: WRITE_BACK_PAYLOAD,
+      signingSecretCiphertext: "ciphertext",
+      deliveryId: "wb-delivery-1",
+    });
+
+    expect(deliveryId).toBe("wb-delivery-1");
+    expect(queueAdd).toHaveBeenCalledWith(
+      "work_item.transitioned",
+      expect.objectContaining({
+        deliveryId: "wb-delivery-1",
+        deliveryKind: "write_back",
+        payload: WRITE_BACK_PAYLOAD,
+      }),
+      { jobId: "wb-delivery-1" },
+    );
+  });
+
+  it("rejects invalid payloads in enqueueWriteBackDelivery before writing to BullMQ", async () => {
+    const queueAdd = vi.mocked(connectorOutboundQueue.add);
+
+    await expect(
+      enqueueWriteBackDelivery({
+        tenantId: "tenant-1",
+        connectorId: CONNECTOR_ID,
+        actionId: ACTION_ID,
+        targetUrl: "https://example.com/webhook",
+        eventType: "work_item.transitioned",
+        payload: {
+          ...WRITE_BACK_PAYLOAD,
+          domainField: "blocked",
+        } as unknown as typeof WRITE_BACK_PAYLOAD,
+        signingSecretCiphertext: "ciphertext",
+      }),
+    ).rejects.toThrow(/write-back payload failed contract validation/);
+
+    expect(queueAdd).not.toHaveBeenCalled();
   });
 });

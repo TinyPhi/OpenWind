@@ -35,6 +35,7 @@ export {
   deleteWorkflowTransition,
   assertWorkflowOwned,
   assertStateNotNamedByRule,
+  assertStatesNotOccupied,
   assertServicePermittedValid,
   listServicePermittedTransitions,
   type ServicePermittedTransitionItem,

@@ -475,7 +475,12 @@ describe("solution pack apply", () => {
         actorSub: ACTOR_SUB,
         action: "pack.applied",
         targetTenantId: TENANT_ID,
-        metadata: { packId: "acme-sol", version: 1, mode: "solution" },
+        metadata: {
+          packId: "acme-sol",
+          version: 1,
+          mode: "solution",
+          ownerUserId: OWNER_ID,
+        },
       },
       expect.anything(),
     );

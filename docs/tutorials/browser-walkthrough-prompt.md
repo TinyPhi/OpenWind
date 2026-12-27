@@ -110,22 +110,22 @@ Sign out (bottom of the menu, **Sign out**), then sign in as `owUser`.
 
 ### D. Raise and work a request (account: owAdmin)
 
-| ID  | Do                                                                                                  | Expected                                                                                                       |
-| --- | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| D1  | Open **Records** 📷                                                                                 | Cards, one per workflow, each with "View Records →", and a search box "Search workflows by name…"              |
-| D2  | Open the Helpdesk card, then the **+** button (hover to read its title) 📷                          | A form headed "Create New Ticket in '…'" with tabs **Mandate** and **Other**                                   |
-| D3  | On Mandate, list every field you see. Fill nothing. Press **Create Ticket** 📷                      | A refusal naming what is missing, including "Due Date and Remark are required."                                |
-| D4  | Fill: title `QA-first request`, a due date, remark `QA run`, any severity, assign nobody. Create 📷 | The new record opens                                                                                           |
-| D5  | On the record, read the side panel 📷                                                               | State, Severity, Assigned to, Due date, Created, Last updated, Tags                                            |
-| D6  | List the tabs on the record page                                                                    | Comments, History, Sub-tasks, Linked, Access Requests                                                          |
-| D7  | Write the comment `QA comment` and press **Post** (or Ctrl+Enter) 📷                                | The comment appears in the thread                                                                              |
-| D8  | Open the **State** control and read the menu 📷                                                     | A menu headed "Move to…" listing next steps (or "No transitions available")                                    |
-| D9  | Choose a next step and confirm any box that opens 📷                                                | The State changes. A box "Move to …" with a Comment field may open first                                       |
-| D10 | Open the **History** tab 📷                                                                         | Entries for the creation, the comment and the state change, each with who and when                             |
-| D11 | Open "More actions" and read the menu                                                               | Edit, Set Alert, Add Tag                                                                                       |
-| D12 | Go back to the board (**Records** → Helpdesk) and read the columns 📷                               | One column per workflow step, your card in the column of its state                                             |
-| D13 | Type `QA` in "Search by title…"; then open **Filters** and read it 📷                               | Only QA cards remain. Filters lists Date, Source, Severity, Tag, Assigned to (Anyone, Unassigned), "Clear all" |
-| D14 | Create a second record titled `QA-private` the same way, then copy its address-bar URL              | Created. Keep the URL for section E                                                                            |
+| ID  | Do                                                                                                  | Expected                                                                                                            |
+| --- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| D1  | Open **Records** 📷                                                                                 | Cards, one per workflow, each with "View Records →", and a search box "Search workflows by name…"                   |
+| D2  | Open the Helpdesk card, then the **+** button (hover to read its title) 📷                          | A form headed "Create New Ticket in '…'" with tabs **Mandate** and **Other**                                        |
+| D3  | On Mandate, list every field you see. Fill nothing. Press **Create Ticket** 📷                      | A refusal naming what is missing, including "Due Date and Remark are required."                                     |
+| D4  | Fill: title `QA-first request`, a due date, remark `QA run`, any severity, assign nobody. Create 📷 | The new record opens                                                                                                |
+| D5  | On the record, read the side panel 📷                                                               | State, Severity, Assigned to, Due date, Created, Last updated, Tags                                                 |
+| D6  | List the tabs on the record page                                                                    | Comments, History, Sub-tasks, Linked, Access Requests                                                               |
+| D7  | Write the comment `QA comment` and press **Post** (or Ctrl+Enter) 📷                                | The comment appears in the thread                                                                                   |
+| D8  | Read the next-step buttons at the top of the record 📷                                              | One button per step you can take; a step that needs something says "Needs: …", one you cannot take gives its reason |
+| D9  | Choose a step and fill in any box that opens 📷                                                     | The State changes. A box asking for the missing items or a comment may open first                                   |
+| D10 | Open the **History** tab 📷                                                                         | Entries for the creation, the comment and the state change, each with who and when                                  |
+| D11 | Open "More actions" and read the menu                                                               | Edit, Set Alert, Add Tag                                                                                            |
+| D12 | Go back to the board (**Records** → Helpdesk) and read the columns 📷                               | One column per workflow step, your card in the column of its state                                                  |
+| D13 | Type `QA` in "Search by title…"; then open **Filters** and read it 📷                               | Only QA cards remain. Filters lists Date, Source, Severity, Tag, Assigned to (Anyone, Unassigned), "Clear all"      |
+| D14 | Create a second record titled `QA-private` the same way, then copy its address-bar URL              | Created. Keep the URL for section E                                                                                 |
 
 ### E. Access limits (owAdmin created the record; owUser opens it)
 

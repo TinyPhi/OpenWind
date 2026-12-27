@@ -214,6 +214,7 @@ describe("computeTable", () => {
 
   it("handles an empty table", () => {
     expect(computeTable(items, [])).toEqual({
+      exact: { rows: [], totals: { amount: "0" } },
       rows: [],
       rowCount: 0,
       totals: { amount: 0 },
@@ -234,6 +235,88 @@ describe("computeTable", () => {
       {},
     ]);
     expect(t.rows.map((r) => r["amount"])).toEqual([null, null]);
+  });
+});
+
+describe("computeTable gives every digit of a long value as text (#1338)", () => {
+  const money = (aggregate: string): LineItemsConfig =>
+    configOf({
+      columns: [
+        { key: "qty", label: "Qty", type: "number" },
+        { key: "price", label: "Price", type: "currency" },
+        {
+          key: "amount",
+          label: "Amount",
+          type: "currency",
+          compute: "qty * price",
+        },
+      ],
+      totals: [
+        { column: "amount", aggregate },
+        { column: "price", aggregate },
+      ],
+    });
+  const rows = [
+    { qty: 1, price: "1234567890123456.78" },
+    { qty: 3, price: "1234567890123456.79" },
+    { qty: 1, price: "-9999999999999999.01" },
+  ];
+
+  it("in computed cells, where the JS number has lost the last digits", () => {
+    const t = computeTable(money("sum"), rows);
+    expect(t.exact.rows).toEqual([
+      { amount: "1234567890123456.78" },
+      { amount: "3703703670370370.37" },
+      { amount: "-9999999999999999.01" },
+    ]);
+    // The documented numbers stay the nearest double.
+    expect(t.rows.map((r) => r["amount"])).toEqual(
+      t.exact.rows.map((r) => Number(r["amount"])),
+    );
+    expect(String(t.rows[0]?.["amount"])).not.toBe("1234567890123456.78");
+  });
+
+  it.each([
+    ["sum", "-5061728439506171.86", "-7530864219753085.44"],
+    ["min", "-9999999999999999.01", "-9999999999999999.01"],
+    ["max", "3703703670370370.37", "1234567890123456.79"],
+    ["count", "3", "3"],
+  ])("in a %s total", (aggregate, amount, price) => {
+    const t = computeTable(money(aggregate), rows);
+    expect(t.exact.totals).toEqual({ amount, price });
+    expect(t.totals).toEqual({ amount: Number(amount), price: Number(price) });
+  });
+
+  it("tells two totals apart that are the same JS number", () => {
+    const one = computeTable(money("sum"), [
+      { qty: 1, price: "1234567890123456.78" },
+    ]);
+    const other = computeTable(money("sum"), [
+      { qty: 1, price: "1234567890123456.79" },
+    ]);
+    expect(one.totals).toEqual(other.totals);
+    expect(one.exact.totals).not.toEqual(other.exact.totals);
+  });
+
+  it("writes one text for a value however many trailing zeros it was typed with", () => {
+    const t = computeTable(money("sum"), [
+      { qty: "2", price: "5.50" },
+      { qty: 1, price: "1.00" },
+    ]);
+    expect(t.exact.rows).toEqual([{ amount: "11" }, { amount: "1" }]);
+    expect(t.exact.totals).toEqual({ amount: "12", price: "6.5" });
+  });
+
+  it("is null for an empty cell and for min or max of nothing, and 0 for a sum or count of nothing", () => {
+    const empty = [{ qty: 1, price: null }, {}];
+    const max = computeTable(money("max"), empty);
+    expect(max.exact.rows).toEqual([{ amount: null }, { amount: null }]);
+    expect(max.exact.totals).toEqual({ amount: null, price: null });
+    for (const aggregate of ["sum", "count"])
+      expect(computeTable(money(aggregate), empty).exact.totals).toEqual({
+        amount: "0",
+        price: "0",
+      });
   });
 });
 

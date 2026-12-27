@@ -43,6 +43,10 @@ BEGIN
     VALUES (t, key, u, 'idem', 'c', 200, '{}', now() + interval '1 day');
   INSERT INTO connector_credentials (tenant_id, connector_id, disabled_by) VALUES (t, conn, u);
   INSERT INTO connector_delivery_attempts (tenant_id, delivery_id, status, attempt_number, connector_id) VALUES (t, gen_random_uuid(), 'success', 1, conn);
+  INSERT INTO outbound_data_register_entries (tenant_id, flow_kind, flow_id, recipient_name, recipient_hosts, categories, data_subjects, purpose, status, created_by, created_by_kind, retired_by, retired_by_kind, retired_at, retire_reason)
+    VALUES (t, 'connector', gen_random_uuid(), 'Seed Connector', ARRAY['example.invalid'], ARRAY['free_text_note'], ARRAY['The tenant''s users'], 'Syncing work-item notes back to the source system', 'retired', u, 'user', u, 'user', now(), 'flow_deleted');
+  INSERT INTO outbound_data_register_notices (tenant_id, flow_kind, flow_id, category)
+    VALUES (t, 'connector', gen_random_uuid(), 'free_text_note');
   INSERT INTO plugin_errors (tenant_id, kind, detail) VALUES (t, 'runtime_exception', '{}');
 
   INSERT INTO tenant_users (tenant_id, user_id) VALUES (t, u);
@@ -87,11 +91,7 @@ BEGIN
   INSERT INTO tenant_messaging_credentials (tenant_id, provider, api_key_ciphertext, sender_number, templates, updated_by)
     VALUES (t, 'nms', 'fixture-placeholder-ciphertext', '+10000000000', '{}', u);
   INSERT INTO tenant_module_versions (tenant_id, module_slug) VALUES (t, 'helpdesk');
-  INSERT INTO tenant_pack_versions (tenant_id, pack_id, applied_version) VALUES (t, 'seed-pack', 1);
-  INSERT INTO outbound_data_register_entries (tenant_id, flow_kind, flow_id, recipient_name, recipient_hosts, categories, data_subjects, purpose, receiver_keeps_copy, status, created_by, created_by_kind, retired_by, retired_by_kind, retired_at, retire_reason)
-    VALUES (t, 'connector', gen_random_uuid(), 'Seed Connector', ARRAY['example.invalid'], ARRAY['free_text_note'], ARRAY['Tenant users'], 'Writing status notes back to the source system', true, 'retired', u, 'user', u, 'user', now(), 'flow_deleted');
-  INSERT INTO outbound_data_register_notices (tenant_id, flow_kind, flow_id, category)
-    VALUES (t, 'connector', gen_random_uuid(), 'free_text_note');
+  INSERT INTO tenant_pack_versions (tenant_id, pack_id, applied_version, applied_by) VALUES (t, 'seed-pack', 1, u);
   -- A tenant-kind request carries no user id, so per-user erasure checks on __USER__ stay clean (#1212).
   INSERT INTO superset_erasure_requests (tenant_id, kind, requested_at) VALUES (t, 'tenant', now());
 

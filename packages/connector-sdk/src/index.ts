@@ -28,18 +28,13 @@ export {
   verifyOutboundSignature,
   validateActionOutput,
 } from "./outbound-envelope.js";
-export type {
-  OutboundDataCategory,
-  OutboundDataCategoryDefinition,
-} from "./outbound-data-categories.js";
+export type { WriteBackPayload } from "./write-back.js";
 export {
-  OUTBOUND_DATA_CATEGORIES,
-  OUTBOUND_DATA_CATEGORY_CATALOG,
-  OUTBOUND_EVENT_PERSONAL_DATA_FIELDS,
-  CONNECTOR_WRITEBACK_PERSONAL_DATA_FIELDS,
-  isOutboundDataCategory,
-  categoriesForEventTypes,
-  categoriesForConnectorOutputs,
-  dataSubjectsForCategories,
-  purposeForCategories,
-} from "./outbound-data-categories.js";
+  WRITE_BACK_ALLOWED_FIELDS,
+  WRITE_BACK_MAX_NOTE_LENGTH,
+  WRITE_BACK_MAX_STATE_LENGTH,
+  WRITE_BACK_MAX_LINK_LENGTH,
+  WriteBackPayloadSchema,
+  assertWriteBackAction,
+  assertWriteBackOutputSchema,
+} from "./write-back.js";

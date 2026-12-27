@@ -1,28 +1,28 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { API_URL, fetchRawWithAuth, fetchWithAuth } from "../lib/api.js";
 
-export type RegisterStatusFilter = "active" | "retired" | "all";
+export type LegalBasisCode =
+  | "6(1)(a)"
+  | "6(1)(b)"
+  | "6(1)(c)"
+  | "6(1)(d)"
+  | "6(1)(e)"
+  | "6(1)(f)";
 
-export type LegalBasis =
-  | "consent"
-  | "contract"
-  | "legal_obligation"
-  | "vital_interests"
-  | "public_task"
-  | "legitimate_interests";
-
-export interface RegisterEntryView {
+export interface OutboundRegisterEntry {
   id: string;
   flowKind: "event_subscription" | "connector";
   flowId: string;
   recipientName: string;
   recipientHosts: string[];
   categories: string[];
+  deprecatedCategories: string[];
   dataSubjects: string[];
   purpose: string;
   receiverKeepsCopy: boolean;
-  legalBasis: LegalBasis | null;
+  legalBasis: LegalBasisCode | null;
+  legalBasisRecorded: boolean;
   legalBasisNote: string | null;
   transferCountry: string | null;
   transferSafeguard: string | null;
@@ -31,97 +31,136 @@ export interface RegisterEntryView {
   supersedesId: string | null;
   createdBy: string;
   createdByKind: "user" | "service";
+  createdByDisplayName: string;
   createdAt: string;
   retiredBy: string | null;
+  retiredByKind: "user" | "service" | null;
   retiredAt: string | null;
   retireReason: string | null;
 }
 
-export interface RegisterNoticeView {
+export interface OutboundRegisterNotice {
   id: string;
   flowKind: "event_subscription" | "connector";
   flowId: string;
   category: string;
   notifiedAt: string;
-  recipientName: string | null;
 }
 
-const LEGAL_BASIS_OPTIONS: readonly LegalBasis[] = [
-  "consent",
-  "contract",
-  "legal_obligation",
-  "vital_interests",
-  "public_task",
-  "legitimate_interests",
+const LEGAL_BASIS_OPTIONS: readonly LegalBasisCode[] = [
+  "6(1)(a)",
+  "6(1)(b)",
+  "6(1)(c)",
+  "6(1)(d)",
+  "6(1)(e)",
+  "6(1)(f)",
 ];
 
-/**
- * Admin-only Settings section for the per-tenant outbound personal-data register
- * (docs/specs/outbound-personal-data-register.md, integration contract T21, #1599).
- *
- * All values are rendered as plain text (never HTML) per spec R5. No delete or
- * direct-edit controls exist: recording controller details creates a new version.
- */
+type StatusFilter = "active" | "retired" | "all";
+type FlowKindFilter = "" | "event_subscription" | "connector";
+
 export function OutboundDataRegisterSection(): React.ReactElement {
   const { t } = useTranslation();
-  const [statusFilter, setStatusFilter] =
-    useState<RegisterStatusFilter>("active");
-  const [entries, setEntries] = useState<RegisterEntryView[]>([]);
-  const [notices, setNotices] = useState<RegisterNoticeView[]>([]);
+  const tRef = useRef(t);
+  tRef.current = t;
+  const [entries, setEntries] = useState<OutboundRegisterEntry[]>([]);
+  const [notices, setNotices] = useState<OutboundRegisterNotice[]>([]);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("active");
+  const [flowKindFilter, setFlowKindFilter] = useState<FlowKindFilter>("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState<"csv" | "json" | null>(null);
   const [includingId, setIncludingId] = useState<string | null>(null);
 
-  const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
+  const [editing, setEditing] = useState<OutboundRegisterEntry | null>(null);
   const [legalBasis, setLegalBasis] = useState<string>("");
-  const [legalBasisNote, setLegalBasisNote] = useState("");
-  const [transferCountry, setTransferCountry] = useState("");
-  const [transferSafeguard, setTransferSafeguard] = useState("");
-  const [adminNote, setAdminNote] = useState("");
-  const [savingDetails, setSavingDetails] = useState(false);
+  const [legalBasisNote, setLegalBasisNote] = useState<string>("");
+  const [transferCountry, setTransferCountry] = useState<string>("");
+  const [transferSafeguard, setTransferSafeguard] = useState<string>("");
+  const [adminNote, setAdminNote] = useState<string>("");
+  const [saving, setSaving] = useState(false);
 
-  const loadData = useCallback(
-    async (filter: RegisterStatusFilter): Promise<void> => {
-      setLoading(true);
-      setError(null);
-      try {
-        const [entriesRes, noticesRes] = await Promise.all([
-          fetchWithAuth(`${API_URL}/outbound-data-register?status=${filter}`),
-          fetchWithAuth(`${API_URL}/outbound-data-register/notices`),
-        ]);
-        const entryList =
-          (entriesRes as { data?: RegisterEntryView[] }).data ?? [];
-        const noticeList =
-          (noticesRes as { data?: RegisterNoticeView[] }).data ?? [];
-        setEntries(entryList);
-        setNotices(noticeList);
-      } catch (err) {
-        setError(
-          err instanceof Error ? err.message : "dataRegister.loadFailed",
-        );
-      } finally {
-        setLoading(false);
-      }
-    },
-    [],
-  );
+  const load = useCallback(async (): Promise<void> => {
+    setLoading(true);
+    setError(null);
+    try {
+      const params = new URLSearchParams({ status: statusFilter });
+      if (flowKindFilter) params.set("flowKind", flowKindFilter);
+      const [entriesRes, noticesRes] = await Promise.all([
+        fetchWithAuth(`${API_URL}/outbound-data-register?${params.toString()}`),
+        fetchWithAuth(`${API_URL}/outbound-data-register/notices`),
+      ]);
+      setEntries((entriesRes as { data?: OutboundRegisterEntry[] }).data ?? []);
+      setNotices(
+        (noticesRes as { data?: OutboundRegisterNotice[] }).data ?? [],
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : tRef.current("dataRegister.loadFailed"),
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [statusFilter, flowKindFilter]);
 
   useEffect(() => {
-    void loadData(statusFilter);
-  }, [loadData, statusFilter]);
+    void load();
+  }, [load]);
+
+  function openEdit(entry: OutboundRegisterEntry): void {
+    setEditing(entry);
+    setLegalBasis(entry.legalBasis ?? "");
+    setLegalBasisNote(entry.legalBasisNote ?? "");
+    setTransferCountry(entry.transferCountry ?? "");
+    setTransferSafeguard(entry.transferSafeguard ?? "");
+    setAdminNote(entry.adminNote ?? "");
+  }
+
+  async function saveDetails(e: React.FormEvent): Promise<void> {
+    e.preventDefault();
+    if (!editing) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await fetchWithAuth(
+        `${API_URL}/outbound-data-register/${editing.id}/details`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            legalBasis: legalBasis || null,
+            legalBasisNote: legalBasisNote.trim() || null,
+            transferCountry: transferCountry.trim() || null,
+            transferSafeguard: transferSafeguard.trim() || null,
+            adminNote: adminNote.trim() || null,
+          }),
+        },
+      );
+      setEditing(null);
+      await load();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : t("dataRegister.saveFailed"),
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
 
   async function handleExport(format: "csv" | "json"): Promise<void> {
     setExporting(format);
     setError(null);
     try {
-      const response = await fetchRawWithAuth(
-        `${API_URL}/outbound-data-register/export?format=${format}&status=${statusFilter}`,
+      const params = new URLSearchParams({ format, status: statusFilter });
+      if (flowKindFilter) params.set("flowKind", flowKindFilter);
+      const res = await fetchRawWithAuth(
+        `${API_URL}/outbound-data-register/export?${params.toString()}`,
       );
-      if (!response.ok) {
+      if (!res.ok) {
         throw new Error(t("dataRegister.exportFailed"));
       }
-      const blob = await response.blob();
+      const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
@@ -147,7 +186,7 @@ export function OutboundDataRegisterSection(): React.ReactElement {
         `${API_URL}/outbound-data-register/notices/${noticeId}/include`,
         { method: "POST" },
       );
-      await loadData(statusFilter);
+      await load();
     } catch (err) {
       setError(
         err instanceof Error ? err.message : t("dataRegister.includeFailed"),
@@ -157,98 +196,75 @@ export function OutboundDataRegisterSection(): React.ReactElement {
     }
   }
 
-  function startEditDetails(entry: RegisterEntryView): void {
-    setEditingEntryId(entry.id);
-    setLegalBasis(entry.legalBasis ?? "");
-    setLegalBasisNote(entry.legalBasisNote ?? "");
-    setTransferCountry(entry.transferCountry ?? "");
-    setTransferSafeguard(entry.transferSafeguard ?? "");
-    setAdminNote(entry.adminNote ?? "");
-  }
-
-  async function handleSaveDetails(entryId: string): Promise<void> {
-    setSavingDetails(true);
-    setError(null);
-    try {
-      await fetchWithAuth(
-        `${API_URL}/outbound-data-register/${entryId}/details`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            legalBasis: legalBasis ? (legalBasis as LegalBasis) : null,
-            legalBasisNote: legalBasisNote.trim() || null,
-            transferCountry: transferCountry.trim() || null,
-            transferSafeguard: transferSafeguard.trim() || null,
-            adminNote: adminNote.trim() || null,
-          }),
-        },
-      );
-      setEditingEntryId(null);
-      await loadData(statusFilter);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : t("dataRegister.saveFailed"),
-      );
-    } finally {
-      setSavingDetails(false);
-    }
-  }
-
   return (
     <div className="settings-section-body">
       <div
         className="settings-field"
         style={{
           flexDirection: "row",
-          flexWrap: "wrap",
           alignItems: "center",
           justifyContent: "space-between",
+          flexWrap: "wrap",
           gap: "12px",
         }}
       >
         <div className="settings-field-label">
           <span>{t("dataRegister.title")}</span>
           <span className="settings-field-hint">
-            {t("dataRegister.description")}
+            {t("dataRegister.subtitle")}
           </span>
         </div>
         <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
           <select
-            aria-label={t("dataRegister.statusFilterLabel")}
+            aria-label={t("dataRegister.statusFilter")}
             value={statusFilter}
-            onChange={(e) =>
-              setStatusFilter(e.target.value as RegisterStatusFilter)
-            }
+            onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
           >
             <option value="active">{t("dataRegister.statusActive")}</option>
             <option value="retired">{t("dataRegister.statusRetired")}</option>
             <option value="all">{t("dataRegister.statusAll")}</option>
           </select>
+          <select
+            aria-label={t("dataRegister.flowKindFilter")}
+            value={flowKindFilter}
+            onChange={(e) =>
+              setFlowKindFilter(e.target.value as FlowKindFilter)
+            }
+          >
+            <option value="">{t("dataRegister.allFlows")}</option>
+            <option value="event_subscription">
+              {t("dataRegister.flowEventSubscription")}
+            </option>
+            <option value="connector">{t("dataRegister.flowConnector")}</option>
+          </select>
           <button
             type="button"
-            className="btn-secondary"
             disabled={exporting !== null}
             onClick={() => void handleExport("csv")}
           >
-            {t("dataRegister.exportCsv")}
+            {exporting === "csv"
+              ? t("dataRegister.exporting")
+              : t("dataRegister.exportCsv")}
           </button>
           <button
             type="button"
-            className="btn-secondary"
             disabled={exporting !== null}
             onClick={() => void handleExport("json")}
           >
-            {t("dataRegister.exportJson")}
+            {exporting === "json"
+              ? t("dataRegister.exporting")
+              : t("dataRegister.exportJson")}
           </button>
         </div>
       </div>
 
       {error && (
-        <div className="settings-field" role="alert">
-          <span className="settings-field-hint">
-            {error === "dataRegister.loadFailed" ? t(error) : error}
-          </span>
-        </div>
+        <p
+          role="alert"
+          style={{ color: "var(--error-color, #e53935)", fontSize: 13 }}
+        >
+          {error}
+        </p>
       )}
 
       {notices.length > 0 && (
@@ -259,195 +275,170 @@ export function OutboundDataRegisterSection(): React.ReactElement {
               {t("dataRegister.noticesHint")}
             </span>
           </div>
-          <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-            {notices.map((notice) => (
-              <div
-                key={notice.id}
+          <ul style={{ listStyle: "none", padding: 0, margin: 0 }}>
+            {notices.map((n) => (
+              <li
+                key={n.id}
                 style={{
                   display: "flex",
                   justifyContent: "space-between",
                   alignItems: "center",
                   gap: "12px",
-                  padding: "8px 12px",
-                  border: "1px solid var(--border-color, #e2e8f0)",
-                  borderRadius: "6px",
+                  padding: "8px 0",
                 }}
               >
                 <span>
-                  {t("dataRegister.noticeItem", {
-                    recipient: notice.recipientName ?? notice.flowId,
-                    category: notice.category,
-                  })}
+                  {t("dataRegister.noticeLine", {
+                    category: n.category,
+                    flowKind: n.flowKind,
+                  })}{" "}
+                  <code style={{ fontSize: 12 }}>{n.flowId}</code>
                 </span>
                 <button
                   type="button"
-                  className="btn-secondary"
-                  disabled={includingId === notice.id}
-                  onClick={() => void handleIncludeNotice(notice.id)}
+                  disabled={includingId === n.id}
+                  onClick={() => void handleIncludeNotice(n.id)}
                 >
-                  {t("dataRegister.includeButton")}
+                  {includingId === n.id
+                    ? t("dataRegister.including")
+                    : t("dataRegister.include")}
                 </button>
-              </div>
+              </li>
             ))}
-          </div>
+          </ul>
         </div>
       )}
 
       {loading ? (
-        <div className="settings-field">
-          <span className="settings-field-hint">
-            {t("dataRegister.loading")}
-          </span>
-        </div>
+        <p className="settings-field-hint">{t("dataRegister.loading")}</p>
       ) : entries.length === 0 ? (
-        <div className="settings-field">
-          <span className="settings-field-hint">{t("dataRegister.empty")}</span>
-        </div>
+        <p className="settings-field-hint">{t("dataRegister.empty")}</p>
       ) : (
-        entries.map((entry) => (
-          <div
-            key={entry.id}
-            className="settings-field"
-            style={{
-              gap: "8px",
-              borderTop: "1px solid var(--border-color, #e2e8f0)",
-              paddingTop: "12px",
-            }}
-          >
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                gap: "12px",
-                flexWrap: "wrap",
-              }}
+        <div style={{ overflowX: "auto" }}>
+          <table className="data-table" style={{ width: "100%" }}>
+            <thead>
+              <tr>
+                <th>{t("dataRegister.colRecipient")}</th>
+                <th>{t("dataRegister.colHosts")}</th>
+                <th>{t("dataRegister.colCategories")}</th>
+                <th>{t("dataRegister.colPurpose")}</th>
+                <th>{t("dataRegister.colLegalBasis")}</th>
+                <th>{t("dataRegister.colStatus")}</th>
+                <th>{t("dataRegister.colActions")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {entries.map((entry) => (
+                <tr key={entry.id}>
+                  <td>{entry.recipientName}</td>
+                  <td>{entry.recipientHosts.join(", ")}</td>
+                  <td>
+                    {entry.categories.map((cat) => (
+                      <span
+                        key={cat}
+                        style={{ display: "inline-block", marginRight: 6 }}
+                      >
+                        {cat}
+                        {entry.deprecatedCategories.includes(cat) && (
+                          <span style={{ fontSize: 11, marginLeft: 4 }}>
+                            ({t("dataRegister.noLongerSent")})
+                          </span>
+                        )}
+                      </span>
+                    ))}
+                  </td>
+                  <td>{entry.purpose}</td>
+                  <td>
+                    {entry.legalBasisRecorded && entry.legalBasis ? (
+                      <span>{entry.legalBasis}</span>
+                    ) : (
+                      <span>{t("dataRegister.legalBasisNotRecorded")}</span>
+                    )}
+                  </td>
+                  <td>{entry.status}</td>
+                  <td>
+                    {entry.status === "active" && (
+                      <button type="button" onClick={() => openEdit(entry)}>
+                        {t("dataRegister.editDetails")}
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {editing && (
+        <form
+          onSubmit={(e) => void saveDetails(e)}
+          className="settings-field"
+          style={{ gap: "10px", marginTop: "16px" }}
+        >
+          <strong>
+            {t("dataRegister.editDetailsFor", { name: editing.recipientName })}
+          </strong>
+          <label>
+            {t("dataRegister.fieldLegalBasis")}
+            <select
+              value={legalBasis}
+              onChange={(e) => setLegalBasis(e.target.value)}
             >
-              <div>
-                <strong>{entry.recipientName}</strong>{" "}
-                <span className="settings-field-hint">
-                  ({entry.flowKind} · {entry.recipientHosts.join(", ")})
-                </span>
-              </div>
-              <div
-                style={{ display: "flex", gap: "8px", alignItems: "center" }}
-              >
-                <span>{entry.status}</span>
-                {entry.status === "active" && !entry.legalBasis && (
-                  <span role="status">
-                    {t("dataRegister.legalBasisMissing")}
-                  </span>
-                )}
-                {entry.status === "active" && editingEntryId !== entry.id && (
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    onClick={() => startEditDetails(entry)}
-                  >
-                    {t("dataRegister.recordDetails")}
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div className="settings-field-hint">
-              {t("dataRegister.categoriesLabel")}: {entry.categories.join(", ")}{" "}
-              · {t("dataRegister.purposeLabel")}: {entry.purpose}
-            </div>
-            <div className="settings-field-hint">
-              {t("dataRegister.dataSubjectsLabel")}:{" "}
-              {entry.dataSubjects.join("; ")}
-            </div>
-            {entry.legalBasis && (
-              <div className="settings-field-hint">
-                {t("dataRegister.legalBasisLabel")}: {entry.legalBasis}
-                {entry.legalBasisNote ? ` (${entry.legalBasisNote})` : ""}
-              </div>
-            )}
-            {(entry.transferCountry ?? entry.transferSafeguard) && (
-              <div className="settings-field-hint">
-                {t("dataRegister.transferLabel")}:{" "}
-                {[entry.transferCountry, entry.transferSafeguard]
-                  .filter(Boolean)
-                  .join(" — ")}
-              </div>
-            )}
-            {entry.adminNote && (
-              <div className="settings-field-hint">
-                {t("dataRegister.noteLabel")}: {entry.adminNote}
-              </div>
-            )}
-
-            {editingEntryId === entry.id && (
-              <div
-                style={{
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: "8px",
-                  marginTop: "8px",
-                }}
-              >
-                <select
-                  aria-label={t("dataRegister.legalBasisLabel")}
-                  value={legalBasis}
-                  onChange={(e) => setLegalBasis(e.target.value)}
-                >
-                  <option value="">{t("dataRegister.legalBasisNone")}</option>
-                  {LEGAL_BASIS_OPTIONS.map((opt) => (
-                    <option key={opt} value={opt}>
-                      {opt}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  maxLength={500}
-                  placeholder={t("dataRegister.legalBasisNotePlaceholder")}
-                  value={legalBasisNote}
-                  onChange={(e) => setLegalBasisNote(e.target.value)}
-                />
-                <input
-                  type="text"
-                  maxLength={200}
-                  placeholder={t("dataRegister.transferCountryPlaceholder")}
-                  value={transferCountry}
-                  onChange={(e) => setTransferCountry(e.target.value)}
-                />
-                <input
-                  type="text"
-                  maxLength={200}
-                  placeholder={t("dataRegister.transferSafeguardPlaceholder")}
-                  value={transferSafeguard}
-                  onChange={(e) => setTransferSafeguard(e.target.value)}
-                />
-                <textarea
-                  maxLength={1000}
-                  placeholder={t("dataRegister.notePlaceholder")}
-                  value={adminNote}
-                  onChange={(e) => setAdminNote(e.target.value)}
-                />
-                <div style={{ display: "flex", gap: "8px" }}>
-                  <button
-                    type="button"
-                    className="btn-primary"
-                    disabled={savingDetails}
-                    onClick={() => void handleSaveDetails(entry.id)}
-                  >
-                    {t("dataRegister.saveDetails")}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    disabled={savingDetails}
-                    onClick={() => setEditingEntryId(null)}
-                  >
-                    {t("dataRegister.cancel")}
-                  </button>
-                </div>
-              </div>
-            )}
+              <option value="">
+                {t("dataRegister.legalBasisNotRecorded")}
+              </option>
+              {LEGAL_BASIS_OPTIONS.map((code) => (
+                <option key={code} value={code}>
+                  {code}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            {t("dataRegister.fieldLegalBasisNote")}
+            <input
+              type="text"
+              maxLength={500}
+              value={legalBasisNote}
+              onChange={(e) => setLegalBasisNote(e.target.value)}
+            />
+          </label>
+          <label>
+            {t("dataRegister.fieldTransferCountry")}
+            <input
+              type="text"
+              maxLength={200}
+              value={transferCountry}
+              onChange={(e) => setTransferCountry(e.target.value)}
+            />
+          </label>
+          <label>
+            {t("dataRegister.fieldTransferSafeguard")}
+            <input
+              type="text"
+              maxLength={200}
+              value={transferSafeguard}
+              onChange={(e) => setTransferSafeguard(e.target.value)}
+            />
+          </label>
+          <label>
+            {t("dataRegister.fieldAdminNote")}
+            <textarea
+              maxLength={1000}
+              value={adminNote}
+              onChange={(e) => setAdminNote(e.target.value)}
+            />
+          </label>
+          <div style={{ display: "flex", gap: "8px" }}>
+            <button type="submit" disabled={saving}>
+              {saving ? t("dataRegister.saving") : t("dataRegister.save")}
+            </button>
+            <button type="button" onClick={() => setEditing(null)}>
+              {t("dataRegister.cancel")}
+            </button>
           </div>
-        ))
+        </form>
       )}
     </div>
   );

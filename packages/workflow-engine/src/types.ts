@@ -53,8 +53,8 @@ export interface WorkflowTransition {
   servicePermitted: boolean;
   outcome: TransitionOutcome | null;
   deciding: boolean;
-  servicePermittedClearedAt: Date | null;
-  servicePermittedClearedBy: string | null;
+  servicePermittedClearedAt?: Date | null | undefined;
+  servicePermittedClearedBy?: string | null | undefined;
   sortOrder: number;
 }
 

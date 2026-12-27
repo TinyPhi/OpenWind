@@ -37,7 +37,8 @@ export function canonicalizeTimezone(tz: string): string {
     .join("/");
 }
 
-export const PatchTenantSettingsSchema = z.object({
+const TenantSettingsFieldsSchema = z.object({
+  memberDetailsVisible: z.boolean().optional(),
   defaultTimezone: z
     .string()
     .trim()
@@ -54,8 +55,16 @@ export const PatchTenantSettingsSchema = z.object({
       {
         message: "Invalid or unsupported IANA timezone identifier",
       },
-    ),
+    )
+    .optional(),
 });
+
+export const PatchTenantSettingsSchema = TenantSettingsFieldsSchema.refine(
+  (body) =>
+    body.defaultTimezone !== undefined ||
+    body.memberDetailsVisible !== undefined,
+  { message: "No setting to change" },
+);
 
 export const getTenantSettingsHandler = factory.createHandlers(
   requireAuth(),
@@ -67,6 +76,7 @@ export const getTenantSettingsHandler = factory.createHandlers(
           .select({
             defaultTimezone: tenantSettings.defaultTimezone,
             lineItemsEnabled: tenantSettings.lineItemsEnabled,
+            memberDetailsVisible: tenantSettings.memberDetailsVisible,
           })
           .from(tenantSettings)
           .where(eq(tenantSettings.tenantId, tenantId))
@@ -74,6 +84,7 @@ export const getTenantSettingsHandler = factory.createHandlers(
 
         return {
           defaultTimezone: row?.defaultTimezone ?? null,
+          memberDetailsVisible: row?.memberDetailsVisible ?? true,
           // Read-only here: only platform staff change a capability (PATCH /admin/tenants/:id/capabilities).
           capabilities: { lineItems: row?.lineItemsEnabled ?? false },
         };
@@ -95,7 +106,7 @@ export const updateTenantSettingsHandler = factory.createHandlers(
   requireRole("admin"),
   zValidator("json", PatchTenantSettingsSchema),
   async (c) => {
-    const { defaultTimezone } = c.req.valid("json");
+    const { defaultTimezone, memberDetailsVisible } = c.req.valid("json");
     const { userId, tenantId } = c.get("auth");
 
     try {
@@ -104,6 +115,7 @@ export const updateTenantSettingsHandler = factory.createHandlers(
         const [before] = await tx
           .select({
             defaultTimezone: tenantSettings.defaultTimezone,
+            memberDetailsVisible: tenantSettings.memberDetailsVisible,
           })
           .from(tenantSettings)
           .where(eq(tenantSettings.tenantId, tenantId))
@@ -111,23 +123,27 @@ export const updateTenantSettingsHandler = factory.createHandlers(
           .limit(1);
 
         // Canonicalize valid timezone identifiers (e.g. "asia/kolkata" -> canonical IANA zone) (G5)
-        const canonicalTimezone = defaultTimezone
-          ? canonicalizeTimezone(defaultTimezone)
-          : null;
+        // Only the settings the request names are written; the others keep their value.
+        const changes = {
+          ...(defaultTimezone !== undefined
+            ? {
+                defaultTimezone: defaultTimezone
+                  ? canonicalizeTimezone(defaultTimezone)
+                  : null,
+              }
+            : {}),
+          ...(memberDetailsVisible !== undefined
+            ? { memberDetailsVisible }
+            : {}),
+          updatedAt: new Date(),
+        };
 
         const [row] = await tx
           .insert(tenantSettings)
-          .values({
-            tenantId,
-            defaultTimezone: canonicalTimezone,
-            updatedAt: new Date(),
-          })
+          .values({ tenantId, ...changes })
           .onConflictDoUpdate({
             target: tenantSettings.tenantId,
-            set: {
-              defaultTimezone: canonicalTimezone,
-              updatedAt: new Date(),
-            },
+            set: changes,
           })
           .returning();
 
@@ -136,8 +152,18 @@ export const updateTenantSettingsHandler = factory.createHandlers(
         }
 
         // Only write audit entry if the setting actually changed (G4)
-        const previousTimezone = before?.defaultTimezone ?? null;
-        if (previousTimezone !== row.defaultTimezone) {
+        const previous = {
+          defaultTimezone: before?.defaultTimezone ?? null,
+          memberDetailsVisible: before?.memberDetailsVisible ?? true,
+        };
+        const saved = {
+          defaultTimezone: row.defaultTimezone,
+          memberDetailsVisible: row.memberDetailsVisible,
+        };
+        if (
+          previous.defaultTimezone !== saved.defaultTimezone ||
+          previous.memberDetailsVisible !== saved.memberDetailsVisible
+        ) {
           await writeAuditEntry(tx, {
             tenantId,
             actorId: userId,
@@ -145,14 +171,12 @@ export const updateTenantSettingsHandler = factory.createHandlers(
             resourceType: "tenant_settings",
             resourceId: tenantId,
             action: "updated",
-            beforeSnapshot: { defaultTimezone: previousTimezone },
-            afterSnapshot: { defaultTimezone: row.defaultTimezone },
+            beforeSnapshot: previous,
+            afterSnapshot: saved,
           });
         }
 
-        return {
-          defaultTimezone: row.defaultTimezone,
-        };
+        return saved;
       });
 
       return c.json({ data });

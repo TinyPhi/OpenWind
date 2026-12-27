@@ -1,44 +1,46 @@
 import { Hono } from "hono";
-import type { Context, Next } from "hono";
+import { createFactory } from "hono/factory";
 import { z } from "zod";
-import { requireAuth, requireRole } from "@platform/auth";
-import type { AuthContext } from "@platform/auth";
-import { db, withTenantContext } from "@platform/db";
+import { requireAuth, requireRole, type AuthContext } from "@platform/auth";
+import { withTenantContext, LEGAL_BASIS_CODES } from "@platform/db";
 import { writeAuditEntry } from "@platform/audit";
 import { zValidator } from "../../lib/validator.js";
 import {
-  buildRegisterExportCsv,
   getRegisterEntryWithChain,
-  includeRegisterNotice,
   listRegisterEntries,
-  listRegisterNotices,
-  updateRegisterEntryDetails,
+  updateEntryDetails,
   type RegisterFlowKind,
-} from "../../services/outbound-data-register.js";
+} from "../../services/outbound-data-register/service.js";
+import {
+  includeNoticeCategory,
+  listOpenNotices,
+} from "../../services/outbound-data-register/coverage.js";
+import { buildRegisterCsv } from "../../services/outbound-data-register/csv.js";
 
 type Vars = { Variables: { auth: AuthContext; requestId: string } };
+const factory = createFactory<Vars>();
 
 /**
- * Spec Q-6 / R5 / R6: only a human person with the tenant `admin` role may read,
- * export, update details on, or include notices in the outbound personal-data
- * register. API keys (even holding the admin scope) and service keys get 403.
+ * Spec R3, R5, R6, Q-6 (PR #1697 G-1): every register route requires a *person*
+ * with the tenant `admin` role. Uses an allow-list (`authMethod === "jwt"`) so
+ * API keys, service keys, and any future non-person identity kind are rejected
+ * with 403.
  */
-async function requireHumanAdmin(
-  c: Context<Vars>,
-  next: Next,
-): Promise<Response | void> {
-  const { userId } = c.get("auth");
-  if (userId.startsWith("apikey:") || userId.startsWith("service:")) {
+const requireHumanAdmin = factory.createMiddleware(async (c, next) => {
+  const { authMethod } = c.get("auth");
+  if (authMethod !== "jwt") {
     return c.json(
       {
         error: "FORBIDDEN",
-        message: "API keys and service keys cannot access the data register",
+        message:
+          "Only a tenant admin user may access the outbound data register",
       },
       403,
     );
   }
   await next();
-}
+  return;
+});
 
 const ListQuerySchema = z.object({
   status: z.enum(["active", "retired", "all"]).default("active"),
@@ -46,72 +48,77 @@ const ListQuerySchema = z.object({
 });
 
 const ExportQuerySchema = z.object({
-  format: z.enum(["csv", "json"]).default("json"),
+  format: z.enum(["csv", "json"]),
   status: z.enum(["active", "retired", "all"]).default("active"),
+  flowKind: z.enum(["event_subscription", "connector"]).optional(),
 });
 
-const DetailsBodySchema = z.object({
-  legalBasis: z
-    .enum([
-      "consent",
-      "contract",
-      "legal_obligation",
-      "vital_interests",
-      "public_task",
-      "legitimate_interests",
-    ])
-    .nullable()
-    .optional(),
+const IdParamSchema = z.object({
+  id: z.guid(),
+});
+
+const NoticeIdParamSchema = z.object({
+  noticeId: z.guid(),
+});
+
+const UpdateDetailsBodySchema = z.object({
+  legalBasis: z.enum(LEGAL_BASIS_CODES).nullable().optional(),
   legalBasisNote: z.string().max(500).nullable().optional(),
   transferCountry: z.string().max(200).nullable().optional(),
   transferSafeguard: z.string().max(200).nullable().optional(),
   adminNote: z.string().max(1000).nullable().optional(),
 });
 
-const UuidParamSchema = z.object({ id: z.guid() });
-const NoticeIdParamSchema = z.object({ noticeId: z.guid() });
+function toOptionalFlowKind(
+  value: "event_subscription" | "connector" | undefined,
+): RegisterFlowKind | undefined {
+  return value;
+}
 
 export const outboundDataRegisterRouter = new Hono<Vars>();
 
-outboundDataRegisterRouter.use(
-  "*",
-  requireAuth(db),
-  requireRole("admin"),
-  requireHumanAdmin,
-);
-
-// GET /outbound-data-register — list tenant entries
+// ── GET /outbound-data-register ───────────────────────────────────────────────
 outboundDataRegisterRouter.get(
   "/",
+  requireAuth(),
+  requireRole("admin"),
+  requireHumanAdmin,
   zValidator("query", ListQuerySchema),
   async (c) => {
     const { tenantId } = c.get("auth");
-    const query = c.req.valid("query");
+    const { status, flowKind } = c.req.valid("query");
     const entries = await withTenantContext(tenantId, (tx) =>
       listRegisterEntries(tx, {
         tenantId,
-        status: query.status,
-        flowKind: query.flowKind as RegisterFlowKind | undefined,
+        status,
+        flowKind: toOptionalFlowKind(flowKind),
       }),
     );
-    return c.json({ data: entries });
+    return c.json({ data: entries }, 200);
   },
 );
 
-// GET /outbound-data-register/export — CSV or JSON export (audited)
-// Declared before /:id so "export" is never captured as an entry UUID.
+// ── GET /outbound-data-register/export ────────────────────────────────────────
+// Registered BEFORE /:id so "export" is never captured as an entry id.
 outboundDataRegisterRouter.get(
   "/export",
+  requireAuth(),
+  requireRole("admin"),
+  requireHumanAdmin,
   zValidator("query", ExportQuerySchema),
   async (c) => {
     const { tenantId, userId } = c.get("auth");
-    const query = c.req.valid("query");
+    const { format, status, flowKind } = c.req.valid("query");
 
     const entries = await withTenantContext(tenantId, async (tx) => {
-      const rows = await listRegisterEntries(tx, {
+      const list = await listRegisterEntries(tx, {
         tenantId,
-        status: query.status,
+        status,
+        flowKind: toOptionalFlowKind(flowKind),
       });
+
+      // Fail-closed audit before any data leaves (spec R6, mirroring entity-types/export.ts).
+      // Metadata holds settings and counts only, never row values.
       await writeAuditEntry(tx, {
         tenantId,
         actorId: userId,
@@ -120,105 +127,134 @@ outboundDataRegisterRouter.get(
         resourceId: tenantId,
         action: "export.requested",
         metadata: {
-          format: query.format,
-          status: query.status,
-          rowCount: rows.length,
+          format,
+          status,
+          ...(flowKind !== undefined && { flowKind }),
+          rowCount: list.length,
         },
       });
-      return rows;
+
+      return list;
     });
 
-    if (query.format === "csv") {
-      const csv = buildRegisterExportCsv(entries);
-      c.header("Content-Type", "text/csv; charset=utf-8");
-      c.header(
-        "Content-Disposition",
-        'attachment; filename="outbound-data-register.csv"',
-      );
-      return c.body(csv);
+    const dateStr = new Date().toISOString().slice(0, 10);
+    const commonHeaders = {
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "no-store",
+    };
+
+    if (format === "csv") {
+      const csv = buildRegisterCsv(entries);
+      return c.newResponse(csv, 200, {
+        ...commonHeaders,
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": `attachment; filename="outbound-data-register-${dateStr}.csv"`,
+      });
     }
 
-    return c.json({
-      data: entries.map((e) => ({
-        ...e,
-        createdBy: e.createdBy === "[REDACTED]" ? "erased user" : e.createdBy,
-        retiredBy: e.retiredBy === "[REDACTED]" ? "erased user" : e.retiredBy,
-      })),
+    return c.json({ data: entries }, 200, {
+      ...commonHeaders,
+      "Content-Disposition": `attachment; filename="outbound-data-register-${dateStr}.json"`,
     });
   },
 );
 
-// GET /outbound-data-register/notices — open "new data available" notices
-outboundDataRegisterRouter.get("/notices", async (c) => {
-  const { tenantId } = c.get("auth");
-  const notices = await withTenantContext(tenantId, (tx) =>
-    listRegisterNotices(tx, tenantId),
-  );
-  return c.json({ data: notices });
-});
+// ── GET /outbound-data-register/notices ───────────────────────────────────────
+outboundDataRegisterRouter.get(
+  "/notices",
+  requireAuth(),
+  requireRole("admin"),
+  requireHumanAdmin,
+  async (c) => {
+    const { tenantId } = c.get("auth");
+    const notices = await withTenantContext(tenantId, (tx) =>
+      listOpenNotices(tx, tenantId),
+    );
+    return c.json({ data: notices }, 200);
+  },
+);
 
-// POST /outbound-data-register/notices/:noticeId/include
+// ── POST /outbound-data-register/notices/:noticeId/include ────────────────────
+// Recipient details are never accepted from the HTTP caller (PR #1697 review #4):
+// creating a flow's first entry derives them server-side from the flow row once
+// event subscriptions (#1237) and write-back connectors (#368) are wired.
 outboundDataRegisterRouter.post(
   "/notices/:noticeId/include",
+  requireAuth(),
+  requireRole("admin"),
+  requireHumanAdmin,
   zValidator("param", NoticeIdParamSchema),
   async (c) => {
     const { tenantId, userId } = c.get("auth");
     const { noticeId } = c.req.valid("param");
 
-    const result = await withTenantContext(tenantId, (tx) =>
-      includeRegisterNotice(tx, {
+    const updated = await withTenantContext(tenantId, (tx) =>
+      includeNoticeCategory(tx, {
         tenantId,
         noticeId,
-        actor: { id: userId, kind: "user" },
+        actorUserId: userId,
       }),
     );
 
-    return c.json({ data: result.entry }, 201);
+    return c.json({ data: updated }, 200);
   },
 );
 
-// GET /outbound-data-register/:id — one version and its supersedes chain
+// ── GET /outbound-data-register/:id ───────────────────────────────────────────
 outboundDataRegisterRouter.get(
   "/:id",
-  zValidator("param", UuidParamSchema),
+  requireAuth(),
+  requireRole("admin"),
+  requireHumanAdmin,
+  zValidator("param", IdParamSchema),
   async (c) => {
     const { tenantId } = c.get("auth");
     const { id } = c.req.valid("param");
-    const found = await withTenantContext(tenantId, (tx) =>
+    const result = await withTenantContext(tenantId, (tx) =>
       getRegisterEntryWithChain(tx, tenantId, id),
     );
-    if (!found) {
+    if (!result) {
       return c.json(
-        {
-          error: "NOT_FOUND",
-          message: "Outbound data register entry not found",
-        },
+        { error: "NOT_FOUND", message: "Register entry not found" },
         404,
       );
     }
-    return c.json({ data: found.entry, chain: found.chain });
+    return c.json({ data: result }, 200);
   },
 );
 
-// POST /outbound-data-register/:id/details — controller-only legal basis / transfer / note
+// ── POST /outbound-data-register/:id/details ──────────────────────────────────
 outboundDataRegisterRouter.post(
   "/:id/details",
-  zValidator("param", UuidParamSchema),
-  zValidator("json", DetailsBodySchema),
+  requireAuth(),
+  requireRole("admin"),
+  requireHumanAdmin,
+  zValidator("param", IdParamSchema),
+  zValidator("json", UpdateDetailsBodySchema),
   async (c) => {
     const { tenantId, userId } = c.get("auth");
     const { id } = c.req.valid("param");
-    const details = c.req.valid("json");
+    const body = c.req.valid("json");
 
-    const result = await withTenantContext(tenantId, (tx) =>
-      updateRegisterEntryDetails(tx, {
+    const updated = await withTenantContext(tenantId, (tx) =>
+      updateEntryDetails(tx, {
         tenantId,
         entryId: id,
-        actor: { id: userId, kind: "user" },
-        details,
+        actorUserId: userId,
+        ...(body.legalBasis !== undefined && { legalBasis: body.legalBasis }),
+        ...(body.legalBasisNote !== undefined && {
+          legalBasisNote: body.legalBasisNote,
+        }),
+        ...(body.transferCountry !== undefined && {
+          transferCountry: body.transferCountry,
+        }),
+        ...(body.transferSafeguard !== undefined && {
+          transferSafeguard: body.transferSafeguard,
+        }),
+        ...(body.adminNote !== undefined && { adminNote: body.adminNote }),
       }),
     );
 
-    return c.json({ data: result.entry }, 201);
+    return c.json({ data: updated }, 200);
   },
 );

@@ -420,8 +420,9 @@ export const tenantPurgeWorker = new Worker<PurgeJobData>(
         .delete(scheduleExecutions)
         .where(eq(scheduleExecutions.tenantId, tenantId));
       await tx.delete(savedViews).where(eq(savedViews.tenantId, tenantId));
-      // app_user has NO DELETE on outbound_data_register_entries (T21 R7, migration 0193).
-      // Delete before connector_credentials / registered_services are removed below.
+      // Outbound personal-data register (#1599, contract T21): app_user has no DELETE
+      // on outbound_data_register_entries, so both tables are purged here before
+      // connector_credentials and registered_services are deleted below.
       await tx
         .delete(outboundDataRegisterNotices)
         .where(eq(outboundDataRegisterNotices.tenantId, tenantId));

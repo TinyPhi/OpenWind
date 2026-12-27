@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { fetchWithAuth, API_URL } from "../lib/api.js";
 import {
-  WEEKDAYS,
+  WEEKDAY_KEYS,
   describeSchedule,
   scheduleFromCron,
   type SummarySchedule,
@@ -67,6 +68,7 @@ export function WhatsAppSummarySchedule({
   onSaved: (next: WhatsAppPreference) => void;
   onError: (message: string) => void;
 }): React.ReactElement {
+  const { t } = useTranslation();
   const orgDefault = useMemo(
     () => scheduleFromCron(pref.defaultSummaryCron),
     [pref.defaultSummaryCron],
@@ -103,7 +105,7 @@ export function WhatsAppSummarySchedule({
       onError(
         err instanceof Error
           ? err.message
-          : "Could not save. Please try again.",
+          : t("whatsappAlerts.summary.saveFailed"),
       );
     } finally {
       setSaving(false);
@@ -114,34 +116,36 @@ export function WhatsAppSummarySchedule({
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
         <label style={fieldStyle}>
-          How often
+          {t("whatsappAlerts.summary.howOften")}
           <select
-            aria-label="Summary frequency"
+            aria-label={t("whatsappAlerts.summary.frequencyLabel")}
             style={selectStyle}
             value={frequency}
             disabled={saving}
             onChange={(e) => setFrequency(e.target.value as Frequency)}
           >
-            <option value="daily">Daily</option>
-            <option value="weekly">Weekly</option>
-            <option value="monthly">Monthly</option>
-            <option value="off">Off</option>
+            <option value="daily">{t("whatsappAlerts.summary.daily")}</option>
+            <option value="weekly">{t("whatsappAlerts.summary.weekly")}</option>
+            <option value="monthly">
+              {t("whatsappAlerts.summary.monthly")}
+            </option>
+            <option value="off">{t("whatsappAlerts.summary.off")}</option>
           </select>
         </label>
 
         {frequency === "weekly" && (
           <label style={fieldStyle}>
-            Day
+            {t("whatsappAlerts.summary.day")}
             <select
-              aria-label="Summary day of the week"
+              aria-label={t("whatsappAlerts.summary.dayLabel")}
               style={selectStyle}
               value={dayOfWeek}
               disabled={saving}
               onChange={(e) => setDayOfWeek(Number(e.target.value))}
             >
-              {WEEKDAYS.map((day, i) => (
+              {WEEKDAY_KEYS.map((day, i) => (
                 <option key={day} value={i}>
-                  {day}
+                  {t(`whatsappAlerts.summary.weekdays.${day}`)}
                 </option>
               ))}
             </select>
@@ -150,9 +154,9 @@ export function WhatsAppSummarySchedule({
 
         {frequency === "monthly" && (
           <label style={fieldStyle}>
-            Date
+            {t("whatsappAlerts.summary.date")}
             <select
-              aria-label="Summary day of the month"
+              aria-label={t("whatsappAlerts.summary.dateLabel")}
               style={selectStyle}
               value={dayOfMonth}
               disabled={saving}
@@ -169,17 +173,17 @@ export function WhatsAppSummarySchedule({
 
         {frequency !== "off" && (
           <label style={fieldStyle}>
-            Time
+            {t("whatsappAlerts.summary.time")}
             <select
-              aria-label="Summary time"
+              aria-label={t("whatsappAlerts.summary.timeLabel")}
               style={selectStyle}
               value={time}
               disabled={saving}
               onChange={(e) => setTime(e.target.value)}
             >
-              {TIMES.map((t) => (
-                <option key={t} value={t}>
-                  {t}
+              {TIMES.map((slot) => (
+                <option key={slot} value={slot}>
+                  {slot}
                 </option>
               ))}
             </select>
@@ -193,17 +197,26 @@ export function WhatsAppSummarySchedule({
             disabled={saving || unchanged}
             onClick={() => void save()}
           >
-            {saving ? "Saving…" : "Save"}
+            {saving
+              ? t("whatsappAlerts.summary.saving")
+              : t("whatsappAlerts.summary.save")}
           </button>
         </div>
       </div>
 
       <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-        {pref.summary === null
-          ? `Organisation default: ${orgDefault ? describeSchedule(orgDefault) : "set by your administrator"}.`
-          : `Your summary comes ${describeSchedule(pref.summary)}.`}{" "}
-        Times are in {pref.summaryTimezone}. Nothing is sent when you have no
-        open, due or changed tickets.
+        {pref.summary !== null
+          ? t("whatsappAlerts.summary.yourSchedule", {
+              schedule: describeSchedule(pref.summary),
+            })
+          : orgDefault
+            ? t("whatsappAlerts.summary.orgDefault", {
+                schedule: describeSchedule(orgDefault),
+              })
+            : t("whatsappAlerts.summary.orgDefaultByAdmin")}{" "}
+        {t("whatsappAlerts.summary.timesNote", {
+          timezone: pref.summaryTimezone,
+        })}
       </span>
     </div>
   );

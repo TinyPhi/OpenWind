@@ -1,6 +1,6 @@
-import { and, eq, inArray, isNull, or } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { DbOrTx } from "@platform/db";
-import { entityFields, files } from "@platform/db";
+import { entityFields, files, workflowEvents } from "@platform/db";
 import { logger } from "@platform/logger";
 
 /**
@@ -168,6 +168,24 @@ export async function loadFillContext(
       .where(and(eq(files.tenantId, tenantId), inArray(files.id, ids)));
     for (const r of rows) {
       facts.set(r.id, { entityId: r.entityId, scanStatus: r.scanStatus });
+    }
+    // A comment's attachment is bound to the record like a field's file, and never fills a field
+    // (ADR-033 R5). Only the comment's metadata tells the two apart.
+    const comments = await db
+      .select({ metadata: workflowEvents.metadata })
+      .from(workflowEvents)
+      .where(
+        and(
+          eq(workflowEvents.tenantId, tenantId),
+          eq(workflowEvents.instanceId, instance.id),
+          sql`jsonb_typeof(${workflowEvents.metadata}->'fileIds') = 'array'`,
+        ),
+      );
+    for (const { metadata } of comments) {
+      const attached = (metadata as { fileIds: unknown[] }).fileIds;
+      for (const id of attached) {
+        if (typeof id === "string") facts.delete(id);
+      }
     }
   }
   return {

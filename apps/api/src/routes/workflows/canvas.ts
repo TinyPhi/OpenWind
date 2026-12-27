@@ -6,9 +6,12 @@ import { workflows, workflowStates, workflowTransitions } from "@platform/db";
 import { and, eq, inArray } from "drizzle-orm";
 import {
   assertStateNotNamedByRule,
+  assertStatesNotOccupied,
+  findServicePermittedInvalid,
   findServicePermittedTerminal,
   getWorkflow,
   isWorkflowAdmin,
+  throwServicePermittedDeciding,
   throwServicePermittedTerminal,
 } from "@platform/workflow-engine";
 import { logger } from "@platform/logger";
@@ -275,6 +278,31 @@ export const canvasSaveHandler = factory.createHandlers(
         // Integration contract D9 / V6: checked against the graph as this save leaves it, before
         // anything is written. An existing state keeps its stored name (names are immutable here).
         const priorStateById = new Map(current.states.map((s) => [s.id, s]));
+
+        // #1661: refuse permanently removing an occupied step (runs after the SoD 403 gate so an
+        // SoD-blocked workflow admin cannot probe occupancy). Delete-and-re-add of the same name
+        // stays allowed because the name survives via newStates (migration 0192's insert trigger
+        // recomputes closed_at). Including existingStates also covers duplicate-named rows.
+        const survivingStateNames = new Set([
+          ...existingStates.map(
+            (s) => priorStateById.get(s.id)?.name ?? s.name,
+          ),
+          ...newStates.map((s) => s.name),
+        ]);
+        const removedStateNames = [
+          ...new Set(
+            deletedStates
+              .map((s) => s.name)
+              .filter((name) => !survivingStateNames.has(name)),
+          ),
+        ];
+        await assertStatesNotOccupied(
+          tx,
+          tenantId,
+          workflowId,
+          removedStateNames,
+        );
+
         const terminalAfterSave = new Set(
           input.states
             .filter((s) => s.isTerminal)
@@ -285,18 +313,30 @@ export const canvasSaveHandler = factory.createHandlers(
           servicePermitted?: boolean | undefined;
         }): boolean =>
           t.servicePermitted ?? priorById.get(t.id)?.servicePermitted ?? false;
+        const servicePermittedCandidates = [
+          ...newTransitions,
+          ...existingTransitions,
+        ].map((t) => ({
+          id: t.id.startsWith(NEW_PREFIX) ? null : t.id,
+          fromState: t.fromState,
+          toState: t.toState,
+          label: t.label || null,
+          servicePermitted: servicePermittedOf(t),
+          outcome: priorById.get(t.id)?.outcome ?? null,
+        }));
         const flaggedIntoTerminal = findServicePermittedTerminal(
-          [...newTransitions, ...existingTransitions].map((t) => ({
-            id: t.id.startsWith(NEW_PREFIX) ? null : t.id,
-            fromState: t.fromState,
-            toState: t.toState,
-            label: t.label || null,
-            servicePermitted: servicePermittedOf(t),
-          })),
+          servicePermittedCandidates,
           terminalAfterSave,
         );
         if (flaggedIntoTerminal.length > 0) {
           throwServicePermittedTerminal(flaggedIntoTerminal);
+        }
+        const flaggedDeciding = findServicePermittedInvalid(
+          servicePermittedCandidates,
+          terminalAfterSave,
+        );
+        if (flaggedDeciding.length > 0) {
+          throwServicePermittedDeciding(flaggedDeciding);
         }
 
         if (deletedTransitionIds.length > 0) {

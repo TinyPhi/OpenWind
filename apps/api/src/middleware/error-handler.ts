@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import type { Context } from "hono";
 import type { WorkflowError } from "@platform/workflow-engine";
 import type { EntityError, ValidationError } from "@platform/entity-engine";
+import type { DataRegisterError } from "../services/outbound-data-register/service.js";
 import { isOpenSourceRefViolation } from "../lib/source-ref-violation.js";
 import { logger } from "@platform/logger";
 import { captureException, securityRlsDenialsTotal } from "@platform/telemetry";
@@ -33,6 +34,18 @@ function isEntityError(err: unknown): err is EntityError {
 function isValidationError(err: unknown): err is ValidationError {
   return err instanceof Error && err.name === "ValidationError";
 }
+
+function isDataRegisterError(err: unknown): err is DataRegisterError {
+  return err instanceof Error && err.name === "DataRegisterError";
+}
+
+const DATA_REGISTER_STATUS: Record<string, number> = {
+  REGISTER_CONFLICT: 409,
+  ENTRY_NOT_FOUND: 404,
+  NOTICE_NOT_FOUND: 404,
+  INVALID_CATEGORY: 422,
+  ENTRY_NOT_ACTIVE: 409,
+};
 
 const WORKFLOW_STATUS: Record<string, number> = {
   INSTANCE_NOT_FOUND: 404,
@@ -200,6 +213,13 @@ export function handleError(err: unknown, c: Context): Response {
     );
   }
 
+  if (isDataRegisterError(err)) {
+    return c.json(
+      { error: err.code, message: err.message },
+      toStatus(DATA_REGISTER_STATUS, err.code),
+    );
+  }
+
   if (err instanceof ZodError) {
     return c.json(
       {
@@ -217,28 +237,6 @@ export function handleError(err: unknown, c: Context): Response {
 
   if (err instanceof HTTPException) {
     return c.json({ error: "HTTP_ERROR", message: err.message }, err.status);
-  }
-
-  if (err instanceof Error && err.name === "RegisterConflictError") {
-    return c.json(
-      {
-        error: "REGISTER_CONFLICT",
-        message:
-          "Another change to this flow's register entry conflicted; retry",
-      },
-      409,
-    );
-  }
-
-  if (err instanceof Error && err.name === "RegisterNotFoundError") {
-    return c.json({ error: "NOT_FOUND", message: err.message }, 404);
-  }
-
-  if (err instanceof Error && err.name === "RegisterEntryRetiredError") {
-    return c.json(
-      { error: "REGISTER_ENTRY_NOT_ACTIVE", message: err.message },
-      409,
-    );
   }
 
   if (isOpenSourceRefViolation(err)) {

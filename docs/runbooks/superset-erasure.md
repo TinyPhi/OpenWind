@@ -467,6 +467,11 @@ function in an already-listed file.
     API is removed from the sign-in but nothing in OpenWind reacts to it (no handler for a Zitadel user-removal event was
     found), so their Superset account and queries stay until someone runs `superset openwind-erase` for them (see "When it
     did not finish", step 2). Treat a removal done outside OpenWind as needing that step.
+12. **Identity adapter (`packages/auth/src/identity-provider/`, ADR-032).** The adapter interface declares `deleteUser` and
+    `deleteOrg` (`types.ts`), the Zitadel adapter points them at the existing functions (`zitadel-adapter.ts`), and the
+    contract suite checks the declaration (`contract-suite.ts`). It is a definition, not a caller: no code calls it yet, so
+    it removes no account. When the ADR-032 slices move the callers of paths 1, 4, 5 and 10 onto it, those paths keep the
+    behaviour described above, and this entry and the test's file set change in the same pull request.
 
 ## Process logs and export files (#1140, ADR-019 items 2–3)
 

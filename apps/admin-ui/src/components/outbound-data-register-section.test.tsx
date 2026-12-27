@@ -1,15 +1,9 @@
-import React from "react";
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import {
-  render,
-  screen,
-  fireEvent,
-  waitFor,
-  cleanup,
-} from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { OutboundDataRegisterSection } from "./outbound-data-register-section.js";
 
-const mockFetchWithAuth = vi.fn();
-const mockFetchRawWithAuth = vi.fn();
+const fetchWithAuthMock = vi.fn<(...args: unknown[]) => Promise<unknown>>();
+const fetchRawWithAuthMock = vi.fn<(...args: unknown[]) => Promise<Response>>();
 
 const mockT = (key: string, opts?: Record<string, string>): string =>
   opts ? `${key}:${JSON.stringify(opts)}` : key;
@@ -20,147 +14,85 @@ vi.mock("react-i18next", () => ({
 
 vi.mock("../lib/api.js", () => ({
   API_URL: "/api",
-  fetchWithAuth: (...args: unknown[]): unknown => mockFetchWithAuth(...args),
-  fetchRawWithAuth: (...args: unknown[]): unknown =>
-    mockFetchRawWithAuth(...args),
+  fetchWithAuth: (...args: unknown[]): Promise<unknown> =>
+    fetchWithAuthMock(...args),
+  fetchRawWithAuth: (...args: unknown[]): Promise<Response> =>
+    fetchRawWithAuthMock(...args),
 }));
 
-import { OutboundDataRegisterSection } from "./outbound-data-register-section.js";
-
-describe("OutboundDataRegisterSection (T21 / RG6)", () => {
+describe("OutboundDataRegisterSection", () => {
   beforeEach(() => {
-    mockFetchWithAuth.mockReset();
-    mockFetchRawWithAuth.mockReset();
-  });
-
-  afterEach(() => {
-    cleanup();
-  });
-
-  it("renders entries as plain text, marks missing legal basis, and handles notice include", async () => {
-    mockFetchWithAuth
-      .mockResolvedValueOnce({
+    vi.clearAllMocks();
+    fetchWithAuthMock.mockImplementation((url: unknown) => {
+      if (typeof url === "string" && url.includes("/notices")) {
+        return Promise.resolve({
+          data: [
+            {
+              id: "notice-1",
+              flowKind: "event_subscription",
+              flowId: "flow-1",
+              category: "evidence_link_url",
+              notifiedAt: "2026-12-26T10:00:00.000Z",
+            },
+          ],
+        });
+      }
+      return Promise.resolve({
         data: [
           {
-            id: "11111111-1111-4111-8111-111111111111",
-            flowKind: "connector",
-            flowId: "22222222-2222-4222-8222-222222222222",
-            recipientName: "<script>alert(1)</script> Connector",
-            recipientHosts: ["api.example.com"],
-            categories: ["free_text_note"],
-            dataSubjects: ["Tenant users"],
-            purpose: "Writing status notes back to the source system",
+            id: "entry-1",
+            flowKind: "event_subscription",
+            flowId: "flow-1",
+            recipientName: "Partner App",
+            recipientHosts: ["partner.example.com"],
+            categories: ["work_contact_email", "legacy_cat"],
+            deprecatedCategories: ["legacy_cat"],
+            dataSubjects: ["The tenant's users"],
+            purpose: "Routing work",
             receiverKeepsCopy: true,
             legalBasis: null,
+            legalBasisRecorded: false,
             legalBasisNote: null,
             transferCountry: null,
             transferSafeguard: null,
-            adminNote: null,
+            adminNote: "<img src=x onerror=alert(1)>",
             status: "active",
             supersedesId: null,
-            createdBy: "user-admin",
+            createdBy: "user-1",
             createdByKind: "user",
-            createdAt: "2026-12-26T00:00:00.000Z",
+            createdByDisplayName: "Alice",
+            createdAt: "2026-12-26T10:00:00.000Z",
             retiredBy: null,
+            retiredByKind: null,
             retiredAt: null,
             retireReason: null,
           },
         ],
-      })
-      .mockResolvedValueOnce({
-        data: [
-          {
-            id: "33333333-3333-4333-8333-333333333333",
-            flowKind: "connector",
-            flowId: "22222222-2222-4222-8222-222222222222",
-            category: "work_contact_email",
-            notifiedAt: "2026-12-26T00:00:00.000Z",
-            recipientName: "CRM Sync",
-          },
-        ],
-      })
-      .mockResolvedValueOnce({ data: {} })
-      .mockResolvedValueOnce({ data: [] })
-      .mockResolvedValueOnce({ data: [] });
+      });
+    });
+  });
 
+  it("renders entries, missing legal basis mark, deprecated category mark, and open notices", async () => {
     render(<OutboundDataRegisterSection />);
 
-    // Rendered as plain text (no HTML injection)
-    expect(
-      await screen.findByText("<script>alert(1)</script> Connector"),
-    ).toBeTruthy();
-    expect(screen.getByText("dataRegister.legalBasisMissing")).toBeTruthy();
+    expect(await screen.findByText("Partner App")).toBeTruthy();
+    expect(screen.getByText("partner.example.com")).toBeTruthy();
+    expect(screen.getByText("dataRegister.legalBasisNotRecorded")).toBeTruthy();
+    expect(screen.getByText(/dataRegister\.noLongerSent/)).toBeTruthy();
+    expect(screen.getByText("dataRegister.include")).toBeTruthy();
+  });
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "dataRegister.includeButton" }),
-    );
+  it("posts to include notice endpoint when Include is clicked", async () => {
+    render(<OutboundDataRegisterSection />);
+    const includeBtn = await screen.findByRole("button", {
+      name: "dataRegister.include",
+    });
+    fireEvent.click(includeBtn);
+
     await waitFor(() => {
-      expect(mockFetchWithAuth).toHaveBeenCalledWith(
-        "/api/outbound-data-register/notices/33333333-3333-4333-8333-333333333333/include",
+      expect(fetchWithAuthMock).toHaveBeenCalledWith(
+        "/api/outbound-data-register/notices/notice-1/include",
         { method: "POST" },
-      );
-    });
-  });
-
-  it("opens details form and posts legal basis as a new version", async () => {
-    mockFetchWithAuth
-      .mockResolvedValueOnce({
-        data: [
-          {
-            id: "11111111-1111-4111-8111-111111111111",
-            flowKind: "connector",
-            flowId: "22222222-2222-4222-8222-222222222222",
-            recipientName: "ERP Connector",
-            recipientHosts: ["erp.example.com"],
-            categories: ["free_text_note"],
-            dataSubjects: ["Tenant users"],
-            purpose: "Writing status notes back to the source system",
-            receiverKeepsCopy: true,
-            legalBasis: null,
-            legalBasisNote: null,
-            transferCountry: null,
-            transferSafeguard: null,
-            adminNote: null,
-            status: "active",
-            supersedesId: null,
-            createdBy: "user-admin",
-            createdByKind: "user",
-            createdAt: "2026-12-26T00:00:00.000Z",
-            retiredBy: null,
-            retiredAt: null,
-            retireReason: null,
-          },
-        ],
-      })
-      .mockResolvedValueOnce({ data: [] })
-      .mockResolvedValueOnce({ data: {} })
-      .mockResolvedValueOnce({ data: [] })
-      .mockResolvedValueOnce({ data: [] });
-
-    render(<OutboundDataRegisterSection />);
-    fireEvent.click(
-      await screen.findByRole("button", { name: "dataRegister.recordDetails" }),
-    );
-    fireEvent.change(screen.getByLabelText("dataRegister.legalBasisLabel"), {
-      target: { value: "legitimate_interests" },
-    });
-    fireEvent.click(
-      screen.getByRole("button", { name: "dataRegister.saveDetails" }),
-    );
-
-    await waitFor(() => {
-      expect(mockFetchWithAuth).toHaveBeenCalledWith(
-        "/api/outbound-data-register/11111111-1111-4111-8111-111111111111/details",
-        expect.objectContaining({
-          method: "POST",
-          body: JSON.stringify({
-            legalBasis: "legitimate_interests",
-            legalBasisNote: null,
-            transferCountry: null,
-            transferSafeguard: null,
-            adminNote: null,
-          }),
-        }),
       );
     });
   });

@@ -5,26 +5,27 @@ import {
   boolean,
   timestamp,
   index,
+  foreignKey,
   unique,
   uniqueIndex,
-  foreignKey,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import {
+  tenants,
   connectorCredentials,
   registeredServices,
-  tenants,
 } from "./platform.js";
 
 /**
- * outbound_data_register_entries — per-tenant register of outbound personal-data flows
- * (docs/specs/outbound-personal-data-register.md, integration contract T21, #1599).
+ * outboundDataRegisterEntries — per-tenant register of flows that send personal data
+ * to tenant-installed external endpoints (integration contract T21, #1599,
+ * docs/specs/outbound-personal-data-register.md).
  *
- * RLS is enabled and forced. app_user has SELECT, INSERT, and column-scoped UPDATE only on
- * (status, retired_by, retired_by_kind, retired_at, retire_reason, created_by) — NO DELETE.
- * Tenant purge deletes rows via tenant_purge_role (withTenantPurgeContext).
- * event_subscription_id is added later by the event-subscriptions build (#1237).
+ * RLS is enabled AND forced (migration 0195). app_user has SELECT, INSERT, and
+ * column-scoped UPDATE only (retire columns + created_by for erasure redaction) —
+ * no DELETE. Tenant purge deletes via tenant_purge_role in withTenantPurgeContext.
+ * A trigger enforces identity redaction and retired-row immutability.
  */
 export const outboundDataRegisterEntries = pgTable(
   "outbound_data_register_entries",
@@ -46,14 +47,7 @@ export const outboundDataRegisterEntries = pgTable(
     purpose: text("purpose").notNull(),
     receiverKeepsCopy: boolean("receiver_keeps_copy").default(true).notNull(),
     legalBasis: text("legal_basis", {
-      enum: [
-        "consent",
-        "contract",
-        "legal_obligation",
-        "vital_interests",
-        "public_task",
-        "legitimate_interests",
-      ],
+      enum: ["6(1)(a)", "6(1)(b)", "6(1)(c)", "6(1)(d)", "6(1)(e)", "6(1)(f)"],
     }),
     legalBasisNote: text("legal_basis_note"),
     transferCountry: text("transfer_country"),
@@ -62,9 +56,7 @@ export const outboundDataRegisterEntries = pgTable(
     status: text("status", { enum: ["active", "retired"] })
       .default("active")
       .notNull(),
-    supersedesId: uuid("supersedes_id").references(
-      (): AnyPgColumn => outboundDataRegisterEntries.id,
-    ),
+    supersedesId: uuid("supersedes_id"),
     createdBy: text("created_by").notNull(),
     createdByKind: text("created_by_kind", {
       enum: ["user", "service"],
@@ -80,41 +72,45 @@ export const outboundDataRegisterEntries = pgTable(
     }),
   },
   (t) => ({
-    tenantIdx: index("outbound_data_register_entries_tenant_idx").on(
+    tenantIdIdUnique: unique("outbound_data_register_tenant_id_id_unique").on(
       t.tenantId,
+      t.id,
     ),
-    tenantFlowIdx: index("outbound_data_register_entries_tenant_flow_idx").on(
-      t.tenantId,
-      t.flowKind,
-      t.flowId,
-    ),
-    tenantIdIdUnique: unique(
-      "outbound_data_register_entries_tenant_id_id_unique",
-    ).on(t.tenantId, t.id),
-    oneActivePerFlow: uniqueIndex("outbound_data_register_one_active")
+    oneActiveUnique: uniqueIndex("outbound_data_register_one_active")
       .on(t.tenantId, t.flowKind, t.flowId)
       .where(sql`${t.status} = 'active'`),
+    tenantIdx: index("outbound_data_register_tenant_idx").on(t.tenantId),
+    tenantListIdx: index("outbound_data_register_tenant_list_idx").on(
+      t.tenantId,
+      t.status,
+      t.flowKind,
+      t.createdAt,
+    ),
+    supersedesIdx: index("outbound_data_register_supersedes_idx")
+      .on(t.tenantId, t.supersedesId)
+      .where(sql`${t.supersedesId} IS NOT NULL`),
     connectorFk: foreignKey({
-      name: "outbound_data_register_entries_connector_fk",
+      name: "outbound_data_register_connector_fk",
       columns: [t.tenantId, t.connectorInstallationId],
       foreignColumns: [connectorCredentials.tenantId, connectorCredentials.id],
-    }),
+    }).onDelete("set null"),
     serviceFk: foreignKey({
-      name: "outbound_data_register_entries_service_fk",
+      name: "outbound_data_register_service_fk",
       columns: [t.tenantId, t.registeredServiceId],
       foreignColumns: [registeredServices.tenantId, registeredServices.id],
-    }),
+    }).onDelete("set null"),
     supersedesFk: foreignKey({
-      name: "outbound_data_register_entries_supersedes_fk",
+      name: "outbound_data_register_supersedes_fk",
       columns: [t.tenantId, t.supersedesId],
-      foreignColumns: [t.tenantId, t.id],
+      foreignColumns: [t.tenantId, t.id as unknown as AnyPgColumn],
     }),
   }),
 );
 
 /**
- * outbound_data_register_notices — one row per (tenant, flow, category) an admin has been
- * notified about when a release adds a category to an existing flow (spec R3).
+ * outboundDataRegisterNotices — one marker row per (tenant, flow, category) an admin
+ * was notified about (R3, migration 0193). Holds no user id. Deleted only on admin
+ * "include", entry retirement, or deletion of a flow with no entry (plus tenant purge).
  */
 export const outboundDataRegisterNotices = pgTable(
   "outbound_data_register_notices",
@@ -133,14 +129,14 @@ export const outboundDataRegisterNotices = pgTable(
       .notNull(),
   },
   (t) => ({
-    tenantIdx: index("outbound_data_register_notices_tenant_idx").on(
-      t.tenantId,
-    ),
-    uniqueFlowCategory: uniqueIndex("outbound_data_register_notices_unique").on(
+    uniqueFlowCategory: unique("outbound_data_register_notices_unique").on(
       t.tenantId,
       t.flowKind,
       t.flowId,
       t.category,
+    ),
+    tenantIdx: index("outbound_data_register_notices_tenant_idx").on(
+      t.tenantId,
     ),
   }),
 );

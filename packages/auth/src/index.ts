@@ -19,7 +19,10 @@ export {
   resolveTenantIpAllowlist,
   checkIpInAllowlist,
   isTenantTrialActive,
+  clientIpFrom,
+  tenantAccessRefusal,
 } from "./middleware.js";
+export type { TenantAccessRefusal } from "./middleware.js";
 export {
   invalidateTenantStatusCache,
   getCachedTenantPlan,
@@ -50,6 +53,7 @@ export {
   verifyJwt,
   verifyJwtWithAudience,
   extractAuthContext,
+  authContextFromIdentity,
   extractPlatformAdminContext,
   PLATFORM_ADMIN_ROLE,
 } from "./jwks.js";
@@ -64,27 +68,31 @@ export {
 export type { ActingPersonContext } from "./dual-identity.js";
 export { introspectToken } from "./introspection.js";
 export {
-  listProjectRoles,
-  listOrgUsers,
-  listUserIdsWithRole,
-  listUserRolesByUserId,
-  readUserRoles,
-  getUserById,
-  readUserState,
   getOrgMetadataForUser,
-  invalidateUserCache,
-  deleteUser,
   parseProvisioningServiceAccountKey,
   createOrg,
   deleteOrg,
-  createHumanUser,
   grantProjectToOrg,
-  authorizeUser,
-  ensureSandboxUserRoles,
   setUserOrgMetadata,
   SANDBOX_GRANTED_ROLE_KEYS,
   listMachineKeys,
 } from "./zitadel-management.js";
+export {
+  listOrgUsers,
+  getUserById,
+  readUserState,
+  invalidateUserCache,
+  deleteUser,
+  createHumanUser,
+} from "./identity-provider/users.js";
+export {
+  listProjectRoles,
+  readUserRoles,
+  listUserRolesByUserId,
+  listUserIdsWithRole,
+  authorizeUser,
+  ensureSandboxUserRoles,
+} from "./identity-provider/roles.js";
 export {
   checkMachineKeyExpiry,
   parseMachineKeyRef,
@@ -142,3 +150,15 @@ export {
   deleteSandboxHandoverCredentials,
 } from "./sandbox-handover-store.js";
 export type { SandboxHandoverCredentials } from "./sandbox-handover-store.js";
+// ADR-032: the provider-neutral identity interface. Callers move onto it in slices (S1 to S5).
+export {
+  getIdentityProvider,
+  missingForErasure,
+  IDENTITY_CAPABILITIES,
+  REQUIRED_FOR_ERASURE,
+  type ClaimMappingOptions,
+  type IdentityCapability,
+  type IdentityProvider,
+  type IntrospectedIdentity,
+  type VerifiedIdentity,
+} from "./identity-provider/index.js";

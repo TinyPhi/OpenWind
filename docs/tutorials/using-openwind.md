@@ -11,11 +11,11 @@ a _ticket_ where it helps; your organisation may use another word.
 
 What you can see depends on your **role**. Three matter here:
 
-| Role                     | You are…                                      | You see                                                                                    |
-| ------------------------ | --------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| **User** or **Customer** | A person who raises requests and follows them | Your own and assigned records, in a simpler menu                                           |
-| **Agent**                | A person who handles requests                 | The staff menu: Dashboard, Overview, Reporting, Workflows, Records, Users                  |
-| **Administrator**        | A person who sets the organisation up         | Everything an agent sees plus an **Admin** section ([admin guide](openwind-for-admins.md)) |
+| Role                     | You are…                                      | You see                                                                                                |
+| ------------------------ | --------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| **User** or **Customer** | A person who raises requests and follows them | Your own and assigned records; the menu has Dashboard, Records, Reporting, Users (read only), Settings |
+| **Agent**                | A person who handles requests                 | The staff menu: Dashboard, Overview, Reporting, Workflows, Records, Users                              |
+| **Administrator**        | A person who sets the organisation up         | Everything an agent sees plus an **Admin** section ([admin guide](openwind-for-admins.md))             |
 
 You can see your role under your name in the profile menu.
 
@@ -56,12 +56,17 @@ A record page has the details on the side and the conversation in the middle.
   **Attach files** to add a file. If you mention someone who cannot see the record, OpenWind asks whether to give them
   access (**Grant & post**).
 
-### Moving a record to the next step (agents)
+### Moving a record to the next step
 
-The **State** control moves a record along its workflow. Choose it, then **Move to…** and pick the next step.
+The top of the record page shows what **you** can do next, one button per step.
 
-- If no step is open to you, it says "No transitions available": that step belongs to someone else.
-- Some steps ask for a comment or for details first; a box opens ("Move to …") and you confirm.
+- A step that is ready is a button. Choose it and the record moves.
+- A step that needs something says what ("Needs: …"). Its button opens a box that asks for each missing item (a file
+  picker for a file) and any comment, then completes the step. A new file may first show "Waiting for the file scan to
+  finish."
+- A step you cannot take is greyed out with the reason, for example "Only the assignee can take this step."
+- With no step for you, the page says who the record is waiting on, or "This record is complete. Nothing more to do."
+- A sub-task still uses its **State** control.
 - On a workflow board you can also **drag a card** to the next column. It only drops where the workflow allows you to
   move it.
 
@@ -78,7 +83,7 @@ the same menu.
 - **Search by title…** at the top of a board narrows it. **Filters** adds date, source, severity, tag, and
   **Assigned to** (**Anyone** or **Unassigned**); **Clear all** resets them.
 - **Dashboard** shows your tiles: **My Tickets**, **Due This Week**, **Overdue**, **At SLA Risk**, plus anything
-  awaiting your approval. Staff can switch between **My View** and **Org View**.
+  awaiting your approval. If people report to you, you can switch between **My View** and **Org View**.
 - The **bell** shows notifications; **Mark all as read** clears them.
 
 ## 5. When you cannot see something

@@ -8,9 +8,10 @@ T20 remainder (#1607, R17 flagged list & auto-clear on deciding outcome) on
 
 ## What landed
 
-- **Migration `0194`:** added `outcome` (CHECK on the five fixed values),
+- **Migration `0196`** (renumbered after merging `origin/main`, which already has `0193`–`0195` including T21 from `#1697`): added `outcome` (CHECK on the five fixed values),
   `service_permitted_cleared_at`, and `service_permitted_cleared_by` to `workflow_transitions`, and
-  widened `audit_log_action_check` with `workflow.transition_outcome_updated`. Added
+  widened `audit_log_action_check` preserving `pack.owner_reassigned`, `data_register.entry_written`,
+  and `data_register.entry_retired`, adding `workflow.transition_outcome_updated`. Added
   `service_permitted_cleared_by` to `USER_REFERENCE_COLUMNS_HANDLED` and `eraseUserFromTenant`.
 - **Workflow engine:** added `transition-outcome.ts` (`isTransitionDeciding`,
   `classifyStateChangeByTransitions`) + unit tests, updated `service-permitted.ts` with
@@ -21,9 +22,14 @@ T20 remainder (#1607, R17 flagged list & auto-clear on deciding outcome) on
   `auditTransitionOutcomeChanges`, added `GET /workflows/service-permitted-transitions`
   (admin-only, tenant-scoped) + unit test, and added real-Postgres isolation test
   `transition-outcomes.isolation.test.ts`.
-- **T3 (engine event & override classing):** `commitStateChange` now records `outcome` immutably
-  on `workflow_events.metadata` and emits `outcome` on the internal `workflow.transitioned` outbox
-  payload; `overrideWorkflowState` classifies moves via `classifyStateChangeByTransitions` (R5).
+- **Review fixes (after `abmish` & `PrabhuVijit` review):**
+  - Dropped duplicate T21 implementation (merged in `#1697`).
+  - Canvas save (`canvas.ts`) now checks `findServicePermittedInvalid` with each transition's stored
+    `outcome` and throws `422 SERVICE_PERMITTED_DECIDING` for deciding non-terminal transitions.
+  - `commitStateChange` strips caller-supplied `outcome` and `deciding` from `request.metadata` so
+    callers cannot spoof outcomes on immutable events (R2, V3).
+  - `getAvailableTransitions` omits `servicePermittedClearedAt` and `servicePermittedClearedBy` so
+    non-admin callers never see an admin's user id.
 
 ## Follow-ups
 

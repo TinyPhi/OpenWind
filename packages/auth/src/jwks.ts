@@ -3,7 +3,7 @@ import type { JWTPayload, KeyLike } from "jose";
 import { z } from "zod";
 import { env } from "@platform/config";
 import { logger } from "@platform/logger";
-import { orgIdFromClaims, roleKeysFromClaims } from "./claims.js";
+import { roleKeysFromClaims } from "./claims.js";
 import {
   assertExternalIssuerEgressAllowed,
   SsrfGuardError,
@@ -13,6 +13,8 @@ import type {
   AuthContext,
   PlatformAdminAuthContext,
 } from "./types.js";
+import { identityFromZitadelClaims } from "./identity-provider/zitadel-claims.js";
+import type { VerifiedIdentity } from "./identity-provider/types.js";
 
 // Zitadel role name for the Multi-Org Sandbox System's cross-tenant operator
 // (docs/specs/multi-org-sandbox.md, ADR-022). Issued the same way as every other role --
@@ -289,18 +291,18 @@ export function isPlatformAdminToken(
   return roleKeysFromClaims(claims).includes(PLATFORM_ADMIN_ROLE);
 }
 
-export function extractAuthContext(
-  claims: JWTPayload & ZitadelClaims,
+export function authContextFromIdentity(
+  identity: VerifiedIdentity,
 ): AuthContext | null {
   // R1/R2 (docs/specs/multi-org-sandbox.md): a platform_admin identity never gets a
   // tenant context -- otherwise every tenant route that only requires a valid token (no
   // requireRole) serves that tenant's data to it. requireAuth rejects these tokens with a
   // specific 403 before reaching here; this is the backstop for every other caller
   // (the notifications WebSocket today).
-  if (isPlatformAdminToken(claims)) return null;
+  if (identity.roles.includes(PLATFORM_ADMIN_ROLE)) return null;
 
-  const userId = claims.sub;
-  const orgId = orgIdFromClaims(claims);
+  const userId = identity.subject;
+  const orgId = identity.organisationId ?? undefined;
 
   // In dev, always use DEV_TENANT_ID so all users (admin + org members) hit
   // the same seeded tenant. Zitadel org UUIDs in the JWT would otherwise map
@@ -308,25 +310,24 @@ export function extractAuthContext(
   const tenantId =
     env.NODE_ENV !== "production" ? (env.DEV_TENANT_ID ?? orgId) : orgId;
 
-  if (!userId || !tenantId) return null;
-
-  const roles = roleKeysFromClaims(claims);
-
-  const displayName =
-    claims.name ??
-    ([claims.given_name, claims.family_name].filter(Boolean).join(" ") ||
-      null) ??
-    claims.email ??
-    userId;
+  if (!tenantId) return null;
 
   return {
     userId,
     tenantId,
-    roles,
-    email: claims.email ?? "",
-    displayName,
+    roles: identity.roles,
+    email: identity.email ?? "",
+    displayName: identity.displayName,
     orgId,
+    authMethod: "jwt",
   };
+}
+
+export function extractAuthContext(
+  claims: JWTPayload & ZitadelClaims,
+): AuthContext | null {
+  const identity = identityFromZitadelClaims(claims);
+  return identity === null ? null : authContextFromIdentity(identity);
 }
 
 /**
@@ -337,22 +338,23 @@ export function extractAuthContext(
  * doesn't carry the platform_admin role claim, so requirePlatformAdmin() can reject a
  * normal admin/agent/user token with the same generic 403 it gives a malformed one.
  */
+export function platformAdminContextFromIdentity(
+  identity: VerifiedIdentity,
+): PlatformAdminAuthContext | null {
+  if (!identity.roles.includes(PLATFORM_ADMIN_ROLE)) return null;
+  return {
+    userId: identity.subject,
+    roles: identity.roles,
+    email: identity.email ?? "",
+    displayName: identity.displayName,
+  };
+}
+
 export function extractPlatformAdminContext(
   claims: JWTPayload & ZitadelClaims,
 ): PlatformAdminAuthContext | null {
-  const userId = claims.sub;
-  if (!userId || !isPlatformAdminToken(claims)) return null;
-
-  const roles = roleKeysFromClaims(claims);
-
-  const displayName =
-    claims.name ??
-    ([claims.given_name, claims.family_name].filter(Boolean).join(" ") ||
-      null) ??
-    claims.email ??
-    userId;
-
-  return { userId, roles, email: claims.email ?? "", displayName };
+  const identity = identityFromZitadelClaims(claims);
+  return identity === null ? null : platformAdminContextFromIdentity(identity);
 }
 
 const MFA_AMR_VALUES = new Set(["mfa", "otp", "totp"]);

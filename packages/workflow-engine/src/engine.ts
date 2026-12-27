@@ -176,6 +176,8 @@ interface StateChange {
   override?: true | undefined;
   /** Transition outcomes (#1592, T3 / R2 / R5): recorded immutably on event metadata & outbox. */
   outcome?: TransitionOutcome | null | undefined;
+  /** Only set internally by overrideWorkflowState (R5); stripped from caller metadata. */
+  deciding?: boolean | undefined;
 }
 
 /**
@@ -228,9 +230,17 @@ async function commitStateChange(
   // transitions the map will be empty (no pii/financial fields), making the
   // redactMetadata call a cheap no-op.  On sensitive entity types (HRMS,
   // health records) the map will contain a small number of entries.
+  // Strip reserved keys (`outcome`, `deciding`) from caller-supplied metadata so a caller
+  // can never spoof an outcome on the immutable workflow_events row (R2, V3).
+  const {
+    outcome: _ignoredOutcome,
+    deciding: _ignoredDeciding,
+    ...callerMetadata
+  } = change.metadata ?? {};
   const rawMetadata: Record<string, unknown> = {
-    ...(change.metadata ?? {}),
+    ...callerMetadata,
     ...(change.outcome ? { outcome: change.outcome } : {}),
+    ...(change.deciding !== undefined ? { deciding: change.deciding } : {}),
   };
   let safeMetadata: Record<string, unknown> = rawMetadata;
 
@@ -702,10 +712,11 @@ export async function overrideWorkflowState(
     triggeredBy: "user",
     actorId,
     comment: `Override: ${reason}`,
-    metadata: { kind: "override", reason, deciding: classified.deciding },
+    metadata: { kind: "override", reason },
     transitionEventId: randomUUID(),
     override: true,
     outcome: classified.outcome,
+    deciding: classified.deciding,
   });
 }
 
@@ -797,8 +808,6 @@ export async function getAvailableTransitions(
         servicePermitted: t.servicePermitted,
         outcome,
         deciding: isTransitionDeciding(outcome, terminalSet.has(t.toState)),
-        servicePermittedClearedAt: t.servicePermittedClearedAt ?? null,
-        servicePermittedClearedBy: t.servicePermittedClearedBy ?? null,
         sortOrder: t.sortOrder,
       };
     });

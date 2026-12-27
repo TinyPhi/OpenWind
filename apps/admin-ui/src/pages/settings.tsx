@@ -40,7 +40,7 @@ type SettingsTab =
   | "organization"
   | "notifications"
   | "templates"
-  | "dataRegister";
+  | "data-register";
 
 const TIMEZONES =
   typeof Intl !== "undefined" && typeof Intl.supportedValuesOf === "function"
@@ -105,14 +105,26 @@ export function Settings(): React.ReactElement {
   const [timezoneSaving, setTimezoneSaving] = useState(false);
   const [timezoneError, setTimezoneError] = useState<string | null>(null);
   const timezoneDirtyRef = useRef(false);
+  const [memberDetailsVisible, setMemberDetailsVisible] = useState(true);
+  const [memberDetailsSaving, setMemberDetailsSaving] = useState(false);
+  const [memberDetailsError, setMemberDetailsError] = useState<string | null>(
+    null,
+  );
 
   useEffect(() => {
     setTimezoneLoading(true);
     void fetchWithAuth(`${API_URL}/admin/tenant-settings`)
       .then((res) => {
+        const data = (
+          res as {
+            data?: {
+              defaultTimezone?: string | null;
+              memberDetailsVisible?: boolean;
+            };
+          }
+        ).data;
+        setMemberDetailsVisible(data?.memberDetailsVisible !== false);
         if (timezoneDirtyRef.current) return;
-        const data = (res as { data?: { defaultTimezone?: string | null } })
-          .data;
         setDefaultTimezone(data?.defaultTimezone ?? "");
       })
       .catch(() => {
@@ -120,6 +132,28 @@ export function Settings(): React.ReactElement {
       })
       .finally(() => setTimezoneLoading(false));
   }, []);
+
+  async function handleMemberDetailsChange(next: boolean): Promise<void> {
+    if (!isAdmin) return;
+    setMemberDetailsVisible(next);
+    setMemberDetailsSaving(true);
+    setMemberDetailsError(null);
+    try {
+      await fetchWithAuth(`${API_URL}/admin/tenant-settings`, {
+        method: "PATCH",
+        body: JSON.stringify({ memberDetailsVisible: next }),
+      });
+    } catch (err) {
+      setMemberDetailsVisible(!next);
+      setMemberDetailsError(
+        err instanceof Error
+          ? err.message
+          : t("settings.memberDetailsSaveFailed"),
+      );
+    } finally {
+      setMemberDetailsSaving(false);
+    }
+  }
 
   async function handleTimezoneChange(nextTz: string): Promise<void> {
     if (!isAdmin) return;
@@ -363,25 +397,6 @@ export function Settings(): React.ReactElement {
     ...(isAdmin
       ? [
           {
-            id: "dataRegister" as const,
-            label: t("settings.tabDataRegister"),
-            icon: (
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                fill="none"
-                viewBox="0 0 24 24"
-                strokeWidth="2"
-                stroke="currentColor"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z"
-                />
-              </svg>
-            ),
-          },
-          {
             id: "templates" as const,
             label: t("settings.tabTemplates"),
             icon: (
@@ -396,6 +411,25 @@ export function Settings(): React.ReactElement {
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   d="M3.75 6A2.25 2.25 0 0 1 6 3.75h2.25A2.25 2.25 0 0 1 10.5 6v2.25a2.25 2.25 0 0 1-2.25 2.25H6a2.25 2.25 0 0 1-2.25-2.25V6ZM3.75 15.75A2.25 2.25 0 0 1 6 13.5h2.25a2.25 2.25 0 0 1 2.25 2.25V18a2.25 2.25 0 0 1-2.25 2.25H6A2.25 2.25 0 0 1 3.75 18v-2.25ZM13.5 6a2.25 2.25 0 0 1 2.25-2.25H18A2.25 2.25 0 0 1 20.25 6v2.25A2.25 2.25 0 0 1 18 10.5h-2.25a2.25 2.25 0 0 1-2.25-2.25V6ZM13.5 15.75a2.25 2.25 0 0 1 2.25-2.25H18a2.25 2.25 0 0 1 2.25 2.25V18A2.25 2.25 0 0 1 18 20.25h-2.25A2.25 2.25 0 0 1 13.5 18v-2.25Z"
+                />
+              </svg>
+            ),
+          },
+          {
+            id: "data-register" as const,
+            label: t("settings.tabDataRegister"),
+            icon: (
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                fill="none"
+                viewBox="0 0 24 24"
+                strokeWidth="2"
+                stroke="currentColor"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z"
                 />
               </svg>
             ),
@@ -752,6 +786,36 @@ export function Settings(): React.ReactElement {
         {/* Organization — default timezone (#1158) */}
         {activeTab === "organization" && (
           <div className="settings-section-body">
+            {isAdmin && (
+              <div
+                className="settings-field"
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: "16px",
+                }}
+              >
+                <div className="settings-field-label">
+                  <span>{t("settings.memberDetails")}</span>
+                  <span className="settings-field-hint">
+                    {t("settings.memberDetailsHint")}
+                  </span>
+                  {memberDetailsError && (
+                    <span role="alert">{memberDetailsError}</span>
+                  )}
+                </div>
+                <input
+                  type="checkbox"
+                  aria-label={t("settings.memberDetails")}
+                  checked={memberDetailsVisible}
+                  disabled={timezoneLoading || memberDetailsSaving}
+                  onChange={(e) =>
+                    void handleMemberDetailsChange(e.target.checked)
+                  }
+                />
+              </div>
+            )}
             <div
               className="settings-field"
               style={{
@@ -816,11 +880,6 @@ export function Settings(): React.ReactElement {
           </div>
         )}
 
-        {/* Outbound personal-data register — admin only (contract T21, #1599). */}
-        {activeTab === "dataRegister" && isAdmin && (
-          <OutboundDataRegisterSection />
-        )}
-
         {/* Templates — admin only. Global, platform-wide toggle for which
             templates appear in every tenant's Templates page. */}
         {activeTab === "templates" && isAdmin && (
@@ -866,6 +925,9 @@ export function Settings(): React.ReactElement {
               ))
             )}
           </div>
+        )}
+        {activeTab === "data-register" && isAdmin && (
+          <OutboundDataRegisterSection />
         )}
       </section>
     </div>

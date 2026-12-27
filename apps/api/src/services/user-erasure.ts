@@ -30,6 +30,7 @@ import {
   onCallRotations,
   onCallScheduleNotices,
   scheduleRules,
+  tenantPackVersions,
   orgEmployees,
   orgDirectorySyncRuns,
   outboundDataRegisterEntries,
@@ -91,7 +92,9 @@ export const USER_REFERENCE_COLUMNS_HANDLED: readonly string[] = [
   "org_employees.user_id",
   "org_directory_sync_runs.triggered_by",
   "outbound_data_register_entries.created_by",
+  // retired_by does not match USER_REFERENCE_PATTERN; listed here by hand (spec R8).
   "outbound_data_register_entries.retired_by",
+  "tenant_pack_versions.applied_by",
   "workflow_transitions.service_permitted_cleared_by",
 ];
 
@@ -556,28 +559,6 @@ export async function eraseUserFromTenant(
         eq(connectorCredentials.disabledBy, targetUserId),
       ),
     );
-  // T21 (R8): redact user-kind actor ids on both active and retired register versions;
-  // service-kind actors (`service:<id>`) are never touched (ADR-012 S10).
-  await tx
-    .update(outboundDataRegisterEntries)
-    .set({ createdBy: REDACTED })
-    .where(
-      and(
-        eq(outboundDataRegisterEntries.tenantId, tenantId),
-        eq(outboundDataRegisterEntries.createdByKind, "user"),
-        eq(outboundDataRegisterEntries.createdBy, targetUserId),
-      ),
-    );
-  await tx
-    .update(outboundDataRegisterEntries)
-    .set({ retiredBy: REDACTED })
-    .where(
-      and(
-        eq(outboundDataRegisterEntries.tenantId, tenantId),
-        eq(outboundDataRegisterEntries.retiredByKind, "user"),
-        eq(outboundDataRegisterEntries.retiredBy, targetUserId),
-      ),
-    );
   await tx
     .update(workflowTransitions)
     .set({ servicePermittedClearedBy: REDACTED })
@@ -753,6 +734,17 @@ export async function eraseUserFromTenant(
       ),
     );
 
+  // #1540: who applied a pack is kept as history, without the user id.
+  await tx
+    .update(tenantPackVersions)
+    .set({ appliedBy: REDACTED })
+    .where(
+      and(
+        eq(tenantPackVersions.tenantId, tenantId),
+        eq(tenantPackVersions.appliedBy, targetUserId),
+      ),
+    );
+
   // docs/specs/org-directory.md T12 -- reparent this user's direct reports one hop
   // up to their own parent (same mechanic as R5's manager-removal reparent,
   // simpler here since we already have the row's own parent_id on hand, no
@@ -829,6 +821,31 @@ export async function eraseUserFromTenant(
       and(
         eq(orgDirectorySyncRuns.tenantId, tenantId),
         eq(orgDirectorySyncRuns.triggeredBy, targetUserId),
+      ),
+    );
+
+  // Outbound personal-data register (#1599, contract T21, spec R8):
+  // Redact user-kind actor ids on both active and retired rows; never touch
+  // service: actors (ADR-012 S10). Two targeted UPDATEs keep untouched columns
+  // clean under the identity/immutability trigger (migration 0193).
+  await tx
+    .update(outboundDataRegisterEntries)
+    .set({ createdBy: REDACTED })
+    .where(
+      and(
+        eq(outboundDataRegisterEntries.tenantId, tenantId),
+        eq(outboundDataRegisterEntries.createdByKind, "user"),
+        eq(outboundDataRegisterEntries.createdBy, targetUserId),
+      ),
+    );
+  await tx
+    .update(outboundDataRegisterEntries)
+    .set({ retiredBy: REDACTED })
+    .where(
+      and(
+        eq(outboundDataRegisterEntries.tenantId, tenantId),
+        eq(outboundDataRegisterEntries.retiredByKind, "user"),
+        eq(outboundDataRegisterEntries.retiredBy, targetUserId),
       ),
     );
 

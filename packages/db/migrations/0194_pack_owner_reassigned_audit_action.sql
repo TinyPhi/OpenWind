@@ -1,46 +1,45 @@
 -- ============================================================
--- Migration: 0194_workflow_transitions_outcome
--- Transition outcomes (#1592, docs/specs/transition-outcomes.md) and
--- T20 remainder (#1607, integration contract R17):
--- adds nullable outcome (CHECK on the five fixed values) and
--- service_permitted_cleared_at / service_permitted_cleared_by to
--- workflow_transitions, and widens admin_audit_log's action CHECK with
--- workflow.transition_outcome_updated.
+-- Migration: 0194_pack_owner_reassigned_audit_action
+-- #1540 -- ADR-022 Amendment 2: allow action = 'pack.owner_reassigned'
+-- on admin_audit_log and platform_admin_audit_log
 -- ============================================================
 --
 -- DOWN MIGRATION (rollback):
---   ALTER TABLE workflow_transitions
---     DROP CONSTRAINT IF EXISTS workflow_transitions_outcome_check,
---     DROP COLUMN IF EXISTS service_permitted_cleared_by,
---     DROP COLUMN IF EXISTS service_permitted_cleared_at,
---     DROP COLUMN IF EXISTS outcome;
---   admin_audit_log is append-only: leave the widened audit_log_action_check in place.
+-- -- Only while no action = 'pack.owner_reassigned' row exists. Once one does, keep the CHECK
+-- -- widened: narrowing it would fail on those rows, and audit rows are never deleted.
+-- -- Restore the 0186_tenant_pack_versions definitions if rolling back before any write.
 --
--- RLS: no new table. Columns are on workflow_transitions, whose ADR-007 tenant policies
--- cover every column. service_permitted_cleared_by holds a user id and is redacted by
--- user-erasure.ts (USER_REFERENCE_COLUMNS_HANDLED).
+-- Additive CHECK widening only: no table rewrite, no new column, no RLS change,
+-- and no new GRANTs to platform_admin_role.
 --
--- Locking:
---   - workflow_transitions is configuration (a few rows per workflow, not in LARGE_TABLES).
---     ADD COLUMN (nullable, no default) is catalogue-only.
---   - admin_audit_log is in LARGE_TABLES. DROP CONSTRAINT and ADD CONSTRAINT ... NOT VALID
---     take ACCESS EXCLUSIVE, and VALIDATE CONSTRAINT scans existing rows inside the migration
---     transaction. lock_timeout = '5s' bounds the wait; deploy at a quiet time.
+-- Locking: the migration runner (drizzle) applies every pending file in ONE transaction.
+-- DROP CONSTRAINT and ADD CONSTRAINT ... NOT VALID take ACCESS EXCLUSIVE on
+-- platform_admin_audit_log and admin_audit_log until commit; NOT VALID + VALIDATE is kept
+-- so the file remains correct if run standalone. Deploy at a quiet time.
+--
+-- SET LOCAL lock_timeout = '5s' bounds the wait to acquire the lock, and is reset to
+-- DEFAULT at the end of this file so it does not leak to later migrations in the same run.
 
 SET LOCAL lock_timeout = '5s';
 
-ALTER TABLE workflow_transitions
-  ADD COLUMN IF NOT EXISTS outcome text,
-  ADD COLUMN IF NOT EXISTS service_permitted_cleared_at timestamptz,
-  ADD COLUMN IF NOT EXISTS service_permitted_cleared_by text;
+ALTER TABLE "platform_admin_audit_log"
+  DROP CONSTRAINT IF EXISTS "platform_admin_audit_log_action_check";
+ALTER TABLE "platform_admin_audit_log"
+  ADD CONSTRAINT "platform_admin_audit_log_action_check" CHECK (
+    action IN (
+      'sandbox.created', 'sandbox.reset', 'sandbox.deleted',
+      'sandbox.trial_changed', 'sandbox.trial_ended',
+      'sandbox.branding_changed', 'pack.applied',
+      'pack.owner_reassigned'
+    )
+  ) NOT VALID;
+ALTER TABLE "platform_admin_audit_log"
+  VALIDATE CONSTRAINT "platform_admin_audit_log_action_check";
 
-ALTER TABLE workflow_transitions
-  ADD CONSTRAINT workflow_transitions_outcome_check CHECK (
-    outcome IS NULL OR outcome IN ('approved', 'returned', 'rejected', 'cancelled', 'completed')
-  );
-
-ALTER TABLE admin_audit_log DROP CONSTRAINT IF EXISTS audit_log_action_check;
-ALTER TABLE admin_audit_log ADD CONSTRAINT audit_log_action_check CHECK (
+ALTER TABLE "admin_audit_log"
+  DROP CONSTRAINT IF EXISTS "audit_log_action_check";
+ALTER TABLE "admin_audit_log"
+  ADD CONSTRAINT "audit_log_action_check" CHECK (
     action = ANY (ARRAY[
         'created', 'updated', 'deleted', 'transitioned', 'restored', 'purge.completed',
         'purge.failed', 'tag.resolved_existing_access', 'tag.auto_granted',
@@ -68,12 +67,10 @@ ALTER TABLE admin_audit_log ADD CONSTRAINT audit_log_action_check CHECK (
         'workflow.state_removed', 'workflow.sla_hours_updated', 'workflow.transition_added',
         'workflow.transition_removed', 'entity_field.added', 'entity_field.updated',
         'entity_field.removed', 'pack.applied',
-        'workflow.transition_service_permitted_updated',
-        'data_register.entry_written', 'data_register.entry_retired',
-        'workflow.transition_outcome_updated'
+        'workflow.transition_service_permitted_updated', 'pack.owner_reassigned'
     ])
-) NOT VALID;
-
-ALTER TABLE admin_audit_log VALIDATE CONSTRAINT audit_log_action_check;
+  ) NOT VALID;
+ALTER TABLE "admin_audit_log"
+  VALIDATE CONSTRAINT "audit_log_action_check";
 
 SET LOCAL lock_timeout = DEFAULT;

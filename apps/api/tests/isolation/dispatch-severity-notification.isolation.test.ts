@@ -35,6 +35,10 @@ import {
   executeAutomationRules,
 } from "@platform/automation-engine";
 
+// Relative: buildRecordLink is internal to the engine, so its index does not export it.
+const { buildRecordLink } =
+  await import("../../../../packages/automation-engine/src/actions/record-link.js");
+
 const TENANT_A = "aaaaaaaa-4444-4000-a000-000000000001";
 const TENANT_B = "bbbbbbbb-4444-4000-b000-000000000002";
 const USER_A = "aaaaaaaa-4444-4000-a000-000000000900";
@@ -212,6 +216,7 @@ describe("dispatch_severity_notification action — tenant isolation", () => {
     const rows = await db
       .select({
         channel: notifications.channel,
+        link: notifications.link,
         userId: notificationRecipients.userId,
       })
       .from(notifications)
@@ -233,5 +238,34 @@ describe("dispatch_severity_notification action — tenant isolation", () => {
     // USER_A is Tenant A's own backup (default notifyBackup=true applies
     // even to the hardcoded fallback policy), never USER_B.
     expect(rows.some((r) => r.userId === USER_B)).toBe(false);
+
+    // The stored link is the address the admin UI serves for this record.
+    const link = `/records/${entityTypeA.name.toLowerCase().replace(/[^a-z0-9-]/g, "")}/${instance.id}`;
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.every((r) => r.link === link)).toBe(true);
+  });
+
+  it("builds no link to another tenant's record", async () => {
+    const instance = await withTenantContext(TENANT_A, (tx) =>
+      createEntity(tx, TENANT_A, {
+        entityTypeId: entityTypeA.id,
+        fields: { title: "Test ticket", team_id: teamAId },
+      }),
+    );
+
+    // The owner gets a link, so the nulls below are not just a missing row.
+    expect(
+      await withTenantContext(TENANT_A, (tx) =>
+        buildRecordLink(tx, TENANT_A, instance.id),
+      ),
+    ).toContain(instance.id);
+    // The explicit tenant filter, on a connection that RLS does not limit.
+    expect(await buildRecordLink(db, TENANT_B, instance.id)).toBeNull();
+    // RLS alone: Tenant B's context, even when asked for Tenant A.
+    expect(
+      await withTenantContext(TENANT_B, (tx) =>
+        buildRecordLink(tx, TENANT_A, instance.id),
+      ),
+    ).toBeNull();
   });
 });

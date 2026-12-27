@@ -47,8 +47,8 @@ import { dashboardRouter } from "./routes/dashboard/index.js";
 import { webhooksRouter } from "./routes/webhooks/index.js";
 import { platformAdminRouter } from "./routes/platform-admin/index.js";
 import { connectorsRouter } from "./routes/connectors/index.js";
-import { thirdPartyRouter } from "./routes/third-party/index.js";
 import { outboundDataRegisterRouter } from "./routes/outbound-data-register/index.js";
+import { thirdPartyRouter } from "./routes/third-party/index.js";
 import { openApiSpec } from "./openapi.js";
 import {
   registerEntityAuditHook,
@@ -207,8 +207,8 @@ export function createApp(): Hono<AppVars> {
   app.route("/exports", exportsRouter);
   app.route("/dashboard", dashboardRouter);
   app.route("/connectors", connectorsRouter);
-  app.route("/org-directory", orgDirectoryRouter);
   app.route("/outbound-data-register", outboundDataRegisterRouter);
+  app.route("/org-directory", orgDirectoryRouter);
   // ADR-012 Phase B — third-party ticket-lifecycle API, versioned separately
   // from every other route above since it's a public/partner-facing surface
   // (ADR-010) rather than the admin-ui's own internal API.

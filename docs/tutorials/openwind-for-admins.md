@@ -82,6 +82,11 @@ With these in place, an assignment to a team can resolve to whoever is on call.
 - **Settings:** **Organization** (the default timezone, which schedule rules use), **Notifications** (switch outbound
   notifications on or off) and **Templates** (show or hide templates), alongside the personal appearance and language
   options everyone has.
+  If the people who raise requests are outside your organisation, turn off showing members' details under
+  **Organization**: plain users then see other members' names only, in member lists, the org chart, records, history
+  and notifications. Where a member's stored name is an e-mail address, "Member" and four characters are shown
+  instead (in notification text, to every recipient). Text that people type is shown as written (comments, field
+  values, alert notes and rule-written notifications), and notifications already sent keep their text.
 - **API Keys:** create keys for other systems (name, scopes, expiry), see when each was last used, and **Revoke** one.
   An **API Access Logs** tab shows outside use.
 - **System Logs:** system activity and audit logs for your organisation, with a search box.
