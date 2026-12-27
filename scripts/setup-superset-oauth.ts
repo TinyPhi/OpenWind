@@ -17,6 +17,7 @@
  */
 import { createPrivateKey } from "node:crypto";
 import { SignJWT, importPKCS8 } from "jose";
+import { updateIfChanged } from "./lib/zitadel-config.js";
 
 const ZITADEL_URL = process.env["ZITADEL_URL"] ?? "http://localhost:8080";
 const PROJECT_ID = process.env["ZITADEL_AUDIENCE"] ?? "";
@@ -140,13 +141,17 @@ async function main(): Promise<void> {
     // /apps/{id}/oidc_config, not /apps/{id}/oidc — the latter 404s even
     // though the app genuinely exists. Not documented anywhere obvious;
     // found by testing both against the real API rather than assuming.
-    await api(
-      `/management/v1/projects/${PROJECT_ID}/apps/${existing.id}/oidc_config`,
-      token,
-      config,
-      "PUT",
+    const updated = await updateIfChanged(() =>
+      api(
+        `/management/v1/projects/${PROJECT_ID}/apps/${existing.id}/oidc_config`,
+        token,
+        config,
+        "PUT",
+      ),
     );
-    console.log(`App "${APP_NAME}" already exists — redirect URIs updated.`);
+    console.log(
+      `App "${APP_NAME}" already exists — ${updated ? "redirect URIs updated" : "already up to date"}.`,
+    );
     console.log(`  SUPERSET_OAUTH_CLIENT_ID=${existing.oidcConfig.clientId}`);
     console.log(
       "  Client secret is shown only once, at creation. If it was not kept,\n" +
