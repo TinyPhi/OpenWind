@@ -624,7 +624,7 @@ Target phase: 2. Still open (confirmed 2026-08-24): `formula-evaluator.ts`'s `ev
 
 Target phase: 2. Still open (confirmed 2026-08-24): `MAX_FIELD_COUNT` is only the naming-convention example in `code-style.md` — grepping the actual codebase for it (or `maxFieldCount`/`max_field_count`) returns nothing. No cap, no benchmark at any field-count tier. Needs both a policy decision (should there be a cap) and real measurement. **Recommended (2026-09-28):** defer a hard cap until a concrete performance complaint exists (consistent with ADR-009/010's deferred rate ceilings); if closed now, close as "no cap, revisit on perf signal," not silently.
 
-**Decision (accepted by abmish, 2026-12-27, [comment on #1629](https://github.com/TinyPhi/OpenWind/pull/1629#issuecomment-8115368143)):** the recommendation is accepted. There is no cap on fields per entity type in v1 (checked: no such constant or check in the code). Revisit on a measured performance signal, or when an entity type reaches a size the owner names.
+**Decision (accepted by abmish, 2026-12-27, [comment on #1629](https://github.com/TinyPhi/OpenWind/pull/1629#issuecomment-8115368143)):** the recommendation is accepted. There is no cap on fields per entity type in v1 (checked: no such constant or check in the code). Revisit on a measured performance signal, or when an entity type reaches a size abmish names.
 
 ### EV-05: Should cross-field validators be data-driven / no-code registrable rather than an in-memory `Map`?
 
