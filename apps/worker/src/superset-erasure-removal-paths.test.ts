@@ -124,6 +124,7 @@ describe("user-removal sites match the runbook list (#1140 criterion 16)", () =>
       "apps/worker/src/sandbox-delete-worker.ts",
       "apps/worker/src/sandbox-provisioning-worker.ts",
       "packages/auth/src/identity-provider/contract-suite.ts",
+      "packages/auth/src/identity-provider/organisations.ts",
       "packages/auth/src/identity-provider/types.ts",
       "packages/auth/src/identity-provider/zitadel-adapter.ts",
       "packages/auth/src/index.ts",

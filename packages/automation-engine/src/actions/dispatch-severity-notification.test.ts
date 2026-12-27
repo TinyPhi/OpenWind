@@ -59,6 +59,7 @@ vi.mock("@platform/db", () => ({
   notificationPolicies: "notification_policies_table",
   notifications: "notifications_table",
   notificationRecipients: "notification_recipients_table",
+  outboxEvents: "outbox_events_table",
   isOutboundNotificationsEnabled: () => Promise.resolve(true),
 }));
 
@@ -74,19 +75,10 @@ vi.mock("@platform/audit", () => ({
 }));
 
 let onInsert: (() => void) | undefined;
-const mockQueueAdd = vi.fn().mockResolvedValue(undefined);
 const mockCounterAdd = vi.fn();
 const mockDispatchDurationRecord = vi.fn();
 const mockPolicyMatchAdd = vi.fn();
 vi.mock("@platform/telemetry", () => ({
-  Queue: class {
-    add(...args: unknown[]) {
-      return mockQueueAdd(...args);
-    }
-    close() {
-      return Promise.resolve();
-    }
-  },
   notificationDispatchTotal: {
     add: (...args: unknown[]) => mockCounterAdd(...args),
   },
@@ -127,7 +119,6 @@ describe("executeDispatchSeverityNotificationAction", () => {
     failChannelsOnInsert = new Set();
     mockGetActiveScheduleForTeam.mockReset();
     mockWriteAuditEntry.mockClear();
-    mockQueueAdd.mockClear();
     mockCounterAdd.mockClear();
     mockDispatchDurationRecord.mockClear();
     mockPolicyMatchAdd.mockClear();
@@ -170,12 +161,10 @@ describe("executeDispatchSeverityNotificationAction", () => {
     expect((notifRows[0]?.values as { link: string }).link).toBe(
       `/records/ticket/${INSTANCE_ID}`,
     );
-    // Retried: the worker may see the job before this transaction commits.
-    expect(mockQueueAdd).toHaveBeenCalledWith(
-      "dispatch",
-      expect.anything(),
-      expect.objectContaining({ attempts: 3 }),
-    );
+    // #1695: the hand-off is an outbox row in this transaction, not a job.
+    expect(
+      insertedRows.filter((r) => r.table === "outbox_events_table"),
+    ).toHaveLength(1);
 
     const recipientRows = insertedRows.filter(
       (r) => r.table === "notification_recipients_table",
@@ -582,8 +571,8 @@ describe("executeDispatchSeverityNotificationAction", () => {
             c[0] as number,
           ]),
         );
-        // email makes two inserts (notification, recipient), sms one that rejects.
-        expect(seconds["email"]).toBeCloseTo(0.2, 6);
+        // email makes three inserts (notification, recipient, outbound handoff), sms one that rejects.
+        expect(seconds["email"]).toBeCloseTo(0.3, 6);
         expect(seconds["sms"]).toBeCloseTo(0.1, 6);
       } finally {
         spy.mockRestore();

@@ -39,6 +39,10 @@ import type { EntityField } from "@platform/entity-engine";
 import { compactTeamPositions } from "@platform/teams";
 import { removeWhatsAppUserEntries } from "@platform/notifications";
 import { logger } from "@platform/logger";
+import {
+  eraseFromScheduleTemplates,
+  lockTenantPacks,
+} from "./erase-template-assignee.js";
 
 const REDACTED = "[REDACTED]";
 
@@ -710,6 +714,8 @@ export async function eraseUserFromTenant(
       ),
     );
 
+  await lockTenantPacks(tx, tenantId);
+
   // ADR-017 Decision 5: a rule whose creator is gone logs failed executions
   // until an admin reassigns created_by — the accepted behaviour for an
   // inactive creator, which is what an erased creator is.
@@ -722,6 +728,8 @@ export async function eraseUserFromTenant(
         eq(scheduleRules.createdBy, targetUserId),
       ),
     );
+
+  await eraseFromScheduleTemplates(tx, tenantId, targetUserId, REDACTED);
 
   // #1540: who applied a pack is kept as history, without the user id.
   await tx

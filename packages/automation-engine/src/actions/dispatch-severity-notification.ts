@@ -12,7 +12,6 @@ import {
 import { getActiveScheduleForTeam } from "@platform/teams";
 import { writeAuditEntry } from "@platform/audit";
 import {
-  Queue,
   notificationDispatchTotal,
   notificationDispatchDurationSeconds,
   notificationPolicyMatchTotal,
@@ -20,7 +19,7 @@ import {
 import { logger } from "@platform/logger";
 import type { TriggerEvent } from "../event-schemas.js";
 import type { DispatchSeverityNotificationConfig } from "../types.js";
-import { OUTBOUND_RETRY } from "./outbound-handoff.js";
+import { requestOutboundHandoff } from "./outbound-handoff.js";
 import { buildRecordLink } from "./record-link.js";
 
 export type { DispatchSeverityNotificationConfig };
@@ -306,13 +305,7 @@ export async function executeDispatchSeverityNotificationAction(
     matched_at: policy.matchedAt.replace(/[+-]/g, "_"),
   });
 
-  const outboundEnabled = redis
-    ? await isOutboundNotificationsEnabled()
-    : false;
-  const outboundQueue =
-    redis && outboundEnabled
-      ? new Queue("notify-outbound", { connection: redis })
-      : null;
+  const outboundEnabled = await isOutboundNotificationsEnabled();
 
   // PR #600 review (Vijit, M1) -- per-channel outcome, so the
   // notification.dispatched audit entry below can distinguish a fully
@@ -320,102 +313,87 @@ export async function executeDispatchSeverityNotificationAction(
   // writing the same "dispatched" entry either way.
   const channelResults: Record<string, "ok" | "failed"> = {};
 
-  try {
-    // Channel dispatch is independent per channel (R18) — one channel's
-    // insert/enqueue failure never suppresses the others, and this action
-    // never touches the ticket row itself, so a notification failure can
-    // never roll back the mutation that triggered it. Recipients within a
-    // channel are likewise independent of each other: one recipient's
-    // insert failing doesn't skip the rest of that channel's recipients.
-    for (const channel of policy.channels as readonly Channel[]) {
-      const channelStartedAt = performance.now();
-      let channelFailure: string | undefined;
+  // Channel dispatch is independent per channel (R18) — one channel's
+  // insert/enqueue failure never suppresses the others, and this action
+  // never touches the ticket row itself, so a notification failure can
+  // never roll back the mutation that triggered it. Recipients within a
+  // channel are likewise independent of each other: one recipient's
+  // insert failing doesn't skip the rest of that channel's recipients.
+  for (const channel of policy.channels as readonly Channel[]) {
+    const channelStartedAt = performance.now();
+    let channelFailure: string | undefined;
 
-      for (const recipientId of recipients) {
-        try {
-          const notificationId = deriveNotificationId(
-            tenantId,
-            instanceId,
-            severity,
-            channel,
-            recipientId,
-          );
-
-          await db
-            .insert(notifications)
-            .values({
-              id: notificationId,
-              tenantId,
-              type: "ticket.severity_notification",
-              channel,
-              title: `Ticket severity: ${severity}`,
-              body: `A ticket was set to ${severity} severity and requires attention.`,
-              link,
-            })
-            .onConflictDoNothing();
-
-          await db
-            .insert(notificationRecipients)
-            .values({
-              notificationId,
-              tenantId,
-              userId: recipientId,
-            })
-            .onConflictDoNothing();
-
-          if (outboundQueue) {
-            await outboundQueue
-              .add(
-                "dispatch",
-                { notificationId, tenantId },
-                { jobId: notificationId, ...OUTBOUND_RETRY },
-              )
-              .catch((err: unknown) => {
-                logger.error(
-                  { err, tenantId, notificationId, channel },
-                  "Automation: failed to enqueue severity notification outbound handoff",
-                );
-              });
-          }
-        } catch (err: unknown) {
-          const message = err instanceof Error ? err.message : String(err);
-          channelFailure ??= message.slice(0, 200);
-          logger.warn(
-            { tenantId, instanceId, channel, recipientId },
-            "Automation: dispatch_severity_notification recipient insert failed",
-          );
-          // continue — do not abort remaining recipients on this channel
-        }
-      }
-
-      // Measured before the failure audit write, so an ok and a failed channel
-      // are timed over the same work.
-      const channelSeconds = (performance.now() - channelStartedAt) / 1000;
-
-      if (channelFailure) {
-        channelResults[channel] = "failed";
-        await writeAuditEntry(db, {
+    for (const recipientId of recipients) {
+      try {
+        const notificationId = deriveNotificationId(
           tenantId,
-          actorId: "system",
-          actorType: "system",
-          resourceType: "ticket",
-          resourceId: instanceId,
-          action: "notification.channel_failed",
-          metadata: { channel, errorSummary: channelFailure },
-        });
-        notificationDispatchTotal.add(1, {
+          instanceId,
+          severity,
           channel,
-          outcome: "channel_failed",
-        });
-        notificationDispatchDurationSeconds.record(channelSeconds, { channel });
-      } else {
-        channelResults[channel] = "ok";
-        notificationDispatchTotal.add(1, { channel, outcome: "ok" });
-        notificationDispatchDurationSeconds.record(channelSeconds, { channel });
+          recipientId,
+        );
+
+        await db
+          .insert(notifications)
+          .values({
+            id: notificationId,
+            tenantId,
+            type: "ticket.severity_notification",
+            channel,
+            title: `Ticket severity: ${severity}`,
+            body: `A ticket was set to ${severity} severity and requires attention.`,
+            link,
+          })
+          .onConflictDoNothing();
+
+        await db
+          .insert(notificationRecipients)
+          .values({
+            notificationId,
+            tenantId,
+            userId: recipientId,
+          })
+          .onConflictDoNothing();
+
+        if (outboundEnabled) {
+          await requestOutboundHandoff(db, tenantId, notificationId);
+        }
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        channelFailure ??= message.slice(0, 200);
+        logger.warn(
+          { tenantId, instanceId, channel, recipientId },
+          "Automation: dispatch_severity_notification recipient insert failed",
+        );
+        // continue — do not abort remaining recipients on this channel
       }
     }
-  } finally {
-    await outboundQueue?.close();
+
+    // Measured before the failure audit write, so an ok and a failed channel
+    // are timed over the same work.
+    const channelSeconds = (performance.now() - channelStartedAt) / 1000;
+
+    if (channelFailure) {
+      channelResults[channel] = "failed";
+      await writeAuditEntry(db, {
+        tenantId,
+        actorId: "system",
+        actorType: "system",
+        resourceType: "ticket",
+        resourceId: instanceId,
+        action: "notification.channel_failed",
+        metadata: { channel, errorSummary: channelFailure },
+      });
+      notificationDispatchTotal.add(1, {
+        channel,
+        outcome: "channel_failed",
+      });
+      notificationDispatchDurationSeconds.record(channelSeconds, { channel });
+    } else {
+      channelResults[channel] = "ok";
+      notificationDispatchTotal.add(1, { channel, outcome: "ok" });
+      notificationDispatchDurationSeconds.record(channelSeconds, { channel });
+    }
   }
 
   // PR #600 review (Vijit, M1) -- record channel outcomes so an operator
