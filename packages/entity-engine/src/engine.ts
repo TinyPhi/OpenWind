@@ -23,6 +23,7 @@ import {
   isUniqueViolation,
 } from "@platform/db";
 import { logger } from "@platform/logger";
+import { lockStateForEntry } from "./state-locks.js";
 import {
   lockedWorkflowIds,
   isStateWriteLocked,
@@ -546,6 +547,20 @@ export async function createEntity(
     currentState = currentState ?? "initial";
   }
 
+  if (
+    input.workflowId &&
+    currentState !== "initial" &&
+    !(await lockStateForEntry(db, tenantId, input.workflowId, currentState))
+  ) {
+    throw new ValidationError([
+      {
+        field: "currentState",
+        code: "invalid",
+        message: `State '${currentState}' was just removed from the workflow`,
+      },
+    ]);
+  }
+
   // Line-items tables: validated, given row ids and a first revision (ADR-026). A no-op for a type
   // with no such field.
   const lineItemsWrite = prepareLineItemsOnCreate(
@@ -962,6 +977,15 @@ export async function updateEntity(
             },
           ]);
         }
+        // #1694: a workflow may declare a step under one of these names.
+        if (existing.workflowId) {
+          await lockStateForEntry(
+            db,
+            tenantId,
+            existing.workflowId,
+            input.currentState,
+          );
+        }
         await assertDirectStateWriteAllowed(
           db,
           tenantId,
@@ -989,7 +1013,15 @@ export async function updateEntity(
             ),
           );
         const validStates = states.map((s) => s.name);
-        if (!validStates.includes(input.currentState)) {
+        if (
+          !validStates.includes(input.currentState) ||
+          !(await lockStateForEntry(
+            db,
+            tenantId,
+            existing.workflowId,
+            input.currentState,
+          ))
+        ) {
           throw new ValidationError([
             {
               field: "currentState",
@@ -1275,6 +1307,15 @@ export async function updateEntity(
             },
           ]);
         }
+        // #1694: a workflow may declare a step under one of these names.
+        if (existing.workflowId) {
+          await lockStateForEntry(
+            db,
+            tenantId,
+            existing.workflowId,
+            input.currentState,
+          );
+        }
         await assertDirectStateWriteAllowed(
           db,
           tenantId,
@@ -1302,7 +1343,15 @@ export async function updateEntity(
             ),
           );
         const validStates = states.map((s) => s.name);
-        if (!validStates.includes(input.currentState)) {
+        if (
+          !validStates.includes(input.currentState) ||
+          !(await lockStateForEntry(
+            db,
+            tenantId,
+            existing.workflowId,
+            input.currentState,
+          ))
+        ) {
           throw new ValidationError([
             {
               field: "currentState",
@@ -2389,6 +2438,19 @@ export async function bulkCreateEntities(
       tenantId,
       input.workflowId,
     );
+    if (
+      input.workflowId &&
+      initialState !== "initial" &&
+      !(await lockStateForEntry(db, tenantId, input.workflowId, initialState))
+    ) {
+      throw new ValidationError([
+        {
+          field: "currentState",
+          code: "invalid",
+          message: `State '${initialState}' was just removed from the workflow`,
+        },
+      ]);
+    }
 
     toInsert.push({
       entityTypeId: input.entityTypeId,
@@ -3156,6 +3218,10 @@ export async function bulkSetState(
         });
         continue;
       }
+      // #1694: a workflow may declare a step under one of these names.
+      if (childWorkflowId) {
+        await lockStateForEntry(db, tenantId, childWorkflowId, item.state);
+      }
       stateValidatedItems.push(item);
       continue;
     }
@@ -3172,7 +3238,11 @@ export async function bulkSetState(
       });
       continue;
     }
-    if (workflowId && !statesByWorkflow.get(workflowId)?.has(item.state)) {
+    if (
+      workflowId &&
+      (!statesByWorkflow.get(workflowId)?.has(item.state) ||
+        !(await lockStateForEntry(db, tenantId, workflowId, item.state)))
+    ) {
       errors.push({
         index: item.originalIndex,
         id: item.id,
@@ -3363,6 +3433,9 @@ export async function setEntityState(
       state,
       true,
     );
+    if (existing.workflowId) {
+      await lockStateForEntry(db, tenantId, existing.workflowId, state);
+    }
   } else if (existing.workflowId) {
     await assertDirectStateWriteAllowed(
       db,
@@ -3382,7 +3455,10 @@ export async function setEntityState(
         ),
       );
     const validStates = states.map((s) => s.name);
-    if (!validStates.includes(state)) {
+    if (
+      !validStates.includes(state) ||
+      !(await lockStateForEntry(db, tenantId, existing.workflowId, state))
+    ) {
       throw new ValidationError([
         {
           field: "state",

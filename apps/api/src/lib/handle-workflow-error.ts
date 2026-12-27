@@ -75,7 +75,25 @@ export function handleWorkflowError(c: Context, err: unknown): Response {
           409,
         ) as Response;
 
-      case "WORKFLOW_STATE_IN_USE":
+      case "WORKFLOW_STATE_IN_USE": {
+        // Only callers past the workflow-admin and segregation-of-duties gates reach this.
+        const occupied = err.meta?.["occupied"] as
+          | { name: string; count: number }[]
+          | undefined;
+        if (occupied) {
+          return c.json(
+            {
+              error: err.code,
+              message: `Cannot delete: work items are still in ${occupied
+                .map((o) => `"${o.name}" (${o.count})`)
+                .join(
+                  ", ",
+                )}. Deleted items count, because they can be restored.`,
+              meta: { occupied },
+            },
+            409,
+          ) as Response;
+        }
         return c.json(
           {
             error: err.code,
@@ -84,6 +102,7 @@ export function handleWorkflowError(c: Context, err: unknown): Response {
           },
           409,
         ) as Response;
+      }
 
       case "ENTITY_TYPE_ALREADY_GOVERNED":
         return c.json(

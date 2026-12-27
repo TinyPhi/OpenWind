@@ -36,6 +36,7 @@ export {
   assertWorkflowOwned,
   assertStateNotNamedByRule,
   assertStatesNotOccupied,
+  lockStatesForDelete,
   assertServicePermittedValid,
 } from "./workflow-crud.js";
 export {

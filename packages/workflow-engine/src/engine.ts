@@ -14,7 +14,11 @@ import {
 import { redactMetadata, buildSensitivityMap } from "./redact.js";
 import { logger } from "@platform/logger";
 import { WorkflowError } from "./errors.js";
-import { fillStatus, loadFillContext } from "@platform/entity-engine";
+import {
+  fillStatus,
+  loadFillContext,
+  lockStateForEntry,
+} from "@platform/entity-engine";
 import {
   evaluateConditionTree,
   explainConditionTree,
@@ -178,6 +182,26 @@ interface StateChange {
  * schedule the one being entered. Everything runs in the caller's transaction and the caller
  * must already hold the instance lock.
  */
+async function isNamedByTransition(
+  db: DbOrTx,
+  tenantId: string,
+  workflowId: string,
+  stateName: string,
+): Promise<boolean> {
+  const [row] = await db
+    .select({ id: workflowTransitions.id })
+    .from(workflowTransitions)
+    .where(
+      and(
+        eq(workflowTransitions.tenantId, tenantId),
+        eq(workflowTransitions.workflowId, workflowId),
+        eq(workflowTransitions.toState, stateName),
+      ),
+    )
+    .limit(1);
+  return row !== undefined;
+}
+
 async function commitStateChange(
   db: DbOrTx,
   tenantId: string,
@@ -186,6 +210,28 @@ async function commitStateChange(
 ): Promise<WorkflowEvent> {
   const { transitionEventId, triggeredBy } = change;
   const occurredAt = new Date();
+
+  // #1694: keeps the step from being deleted under this item. A transition may name a step that was
+  // never declared, which is let through; deleting a step requires that no transition points at it.
+  if (
+    !(await lockStateForEntry(
+      db,
+      tenantId,
+      instance.workflowId,
+      change.toState,
+    )) &&
+    !(await isNamedByTransition(
+      db,
+      tenantId,
+      instance.workflowId,
+      change.toState,
+    ))
+  ) {
+    throw new WorkflowError("TRANSITION_NOT_AVAILABLE", {
+      instanceId: instance.id,
+      toState: change.toState,
+    });
+  }
 
   // 8–9. Update state + append event + write outbox — all in the caller's transaction
   // (caller wraps in withTenantContext which provides a transaction)
