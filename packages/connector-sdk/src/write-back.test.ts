@@ -8,7 +8,9 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { z } from "zod";
 import {
   WRITE_BACK_ALLOWED_FIELDS,
+  WRITE_BACK_MAX_LINK_LENGTH,
   WRITE_BACK_MAX_NOTE_LENGTH,
+  WRITE_BACK_MAX_STATE_LENGTH,
   WriteBackPayloadSchema,
   assertWriteBackOutputSchema,
 } from "./write-back.js";
@@ -137,6 +139,44 @@ describe("WriteBackPayloadSchema", () => {
       WriteBackPayloadSchema.safeParse({ ...VALID_PAYLOAD, sequence: 1.5 })
         .success,
     ).toBe(false);
+    expect(
+      WriteBackPayloadSchema.safeParse({
+        ...VALID_PAYLOAD,
+        sequence: Number.NaN,
+      }).success,
+    ).toBe(false);
+    expect(
+      WriteBackPayloadSchema.safeParse({
+        ...VALID_PAYLOAD,
+        sequence: Number.POSITIVE_INFINITY,
+      }).success,
+    ).toBe(false);
+  });
+
+  it("rejects empty or overlong state and overlong link values", () => {
+    expect(
+      WriteBackPayloadSchema.safeParse({ ...VALID_PAYLOAD, state: "" }).success,
+    ).toBe(false);
+    expect(
+      WriteBackPayloadSchema.safeParse({
+        ...VALID_PAYLOAD,
+        state: "s".repeat(WRITE_BACK_MAX_STATE_LENGTH + 1),
+      }).success,
+    ).toBe(false);
+    const overlongLink = `https://openwind.example.com/${"a".repeat(WRITE_BACK_MAX_LINK_LENGTH)}`;
+    expect(
+      WriteBackPayloadSchema.safeParse({
+        ...VALID_PAYLOAD,
+        link: overlongLink,
+      }).success,
+    ).toBe(false);
+  });
+
+  it("rejects an own __proto__ key parsed from JSON", () => {
+    const parsed: unknown = JSON.parse(
+      '{"state":"Open","link":"https://openwind.example.com/w/1","sequence":1,"__proto__":{"polluted":true}}',
+    );
+    expect(WriteBackPayloadSchema.safeParse(parsed).success).toBe(false);
   });
 });
 
@@ -206,6 +246,46 @@ describe("assertWriteBackOutputSchema / registerConnector", () => {
     expect(() => registerConnector(catchallDef)).toThrow(
       /must not allow unknown keys/,
     );
+
+    const looseDef = makeConnector([
+      makeWriteBackAction(
+        z.looseObject({
+          state: z.string(),
+          link: z.string(),
+          sequence: z.number(),
+        }),
+      ),
+    ]);
+    expect(() => registerConnector(looseDef)).toThrow(
+      /must not allow unknown keys/,
+    );
+  });
+
+  it("leaves the registry unchanged when a later action fails write-back validation", () => {
+    const definition = makeConnector([
+      makeWriteBackAction(
+        z.object({
+          state: z.string(),
+          link: z.string(),
+          sequence: z.number(),
+        }),
+        "valid-first",
+      ),
+      makeWriteBackAction(
+        z.object({
+          state: z.string(),
+          link: z.string(),
+          sequence: z.number(),
+          secretDomainField: z.string(),
+        }),
+        "invalid-second",
+      ),
+    ]);
+
+    expect(() => registerConnector(definition)).toThrow(
+      /disallowed field\(s\): secretDomainField/,
+    );
+    expect(getConnectorDefinition("crm-write-back")).toBeUndefined();
   });
 
   it("refuses registration when a write-back action output schema is not a z.object()", () => {
@@ -281,6 +361,19 @@ describe("validateActionOutput with kind=write_back", () => {
       ...VALID_PAYLOAD,
       note: "a".repeat(WRITE_BACK_MAX_NOTE_LENGTH + 1),
     });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.reason).toMatch(
+        /write-back payload failed contract validation/,
+      );
+    }
+  });
+
+  it("rejects a write-back payload with an own __proto__ key parsed from JSON", () => {
+    const parsed: unknown = JSON.parse(
+      '{"state":"Open","link":"https://openwind.example.com/w/1","sequence":1,"__proto__":{"polluted":true}}',
+    );
+    const result = validateActionOutput(writeBackAction, parsed);
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.reason).toMatch(
