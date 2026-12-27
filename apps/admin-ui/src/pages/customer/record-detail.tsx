@@ -1167,6 +1167,23 @@ const TERMINAL_SCAN_STATUSES = new Set([
   "unscanned",
 ]);
 
+// The most rows the children and relations lists return in one page.
+const LIST_PAGE_SIZE = 100;
+
+/** Reads a cursor-paginated list to its end, so counts and progress cover every row. */
+async function fetchAllPages<T>(url: string): Promise<T[]> {
+  const all: T[] = [];
+  let cursor: string | null | undefined;
+  do {
+    const res = (await fetchWithAuth(
+      `${url}${url.includes("?") ? "&" : "?"}limit=${LIST_PAGE_SIZE}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+    )) as { data?: T[]; nextCursor?: string | null };
+    all.push(...(res.data ?? []));
+    cursor = res.nextCursor;
+  } while (cursor);
+  return all;
+}
+
 /**
  * Poll GET /files/:id/status until the AV scan reaches a terminal state.
  * POST /entities/:id/attachments (which writes the file_attached history
@@ -2345,11 +2362,11 @@ function RecordDetailPage(): React.ReactElement {
     if (!targetId) return;
     setChildrenLoading(true);
     try {
-      const res = await fetchWithAuth(
+      const rows = await fetchAllPages<ChildInstance>(
         `${API_URL}/entities/${targetId}/children`,
-      ).catch(() => ({ data: [] }));
+      ).catch(() => []);
       if (activeTicketIdRef.current === targetId) {
-        setChildren((res as { data: ChildInstance[] }).data);
+        setChildren(rows);
       }
     } finally {
       if (activeTicketIdRef.current === targetId) {
@@ -2394,26 +2411,20 @@ function RecordDetailPage(): React.ReactElement {
     if (!id) return;
     setLinkedTicketsLoading(true);
     try {
-      const [refs, refBy] = await Promise.all([
-        fetchWithAuth(
-          `${API_URL}/entities/${id}/relations?relationType=references&direction=from`,
-        ).catch(() => ({ data: [] })),
-        fetchWithAuth(
-          `${API_URL}/entities/${id}/relations?relationType=referenced_by&direction=from`,
-        ).catch(() => ({ data: [] })),
-      ]);
-      const rows = [
-        ...(
-          refs as {
-            data: { id: string; toInstanceId: string; createdAt: string }[];
-          }
-        ).data,
-        ...(
-          refBy as {
-            data: { id: string; toInstanceId: string; createdAt: string }[];
-          }
-        ).data,
-      ];
+      type RelationRow = {
+        id: string;
+        toInstanceId: string;
+        createdAt: string;
+      };
+      const rows = (
+        await Promise.all(
+          ["references", "referenced_by"].map((relationType) =>
+            fetchAllPages<RelationRow>(
+              `${API_URL}/entities/${id}/relations?relationType=${relationType}&direction=from`,
+            ).catch(() => []),
+          ),
+        )
+      ).flat();
 
       const workflowNameCache = new Map<string, string | null>();
       const resolved = await Promise.all(
