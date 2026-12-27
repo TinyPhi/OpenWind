@@ -25,6 +25,7 @@ import {
   toWorkflowSlug,
   relativeTime,
 } from "../../lib/format.js";
+import { BoardStepDialog } from "../../components/board-step-dialog.js";
 import { TransitionModal } from "../../components/transition-modal.js";
 import { useDebouncedCallback } from "../../hooks/use-debounce.js";
 import {
@@ -796,6 +797,12 @@ export function WorkflowRecords(): React.ReactElement {
 
   const [colOrder, setColOrder] = useState<string[]>([]);
 
+  // A dropped card whose step needs a file (ADR-033): asked for in its own dialog.
+  const [fileStep, setFileStep] = useState<{
+    recordId: string;
+    toStateName: string;
+    transition: Transition;
+  } | null>(null);
   const [pendingDrop, setPendingDrop] = useState<{
     recordId: string;
     toStateName: string;
@@ -1253,7 +1260,17 @@ export function WorkflowRecords(): React.ReactElement {
       // A step that needs a file or a table is taken on the record page, where the file picker and the
       // "What to do next" answer are; the small move dialog here cannot attach a file to the record.
       if (needsRecordPage(transition.requiresFields, fields)) {
-        setTransError(t("nextSteps.boardNeedsRecord"));
+        // A file step opens its own dialog; a line-items table still needs the record page's editor.
+        const needsTable = transition.requiresFields.some(
+          (name) =>
+            fields.find((f) => f.name === name)?.fieldType === "line_items",
+        );
+        if (needsTable) {
+          setTransError(t("nextSteps.boardNeedsRecord"));
+          return;
+        }
+        setTransError(null);
+        setFileStep({ recordId, toStateName, transition });
         return;
       }
 
@@ -1272,6 +1289,18 @@ export function WorkflowRecords(): React.ReactElement {
     },
     [records, permittedTransitions, executeTransitionDrop, fields, t],
   );
+
+  // Each callback names its own step: a slow earlier drop must not close or rewrite a later one.
+  function patchRecord(
+    recordId: string,
+    patch: (r: EntityInstance) => EntityInstance,
+  ): void {
+    setRecords((prev) => prev.map((r) => (r.id === recordId ? patch(r) : r)));
+  }
+
+  function closeFileStep(step: NonNullable<typeof fileStep>): void {
+    setFileStep((current) => (current === step ? null : current));
+  }
 
   function handleModalConfirm(
     comment: string,
@@ -1351,6 +1380,30 @@ export function WorkflowRecords(): React.ReactElement {
   return (
     <div className="kb-page">
       {/* Transition modal */}
+      {fileStep && (
+        <BoardStepDialog
+          key={`${fileStep.recordId}:${fileStep.transition.id}`}
+          recordId={fileStep.recordId}
+          transitionId={fileStep.transition.id}
+          fieldDefs={fields.map((f) => ({ ...f, isRequired: true }))}
+          moduleSlug={typeSlug || "unknown"}
+          onSaved={(values) =>
+            patchRecord(fileStep.recordId, (r) => ({
+              ...r,
+              fields: { ...r.fields, ...values },
+            }))
+          }
+          onTaken={() => {
+            patchRecord(fileStep.recordId, (r) => ({
+              ...r,
+              currentState: fileStep.toStateName,
+            }));
+            closeFileStep(fileStep);
+          }}
+          onClose={() => closeFileStep(fileStep)}
+          onMessage={setTransError}
+        />
+      )}
       <TransitionModal
         open={pendingDrop !== null && pendingRecord !== null}
         record={pendingRecord ?? { fields: {} }}

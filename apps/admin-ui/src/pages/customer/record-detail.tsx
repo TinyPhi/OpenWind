@@ -4972,7 +4972,12 @@ export function CustomerRecordDetail(): React.ReactElement {
                     )}
                   </div>
                   {/* ── Labels ─────────────────────────── */}
-                  {!isChildTicket && id && <TicketLabelsPanel ticketId={id} />}
+                  {!isChildTicket && id && (
+                    <TicketLabelsPanel
+                      ticketId={id}
+                      canManage={isAdminOrAgent}
+                    />
+                  )}
                   {/* ── Attachments ─────────────────────────── */}
                   <div className="rcd-expand-attachments">
                     <div className="rcd-expand-attachments-hdr">

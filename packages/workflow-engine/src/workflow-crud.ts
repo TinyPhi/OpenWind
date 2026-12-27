@@ -908,21 +908,11 @@ export async function deleteWorkflowState(
 
   if (ref) throw new WorkflowError("WORKFLOW_STATE_IN_USE", { stateId });
 
-  // Block if any live entity instance currently sits in this state (#301) —
+  // Block if any entity instance currently sits in this state (#301, #1661) —
   // currentState has no FK to workflow_states, so this is the only guard.
-  const [occupant] = await db
-    .select({ id: entityInstances.id })
-    .from(entityInstances)
-    .where(
-      and(
-        eq(entityInstances.workflowId, workflowId),
-        eq(entityInstances.tenantId, tenantId),
-        eq(entityInstances.currentState, state.name),
-      ),
-    )
-    .limit(1);
-
-  if (occupant) throw new WorkflowError("WORKFLOW_STATE_IN_USE", { stateId });
+  await assertStatesNotOccupied(db, tenantId, workflowId, [state.name], {
+    stateId,
+  });
 
   await db
     .delete(workflowStates)
@@ -965,6 +955,38 @@ async function assertRuleStatesExist(
   const unknown = [...new Set(named)].filter((n) => !known.has(n));
   if (unknown.length > 0) {
     throw new WorkflowError("WORKFLOW_CONDITION_STATE_UNKNOWN", { unknown });
+  }
+}
+
+/**
+ * Refuses deleting any step name that still has an entity instance in it (#301, #1661).
+ * `current_state` has no FK to `workflow_states`, so deleting an occupied step permanently
+ * orphans those items and leaves migration 0192's `closed_at` stale. Soft-deleted rows are
+ * intentionally included because `restoreEntity` can restore them back into `current_state`.
+ */
+export async function assertStatesNotOccupied(
+  db: DbOrTx,
+  tenantId: string,
+  workflowId: string,
+  stateNames: ReadonlyArray<string>,
+  meta?: Record<string, unknown>,
+): Promise<void> {
+  if (stateNames.length === 0) return;
+  const uniqueNames = [...new Set(stateNames)];
+  const [occupant] = await db
+    .select({ id: entityInstances.id })
+    .from(entityInstances)
+    .where(
+      and(
+        eq(entityInstances.workflowId, workflowId),
+        eq(entityInstances.tenantId, tenantId),
+        inArray(entityInstances.currentState, uniqueNames),
+      ),
+    )
+    .limit(1);
+
+  if (occupant) {
+    throw new WorkflowError("WORKFLOW_STATE_IN_USE", meta);
   }
 }
 
