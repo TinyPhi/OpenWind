@@ -22,7 +22,7 @@ import {
  * to tenant-installed external endpoints (integration contract T21, #1599,
  * docs/specs/outbound-personal-data-register.md).
  *
- * RLS is enabled AND forced (migration 0194). app_user has SELECT, INSERT, and
+ * RLS is enabled AND forced (migration 0195). app_user has SELECT, INSERT, and
  * column-scoped UPDATE only (retire columns + created_by for erasure redaction) —
  * no DELETE. Tenant purge deletes via tenant_purge_role in withTenantPurgeContext.
  * A trigger enforces identity redaction and retired-row immutability.

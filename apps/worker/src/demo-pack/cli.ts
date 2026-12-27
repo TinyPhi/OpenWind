@@ -20,6 +20,7 @@ import {
 } from "./apply.js";
 import { installedModuleSlugs } from "../installed-modules.js";
 import { grantPersonaRoles, type GrantOutcome } from "./grant-roles.js";
+import { listStalePackOwners, reassignPackOwner } from "./owner-reassign.js";
 import { verifyPack } from "./verify.js";
 import { PackApplyError } from "./apply-config.js";
 import {
@@ -35,10 +36,11 @@ function out(line: string): void {
 }
 
 interface Args {
-  command: "validate" | "apply" | "verify";
-  packId: string;
+  command: "validate" | "apply" | "verify" | "stale-owners" | "reassign-owner";
+  packId?: string | undefined;
   tenantId?: string | undefined;
   ownerUserId?: string | undefined;
+  toUserId?: string | undefined;
   actorSub?: string | undefined;
   dryRun: boolean;
   personas: Record<string, string>;
@@ -54,18 +56,35 @@ function usage(): never {
       "  demo:apply <pack-id> --tenant <uuid> [--persona <id>=<userId> ...] [--wipe] [--grant-roles]",
       "  demo:apply <pack-id> --tenant <uuid> --owner <userId> --actor <sub/email> [--dry-run]   (solution mode)",
       "  demo:verify <pack-id> --tenant <uuid>",
+      "  demo:stale-owners --tenant <uuid> [--pack <pack-id>]",
+      "  demo:reassign-owner <pack-id> --tenant <uuid> --to <userId> --actor <sub/email> [--dry-run]",
     ].join("\n"),
   );
   process.exit(2);
 }
 
 function parseArgs(argv: string[]): Args {
-  const [command, packId, ...rest] = argv;
+  const [command, maybePackId, ...restFromPack] = argv;
   if (
-    (command !== "validate" && command !== "apply" && command !== "verify") ||
-    !packId
-  )
+    command !== "validate" &&
+    command !== "apply" &&
+    command !== "verify" &&
+    command !== "stale-owners" &&
+    command !== "reassign-owner"
+  ) {
     usage();
+  }
+  const hasPositionalPack = command !== "stale-owners";
+  const packId =
+    hasPositionalPack && maybePackId && !maybePackId.startsWith("--")
+      ? maybePackId
+      : undefined;
+  if (hasPositionalPack && !packId) usage();
+  const rest = hasPositionalPack
+    ? restFromPack
+    : maybePackId
+      ? [maybePackId, ...restFromPack]
+      : [];
   const args: Args = {
     command,
     packId,
@@ -77,7 +96,10 @@ function parseArgs(argv: string[]): Args {
   for (let i = 0; i < rest.length; i++) {
     const flag = rest[i];
     if (flag === "--tenant") args.tenantId = rest[++i];
+    else if (flag === "--pack" && command === "stale-owners")
+      args.packId = rest[++i];
     else if (flag === "--owner") args.ownerUserId = rest[++i];
+    else if (flag === "--to") args.toUserId = rest[++i];
     else if (flag === "--actor") args.actorSub = rest[++i];
     else if (flag === "--dry-run") args.dryRun = true;
     else if (flag === "--persona") {
@@ -214,7 +236,60 @@ function printResult(result: ApplyResult): void {
 
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
-  const dir = resolvePackDir(env.DEMO_PACKS_DIR, args.packId);
+  if (args.command === "stale-owners") {
+    const tenantId = args.tenantId as string; // parseArgs requires --tenant
+    const report = await listStalePackOwners({
+      tenantId,
+      ...(args.packId ? { packId: args.packId } : {}),
+    });
+    if (report.staleRows.length === 0) {
+      out(
+        `No stale pack owners found for tenant ${tenantId}${args.packId ? ` (pack ${args.packId})` : ""}.`,
+      );
+      return;
+    }
+    out(
+      `Found ${report.staleRows.length} pack-managed schedule rule(s) with stale owners for tenant ${tenantId}:`,
+    );
+    for (const row of report.staleRows) {
+      out(
+        `  [${row.packId}] ${row.kind}: ${row.name} (${row.ruleId}) — owner=${row.currentOwner} reason=${row.reason}${row.assignedToMatchesOwner ? " (template.assignedTo matches)" : ""}`,
+      );
+    }
+    process.exitCode = 1;
+    return;
+  }
+
+  if (args.command === "reassign-owner") {
+    const tenantId = args.tenantId as string; // parseArgs requires --tenant
+    const packId = args.packId as string; // parseArgs requires <pack-id>
+    if (!args.toUserId) {
+      throw new PackApplyError(["reassign-owner requires --to <userId>"]);
+    }
+    if (!args.actorSub) {
+      throw new PackApplyError(["reassign-owner requires --actor <sub/email>"]);
+    }
+    const result = await reassignPackOwner({
+      tenantId,
+      packId,
+      toUserId: args.toUserId,
+      actorSub: args.actorSub,
+      dryRun: args.dryRun,
+    });
+    const verb = result.dryRun ? "Dry-run reassign for" : "Reassigned";
+    out(
+      `${verb} ${result.reassignedCount} schedule rule(s) in ${result.packId} for tenant ${result.tenantId} -> ${result.toUserId} (${result.assignedToUpdatedCount} template.assignedTo updated).`,
+    );
+    for (const r of result.rules) {
+      out(
+        `  ${r.name} (${r.ruleId}): ${r.fromOwner} (${r.reason}) -> ${result.toUserId}${r.updatedAssignedTo ? " [assignedTo updated]" : ""}${r.updatedHash ? " [hash updated]" : ""}`,
+      );
+    }
+    return;
+  }
+
+  const packId = args.packId as string; // parseArgs requires <pack-id> for validate/apply/verify
+  const dir = resolvePackDir(env.DEMO_PACKS_DIR, packId);
   const pack = await loadPack(dir);
 
   if (args.command === "validate") {

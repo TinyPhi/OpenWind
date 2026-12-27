@@ -2,7 +2,7 @@
 
 ## Done
 
-- Implemented migration `0194_outbound_data_register.sql` (+ `_journal.json`) with `outbound_data_register_entries`, `outbound_data_register_notices`, forced RLS, composite FKs (`ON DELETE SET NULL (column)`), partial unique index `outbound_data_register_one_active`, `REVOKE ALL` + column-scoped `app_user` grants, `tenant_purge_role` DELETE grants, allow-list identity/retired-row immutability trigger (copied from `0147`), `-- analytics: excluded (...)`, and widened `audit_log_action_check` (`data_register.entry_written`, `data_register.entry_retired`).
+- Implemented migration `0195_outbound_data_register.sql` (+ `_journal.json`) with `outbound_data_register_entries`, `outbound_data_register_notices`, forced RLS, composite FKs (`ON DELETE SET NULL (column)`), partial unique index `outbound_data_register_one_active`, `REVOKE ALL` + column-scoped `app_user` grants, `tenant_purge_role` DELETE grants, allow-list identity/retired-row immutability trigger (copied from `0147`), `-- analytics: excluded (...)`, and widened `audit_log_action_check` (`data_register.entry_written`, `data_register.entry_retired`).
 - Added Drizzle schema (`outbound-data-register.ts`), composite unique constraint on `connector_credentials(tenant_id, id)`, and code-owned category catalog (`outbound-data-catalog.ts`) exported from `@platform/db`.
 - Added `data_register.entry_written` and `data_register.entry_retired` to `@platform/audit` (`index.ts`, `outcome.ts`, `request-kind.ts`).
 - Implemented register service (`service.ts`), send-time coverage check & notice/include logic (`coverage.ts`), and RFC 4180 formula-neutralising CSV builder (`csv.ts`).

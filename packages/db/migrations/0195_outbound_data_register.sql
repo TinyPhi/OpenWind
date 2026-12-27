@@ -1,5 +1,5 @@
 -- ============================================================
--- Migration: 0194_outbound_data_register
+-- Migration: 0195_outbound_data_register
 -- Integration contract T21 (#1599, docs/specs/outbound-personal-data-register.md):
 -- per-tenant outbound personal-data register entries and notice markers.
 -- ============================================================
@@ -318,6 +318,7 @@ ALTER TABLE admin_audit_log ADD CONSTRAINT audit_log_action_check CHECK (
         'workflow.transition_removed', 'entity_field.added', 'entity_field.updated',
         'entity_field.removed', 'pack.applied',
         'workflow.transition_service_permitted_updated',
+        'pack.owner_reassigned',
         'data_register.entry_written', 'data_register.entry_retired'
     ])
 ) NOT VALID;

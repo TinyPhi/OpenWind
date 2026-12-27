@@ -141,6 +141,8 @@ const ALL_AUDIT_ACTIONS_EXHAUSTIVE: Record<AuditAction, true> = {
   "entity_field.removed": true,
   // #1474: applying a solution pack to a tenant; never a caller denial.
   "pack.applied": true,
+  // #1540: reassigning pack-managed schedule_rules to a new active admin; never a caller denial.
+  "pack.owner_reassigned": true,
   // #1599: recording or retiring an outbound personal-data register entry; never a denial.
   "data_register.entry_written": true,
   "data_register.entry_retired": true,
