@@ -62,7 +62,10 @@ const mockUpdateWhere = vi.fn(() => ({ returning: mockReturning }));
 const mockSet = vi.fn(() => ({ where: mockUpdateWhere }));
 const mockUpdate = vi.fn(() => ({ set: mockSet }));
 
-const mockSelectWhere = vi.fn(() => Promise.resolve(recipientRows));
+const mockSelectWhere = vi.fn(
+  (): Promise<Array<{ userId: string } | { outboundStatus: string }>> =>
+    Promise.resolve(recipientRows),
+);
 const mockServiceWhere = vi.fn((_cond: unknown) =>
   Promise.resolve(serviceRows),
 );
@@ -154,6 +157,7 @@ describe("notification outbound worker: de-dupe gate", () => {
     // The claim UPDATE's WHERE includes ne(outboundStatus, "sent") — a
     // notification already sent matches no rows, so .returning() is empty.
     claimedRows = [];
+    mockSelectWhere.mockResolvedValueOnce([{ outboundStatus: "sent" }]);
 
     await capturedProcessor?.({
       data: { notificationId: "n-1", tenantId: "t-1" },
@@ -169,6 +173,16 @@ describe("notification outbound worker: de-dupe gate", () => {
     await expect(
       capturedProcessor?.({ data: { notificationId: "n-1", tenantId: "t-1" } }),
     ).rejects.toThrow("not found");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("fails when the notification was saved between the claim and the check, so the job is retried", async () => {
+    claimedRows = [];
+    mockSelectWhere.mockResolvedValueOnce([{ outboundStatus: "pending" }]);
+
+    await expect(
+      capturedProcessor?.({ data: { notificationId: "n-1", tenantId: "t-1" } }),
+    ).rejects.toThrow("not claimed");
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

@@ -234,10 +234,11 @@ export const notificationOutboundWorker = new Worker<OutboundJobData>(
 
     if (claimed.length === 0) {
       // No claim means "already sent" or "not there yet": automation actions queue this job
-      // inside a transaction that may still be open. Fail in the second case, so BullMQ retries.
-      const existing = await withTenantContext(tenantId, (tx) =>
+      // inside a transaction that may still be open, or that commits between the claim and this
+      // read. Only "sent" is done; anything else fails, so BullMQ retries.
+      const [existing] = await withTenantContext(tenantId, (tx) =>
         tx
-          .select({ id: notifications.id })
+          .select({ outboundStatus: notifications.outboundStatus })
           .from(notifications)
           .where(
             and(
@@ -246,8 +247,11 @@ export const notificationOutboundWorker = new Worker<OutboundJobData>(
             ),
           ),
       );
-      if (existing.length === 0) {
+      if (!existing) {
         throw new Error("Notification not found (not committed yet?)");
+      }
+      if (existing.outboundStatus !== "sent") {
+        throw new Error("Notification not claimed (committed just now?)");
       }
       logger.info(
         { notificationId },
