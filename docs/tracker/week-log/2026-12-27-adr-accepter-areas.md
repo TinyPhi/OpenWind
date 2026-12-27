@@ -2,4 +2,5 @@
 
 ### Done
 
-- The ADR index names an accepter per area, split by the open issues assigned to PrabhuVijit (maintainer instruction).
+- The ADR index names an accepter per area. Security-relevant ADRs need both maintainers.
+- The split takes effect by PrabhuVijit's approval of #1690.

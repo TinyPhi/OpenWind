@@ -27,15 +27,18 @@ status and what amends it. Update it, including the routing table below, in the 
 
 ## Who accepts
 
-Each ADR has one accepter for it and its amendments; the other maintainer reviews. The split follows the open
-issues assigned to each of them on 2026-12-27.
+Each ADR has one accepter for it and its amendments, by area; the other maintainer reviews. This split takes effect
+when PrabhuVijit approves the pull request that adds it
+([#1690](https://github.com/TinyPhi/OpenWind/pull/1690)), which is the written acceptance.
 
-| Accepter    | ADRs                                        | From the open issues on                                                |
-| ----------- | ------------------------------------------- | ---------------------------------------------------------------------- |
-| PrabhuVijit | 009, 010, 012, 015, 016, 018, 031           | the integration contract, GDPR, on-call dispatch and AI usage metering |
-| abmish      | every other ADR in the index, and new areas | everything else                                                        |
+| Accepter    | Area                                                                               | ADRs today                        |
+| ----------- | ---------------------------------------------------------------------------------- | --------------------------------- |
+| PrabhuVijit | Integration and connectors, data protection, on-call and notification delivery, AI | 009, 010, 012, 015, 016, 018, 031 |
+| abmish      | Core engines, data model, tenancy, identity, modules and platform operations       | every other ADR in the index      |
 
-A new ADR goes to whoever is assigned its tracking issue. One that changes decisions in both rows needs both.
+**Security-relevant ADRs need both:** 001, 006, 007, 008, 009, 012, 013, 015, 019, 023 and 032. So does an ADR
+that changes decisions in both areas. A new ADR goes to the area it falls in, and needs both if it is
+security-relevant.
 
 ## Index
 
