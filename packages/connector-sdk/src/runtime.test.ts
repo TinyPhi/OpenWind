@@ -524,6 +524,44 @@ describe("createConnectorContext — Response construction", () => {
     expect(await res.json()).toEqual({ ok: true });
   });
 
+  it.each([204, 205, 304])(
+    "returns a Response with no body for status %i",
+    async (status) => {
+      const ctx = createConnectorContext(
+        "tenant-1",
+        baseDefinition({ type: "bearer", credentialKey: "accessToken" }),
+        { accessToken: "ciphertext-abc" },
+      );
+
+      const res = await callApiAndRespond(
+        ctx,
+        { method: "DELETE", url: "https://api.example.com/v1/x" },
+        { status },
+      );
+
+      expect(res.status).toBe(status);
+      expect(res.body).toBeNull();
+    },
+  );
+
+  it("rejects, rather than throwing in the listener, when the status is not one a Response accepts", async () => {
+    const ctx = createConnectorContext(
+      "tenant-1",
+      baseDefinition({ type: "bearer", credentialKey: "accessToken" }),
+      { accessToken: "ciphertext-abc" },
+    );
+
+    const outcome = callApiAndRespond(
+      ctx,
+      { method: "GET", url: "https://api.example.com/v1/x" },
+      { status: 999 },
+    );
+
+    await expect(outcome).rejects.toThrow(
+      /"test-connector": could not read the response \(status 999\)/,
+    );
+  });
+
   it("uses http (not https) request for a plain http:// URL", async () => {
     const ctx = createConnectorContext(
       "tenant-1",
