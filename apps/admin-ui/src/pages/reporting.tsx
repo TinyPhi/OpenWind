@@ -116,6 +116,8 @@ export const ReportingPage: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<DashboardKey>("tenant");
   const [failed, setFailed] = useState(false);
+  // This install runs no Superset, so there is nothing to retry or switch to.
+  const [turnedOff, setTurnedOff] = useState(false);
   const [loading, setLoading] = useState(true);
   // Retrying the same tab has to change something the effect depends on —
   // re-setting activeTab to its current value would not re-run it.
@@ -185,6 +187,7 @@ export const ReportingPage: React.FC = () => {
 
     setLoading(true);
     setFailed(false);
+    setTurnedOff(false);
     setEmbedHeight(viewportEmbedHeight());
 
     void (async () => {
@@ -300,10 +303,13 @@ export const ReportingPage: React.FC = () => {
           void embedded.unmount();
         };
         setLoading(false);
-      } catch {
+      } catch (err) {
         // The API already returns a flat error carrying no internal detail;
         // this shows our own sentence rather than surfacing anything from it.
         if (!cancelled) {
+          setTurnedOff(
+            (err as { code?: string } | null)?.code === "REPORTING_DISABLED",
+          );
           setFailed(true);
           setLoading(false);
         }
@@ -358,7 +364,7 @@ export const ReportingPage: React.FC = () => {
               ? t(tabs[0].labelKey)
               : t("reporting.title")}
           </h1>
-          {tabs.length > 1 && (
+          {tabs.length > 1 && !turnedOff && (
             <div style={{ display: "flex", gap: 8 }} role="tablist">
               {tabs.map((tab) => (
                 <button
@@ -387,7 +393,7 @@ export const ReportingPage: React.FC = () => {
           )}
         </div>
 
-        {isStaff && (
+        {isStaff && !turnedOff && (
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             {/* Info Hint with Tooltip */}
             <div
@@ -506,21 +512,29 @@ export const ReportingPage: React.FC = () => {
                 color: TOKENS.textMuted,
               }}
             >
-              <p style={{ margin: "0 0 12px" }}>{t("reporting.unavailable")}</p>
-              <button
-                type="button"
-                onClick={() => setRetryCount((n) => n + 1)}
-                style={{
-                  padding: "6px 14px",
-                  borderRadius: 6,
-                  border: `1px solid ${TOKENS.borderColor}`,
-                  background: "transparent",
-                  color: TOKENS.textPrimary,
-                  cursor: "pointer",
-                }}
-              >
-                {t("reporting.tryAgain")}
-              </button>
+              {turnedOff ? (
+                <p style={{ margin: 0 }}>{t("reporting.turnedOff")}</p>
+              ) : (
+                <>
+                  <p style={{ margin: "0 0 12px" }}>
+                    {t("reporting.unavailable")}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setRetryCount((n) => n + 1)}
+                    style={{
+                      padding: "6px 14px",
+                      borderRadius: 6,
+                      border: `1px solid ${TOKENS.borderColor}`,
+                      background: "transparent",
+                      color: TOKENS.textPrimary,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {t("reporting.tryAgain")}
+                  </button>
+                </>
+              )}
             </div>
           ) : (
             <div

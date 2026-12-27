@@ -1326,6 +1326,7 @@
     "exploreSupersetTitle": "Explore Detailed Report in Superset",
     "exploreReport": "Explore Detailed Report →",
     "unavailable": "Reporting is not available right now.",
+    "turnedOff": "Reporting is turned off on this OpenWind. Please contact your admin.",
     "tryAgain": "Try again"
   },
   "orgDirectory": {
