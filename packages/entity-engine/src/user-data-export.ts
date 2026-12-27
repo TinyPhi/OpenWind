@@ -48,6 +48,7 @@ import {
   teamMembers,
   teams,
   tenantMessagingCredentials,
+  tenantPackVersions,
   tenants,
   tenantUsers,
   ticketAlerts,
@@ -519,6 +520,14 @@ function buildSectionList(): readonly SectionSpec[] {
       ],
       userColumns: [{ key: "triggeredBy" }],
       orderBy: "id",
+    },
+    {
+      // Not rowHashes: a fingerprint of the pack's configuration, not data about the person.
+      name: "tenantPackVersions",
+      table: tenantPackVersions,
+      keys: ["packId", "appliedVersion", "appliedAt", "appliedBy"],
+      userColumns: [{ key: "appliedBy" }],
+      orderBy: "packId",
     },
   ];
 }
