@@ -21,6 +21,7 @@ const NOW = new Date("2026-10-15T00:00:00Z");
 beforeEach(() => {
   vi.clearAllMocks();
   for (const k of Object.keys(mockEnv)) delete mockEnv[k];
+  mockEnv["IDENTITY_PROVIDER"] = "zitadel";
 });
 
 describe("parseMachineKeyRef", () => {
