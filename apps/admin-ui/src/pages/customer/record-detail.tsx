@@ -1171,17 +1171,21 @@ const TERMINAL_SCAN_STATUSES = new Set([
 const LIST_PAGE_SIZE = 100;
 
 /** Reads a cursor-paginated list to its end, so counts and progress cover every row. */
-async function fetchAllPages<T>(url: string): Promise<T[]> {
-  const all: T[] = [];
+async function fetchAllPages<T extends { id: string }>(
+  url: string,
+): Promise<T[]> {
+  // Keyed by id: a cursor holds milliseconds, so the API can list its last row again on the next page.
+  const rows = new Map<string, T>();
   let cursor: string | null | undefined;
   do {
     const res = (await fetchWithAuth(
       `${url}${url.includes("?") ? "&" : "?"}limit=${LIST_PAGE_SIZE}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
     )) as { data?: T[]; nextCursor?: string | null };
-    all.push(...(res.data ?? []));
+    for (const row of res.data ?? []) rows.set(row.id, row);
+    if (res.nextCursor === cursor) break; // no progress: do not ask for the same page forever
     cursor = res.nextCursor;
   } while (cursor);
-  return all;
+  return [...rows.values()];
 }
 
 /**

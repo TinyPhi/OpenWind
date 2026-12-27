@@ -70,11 +70,15 @@ function ticket(id: string, currentState: string | null = null): unknown {
   };
 }
 
-/** Pages like the API: 50 rows unless asked for more, 100 at most, with a cursor while rows remain. */
+/**
+ * Pages like the API: 50 rows unless asked for more, 100 at most, with a cursor while rows remain, and the
+ * cursor's own row listed again first.
+ */
 function page(rows: unknown[], params: URLSearchParams): unknown {
   const limit = Number(params.get("limit") ?? 50);
   if (limit > 100) throw new Error("limit over the API's maximum");
-  const start = Number(params.get("cursor") ?? 0);
+  const cursor = Number(params.get("cursor") ?? 0);
+  const start = Math.max(cursor - 1, 0);
   const end = start + limit;
   return {
     data: rows.slice(start, end),

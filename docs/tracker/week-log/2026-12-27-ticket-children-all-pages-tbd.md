@@ -9,6 +9,7 @@
 - The children and relations lists return 50 rows unless asked for more, and the ticket page never asked. A ticket with
   more showed only the first 50, and the closed/total progress counted only those. A workflow may allow 100 sub-tasks.
 - The page now asks for 100 at a time (the API's maximum) and follows the cursor to the end.
+- A row the API lists again on the next page is shown once.
 
 ### Good to know
 
