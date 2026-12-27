@@ -30,7 +30,7 @@ calculations in OpenWind (ADR-031).
 | permissions      | **admin-only** (`requireAuth()`, `requireRole("admin")`) — owner decision 2026-12-26                                                                                                                                                                                     |
 | formats (v1)     | CSV (UTF-8) and `.xlsx` (reusing `exceljs`, already in `apps/api/package.json`). **Macros (`.xlsm`), formulas/DDE execution, and arbitrary XML external entities are refused.**                                                                                          |
 | identity         | caller selects a `registered_services` row in their tenant; `sourceSystem` comes strictly from that service's `source_slug` — **never** from a CSV/sheet column. A service with `source_slug IS NULL` is refused with `422 SOURCE_NOT_REGISTERED` (matching contract R1) |
-| config & limits  | `IMPORT_MAX_FILE_BYTES`, `IMPORT_MAX_ROWS`, `IMPORT_BATCH_SIZE`, `IMPORT_RETENTION_DAYS` read exclusively from `@platform/config` (no `process.env`, no hardcoded secrets)                                                                                               |
+| config & limits  | `IMPORT_MAX_FILE_BYTES`, `IMPORT_MAX_UNCOMPRESSED_BYTES` (`.xlsx` zip-bomb cap, enforced before/during decompression), `IMPORT_MAX_ROWS`, `IMPORT_BATCH_SIZE`, `IMPORT_RETENTION_DAYS` read exclusively from `@platform/config` (no `process.env`, no hardcoded secrets) |
 | file storage     | uploaded bytes stored via `@platform/files` (tenant-scoped local disk + ClamAV scan). Storage directory is never served directly; downloads stream after tenant + admin check                                                                                            |
 | tenant isolation | two-layer mandatory: explicit `WHERE tenant_id = ?` + `withTenantContext` (`SET LOCAL ROLE app_user`). Cross-tenant lookups return `404`                                                                                                                                 |
 | out of scope     | parallel approval (`#65`), live Google Sheets / O365 OAuth polling, domain formulas or calculations (ADR-031), agent-role imports                                                                                                                                        |
@@ -107,9 +107,10 @@ SOURCE_NOT_REGISTERED`), stores via `@platform/files` (AV scan queued), creates 
 - **R2 (T14 parity — no bypass):** Every imported row obeys R1–R5, R11, R12, R14, and R15.
   `sourceSystem` is never taken from a sheet column.
 - **R3 (Dry-run safety):** Preview performs zero writes to `entity_instances` or `workflow_events`.
-- **R4 (Parser hardening):** Rejects `.xlsm`, macros, oversized files/rows/cells, duplicate headers,
-  invalid UTF-8, and non-https `sourceUrl`. Neutralizes formula-injection prefixes on any exported
-  error CSV.
+- **R4 (Parser hardening):** Rejects `.xlsm`, macros, oversized files/rows/cells, `.xlsx` uploads
+  whose uncompressed size exceeds `IMPORT_MAX_UNCOMPRESSED_BYTES` (zip-bomb guard, checked before /
+  during decompression alongside entry-count and ratio caps), duplicate headers, invalid UTF-8, and
+  non-https `sourceUrl`. Neutralizes formula-injection prefixes on any exported error CSV.
 - **R5 (AV & storage safety):** Bytes flow through `@platform/files` + ClamAV; commit refuses a
   quarantined or pending file.
 - **R6 (Bounded resources & performance):** Streaming/chunked processing on a dedicated BullMQ queue
@@ -130,28 +131,28 @@ SOURCE_NOT_REGISTERED`), stores via `@platform/files` (AV scan queued), creates 
 
 ## §STRIDE Abuse cases
 
-| threat                 | abuse case                                                                        | blocked by                                                                                                                      |
-| ---------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| spoofing               | CSV includes a `sourceSystem` column claiming another product's slug              | column ignored/rejected; `sourceSystem` comes from selected `registered_services.source_slug` (R2, V1)                          |
-| tampering              | malicious `.xlsm` macro or XML bomb / formula injection                           | `.xlsm` rejected; `exceljs` safe read; formula-injection neutralization on export; ClamAV scan (R4, R5, V4)                     |
-| tampering              | re-uploading stale sheet overwrites newer source data                             | R5 `sourceRevision` ordering; older/equal rows skipped and counted on health (R2, V5)                                           |
-| repudiation            | admin denies importing bad rows                                                   | `admin_audit_log` records upload, commit, completion, actor, service, workflow, and counts (R7)                                 |
-| information disclosure | cross-tenant user guesses an `import_jobs.id`                                     | explicit `WHERE tenant_id = ?` + RLS; returns `404` (R1, R8)                                                                    |
-| information disclosure | error report CSV leaks `pii`/`financial` values from failed rows                  | `row_errors` stores row number + column name + error code only (R7)                                                             |
-| denial of service      | 500 MB / 1M row upload exhausts API memory                                        | `IMPORT_MAX_FILE_BYTES`, `IMPORT_MAX_ROWS`, `IMPORT_BATCH_SIZE` (`@platform/config`), dedicated BullMQ worker, rate limits (R6) |
-| elevation of privilege | agent or partner key invokes import route; or import triggers deciding transition | `requireRole("admin")`; worker runs as `service:<id>` with D9 `servicePermitted` enforced (R1, R2)                              |
+| threat                 | abuse case                                                                        | blocked by                                                                                                                                                           |
+| ---------------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| spoofing               | CSV includes a `sourceSystem` column claiming another product's slug              | column ignored/rejected; `sourceSystem` comes from selected `registered_services.source_slug` (R2, V1)                                                               |
+| tampering              | malicious `.xlsm` macro or XML bomb / formula injection                           | `.xlsm` rejected; `exceljs` safe read; formula-injection neutralization on export; ClamAV scan (R4, R5, V4)                                                          |
+| tampering              | re-uploading stale sheet overwrites newer source data                             | R5 `sourceRevision` ordering; older/equal rows skipped and counted on health (R2, V5)                                                                                |
+| repudiation            | admin denies importing bad rows                                                   | `admin_audit_log` records upload, commit, completion, actor, service, workflow, and counts (R7)                                                                      |
+| information disclosure | cross-tenant user guesses an `import_jobs.id`                                     | explicit `WHERE tenant_id = ?` + RLS; returns `404` (R1, R8)                                                                                                         |
+| information disclosure | error report CSV leaks `pii`/`financial` values from failed rows                  | `row_errors` stores row number + column name + error code only (R7)                                                                                                  |
+| denial of service      | 500 MB / 1M row upload or small `.xlsx` zip bomb exhausts API memory              | `IMPORT_MAX_FILE_BYTES`, `IMPORT_MAX_UNCOMPRESSED_BYTES`, `IMPORT_MAX_ROWS`, `IMPORT_BATCH_SIZE` (`@platform/config`), dedicated BullMQ worker, rate limits (R4, R6) |
+| elevation of privilege | agent or partner key invokes import route; or import triggers deciding transition | `requireRole("admin")`; worker runs as `service:<id>` with D9 `servicePermitted` enforced (R1, R2)                                                                   |
 
 ## §T Tasks (gated on T14 `#1609`)
 
-| id    | task                                                                                                              | status | depends      |
-| ----- | ----------------------------------------------------------------------------------------------------------------- | ------ | ------------ |
-| T16.1 | Spec review & human sign-off on `docs/specs/sheet-csv-import.md`                                                  | todo   | —            |
-| T16.2 | Migration `import_jobs` + Drizzle schema + `tenant-purge.ts` + `user-erasure.ts` + seed fixture                   | todo   | T14, T16.1   |
-| T16.3 | `@platform/config` limits + streaming CSV / safe `.xlsx` (`exceljs`) parser + formula neutralization + unit tests | todo   | T16.1        |
-| T16.4 | API routes (`upload`, `preview`, `commit`, `status`, `errors.csv`) + error handler + rate limits                  | todo   | T16.2, T16.3 |
-| T16.5 | BullMQ `import-worker.ts` reusing T14 mapping, R1–R5/R12/R14 + audit logging                                      | todo   | T16.4        |
-| T16.6 | Admin-UI upload, column mapping, dry-run preview, status + 11 locale files                                        | todo   | T16.4        |
-| T16.7 | Integration + real-Postgres RLS isolation tests (`tests/isolation/`) + `/security-review`                         | todo   | T16.4–T16.6  |
+| id    | task                                                                                                                                                                 | status | depends      |
+| ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | ------------ |
+| T16.1 | Spec review & human sign-off on `docs/specs/sheet-csv-import.md`                                                                                                     | todo   | —            |
+| T16.2 | Migration `import_jobs` + Drizzle schema + `tenant-purge.ts` + `user-erasure.ts` + seed fixture                                                                      | todo   | T14, T16.1   |
+| T16.3 | `@platform/config` limits (incl. `IMPORT_MAX_UNCOMPRESSED_BYTES`) + streaming CSV / safe `.xlsx` (`exceljs`) parser + zip-bomb & formula neutralization + unit tests | todo   | T16.1        |
+| T16.4 | API routes (`upload`, `preview`, `commit`, `status`, `errors.csv`) + error handler + rate limits                                                                     | todo   | T16.2, T16.3 |
+| T16.5 | BullMQ `import-worker.ts` reusing T14 mapping, R1–R5/R12/R14 + audit logging                                                                                         | todo   | T16.4        |
+| T16.6 | Admin-UI upload, column mapping, dry-run preview, status + 11 locale files                                                                                           | todo   | T16.4        |
+| T16.7 | Integration + real-Postgres RLS isolation tests (`tests/isolation/`) + `/security-review`                                                                            | todo   | T16.4–T16.6  |
 
 ## §B Bugs / Backprop Log
 
