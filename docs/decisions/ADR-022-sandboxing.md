@@ -9,7 +9,7 @@ code involved), ADR-013 (unified rate-limiting strategy), `docs/specs/multi-org-
 spec this ADR unblocks).
 **Supersedes:** —
 **Superseded by:** —
-**Amended by:** Amendment 1 (2026-12-08), Amendment 2 (2026-12-23, accepted 2026-12-23) and Amendment 3 (2026-12-27, proposed), at the end of this document
+**Amended by:** Amendment 1 (2026-12-08), Amendment 2 (2026-12-23, accepted 2026-12-23) and Amendment 3 (2026-12-27, accepted 2026-12-27), at the end of this document
 
 ---
 
@@ -449,9 +449,10 @@ The lint refuses an outbound action (a webhook or a connector call) in a solutio
 
 ## Amendment 3 (2026-12-27): moving a solution pack's configuration to a new owner
 
-**Status:** Proposed. It records the decision of abmish, 2026-12-27, on
-[#1540](https://github.com/TinyPhi/OpenWind/issues/1540#issuecomment-8117954044), and waits for abmish's acceptance,
-as this ADR's accepter ([Who accepts](README.md#who-accepts)). The commands it describes were built in #1696.
+**Status:** Accepted (2026-12-27, abmish, as this ADR's accepter ([Who accepts](README.md#who-accepts));
+[comment on #1711](https://github.com/TinyPhi/OpenWind/pull/1711#issuecomment-8122942045)). It records abmish's decision of 2026-12-27 on
+[#1540](https://github.com/TinyPhi/OpenWind/issues/1540#issuecomment-8117954044). The commands it describes were built
+in #1696.
 
 **Amends:** Amendment 2, Decision 4, which names an owner at apply time and says nothing about what happens when that
 person leaves.
