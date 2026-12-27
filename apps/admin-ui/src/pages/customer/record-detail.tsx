@@ -2007,9 +2007,23 @@ function RecordDetailPage(): React.ReactElement {
     return isAdminOrAgent || tag.createdBy === currentUserId;
   }
 
+  /**
+   * Shows why an action on the page was refused. A 5xx is left out: fetchWithAuth already puts it in the
+   * global banner.
+   */
+  function showActionError(
+    err: unknown,
+    fallback = t("recordDetail.saveFailed"),
+  ): void {
+    const status = (err as { status?: number } | undefined)?.status;
+    if (status !== undefined && status >= 500) return;
+    setTransError(err instanceof Error ? err.message : fallback);
+  }
+
   async function handleAccessChange(): Promise<void> {
     if (!id || !accessChangeModal) return;
     setAccessChangeSaving(true);
+    setTransError(null);
     try {
       const { userId: targetId } = accessChangeModal;
       if (accessChangeSelection === "remove") {
@@ -2039,8 +2053,11 @@ function RecordDetailPage(): React.ReactElement {
           setRecord((prev) => (prev ? { ...prev, assignedTo: null } : prev));
         }
       }
-      setAccessChangeModal(null);
+    } catch (err) {
+      showActionError(err);
     } finally {
+      // Closed on failure too: the message is on the page behind it.
+      setAccessChangeModal(null);
       setAccessChangeSaving(false);
     }
   }
@@ -2524,6 +2541,7 @@ function RecordDetailPage(): React.ReactElement {
 
   async function unlinkTicket(relationId: string): Promise<void> {
     if (!id) return;
+    setTransError(null);
     try {
       await fetchWithAuth(
         `${API_URL}/entities/${id}/references/${relationId}`,
@@ -2531,10 +2549,11 @@ function RecordDetailPage(): React.ReactElement {
           method: "DELETE",
         },
       );
-      setUnlinkConfirm(null);
       void loadLinkedTickets();
-    } catch {
-      /* best-effort */
+    } catch (err) {
+      showActionError(err);
+    } finally {
+      setUnlinkConfirm(null);
     }
   }
 
@@ -2585,6 +2604,7 @@ function RecordDetailPage(): React.ReactElement {
   ): Promise<void> {
     if (!id || requestingAccess) return;
     setRequestingAccess(true);
+    setTransError(null);
     try {
       await fetchWithAuth(`${API_URL}/entities/${id}/access-requests`, {
         method: "POST",
@@ -2593,8 +2613,8 @@ function RecordDetailPage(): React.ReactElement {
       });
       setMyReqStatusOverride("pending");
       if (isOwner || isAdminOrAgent) void loadAccessRequests();
-    } catch {
-      /* best-effort */
+    } catch (err) {
+      showActionError(err, t("recordDetail.requestFailed"));
     } finally {
       setRequestingAccess(false);
     }
@@ -2607,6 +2627,7 @@ function RecordDetailPage(): React.ReactElement {
   ): Promise<void> {
     if (!id) return;
     setResolveSaving(true);
+    setTransError(null);
     try {
       await fetchWithAuth(
         `${API_URL}/entities/${id}/access-requests/${reqId}`,
@@ -2639,10 +2660,10 @@ function RecordDetailPage(): React.ReactElement {
           });
         }
       }
-      setResolveModal(null);
-    } catch {
-      /* best-effort */
+    } catch (err) {
+      showActionError(err);
     } finally {
+      setResolveModal(null);
       setResolveSaving(false);
     }
   }
@@ -2850,6 +2871,7 @@ function RecordDetailPage(): React.ReactElement {
 
   async function detachParent(): Promise<void> {
     if (!id) return;
+    setTransError(null);
     try {
       await fetchWithAuth(`${API_URL}/entities/${id}/parent`, {
         method: "PATCH",
@@ -2857,8 +2879,8 @@ function RecordDetailPage(): React.ReactElement {
       });
       setParentRecord(null);
       void loadRecord();
-    } catch {
-      /* ignore */
+    } catch (err) {
+      showActionError(err);
     }
   }
 
@@ -3240,12 +3262,15 @@ function RecordDetailPage(): React.ReactElement {
   async function quickAssign(userId: string): Promise<void> {
     if (!id) return;
     setQuickAssigning(true);
+    setTransError(null);
     try {
       await fetchWithAuth(`${API_URL}/entities/${id}`, {
         method: "PATCH",
         body: JSON.stringify({ assignedTo: userId || null }),
       });
       void loadRecord();
+    } catch (err) {
+      showActionError(err);
     } finally {
       setQuickAssigning(false);
     }
@@ -3254,12 +3279,15 @@ function RecordDetailPage(): React.ReactElement {
   async function quickSetSeverity(severity: Severity): Promise<void> {
     if (!id) return;
     setSettingSeverity(true);
+    setTransError(null);
     try {
       await fetchWithAuth(`${API_URL}/entities/${id}/severity`, {
         method: "PATCH",
         body: JSON.stringify({ severity }),
       });
       void loadRecord();
+    } catch (err) {
+      showActionError(err);
     } finally {
       setSettingSeverity(false);
     }
@@ -3308,11 +3336,14 @@ function RecordDetailPage(): React.ReactElement {
   async function removeTag(tagId: string): Promise<void> {
     if (!id) return;
     setRemovingTagId(tagId);
+    setTransError(null);
     try {
       await fetchWithAuth(`${API_URL}/entities/${id}/tags/${tagId}`, {
         method: "DELETE",
       });
       setTags((prev) => prev.filter((tg) => tg.id !== tagId));
+    } catch (err) {
+      showActionError(err);
     } finally {
       setRemovingTagId(null);
     }
@@ -3321,6 +3352,7 @@ function RecordDetailPage(): React.ReactElement {
   async function quickSetDueDate(value: string): Promise<void> {
     if (!id) return;
     setQuickSettingDueDate(true);
+    setTransError(null);
     try {
       await fetchWithAuth(`${API_URL}/entities/${id}`, {
         method: "PATCH",
@@ -3329,6 +3361,8 @@ function RecordDetailPage(): React.ReactElement {
         }),
       });
       await loadRecord();
+    } catch (err) {
+      showActionError(err);
     } finally {
       setQuickSettingDueDate(false);
     }
@@ -4258,6 +4292,12 @@ function RecordDetailPage(): React.ReactElement {
                 {t("recordDetail.accessRequestDeclined")}
               </div>
             ) : null}
+            {/* The page's own error row is behind this overlay. */}
+            {transError && (
+              <div className="portal-alert-error" role="alert">
+                {transError}
+              </div>
+            )}
             <div className="rcd-access-modal-actions">
               <button
                 type="button"
@@ -4333,7 +4373,7 @@ function RecordDetailPage(): React.ReactElement {
         </button>
       </div>
 
-      {transError && (
+      {transError && !accessDenied && (
         <div className="portal-alert-error rcd-trans-error">
           ⚠ {transError}
           <button
