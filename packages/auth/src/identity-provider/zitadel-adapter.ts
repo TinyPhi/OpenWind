@@ -1,5 +1,6 @@
 import { ORG_ID_CLAIM, roleKeysFromClaims } from "../claims.js";
 import { introspectToken } from "../introspection.js";
+import { identityFromZitadelClaims, text } from "./zitadel-claims.js";
 import {
   verifyJwt,
   verifyJwtForIssuer,
@@ -16,45 +17,9 @@ import {
 
 /**
  * The Zitadel adapter (ADR-032 Decision 1): the existing Zitadel code behind the neutral interface,
- * unchanged. Nothing calls it yet; the callers move in slices (verify, roles, users, organisations,
+ * unchanged. The callers move in slices (verify, roles, users, organisations,
  * service keys), each its own pull request with no behaviour change.
  */
-
-function text(value: unknown): string | null {
-  return typeof value === "string" && value !== "" ? value : null;
-}
-
-function stringList(value: unknown): string[] {
-  if (typeof value === "string") return value === "" ? [] : [value];
-  if (!Array.isArray(value)) return [];
-  return value.filter((v): v is string => typeof v === "string" && v !== "");
-}
-
-/**
- * Zitadel's claims to the neutral shape. The organisation comes from the claim named in `options`, or
- * Zitadel's own resource-owner claim; it is never searched across several names here, because a token from
- * an external issuer must use that issuer's own claim name (docs/specs/third-party-key-external-org-mapping.md).
- */
-export function identityFromZitadelClaims(
-  claims: Readonly<Record<string, unknown>>,
-  options: ClaimMappingOptions = {},
-): VerifiedIdentity | null {
-  const subject = text(claims["sub"]);
-  if (subject === null) return null;
-  const email = text(claims["email"]);
-  const given = text(claims["given_name"]);
-  const family = text(claims["family_name"]);
-  const joined = [given, family].filter(Boolean).join(" ");
-  return {
-    subject,
-    organisationId: text(claims[options.organisationClaim ?? ORG_ID_CLAIM]),
-    roles: roleKeysFromClaims(claims),
-    audience: stringList(claims["aud"]),
-    email,
-    displayName: text(claims["name"]) ?? (joined || null) ?? email ?? subject,
-    authenticationMethods: stringList(claims["amr"]),
-  };
-}
 
 function fromVerified(
   claims: Readonly<Record<string, unknown>> | null,
@@ -77,13 +42,15 @@ async function introspect(token: string): Promise<IntrospectedIdentity> {
   };
 }
 
+export { identityFromZitadelClaims };
+
 export const zitadelAdapter: IdentityProvider = {
   id: "zitadel",
   capabilities: new Set(IDENTITY_CAPABILITIES),
   verify: {
     token: async (token) => fromVerified(await verifyJwt(token)),
-    tokenForAudience: async (token, audience) =>
-      fromVerified(await verifyJwtWithAudience(token, audience)),
+    tokenForAudience: async (token, audience, options) =>
+      fromVerified(await verifyJwtWithAudience(token, audience), options),
     tokenForIssuer: async (token, issuer, audience, options) =>
       fromVerified(
         await verifyJwtForIssuer(token, issuer, audience, options?.tenantId),
