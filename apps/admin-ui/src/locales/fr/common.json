@@ -109,7 +109,10 @@
     "defaultTimezone": "Default Timezone",
     "defaultTimezoneHint": "The organization default timezone used for schedule rules and on-call rotations.",
     "defaultTimezoneUtc": "UTC (System Default)",
-    "failedToSaveTimezone": "Failed to save default timezone"
+    "failedToSaveTimezone": "Failed to save default timezone",
+    "memberDetails": "Détails des membres pour les utilisateurs",
+    "memberDetailsHint": "Les utilisateurs voient l'e-mail, l'identifiant et les rôles des autres membres. Désactivé : ils voient seulement les noms et la page Utilisateurs est masquée.",
+    "memberDetailsSaveFailed": "Impossible d'enregistrer le réglage"
   },
   "dashboard": {
     "myDashboard": "My Dashboard",
@@ -746,7 +749,8 @@
     "requestFailed": "the request failed",
     "close": "Close",
     "openInZitadel": "Open in Zitadel",
-    "orgChartAria": "Org chart"
+    "orgChartAria": "Org chart",
+    "detailsHidden": "Votre administrateur a désactivé la liste des membres."
   },
   "teams": {
     "title": "Teams",

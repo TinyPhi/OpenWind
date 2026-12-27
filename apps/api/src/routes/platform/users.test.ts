@@ -56,6 +56,12 @@ const QUEUED = {
   message: "The user's Superset data is being erased.",
 };
 // Export routes have their own test (user-export.test.ts).
+const mockHidesMemberDetails = vi.fn();
+vi.mock("../../lib/member-details.js", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  hidesMemberDetails: (...args: unknown[]) => mockHidesMemberDetails(...args),
+}));
+
 vi.mock("./user-export.js", () => ({ userExportRouter: new Hono() }));
 const { mockResolveTenantMembers } = vi.hoisted(() => ({
   mockResolveTenantMembers: vi.fn(),
@@ -726,6 +732,38 @@ describe("GET /users", () => {
       expect(res.status).toBe(500);
       expect(mockWriteAuditEntry).not.toHaveBeenCalled();
       expect(mockDeleteUser).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe("GET /users with member details hidden (#1687)", () => {
+  it("returns names and ids only", async () => {
+    mockHidesMemberDetails.mockResolvedValueOnce(true);
+    mockListOrgUsers.mockResolvedValueOnce([
+      {
+        userId: "u-1234",
+        email: "c@x.com",
+        displayName: "Customer One",
+        loginName: "c",
+      },
+    ]);
+    mockListUserRolesByUserId.mockResolvedValueOnce(
+      new Map([["u-1234", ["user"]]]),
+    );
+    mockWithTenantContext.mockResolvedValueOnce([]);
+
+    const res = await makeApp().request("/users");
+
+    expect(await res.json()).toEqual({
+      data: [
+        {
+          userId: "u-1234",
+          displayName: "Customer One",
+          email: "",
+          loginName: "",
+          roles: [],
+        },
+      ],
     });
   });
 });

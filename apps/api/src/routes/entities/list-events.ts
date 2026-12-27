@@ -12,6 +12,7 @@ import { handleWorkflowError } from "../../lib/handle-workflow-error.js";
 // or a workflow admin who can GET/PATCH the record gets locked out of its
 // own event log.
 import { hasEntityAccess } from "../../lib/entity-access.js";
+import { memberNameFilter } from "../../lib/member-details.js";
 
 export const listEventsHandler = factory.createHandlers(
   requireAuth(),
@@ -46,7 +47,24 @@ export const listEventsHandler = factory.createHandlers(
           ...(limit !== undefined && { limit }),
         }),
       );
-      return c.json({ data: events });
+      // The stored actor name can be an address (#1687).
+      const actorNames = events.map(
+        (e) => (e.metadata as { actorName?: unknown }).actorName,
+      );
+      const safeName = await memberNameFilter(c.get("auth"), actorNames);
+      const data = events.map((e, i) => {
+        const name = actorNames[i];
+        return typeof name === "string"
+          ? {
+              ...e,
+              metadata: {
+                ...e.metadata,
+                actorName: safeName(name, e.actorId ?? ""),
+              },
+            }
+          : e;
+      });
+      return c.json({ data });
     } catch (err) {
       if (err instanceof EntityError) {
         return handleEntityError(c, err);

@@ -12,6 +12,7 @@ import { handleEntityError } from "../../lib/handle-entity-error.js";
 import { auditTicketAccessDenied } from "../../lib/audit-ticket-denial.js";
 import { hasEntityAccess } from "../../lib/entity-access.js";
 import { resolveOriginDisplay } from "../../lib/resolve-origin-display.js";
+import { memberNameFilter } from "../../lib/member-details.js";
 import { resolveTeamDisplayName } from "../../lib/resolve-team-display.js";
 import { stripInternalFields } from "../../lib/strip-internal-fields.js";
 
@@ -97,7 +98,17 @@ export const getEntityHandler = factory.createHandlers(
       // docs/specs/third-party-api-origin-tagging.md §C — resolves the live
       // application name for display (R1/R2/R4's ticket-detail tag), not
       // the raw oidc_client_id the record itself stores.
-      const origin = await resolveOriginDisplay(tenantId, instance);
+      const resolved = await resolveOriginDisplay(tenantId, instance);
+      const safeName = await memberNameFilter(c.get("auth"), [
+        resolved?.performerDisplayName,
+      ]);
+      const origin = resolved && {
+        ...resolved,
+        performerDisplayName: safeName(
+          resolved.performerDisplayName,
+          resolved.performerUserId,
+        ),
+      };
       // Resolves fields.team_id to the team's live name, same "resolve on
       // read" pattern as origin above — never a raw UUID on the page.
       const teamName = await resolveTeamDisplayName(tenantId, instance.fields);

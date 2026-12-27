@@ -109,7 +109,10 @@
     "defaultTimezone": "Default Timezone",
     "defaultTimezoneHint": "The organization default timezone used for schedule rules and on-call rotations.",
     "defaultTimezoneUtc": "UTC (System Default)",
-    "failedToSaveTimezone": "Failed to save default timezone"
+    "failedToSaveTimezone": "Failed to save default timezone",
+    "memberDetails": "वापरकर्त्यांसाठी सदस्यांचे तपशील",
+    "memberDetailsHint": "वापरकर्त्यांना इतर सदस्यांचे ईमेल, लॉगिन आणि भूमिका दिसतात. बंद असल्यास फक्त नावे दिसतात आणि वापरकर्ते पृष्ठ लपवले जाते.",
+    "memberDetailsSaveFailed": "सेटिंग जतन करता आली नाही"
   },
   "dashboard": {
     "myDashboard": "My Dashboard",
@@ -746,7 +749,8 @@
     "requestFailed": "the request failed",
     "close": "Close",
     "openInZitadel": "Open in Zitadel",
-    "orgChartAria": "Org chart"
+    "orgChartAria": "Org chart",
+    "detailsHidden": "तुमच्या प्रशासकाने सदस्यांची यादी बंद केली आहे."
   },
   "teams": {
     "title": "Teams",

@@ -109,7 +109,10 @@
     "defaultTimezone": "Default Timezone",
     "defaultTimezoneHint": "The organization default timezone used for schedule rules and on-call rotations.",
     "defaultTimezoneUtc": "UTC (System Default)",
-    "failedToSaveTimezone": "Failed to save default timezone"
+    "failedToSaveTimezone": "Failed to save default timezone",
+    "memberDetails": "பயனர்களுக்கான உறுப்பினர் விவரங்கள்",
+    "memberDetailsHint": "பயனர்கள் மற்ற உறுப்பினர்களின் மின்னஞ்சல், உள்நுழைவு மற்றும் பொறுப்புகளைக் காண்பார்கள். அணைத்தால் பெயர்கள் மட்டுமே தெரியும், பயனர்கள் பக்கம் மறைக்கப்படும்.",
+    "memberDetailsSaveFailed": "அமைப்பைச் சேமிக்க முடியவில்லை"
   },
   "dashboard": {
     "myDashboard": "My Dashboard",
@@ -746,7 +749,8 @@
     "requestFailed": "the request failed",
     "close": "Close",
     "openInZitadel": "Open in Zitadel",
-    "orgChartAria": "Org chart"
+    "orgChartAria": "Org chart",
+    "detailsHidden": "உங்கள் நிர்வாகி உறுப்பினர் பட்டியலை அணைத்துள்ளார்."
   },
   "teams": {
     "title": "Teams",
