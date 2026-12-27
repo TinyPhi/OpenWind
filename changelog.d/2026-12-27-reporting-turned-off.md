@@ -1,4 +1,4 @@
-## [Unreleased — the reporting page says when reporting is turned off]
+## [Unreleased — the reporting page says when reporting is turned off (#1685)]
 
 ### Fixed
 
