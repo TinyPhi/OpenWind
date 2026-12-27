@@ -44,10 +44,11 @@ Reuses the ADR-009 webhook gateway (`POST /webhooks/:connectorId/:tenantId`) for
 webhooks, or the `#368` IMAP polling worker for basic-auth mailboxes. Both publish to the
 dedicated `connector-inbound` BullMQ queue and run through T14's declarative field mapping:
 
-- Sender authentication: **both** the webhook path and IMAP polling require verified DKIM + SPF +
-  DMARC alignment (provider-supplied verification results on webhooks, not HMAC alone) and/or an
-  admin-configured per-installation sender allow-list. Unauthenticated mail is rejected/quarantined
-  and counted on connection health (R14).
+- Sender authentication: **both** the webhook path and IMAP polling **always require verified DKIM +
+  SPF + DMARC alignment** (provider-supplied verification results on webhooks, not HMAC alone). An
+  admin-configured per-installation sender allow-list is strictly an optional extra restriction on
+  top — never a substitute, because the `From` header can be forged. Unauthenticated mail is
+  rejected/quarantined and counted on connection health (R14).
 - `externalRef`: sanitized `Message-ID` / thread key (≤ 256 chars, body only, never in URL path).
 - `sourceRevision`: strictly monotonic integer or validated `Date` header epoch ms (clamped against
   the fixed 5-minute future-clock limit in code, D5/R13).
@@ -120,9 +121,10 @@ NOT NULL RETURNING *`, executes the single pinned `transition_id` via `executeTr
 - **R1 (No free-text approvals):** An inbound email reply containing "approved", "rejected", or any
   transition keyword never invokes `executeTransition` or changes `current_state`.
 - **R2 (Authenticated ingest):** Provider webhooks pass ADR-009 HMAC + `±5 min` + fail-closed Redis
-  replay dedupe (uniform `401`). **Both** provider webhooks and IMAP polling require verified DKIM +
-  SPF + DMARC alignment (and/or an admin-configured per-installation sender allow-list); failures
-  are quarantined and counted on R14 health.
+  replay dedupe (uniform `401`). **Both** provider webhooks and IMAP polling **always** require
+  verified DKIM + SPF + DMARC alignment; any admin-configured per-installation sender allow-list is
+  an extra restriction on top (never a substitute). Failures are quarantined and counted on R14
+  health.
 - **R3 (Single source of truth for identity):** `tenantId` and `sourceSystem` derive only from the
   authenticated connector installation and `registered_services.source_slug`; spoofed headers are
   ignored.
@@ -161,22 +163,22 @@ SOURCE_CHANGED`, revokes the token, and records nothing.
 
 ## §STRIDE Abuse cases
 
-Full threat model, abuse cases, findings (`SR-1`–`SR-7`), and residual risks live in
+Full threat model, abuse cases, findings (`SR-1`–`SR-8`), and residual risks live in
 [inbound-email-security-review-1611.md](../reviews/inbound-email-security-review-1611.md).
 
 ## §T Tasks (gated on T14 `#1609`)
 
-| id    | task                                                                                                                                                          | status | depends     |
-| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | ----------- |
-| T15.0 | Pre-spec `/security-review` ([review doc](../reviews/inbound-email-security-review-1611.md))                                                                  | done   | —           |
-| T15.1 | Spec review & human sign-off on `docs/specs/inbound-email.md`                                                                                                 | todo   | T15.0       |
-| T15.2 | Migration + Drizzle schema + `tenant-purge.ts` + `user-erasure.ts` + seed fixture + lock-safety tests                                                         | todo   | T14, T15.1  |
-| T15.3 | `@platform/config` vars (`APPROVAL_CONFIRM_TOKEN_TTL_MINUTES`, `APPROVAL_CONFIRM_TOKEN_RETENTION_DAYS`) + token mint/hash/revoke service + unit tests         | todo   | T15.2       |
-| T15.4 | Authenticated `GET /confirm/:token` & `POST /api/v1/confirm/:token` routes + error handler mappings + rate limits + canvas transition-delete handling         | todo   | T15.3       |
-| T15.5 | Confirm-link email dispatch (`packages/notifications`, opt-in flag, title opt-out) + retention sweep worker for expired/consumed/revoked tokens               | todo   | T15.3       |
-| T15.6 | Inbound email webhook/polling processor reusing T14 mapping, DKIM/SPF/DMARC or sender allow-list on **both** paths, loop drop, ClamAV                         | todo   | T14, T15.3  |
-| T15.7 | Admin-UI confirm page + transition opt-in toggle + 11 locale files + host next to `sourceUrl`                                                                 | todo   | T15.4       |
-| T15.8 | Integration + real-Postgres RLS isolation tests (`tests/isolation/`, incl. canvas delete with pending/consumed tokens & retention sweep) + `/security-review` | todo   | T15.4–T15.7 |
+| id    | task                                                                                                                                                                    | status | depends     |
+| ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | ----------- |
+| T15.0 | Pre-spec `/security-review` ([review doc](../reviews/inbound-email-security-review-1611.md))                                                                            | done   | —           |
+| T15.1 | Spec review & human sign-off on `docs/specs/inbound-email.md`                                                                                                           | todo   | T15.0       |
+| T15.2 | Migration + Drizzle schema + `tenant-purge.ts` + `user-erasure.ts` + seed fixture + lock-safety tests                                                                   | todo   | T14, T15.1  |
+| T15.3 | `@platform/config` vars (`APPROVAL_CONFIRM_TOKEN_TTL_MINUTES`, `APPROVAL_CONFIRM_TOKEN_RETENTION_DAYS`) + token mint/hash/revoke service + unit tests                   | todo   | T15.2       |
+| T15.4 | Authenticated `GET /confirm/:token` & `POST /api/v1/confirm/:token` routes + error handler mappings + rate limits + canvas transition-delete handling                   | todo   | T15.3       |
+| T15.5 | Confirm-link email dispatch (`packages/notifications`, opt-in flag, title opt-out) + retention sweep worker for expired/consumed/revoked tokens                         | todo   | T15.3       |
+| T15.6 | Inbound email webhook/polling processor reusing T14 mapping, **mandatory** DKIM/SPF/DMARC alignment (+ optional sender allow-list) on **both** paths, loop drop, ClamAV | todo   | T14, T15.3  |
+| T15.7 | Admin-UI confirm page + transition opt-in toggle + 11 locale files + host next to `sourceUrl`                                                                           | todo   | T15.4       |
+| T15.8 | Integration + real-Postgres RLS isolation tests (`tests/isolation/`, incl. canvas delete with pending/consumed tokens & retention sweep) + `/security-review`           | todo   | T15.4–T15.7 |
 
 ## §B Bugs / Backprop Log
 
