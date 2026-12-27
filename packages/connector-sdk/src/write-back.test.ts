@@ -12,6 +12,7 @@ import {
   WRITE_BACK_MAX_NOTE_LENGTH,
   WRITE_BACK_MAX_STATE_LENGTH,
   WriteBackPayloadSchema,
+  assertWriteBackAction,
   assertWriteBackOutputSchema,
 } from "./write-back.js";
 import {
@@ -380,5 +381,26 @@ describe("validateActionOutput with kind=write_back", () => {
         /write-back payload failed contract validation/,
       );
     }
+  });
+});
+
+describe("assertWriteBackAction", () => {
+  it("accepts an action explicitly marked kind=write_back", () => {
+    expect(() =>
+      assertWriteBackAction("crm-write-back", {
+        id: "post-status",
+        kind: "write_back",
+      }),
+    ).not.toThrow();
+  });
+
+  it("throws naming the connector and action when kind is omitted", () => {
+    expect(() =>
+      assertWriteBackAction("crm-write-back", {
+        id: "post-status",
+      }),
+    ).toThrow(
+      /Connector "crm-write-back" action "post-status" is not marked kind: "write_back"/,
+    );
   });
 });
