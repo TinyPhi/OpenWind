@@ -68,6 +68,10 @@ dedicated `connector-inbound` BullMQ queue and run through T14's declarative fie
 - `revoked_at` TIMESTAMPTZ
 - `created_at` TIMESTAMPTZ NOT NULL DEFAULT `now()`
 
+At token-mint time, `instance_id` and `transition_id` must be validated in the application layer
+against `tenant_id` (via `@platform/teams`'s `validateCrossTenantRefs` / `lookupValidIdsInTable`,
+returning `422` on mismatch — Postgres FK checks bypass RLS).
+
 Indexes: `UNIQUE (token_hash)`, partial `(tenant_id, instance_id) WHERE used_at IS NULL AND revoked_at IS NULL`,
 partial `(expires_at) WHERE used_at IS NULL AND revoked_at IS NULL`.
 Migration annotations: down-migration comment block, `-- analytics: excluded (short-lived hashed approval confirm tokens)`,
@@ -82,10 +86,13 @@ GDPR: wired into `apps/worker/src/tenant-purge.ts` (`PURGED_TENANT_TABLES`),
    safe). Requires `Referrer-Policy: no-referrer`, `Cache-Control: no-store`, rate limit `10 req/min`.
    Renders work item summary, copied fields, host beside `sourceUrl`, and confirmation button.
 2. `POST /api/v1/confirm/:token` — requires valid Zitadel JWT matching `recipient_user_id` and
-   `tenant_id` (404 otherwise), CSRF protection, and rate limit `10 req/min`. Atomically sets
-   `used_at` with `WHERE used_at IS NULL AND revoked_at IS NULL AND expires_at > now()`, verifies
-   `source_version` equality (`409 SOURCE_CHANGED` on mismatch), executes the single pinned
-   `transition_id` via `executeTransition`, and logs to `admin_audit_log`.
+   `tenant_id` (404 otherwise), CSRF protection, and rate limit `10 req/min`. Inside a single
+   `withTenantContext` transaction, validates the token (`used_at IS NULL AND revoked_at IS NULL AND
+expires_at > now()`) and checks `source_version` equality: on mismatch, sets `revoked_at = now()`
+   (not `used_at`), commits only the revocation, and returns `409 SOURCE_CHANGED`. On match,
+   atomically sets `used_at = now()` with `WHERE used_at IS NULL AND revoked_at IS NULL AND
+expires_at > now() RETURNING *`, executes the single pinned `transition_id` via
+   `executeTransition` (rolling back `used_at` if the engine throws), and logs to `admin_audit_log`.
 
 ## §R Requirements
 

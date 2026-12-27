@@ -24,16 +24,16 @@ calculations in OpenWind (ADR-031).
 
 ## §C Constraints
 
-| constraint       | value                                                                                                                                                                           |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| prerequisite     | T14 (`#1609`, generic inbound webhook connection & declarative field mapping)                                                                                                   |
-| permissions      | **admin-only** (`requireAuth()`, `requireRole("admin")`) — owner decision 2026-12-26                                                                                            |
-| formats (v1)     | CSV (UTF-8) and `.xlsx` (reusing `exceljs`, already in `apps/api/package.json`). **Macros (`.xlsm`), formulas/DDE execution, and arbitrary XML external entities are refused.** |
-| identity         | caller selects a `registered_services` row in their tenant; `sourceSystem` comes strictly from that service's `source_slug` — **never** from a CSV/sheet column                 |
-| config & limits  | `IMPORT_MAX_FILE_BYTES`, `IMPORT_MAX_ROWS`, `IMPORT_BATCH_SIZE`, `IMPORT_RETENTION_DAYS` read exclusively from `@platform/config` (no `process.env`, no hardcoded secrets)      |
-| file storage     | uploaded bytes stored via `@platform/files` (tenant-scoped local disk + ClamAV scan). Storage directory is never served directly; downloads stream after tenant + admin check   |
-| tenant isolation | two-layer mandatory: explicit `WHERE tenant_id = ?` + `withTenantContext` (`SET LOCAL ROLE app_user`). Cross-tenant lookups return `404`                                        |
-| out of scope     | parallel approval (`#65`), live Google Sheets / O365 OAuth polling, domain formulas or calculations (ADR-031), agent-role imports                                               |
+| constraint       | value                                                                                                                                                                                                                                                                    |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| prerequisite     | T14 (`#1609`, generic inbound webhook connection & declarative field mapping)                                                                                                                                                                                            |
+| permissions      | **admin-only** (`requireAuth()`, `requireRole("admin")`) — owner decision 2026-12-26                                                                                                                                                                                     |
+| formats (v1)     | CSV (UTF-8) and `.xlsx` (reusing `exceljs`, already in `apps/api/package.json`). **Macros (`.xlsm`), formulas/DDE execution, and arbitrary XML external entities are refused.**                                                                                          |
+| identity         | caller selects a `registered_services` row in their tenant; `sourceSystem` comes strictly from that service's `source_slug` — **never** from a CSV/sheet column. A service with `source_slug IS NULL` is refused with `422 SOURCE_NOT_REGISTERED` (matching contract R1) |
+| config & limits  | `IMPORT_MAX_FILE_BYTES`, `IMPORT_MAX_ROWS`, `IMPORT_BATCH_SIZE`, `IMPORT_RETENTION_DAYS` read exclusively from `@platform/config` (no `process.env`, no hardcoded secrets)                                                                                               |
+| file storage     | uploaded bytes stored via `@platform/files` (tenant-scoped local disk + ClamAV scan). Storage directory is never served directly; downloads stream after tenant + admin check                                                                                            |
+| tenant isolation | two-layer mandatory: explicit `WHERE tenant_id = ?` + `withTenantContext` (`SET LOCAL ROLE app_user`). Cross-tenant lookups return `404`                                                                                                                                 |
+| out of scope     | parallel approval (`#65`), live Google Sheets / O365 OAuth polling, domain formulas or calculations (ADR-031), agent-role imports                                                                                                                                        |
 
 ## §I Interfaces
 
@@ -57,6 +57,10 @@ calculations in OpenWind (ADR-031).
 - `created_at` TIMESTAMPTZ NOT NULL DEFAULT `now()`
 - `updated_at` TIMESTAMPTZ NOT NULL DEFAULT `now()`
 
+Before inserting `import_jobs`, `workflow_id` and `file_id` must be validated in the application
+layer against `tenant_id` (via `@platform/teams`'s `validateCrossTenantRefs` /
+`lookupValidIdsInTable`, returning `422` on mismatch — Postgres FK checks bypass RLS).
+
 Indexes: `tenant_id`, composite `(tenant_id, status, created_at DESC)`, composite `(tenant_id, service_id, created_at DESC)`.
 Migration annotations: down-migration comment block, `-- analytics: excluded (transient import job metadata and bounded error diagnostics)`,
 `ENABLE` + `FORCE ROW LEVEL SECURITY`, `app_user` grants (`SELECT`, `INSERT`, `UPDATE`, `DELETE`).
@@ -67,12 +71,16 @@ GDPR: wired into `apps/worker/src/tenant-purge.ts` (`PURGED_TENANT_TABLES`),
 ### HTTP endpoints (all `requireAuth()`, `requireRole("admin")`, rate-limited)
 
 1. `POST /api/v1/imports` — upload CSV/`.xlsx` + `serviceId` + `workflowId` + declarative column
-   mapping (Zod-validated). Validates extension/MIME, size cap, stores via `@platform/files` (AV scan
-   queued), creates `import_jobs` row (`201`).
+   mapping (Zod-validated). Validates extension/MIME, size cap, tenant ownership of `workflowId` and
+   `fileId` (`422`), and that the selected service is `active` with a non-null `source_slug` (`422
+SOURCE_NOT_REGISTERED`), stores via `@platform/files` (AV scan queued), creates `import_jobs` row
+   (`201`).
 2. `POST /api/v1/imports/:id/preview` — dry-run validate every row (requires clean AV scan). Zero
-   `entity_instances` writes. Returns summary counts + per-row validation errors (duplicate headers,
-   missing required fields, unknown `summary` keys, values > 4000 chars / `summary` > 16 KB, invalid
-   `sourceRevision`, duplicate `externalRef` within file, `CONTRACT_VERSION_UNSUPPORTED`).
+   `entity_instances` writes. Runs synchronously only for small files within a bounded cap; files
+   exceeding the preview threshold are queued on the `sheet-import` worker (`202`) so large uploads
+   cannot tie up HTTP memory/CPU (R6). Returns summary counts + per-row validation errors (duplicate
+   headers, missing required fields, unknown `summary` keys, values > 4000 chars / `summary` > 16 KB,
+   invalid `sourceRevision`, duplicate `externalRef` within file, `CONTRACT_VERSION_UNSUPPORTED`).
 3. `POST /api/v1/imports/:id/commit` — transitions `preview_ready` → `queued`, enqueues BullMQ job
    on dedicated `sheet-import` queue, writes `admin_audit_log` entry (`202`).
 4. `GET /api/v1/imports/:id` — job status, counts, and bounded `row_errors` (`404` on cross-tenant).
@@ -83,7 +91,7 @@ GDPR: wired into `apps/worker/src/tenant-purge.ts` (`PURGED_TENANT_TABLES`),
 ### Async worker (`apps/worker/src/import-worker.ts`)
 
 - Streams/reads rows in bounded chunks (`IMPORT_BATCH_SIZE`) inside `withTenantContext(tenantId, ...)`.
-- Resolves `sourceSystem` from `registered_services.source_slug` (re-verifies service is `active`).
+- Resolves `sourceSystem` from `registered_services.source_slug` (re-verifies service is `active` and `source_slug IS NOT NULL`; otherwise fails the job with `SOURCE_NOT_REGISTERED`).
 - Applies the **exact same R1–R5 & R12 engine calls as T14**:
   - Create or update by `(tenant_id, workflow_id, source_system, external_ref)`.
   - `older_revision` / `same_revision` skipped and counted on connection health (R14).
