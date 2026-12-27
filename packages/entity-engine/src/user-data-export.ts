@@ -58,7 +58,12 @@ import {
   workflows,
 } from "@platform/db";
 
-type UserColumnSpec = { key: string; array?: true };
+type UserColumnSpec = {
+  key: string;
+  array?: true;
+  /** The id may be any value inside this jsonb column. */
+  jsonValue?: true;
+};
 
 type SectionSpec = {
   /** Key of the section's rows in the bundle. */
@@ -487,7 +492,7 @@ function buildSectionList(): readonly SectionSpec[] {
         "createdBy",
         "createdAt",
       ],
-      userColumns: [{ key: "createdBy" }],
+      userColumns: [{ key: "createdBy" }, { key: "template", jsonValue: true }],
       orderBy: "id",
     },
     {
@@ -655,6 +660,9 @@ async function selectSection(
   const matches = spec.userColumns.map((u) => {
     const col = all[u.key];
     if (!col) throw new Error(`user-data export: ${spec.name} lacks ${u.key}`);
+    if (u.jsonValue) {
+      return sql`jsonb_path_exists(${col}, '$.** ? (@ == $id)', jsonb_build_object('id', ${userId}::text))`;
+    }
     return u.array ? sql`${userId} = ANY(${col})` : eq(col, userId);
   });
   const run = (q: DbOrTx): Promise<Record<string, unknown>[]> =>
