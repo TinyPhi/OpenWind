@@ -61,7 +61,11 @@ import {
   SEVERITY_LEVELS,
   type Severity,
 } from "../../components/severity-tag.js";
-import { formatFieldValue, initials } from "../../lib/format.js";
+import {
+  formatDateOnly,
+  formatFieldValue,
+  initials,
+} from "../../lib/format.js";
 import { historyStartsAfterRecord } from "../../lib/history-consistency.js";
 import { EntityRefValue } from "../../components/entity-ref-value.js";
 import { rolesFromProfile } from "../../lib/identity-claims.js";
@@ -248,6 +252,8 @@ function FieldValue({
     );
   }
   if (fieldType === "date" || fieldType === "datetime") {
+    const dateOnly = formatDateOnly(value);
+    if (dateOnly !== null) return <span>{dateOnly}</span>;
     const d = new Date(value as string);
     return (
       <span>{isNaN(d.getTime()) ? String(value) : d.toLocaleString()}</span>
