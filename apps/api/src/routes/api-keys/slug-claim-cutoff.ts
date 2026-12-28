@@ -1,4 +1,4 @@
-import { and, eq, sql, type SQL } from "drizzle-orm";
+import { and, eq, isNotNull, sql, type SQL } from "drizzle-orm";
 import { entityInstances, type DbOrTx } from "@platform/db";
 
 export type SlugClaimCutoff = {
@@ -13,12 +13,14 @@ export type SlugClaimCutoff = {
  * registered_services row is written, for every way a slug changes hands (inline
  * registration, PATCH, transfer).
  *
- * FOR SHARE on the slug's work items stops an item closing between this check and the
- * claim's commit: a close already in flight is waited for and seen, and a later one waits
- * for the claim. The cutoff is clock_timestamp(), taken after the locks, so it is later
- * than the closed_at of every close this saw. A close that waited on the lock keeps its
- * own transaction's start time as closed_at, which can fall before the cutoff; that item
- * is then read-only to the new holder, the fail-closed side.
+ * Only an open item can still close, so only open items are locked: FOR SHARE on the
+ * slug's open items stops one closing between this check and the claim's commit. A close
+ * already in flight is waited for; its row then no longer matches `closed_at IS NULL`, and
+ * the EXISTS that runs next (a new snapshot under READ COMMITTED) sees it closed. Items
+ * already closed are only checked, not locked. The cutoff is clock_timestamp(), taken
+ * after the locks, so it is later than the closed_at of every close this saw. A close that
+ * waited on the lock keeps its own transaction's start time as closed_at, which can fall
+ * before the cutoff; that item is then read-only to the new holder, the fail-closed side.
  *
  * Lock order: call this before locking any registered_services row. The owning service's
  * source updates lock a work item and then its registered_services row, so the reverse
@@ -30,17 +32,28 @@ export async function lockSlugItemsForClaim(
   sourceSlug: string,
   options: { alwaysStampCutoff?: boolean } = {},
 ): Promise<SlugClaimCutoff> {
-  const items = await tx
-    .select({ closedAt: entityInstances.closedAt })
+  // Counted in the database, so no row of the slug is loaded into memory.
+  await tx.execute(sql`
+    SELECT count(*) FROM (
+      SELECT 1 FROM ${entityInstances}
+       WHERE ${entityInstances.tenantId} = ${tenantId}
+         AND ${entityInstances.sourceSystem} = ${sourceSlug}
+         AND ${entityInstances.closedAt} IS NULL
+         FOR SHARE
+    ) AS locked_open_items
+  `);
+  const [closed] = await tx
+    .select({ id: entityInstances.id })
     .from(entityInstances)
     .where(
       and(
         eq(entityInstances.tenantId, tenantId),
         eq(entityInstances.sourceSystem, sourceSlug),
+        isNotNull(entityInstances.closedAt),
       ),
     )
-    .for("share");
-  const hasClosedItems = items.some((item) => item.closedAt !== null);
+    .limit(1);
+  const hasClosedItems = closed !== undefined;
   const stamp = hasClosedItems || options.alwaysStampCutoff === true;
   return { hasClosedItems, cutoff: stamp ? sql`clock_timestamp()` : null };
 }

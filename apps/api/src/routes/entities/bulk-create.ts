@@ -9,6 +9,7 @@ import {
 } from "@platform/entity-engine";
 import { factory } from "./factory.js";
 import { handleEntityError } from "../../lib/handle-entity-error.js";
+import { applyInternalSourceVisibility } from "../third-party/source-block.js";
 import { bindUploadedFiles } from "../../lib/bind-uploaded-files.js";
 
 const BulkCreateSchema = z.object({
@@ -37,7 +38,7 @@ export const bulkCreateHandler = factory.createHandlers(
   requireRole("admin", "agent"),
   zValidator("json", BulkCreateSchema),
   async (c) => {
-    const { tenantId, userId } = c.get("auth");
+    const { tenantId, userId, roles } = c.get("auth");
     const { items } = c.req.valid("json");
 
     try {
@@ -68,7 +69,17 @@ export const bulkCreateHandler = factory.createHandlers(
         }
         return outcome;
       });
-      return c.json({ data: result }, 201);
+      return c.json(
+        {
+          data: {
+            ...result,
+            created: result.created.map((row) =>
+              applyInternalSourceVisibility(row, roles),
+            ),
+          },
+        },
+        201,
+      );
     } catch (err) {
       return handleEntityError(c, err);
     }

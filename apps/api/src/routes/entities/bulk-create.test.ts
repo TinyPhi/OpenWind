@@ -248,3 +248,50 @@ describe("POST /entities/bulk — createdBy injection (#229)", () => {
     expect(mockBulkCreateEntities).not.toHaveBeenCalled();
   });
 });
+
+describe("POST /entities/bulk — source fields (integration contract, Option C)", () => {
+  const sourceLinked = {
+    id: "inst-1",
+    entityTypeId: VALID_ITEM.entityTypeId,
+    sourceSystem: "assetflow",
+    externalRef: "AF-3",
+    sourceUrl: "https://assetflow.example.com/af-3",
+  };
+
+  async function createAs(roles: string[]) {
+    const previous = mockAuth.roles;
+    mockAuth.roles = roles;
+    try {
+      mockBulkCreateEntities.mockResolvedValue({
+        created: [sourceLinked],
+        errors: [],
+      });
+      const res = await makeApp().request("/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items: [VALID_ITEM] }),
+      });
+      expect(res.status).toBe(201);
+      return (
+        (await res.json()) as {
+          data: { created: Record<string, unknown>[] };
+        }
+      ).data.created;
+    } finally {
+      mockAuth.roles = previous;
+    }
+  }
+
+  it("omits externalRef and sourceUrl for an agent", async () => {
+    const [row] = await createAs(["agent"]);
+    expect(row?.id).toBe("inst-1");
+    expect(row).not.toHaveProperty("externalRef");
+    expect(row).not.toHaveProperty("sourceUrl");
+  });
+
+  it("returns externalRef and sourceUrl to an admin", async () => {
+    const [row] = await createAs(["admin"]);
+    expect(row?.externalRef).toBe("AF-3");
+    expect(row?.sourceUrl).toBe("https://assetflow.example.com/af-3");
+  });
+});

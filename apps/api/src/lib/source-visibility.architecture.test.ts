@@ -3,34 +3,117 @@
  * `externalRef` and `sourceUrl` reach only tenant admins on internal routes. The
  * stripping is done per route with `applyInternalSourceVisibility`, and routes have
  * missed it more than once (`update-severity`, `set-child-status`, `set-state`, then
- * `create`, `create-child` and `list-children`). This makes the rule self-enforcing:
+ * `create`, `create-child`, `list-children` and `bulk-create`). This makes the rule self-enforcing:
  * every internal route file that calls an entity-engine function returning a work
  * item either calls the helper or is listed below with the reason it returns none.
  *
  * Third-party routes are out of scope: they format the source block themselves for
  * the owning service (`formatSourceBlock`), which is a different rule.
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeAll } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
+import ts from "typescript";
 
 const ROUTES_DIR = join(__dirname, "..", "routes");
-
-// Entity-engine functions whose result carries a work item (`EntityInstance`).
-const INSTANCE_RETURNING = [
-  "createEntity",
-  "getEntity",
-  "updateEntity",
-  "listEntities",
-  "setEntityState",
-  "createChildRelation",
-  "listChildInstances",
-  "searchEntities",
-];
-
-const CALLS_INSTANCE_FUNCTION = new RegExp(
-  `\\b(${INSTANCE_RETURNING.join("|")})\\(`,
+const ENGINE_DIR = join(
+  __dirname,
+  "..",
+  "..",
+  "..",
+  "..",
+  "packages",
+  "entity-engine",
 );
+
+// The work-item type whose source fields must not reach non-admins.
+const INSTANCE_TYPE = "EntityInstance";
+
+function carriesInstance(
+  checker: ts.TypeChecker,
+  type: ts.Type,
+  depth: number,
+  seen: Set<ts.Type>,
+): boolean {
+  const symbol = type.aliasSymbol ?? type.getSymbol();
+  if (symbol?.getName() === INSTANCE_TYPE) return true;
+  if (depth > 6 || seen.has(type)) return false;
+  seen.add(type);
+  if (type.isUnionOrIntersection()) {
+    return type.types.some((t) => carriesInstance(checker, t, depth + 1, seen));
+  }
+  const typeArguments = [
+    ...((type as ts.TypeReference).target
+      ? checker.getTypeArguments(type as ts.TypeReference)
+      : []),
+    ...(type.aliasTypeArguments ?? []),
+  ];
+  if (typeArguments.some((t) => carriesInstance(checker, t, depth + 1, seen))) {
+    return true;
+  }
+  if (depth < 3 && type.flags & ts.TypeFlags.Object) {
+    return checker
+      .getPropertiesOfType(type)
+      .some((p) =>
+        carriesInstance(checker, checker.getTypeOfSymbol(p), depth + 1, seen),
+      );
+  }
+  return false;
+}
+
+/**
+ * Every function @platform/entity-engine exports whose awaited result carries an
+ * EntityInstance (directly, in an array, a page or a result object). Derived from the
+ * engine's types, so a new instance-returning function is guarded without editing this file.
+ */
+function instanceReturningEngineFunctions(): string[] {
+  const configPath = join(ENGINE_DIR, "tsconfig.json");
+  const config = ts.getParsedCommandLineOfConfigFile(
+    configPath,
+    {},
+    {
+      ...ts.sys,
+      onUnRecoverableConfigFileDiagnostic: () => {},
+    },
+  );
+  const entry = join(ENGINE_DIR, "src", "index.ts");
+  const program = ts.createProgram([entry], {
+    ...(config?.options ?? {}),
+    noEmit: true,
+  });
+  const checker = program.getTypeChecker();
+  const source = program.getSourceFile(entry);
+  const moduleSymbol = source ? checker.getSymbolAtLocation(source) : undefined;
+  if (!moduleSymbol)
+    throw new Error("could not load the entity-engine entry point");
+
+  const names: string[] = [];
+  for (const exported of checker.getExportsOfModule(moduleSymbol)) {
+    const symbol =
+      exported.flags & ts.SymbolFlags.Alias
+        ? checker.getAliasedSymbol(exported)
+        : exported;
+    if (!(symbol.flags & ts.SymbolFlags.Function)) continue;
+    const signatures = checker.getTypeOfSymbol(symbol).getCallSignatures();
+    const returnsInstance = signatures.some((signature) => {
+      const returned = checker.getReturnTypeOfSignature(signature);
+      const awaited = checker.getAwaitedType(returned) ?? returned;
+      return carriesInstance(checker, awaited, 0, new Set());
+    });
+    if (returnsInstance) names.push(exported.getName());
+  }
+  return names.sort();
+}
+
+let INSTANCE_RETURNING: string[] = [];
+let CALLS_INSTANCE_FUNCTION = /$^/;
+
+beforeAll(() => {
+  INSTANCE_RETURNING = instanceReturningEngineFunctions();
+  CALLS_INSTANCE_FUNCTION = new RegExp(
+    `\\b(${INSTANCE_RETURNING.join("|")})\\(`,
+  );
+}, 120_000);
 
 // Route files that call one of the functions above but never put the work item in
 // a response. Paths are relative to apps/api/src/routes.
@@ -98,6 +181,26 @@ describe("source-field visibility guard (integration contract Option C)", () => 
     expect(stale).toEqual([]);
   });
 
+  it("derives the instance-returning engine functions from their types", () => {
+    for (const name of [
+      "createEntity",
+      "getEntity",
+      "updateEntity",
+      "listEntities",
+      "setEntityState",
+      "createChildRelation",
+      "listChildInstances",
+      "searchEntities",
+      "bulkCreateEntities",
+      "bulkUpdateEntities",
+      "setEntityInstanceSeverity",
+    ]) {
+      expect(INSTANCE_RETURNING).toContain(name);
+    }
+    // Returns ids and errors only, so it must not be picked up.
+    expect(INSTANCE_RETURNING).not.toContain("bulkSetState");
+  });
+
   it("finds the routes it is meant to guard", () => {
     const callers = internalRouteFilesReturningInstances();
     for (const rel of [
@@ -106,6 +209,9 @@ describe("source-field visibility guard (integration contract Option C)", () => 
       "entities/list-children.ts",
       "entities/set-state.ts",
       "entities/get.ts",
+      "entities/bulk-create.ts",
+      "entities/bulk-update.ts",
+      "entities/update-severity.ts",
     ]) {
       expect(callers).toContain(rel);
     }

@@ -26,3 +26,15 @@ Branch: `fix/PLAT-1705-source-visibility-central`, cut from `feat/PLAT-1600-cont
 - `tests/isolation/inline-service-slug-cutoff.isolation.test.ts`: a close holds its row lock while an inline claim runs. The
   claim waits, stamps a cutoff at or after `closed_at`, and the new service gets `403 SOURCE_TRANSFERRED_READ_ONLY`. It fails
   on the old `create.ts`.
+
+## Second review round (#1753, head `8353565c`)
+
+- **G-1:** the guard's hand-kept function list missed `bulkUpdateEntities` and `setEntityInstanceSeverity`, so it never selected
+  `bulk-update.ts` or `update-severity.ts`. The list is now derived from the engine's types: the test uses the TypeScript checker to
+  find every function `@platform/entity-engine` exports whose awaited result carries an `EntityInstance`. That also found
+  `bulkCreateEntities`, and `entities/bulk-create.ts` returned the created items to agents without stripping. It now strips them,
+  with agent and admin tests.
+- **G-2:** `lockSlugItemsForClaim` locked every work item of the slug and loaded every `closed_at`. It now locks only open items
+  (`closed_at IS NULL`, counted in the database) and checks for closed items with a single-row query after the lock. A new isolation
+  test shows a closed item stays unlocked during a claim while an open one is locked; it fails on the old helper.
+- **S-1 (suggestion), not done:** a response-level test check for source fields reaching non-admins.
