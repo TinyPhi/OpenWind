@@ -1,4 +1,4 @@
-## [Unreleased — setup can use a Zitadel you already run (#1764)]
+## [Unreleased — setup can use a Zitadel you already run (#1776)]
 
 ### Added
 
