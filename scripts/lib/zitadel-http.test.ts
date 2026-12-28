@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   createServer,
@@ -11,6 +12,7 @@ import {
   createServer as createTlsServer,
   globalAgent as httpsAgent,
 } from "node:https";
+import { createRequire } from "node:module";
 import {
   createServer as createTcpServer,
   type AddressInfo,
@@ -25,7 +27,8 @@ import {
   type TestContext,
 } from "node:test";
 import type { TLSSocket } from "node:tls";
-import { inspect } from "node:util";
+import { pathToFileURL } from "node:url";
+import { inspect, promisify } from "node:util";
 import { throwawayCert } from "./test-certificate.js";
 import { createZitadelCall, zitadelHttp } from "./zitadel-http.js";
 
@@ -273,18 +276,27 @@ describe("zitadelHttp over https (#1764)", () => {
       { ip: "127.0.0.1" },
       { trusted: false },
     );
-    const previous = process.env.NODE_TLS_REJECT_UNAUTHORIZED;
-    process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
-    try {
-      await assert.rejects(
-        zitadelHttp("GET", `https://127.0.0.1:${port}/x`, "localhost", {}),
-        { code: "DEPTH_ZERO_SELF_SIGNED_CERT" },
-      );
-    } finally {
-      if (previous === undefined)
-        delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
-      else process.env.NODE_TLS_REJECT_UNAUTHORIZED = previous;
-    }
+    // In a process of its own, so that the other tests here never run with the setting.
+    const code = `
+      const { zitadelHttp } = await import(process.argv[1]);
+      await zitadelHttp("GET", process.argv[2], "localhost", {}).then(
+        () => console.log("connected"),
+        (e) => console.log(e.code),
+      );`;
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      [
+        "--import",
+        pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href,
+        "--input-type=module",
+        "-e",
+        code,
+        new URL("./zitadel-http.ts", import.meta.url).href,
+        `https://127.0.0.1:${port}/x`,
+      ],
+      { env: { ...process.env, NODE_TLS_REJECT_UNAUTHORIZED: "0" } },
+    );
+    assert.equal(stdout.trim(), "DEPTH_ZERO_SELF_SIGNED_CERT");
     assert.equal(seen.length, 0);
   });
 

@@ -281,7 +281,11 @@ function resolveTarget(): ZitadelTarget {
   try {
     return resolveZitadelTarget(
       {
-        ...process.env,
+        // Named one by one: the result is printed, so it must not be built from the whole environment.
+        ZITADEL_EXTERNAL_DOMAIN: process.env["ZITADEL_EXTERNAL_DOMAIN"],
+        ZITADEL_HOST_PORT: process.env["ZITADEL_HOST_PORT"],
+        ZITADEL_EXTERNALSECURE: process.env["ZITADEL_EXTERNALSECURE"],
+        ZITADEL_BOOTSTRAP_URL: process.env["ZITADEL_BOOTSTRAP_URL"],
         ZITADEL_DEPLOYMENT: readSetting("ZITADEL_DEPLOYMENT"),
         ZITADEL_URL: readSetting("ZITADEL_URL"),
         BOOTSTRAP_DEMO_USERS: readSetting("BOOTSTRAP_DEMO_USERS"),
