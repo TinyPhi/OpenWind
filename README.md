@@ -183,7 +183,7 @@ Full architecture documentation: [`docs/architecture-brief.md`](docs/architectur
 
 - [Docker](https://docs.docker.com/get-docker/), running (OrbStack or Docker Desktop on macOS, Docker Engine on Linux).
   That is all the first run needs: the setup script does its work inside containers.
-- [Node.js 22+](https://nodejs.org/) and [pnpm 11.13+](https://pnpm.io/installation) (`corepack enable` gives you the
+- [Node.js 22+](https://nodejs.org/) and [pnpm 11.13.1+](https://pnpm.io/installation) (`corepack enable` gives you the
   right pnpm) only if you want hot reload (`pnpm dev`), to run the tests, or to use the `pnpm demo:*` commands.
 
 ### Quick start: one command
