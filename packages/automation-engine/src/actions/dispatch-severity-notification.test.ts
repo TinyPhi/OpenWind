@@ -36,6 +36,7 @@ const dbMock = {
       },
     }),
   }),
+  transaction: (fn: (tx: unknown) => unknown) => fn(dbMock),
   insert: (table: unknown) => ({
     values: (values: { channel?: string }) => {
       onInsert?.();
@@ -79,6 +80,7 @@ const mockCounterAdd = vi.fn();
 const mockDispatchDurationRecord = vi.fn();
 const mockPolicyMatchAdd = vi.fn();
 vi.mock("@platform/telemetry", () => ({
+  currentTraceparent: () => undefined,
   notificationDispatchTotal: {
     add: (...args: unknown[]) => mockCounterAdd(...args),
   },
