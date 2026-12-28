@@ -533,30 +533,10 @@ jobs:
       - uses: actions/checkout@v4
       # Builds the default `runtime` target, the image servers run (#1016, #1033). A broken COPY,
       # a missing file or a wrong user fails here instead of at a production deploy.
-      - uses: docker/setup-buildx-action@v3
-      # The nightly run builds without the cache, so it still notices a base image or download that broke.
-      - name: Build the api runtime image
-        uses: docker/build-push-action@v5
-        with:
-          context: .
-          file: apps/api/Dockerfile
-          target: runtime
-          tags: openwind-api:ci
-          load: true
-          no-cache: ${{ github.event_name == 'schedule' }}
-          cache-from: type=gha,scope=runtime-api
-          cache-to: type=gha,mode=max,scope=runtime-api
-      - name: Build the worker runtime image
-        uses: docker/build-push-action@v5
-        with:
-          context: .
-          file: apps/worker/Dockerfile
-          target: runtime
-          tags: openwind-worker:ci
-          load: true
-          no-cache: ${{ github.event_name == 'schedule' }}
-          cache-from: type=gha,scope=runtime-worker
-          cache-to: type=gha,mode=max,scope=runtime-worker
+      - name: Build the api and worker runtime images
+        run: |
+          docker build --target runtime -f apps/api/Dockerfile -t openwind-api:ci .
+          docker build --target runtime -f apps/worker/Dockerfile -t openwind-worker:ci .
       - name: Check each image runs as non-root with a healthcheck and compiled output
         run: |
           for img in openwind-api openwind-worker; do
