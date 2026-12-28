@@ -379,6 +379,11 @@ polls `GET /health` on port 3000, the worker polls `GET /healthz` on port 3002 (
 while both of its Redis connections are ready; it does not check Postgres). Nothing is
 published for the worker port.
 
+The API has two probes. `GET /health` answers `ok` while the process is serving; keep it for the
+container health check, so that a database outage does not restart the API. `GET /ready` answers
+200 only when Postgres and the queue Redis respond within two seconds, and 503 otherwise; point a
+load balancer or uptime monitor at it. Neither needs a token or says anything about the deployment.
+
 ### File storage ownership
 
 `/data/files` is where the API writes uploads and the worker's virus scan reads them. Both

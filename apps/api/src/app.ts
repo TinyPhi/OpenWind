@@ -12,6 +12,7 @@ import { handleError } from "./middleware/error-handler.js";
 import { rateLimit } from "./middleware/rate-limit.js";
 import { requestBodyLimit } from "./middleware/body-limit.js";
 import { httpsEnforcement } from "./middleware/https-enforcement.js";
+import { isReady } from "./lib/readiness.js";
 import { entityTypesRouter } from "./routes/entity-types/index.js";
 import { entitiesRouter } from "./routes/entities/index.js";
 import { workflowsRouter } from "./routes/workflows/index.js";
@@ -135,6 +136,14 @@ export function createApp(): Hono<AppVars> {
   app.use("*", httpsEnforcement());
   // 4. Hono request logger
   app.use("*", honoLogger());
+  // Readiness: unauthenticated, and ahead of the rate limiter because that needs Redis. The
+  // probes are shared between callers, so repeated requests do not add load.
+  app.get("/ready", async (c) =>
+    (await isReady())
+      ? c.json({ status: "ready" })
+      : c.json({ status: "not_ready" }, 503),
+  );
+
   // 5. Rate limiter — before auth so unauthenticated flood is blocked cheaply
   app.use("*", rateLimit());
   // 5b. Body-size cap — after the rate limiter so a flood is refused first, before auth reads a body

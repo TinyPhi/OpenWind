@@ -154,6 +154,20 @@ export const openApiSpec = {
       },
     },
 
+    "/ready": {
+      get: {
+        summary: "Readiness check (database and Redis reachable)",
+        security: [],
+        responses: {
+          "200": { description: "Ready", content: { "application/json": {} } },
+          "503": {
+            description: "Not ready",
+            content: { "application/json": {} },
+          },
+        },
+      },
+    },
+
     // ── Files ─────────────────────────────────────────────────────────────────
 
     "/files": {
