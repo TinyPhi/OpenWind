@@ -1,0 +1,18 @@
+# A hosted demo server, on top of docker-compose.prod.yml. Production leaves demo packs out; this file
+# puts them back, read-only, on the API (which lists them) and the worker (which applies them).
+#
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.demo.yml up -d
+#
+# Only for a server that holds made-up data. Set DEMO_PACKS_HOST_DIR in .env to the packs checkout.
+# Check first: pnpm --filter @platform/openbao-deploy check:prod-compose --demo
+# See docs/deployment-hardening.md, "A demo server".
+
+x-demo-packs: &demo-packs
+  environment:
+    DEMO_PACKS_DIR: /app/demo-packs
+  volumes:
+    - "${DEMO_PACKS_HOST_DIR:?set DEMO_PACKS_HOST_DIR in .env}:/app/demo-packs:ro"
+
+services:
+  ow-backend: *demo-packs
+  ow-worker: *demo-packs

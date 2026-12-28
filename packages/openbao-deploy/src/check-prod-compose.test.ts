@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -471,5 +472,28 @@ describe("Superset keys in docker-compose.prod.yml BAO_REQUIRED_KEYS (#1142)", (
     for (const s of ["ow-backend", "ow-worker"]) {
       expect(await requiredKeys(s)).not.toContain("SUPERSET_DEPLOYMENT");
     }
+  });
+});
+
+describe("the demo server override (docker-compose.demo.yml)", () => {
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+  const override = readFileSync(
+    resolve(root, "docker-compose.demo.yml"),
+    "utf8",
+  );
+
+  it("sets only keys the production check allows on the API and the worker", () => {
+    expect(ALLOWED_ENV["ow-backend"]).toContain("DEMO_PACKS_DIR");
+    expect(ALLOWED_ENV["ow-worker"]).toContain("DEMO_PACKS_DIR");
+  });
+
+  it("mounts the packs read-only and nowhere else", () => {
+    expect(override).toContain(":/app/demo-packs:ro");
+    expect(override).not.toContain("ow-frontend");
+  });
+
+  it("is not part of plain production, which keeps demo packs out", () => {
+    const prod = readFileSync(resolve(root, "docker-compose.prod.yml"), "utf8");
+    expect(prod).not.toContain("/app/demo-packs");
   });
 });
