@@ -52,11 +52,14 @@
         "tests/**",
         "vitest.config.*",
         "$TURBO_ROOT$/scripts/lib/test-redis*.ts",
-        "$TURBO_ROOT$/packages/db/migrations/**",
         "$TURBO_ROOT$/modules/*/seed/**",
         "$TURBO_ROOT$/docker/observability/**",
         "$TURBO_ROOT$/docker-compose*.yml",
-        "$TURBO_ROOT$/Dockerfile.bootstrap"
+        "$TURBO_ROOT$/Dockerfile.bootstrap",
+        "$TURBO_ROOT$/apps/admin-ui/src/lib/identity-claims.ts",
+        "$TURBO_ROOT$/packages/auth/src/claims.ts",
+        "$TURBO_ROOT$/apps/worker/tests/isolation/fixtures/**",
+        "$TURBO_ROOT$/docs/runbooks/superset-erasure.md"
       ],
       "outputs": [],
       "env": [
