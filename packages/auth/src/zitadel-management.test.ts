@@ -997,6 +997,25 @@ describe("ensureSandboxUserRoles", () => {
     });
   });
 
+  it("asks only for this user's authorization on this project and organisation", async () => {
+    start();
+    queueJsonResponse(409, conflict);
+    const sent = queueCapturedJsonResponse(200, {
+      authorizations: [authorization(["agent"])],
+    });
+
+    await expect(
+      ensureSandboxUserRoles("user-1", "org-sbx", ["agent"]),
+    ).resolves.toBe(true);
+    expect(sent.body).toEqual({
+      filters: [
+        { inUserIds: { ids: ["user-1"] } },
+        { projectId: { id: "project-777" } },
+        { organizationId: { id: "org-sbx" } },
+      ],
+    });
+  });
+
   it("does not touch an authorization that already holds the role", async () => {
     start();
     queueJsonResponse(409, conflict);
