@@ -1,8 +1,16 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  beforeAll,
+  afterAll,
+  beforeEach,
+  vi,
+} from "vitest";
 import { spawn, spawnSync } from "node:child_process";
 import { createServer, type Server } from "node:https";
 import type { ServerResponse } from "node:http";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41,6 +49,7 @@ interface FakeBao {
   kvMalformed: boolean;
   calls: string[];
   callTimes: number[];
+  loginBodies: string[];
 }
 
 const bao: FakeBao = {
@@ -54,6 +63,7 @@ const bao: FakeBao = {
   kvMalformed: false,
   calls: [],
   callTimes: [],
+  loginBodies: [],
 };
 
 let server: Server;
@@ -100,6 +110,11 @@ beforeAll(async () => {
       const path = req.url ?? "";
       bao.calls.push(path);
       bao.callTimes.push(Date.now());
+      if (path.endsWith("/auth/approle/login")) {
+        let body = "";
+        req.on("data", (chunk: Buffer) => (body += chunk.toString()));
+        req.on("end", () => bao.loginBodies.push(body));
+      }
       if (bao.redirect === "login" && path.endsWith("/auth/approle/login")) {
         res.writeHead(307, { location: `${baseUrl}/redirect-target` });
         return res.end();
@@ -168,6 +183,7 @@ beforeEach(() => {
   bao.kvMalformed = false;
   bao.calls = [];
   bao.callTimes = [];
+  bao.loginBodies = [];
 });
 
 interface Run {
@@ -183,6 +199,7 @@ const CHILD_KEYS = [
   "REDIS_URL",
   "OPENBAO_ROLE_ID",
   "OPENBAO_SECRET_ID",
+  "OPENBAO_SECRET_ID_FILE",
 ];
 const CHILD = [
   process.execPath,
@@ -246,6 +263,66 @@ describe.each(LOADERS)("$name", (loader) => {
       });
     });
   }
+
+  function secretFile(name: string, content: string): string {
+    const path = join(certDir, name);
+    writeFileSync(path, content);
+    return path;
+  }
+
+  it.skipIf(!enabled)(
+    "logs in with the secret ID from a file and does not pass it on (ADR-023 OQ-2)",
+    async () => {
+      const r = await run({
+        OPENBAO_SECRET_ID: "",
+        OPENBAO_SECRET_ID_FILE: secretFile("secret-id", "from-file\n"),
+      });
+      expect(r.code).toBe(0);
+      await vi.waitFor(() => expect(bao.loginBodies).toHaveLength(1));
+      expect(JSON.parse(bao.loginBodies[0] ?? "{}")).toEqual({
+        role_id: "role-id",
+        secret_id: "from-file",
+      });
+      expect(r.childEnv["OPENBAO_SECRET_ID_FILE"]).toBeNull();
+      expect(r.loaderLog).not.toContain("from-file");
+    },
+  );
+
+  it.skipIf(!enabled)(
+    "passes the file path on, not the value, when the app keeps the login",
+    async () => {
+      const path = secretFile("secret-id-keep", "from-file");
+      const r = await run({
+        OPENBAO_SECRET_ID: "",
+        OPENBAO_SECRET_ID_FILE: path,
+        BAO_KEEP_LOGIN: "1",
+      });
+      expect(r.code).toBe(0);
+      expect(r.childEnv["OPENBAO_SECRET_ID_FILE"]).toBe(path);
+      expect(r.childEnv["OPENBAO_SECRET_ID"]).not.toBe("from-file");
+    },
+  );
+
+  it.skipIf(!enabled)(
+    "refuses to start on both settings, a missing file or an empty one",
+    async () => {
+      const good = secretFile("secret-id-ok", "x");
+      const cases: Record<string, string>[] = [
+        { OPENBAO_SECRET_ID_FILE: good },
+        { OPENBAO_SECRET_ID: "", OPENBAO_SECRET_ID_FILE: `${good}.missing` },
+        {
+          OPENBAO_SECRET_ID: "",
+          OPENBAO_SECRET_ID_FILE: secretFile("secret-id-empty", "\n"),
+        },
+      ];
+      for (const extra of cases) {
+        const r = await run(extra);
+        expect(r.code).toBe(78);
+        expect(r.childEnv).toEqual({});
+      }
+      expect(bao.calls).toHaveLength(0);
+    },
+  );
 
   it.skipIf(!enabled)(
     "starts the app with the OpenBao values and without the login",

@@ -12,6 +12,7 @@
 //   OPENBAO_ADDR            https:// URL of the server (plain http is refused)
 //   OPENBAO_ROLE_ID         AppRole role ID
 //   OPENBAO_SECRET_ID       AppRole secret ID
+//   OPENBAO_SECRET_ID_FILE  or: a file holding it, so `docker inspect` does not show it. Not both.
 //   BAO_KV_PATH             path under the `secret/` KV v2 mount, e.g. openwind/prod/backend
 //   BAO_REQUIRED_KEYS       optional comma list of keys that must be present and non-empty
 //   BAO_KEEP_LOGIN          "1" to pass the role ID and secret ID on to the app
@@ -34,6 +35,7 @@
 // value is a conflict and the loader refuses to start, so a compose default can
 // never silently replace a real secret. An empty compose value is overridden.
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { lookup } from "node:dns/promises";
 import { isIPv4 } from "node:net";
 
@@ -77,6 +79,30 @@ function fail(code, message) {
 function need(name) {
   const value = process.env[name];
   return value && value.trim() !== "" ? value : undefined;
+}
+
+// The secret ID from the variable or from the file it names (ADR-023 OQ-2).
+function secretIdSetting() {
+  const direct = need("OPENBAO_SECRET_ID");
+  const file = need("OPENBAO_SECRET_ID_FILE");
+  if (!file) return direct;
+  if (direct) {
+    fail(
+      EXIT_CONFIG,
+      "set OPENBAO_SECRET_ID or OPENBAO_SECRET_ID_FILE, not both",
+    );
+  }
+  let value;
+  try {
+    value = readFileSync(file, "utf8").trim();
+  } catch (err) {
+    fail(
+      EXIT_CONFIG,
+      `cannot read OPENBAO_SECRET_ID_FILE (${err.code ?? err.name})`,
+    );
+  }
+  if (!value) fail(EXIT_CONFIG, "OPENBAO_SECRET_ID_FILE is empty");
+  return value;
 }
 
 function ipv4ToInt(ip) {
@@ -183,7 +209,7 @@ async function checkServerAddress(addr, cidr) {
 async function main() {
   const addr = need("OPENBAO_ADDR")?.replace(/\/+$/, "");
   const roleId = need("OPENBAO_ROLE_ID");
-  const secretId = need("OPENBAO_SECRET_ID");
+  const secretId = secretIdSetting();
   const kvPath = need("BAO_KV_PATH");
   const cidr = need("OPENBAO_NETWORK_CIDR");
   const required = (process.env.BAO_REQUIRED_KEYS ?? "")
@@ -274,6 +300,7 @@ async function main() {
   if (process.env.BAO_KEEP_LOGIN !== "1") {
     delete env.OPENBAO_ROLE_ID;
     delete env.OPENBAO_SECRET_ID;
+    delete env.OPENBAO_SECRET_ID_FILE;
   }
   log(
     `applied ${Object.keys(data).length} keys from secret/${kvPath}${process.env.BAO_KEEP_LOGIN === "1" ? "; login passed on" : ""} (values never logged)`,

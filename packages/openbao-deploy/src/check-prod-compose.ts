@@ -51,6 +51,8 @@ const LOADER_ENV = [
   "NODE_ENV",
   "BAO_KV_PATH",
   "BAO_REQUIRED_KEYS",
+  // A path, not the value (docker-compose.secret-files.yml).
+  "OPENBAO_SECRET_ID_FILE",
 ] as const;
 
 // Every environment key compose may set, per service. Anything else is
@@ -401,9 +403,11 @@ function render(repoRoot: string, files: string[]): ComposeConfig | string {
 function main(): number {
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
   const rollback = process.argv.includes("--rollback");
+  const secretFiles = process.argv.includes("--secret-files");
   const prod = render(repoRoot, [
     "docker-compose.yml",
     "docker-compose.prod.yml",
+    ...(secretFiles ? ["docker-compose.secret-files.yml"] : []),
     ...(rollback ? ["docker-compose.rollback.yml"] : []),
   ]);
   const base = render(repoRoot, ["docker-compose.yml"]);
