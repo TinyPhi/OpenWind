@@ -122,7 +122,6 @@ describe("executeNotifyAction", () => {
       EXEC_ID,
       EVENT,
       { recipientId: "u-target" } as never,
-      undefined,
       "outbox-1",
       0,
     );
@@ -131,6 +130,27 @@ describe("executeNotifyAction", () => {
     expect((insertedRows[0]?.values as { id?: string })?.id).toBe(
       "f90a3426-db53-4da5-87ea-ca7e2eb12088",
     );
+  });
+
+  it("saves and hands out a second notify action to the same person on its own", async () => {
+    for (const actionIndex of [0, 1]) {
+      await executeNotifyAction(
+        dbMock as never,
+        "t-1",
+        RULE_ID,
+        EXEC_ID,
+        EVENT,
+        { recipientId: "u-target" } as never,
+        "outbox-1",
+        actionIndex,
+      );
+    }
+    const handedOut = handoffs().map(
+      (r) =>
+        (r.values as { payload: { notificationId: string } }).payload
+          .notificationId,
+    );
+    expect(new Set(handedOut).size).toBe(2);
   });
 
   it("falls back to execId when no outboxEventId — same execId still stable", async () => {
