@@ -29,7 +29,10 @@ function findEnvLocal(): string | undefined {
   return undefined;
 }
 
-const envLocalPath = findEnvLocal();
+// OPENWIND_NO_ENV_FILE=1: the caller's environment is complete (pnpm test:db). The file points at the
+// developer's own database.
+const envLocalPath =
+  process.env["OPENWIND_NO_ENV_FILE"] === "1" ? undefined : findEnvLocal();
 if (envLocalPath) {
   loadDotenv({ path: envLocalPath, override: false });
 }
