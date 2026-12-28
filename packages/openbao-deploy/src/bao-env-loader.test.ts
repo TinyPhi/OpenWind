@@ -110,58 +110,64 @@ beforeAll(async () => {
       const path = req.url ?? "";
       bao.calls.push(path);
       bao.callTimes.push(Date.now());
-      if (path.endsWith("/auth/approle/login")) {
-        let body = "";
-        req.on("data", (chunk: Buffer) => (body += chunk.toString()));
-        req.on("end", () => bao.loginBodies.push(body));
-      }
-      if (bao.redirect === "login" && path.endsWith("/auth/approle/login")) {
-        res.writeHead(307, { location: `${baseUrl}/redirect-target` });
-        return res.end();
-      }
-      if (bao.redirect === "kv" && path.includes("/secret/data/")) {
-        res.writeHead(307, { location: `${baseUrl}/redirect-target` });
-        return res.end();
-      }
-      if (bao.kvTransient && path.includes("/secret/data/")) {
-        return send(res, 503, { errors: ["Vault is sealed"] });
-      }
-      if (bao.transientFailures > 0 && path.endsWith("/auth/approle/login")) {
-        bao.transientFailures--;
-        return send(res, 503, { errors: ["Vault is sealed"] });
-      }
-      if (path.endsWith("/auth/approle/login")) {
-        return bao.loginStatus === 200
-          ? send(res, 200, {
-              auth: { client_token: "tok", lease_duration: 60 },
-            })
-          : send(res, bao.loginStatus, {
-              errors: ["invalid role or secret ID"],
-            });
-      }
-      if (bao.kvMalformed && path.includes("/secret/data/")) {
-        res.writeHead(200, { "content-type": "application/json" });
-        return res.end("this is not json");
-      }
-      if (path.includes("/secret/data/")) {
-        return bao.kvStatus === 200
-          ? send(res, 200, { data: { data: bao.kvData } })
-          : send(res, bao.kvStatus, { errors: ["permission denied"] });
-      }
-      if (path.endsWith("/auth/token/revoke-self")) {
-        if (bao.revokeGarbage) {
-          res.writeHead(200, { "content-type": "text/plain" });
-          return res.end("not json");
-        }
-        res.writeHead(204);
-        return res.end();
-      }
-      return send(res, 404, { errors: ["not found"] });
+      // Reply only once the whole request has arrived. The Python loader sends headers and
+      // body separately, so an early reply can close the connection before the body is read.
+      let body = "";
+      req.on("data", (chunk: Buffer) => (body += chunk.toString()));
+      req.on("end", () => {
+        if (path.endsWith("/auth/approle/login")) bao.loginBodies.push(body);
+        reply(path, res);
+      });
     },
   );
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   baseUrl = `https://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
+
+function reply(path: string, res: ServerResponse) {
+  if (bao.redirect === "login" && path.endsWith("/auth/approle/login")) {
+    res.writeHead(307, { location: `${baseUrl}/redirect-target` });
+    return res.end();
+  }
+  if (bao.redirect === "kv" && path.includes("/secret/data/")) {
+    res.writeHead(307, { location: `${baseUrl}/redirect-target` });
+    return res.end();
+  }
+  if (bao.kvTransient && path.includes("/secret/data/")) {
+    return send(res, 503, { errors: ["Vault is sealed"] });
+  }
+  if (bao.transientFailures > 0 && path.endsWith("/auth/approle/login")) {
+    bao.transientFailures--;
+    return send(res, 503, { errors: ["Vault is sealed"] });
+  }
+  if (path.endsWith("/auth/approle/login")) {
+    return bao.loginStatus === 200
+      ? send(res, 200, {
+          auth: { client_token: "tok", lease_duration: 60 },
+        })
+      : send(res, bao.loginStatus, {
+          errors: ["invalid role or secret ID"],
+        });
+  }
+  if (bao.kvMalformed && path.includes("/secret/data/")) {
+    res.writeHead(200, { "content-type": "application/json" });
+    return res.end("this is not json");
+  }
+  if (path.includes("/secret/data/")) {
+    return bao.kvStatus === 200
+      ? send(res, 200, { data: { data: bao.kvData } })
+      : send(res, bao.kvStatus, { errors: ["permission denied"] });
+  }
+  if (path.endsWith("/auth/token/revoke-self")) {
+    if (bao.revokeGarbage) {
+      res.writeHead(200, { "content-type": "text/plain" });
+      return res.end("not json");
+    }
+    res.writeHead(204);
+    return res.end();
+  }
+  return send(res, 404, { errors: ["not found"] });
+}
 
 afterAll(async () => {
   if (server)
