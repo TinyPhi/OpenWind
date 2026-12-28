@@ -9,7 +9,7 @@ const PAGE_SIZE = 100;
 export async function fetchAllPages<T extends { id: string }>(
   path: string,
 ): Promise<T[]> {
-  // Keyed by id: if the cursor row is deleted between two pages the API starts over from the top.
+  // Keyed by id: if the cursor row no longer exists the API starts over from the top.
   const rows = new Map<string, T>();
   const seen = new Set<string>();
   let cursor: string | null = null;

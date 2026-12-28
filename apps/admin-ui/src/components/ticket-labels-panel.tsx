@@ -51,13 +51,18 @@ export function TicketLabelsPanel({
   useEffect(() => {
     refresh();
     if (!canManage) return;
-    const requestId = requestIdRef.current;
+    // Its own flag, not requestIdRef: adding or removing a label meanwhile must not drop this list.
+    let cancelled = false;
     fetchAllPages<AvailableLabel>("/admin/labels")
       .then((rows) => {
-        if (requestId !== requestIdRef.current) return;
-        setAvailable(rows);
+        if (!cancelled) setAvailable(rows);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (!cancelled) showAlert("Failed to load labels.");
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [refresh, canManage]);
 
   useOutsideClick(pickerRef, () => {
