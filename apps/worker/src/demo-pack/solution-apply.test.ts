@@ -50,6 +50,7 @@ const mockState = {
   entityTypesRows: [] as Array<{ id: string; name: string }>,
   workflowRow: null as { id: string; initialState: string | null } | null,
   executeCalls: [] as unknown[],
+  onLock: null as (() => void) | null,
   executeImpl: null as ((query: unknown) => unknown) | null,
   trackCounts: "on",
   insertedTables: [] as string[],
@@ -141,6 +142,11 @@ function makeTx() {
 }
 
 vi.mock("@platform/db", () => ({
+  // Recorded like any other statement: tests below count what ran inside the transaction.
+  lockTenantPackWrites: (tx: { execute: (q: unknown) => Promise<unknown> }) => {
+    mockState.onLock?.();
+    return tx.execute("pg_advisory_xact_lock");
+  },
   tenants: "tenants",
   tenantUsers: "tenantUsers",
   tenantPackVersions: "tenantPackVersions",
@@ -293,6 +299,7 @@ describe("solution pack apply", () => {
     mockState.workflowRow = null;
     mockState.executeCalls = [];
     mockState.executeImpl = null;
+    mockState.onLock = null;
     mockState.trackCounts = "on";
     mockState.insertedTables = [];
     mockState.updatedTables = [];
@@ -657,8 +664,12 @@ describe("solution pack apply", () => {
       }),
     ).rejects.toThrow("rolled back");
     expect(mockExecuteRawInTenantContext).not.toHaveBeenCalled();
-    // Only the advisory lock execute call ran inside tx; no config SQL executed.
-    expect(mockState.executeCalls).toHaveLength(1);
+    // Only the two tenant pack locks ran (the apply's, then the one recording last_error); no
+    // config SQL executed.
+    expect(mockState.executeCalls).toEqual([
+      "pg_advisory_xact_lock",
+      "pg_advisory_xact_lock",
+    ]);
     // appliedVersion stays at v1 and completed audit entries must not be written when edits are refused.
     expect(mockState.upsertedPackVersion).toMatchObject({
       appliedVersion: 1,
@@ -932,6 +943,22 @@ describe("solution pack apply", () => {
     expect(mockReadUserRoles).toHaveBeenCalledWith("org-1");
     expect(mockReadUserState).toHaveBeenCalledWith(OWNER_ID);
     expect(mockState.insertedTables).toContain("automationRules");
+  });
+
+  it("writes nothing when the owner is erased before the lock is granted", async () => {
+    // Stands in for an erasure that committed while the apply waited for the lock (#1729).
+    mockState.onLock = () => {
+      mockState.ownerExists = false;
+    };
+    await expect(
+      applyPack(solutionPack(1), {
+        tenantId: TENANT_ID,
+        ownerUserId: OWNER_ID,
+        actorSub: ACTOR_SUB,
+      }),
+    ).rejects.toThrow("no longer a member");
+    expect(mockState.upsertedPackVersion).toBeNull();
+    expect(mockState.insertedTables).toEqual([]);
   });
 
   it("does not recreate a managed automation rule the tenant deleted, and applies the rest", async () => {

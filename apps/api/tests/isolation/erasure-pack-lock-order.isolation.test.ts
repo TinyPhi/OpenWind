@@ -1,18 +1,18 @@
 /**
- * #1722: erasure takes the tenant's pack locks before its first write to a table pack apply
- * writes. Otherwise an apply holding a lock and updating a team, and an erasure holding that team
- * and waiting for the lock, deadlock. Real Postgres, two concurrent transactions.
+ * #1722: erasure takes the tenant's pack lock before its first write to a table pack apply
+ * writes. Otherwise an apply holding the lock and updating a team, and an erasure holding that team
+ * and waiting for the lock, deadlock. The tenant has no tenant_pack_versions row, as on a first
+ * apply (#1729). Real Postgres, two concurrent transactions.
  */
 import { describe, it, expect, afterAll, beforeAll } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import {
   db,
   teams,
-  tenantPackVersions,
+  lockTenantPackWrites,
   tenants,
   withTenantContext,
 } from "@platform/db";
-import { lockTenantPacks } from "../../src/services/erase-template-assignee.js";
 import { eraseUserFromTenant } from "../../src/services/user-erasure.js";
 
 const TENANT = "aaaaaaaa-1722-4000-a000-0000000000e1";
@@ -20,9 +20,6 @@ const ERASED = "u-1722-erased";
 
 async function cleanup(): Promise<void> {
   await db.delete(teams).where(eq(teams.tenantId, TENANT));
-  await db
-    .delete(tenantPackVersions)
-    .where(eq(tenantPackVersions.tenantId, TENANT));
 }
 
 beforeAll(async () => {
@@ -31,9 +28,6 @@ beforeAll(async () => {
     .values({ id: TENANT, name: "#1722", slug: `lock-1722-${TENANT}` })
     .onConflictDoNothing();
   await cleanup();
-  await db
-    .insert(tenantPackVersions)
-    .values({ tenantId: TENANT, packId: "a", appliedVersion: 1 });
   await db
     .insert(teams)
     .values({ tenantId: TENANT, name: "Pack team", createdBy: ERASED });
@@ -46,7 +40,7 @@ describe("erasure against a pack apply (#1722)", () => {
     let erasure: Promise<unknown> = Promise.resolve();
 
     await withTenantContext(TENANT, async (apply) => {
-      await lockTenantPacks(apply, TENANT);
+      await lockTenantPackWrites(apply, TENANT);
       erasure = withTenantContext(TENANT, (tx) =>
         eraseUserFromTenant(tx, TENANT, ERASED),
       ).catch((err: unknown) => err);

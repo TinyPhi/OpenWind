@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import {
+  lockTenantPackWrites,
   type DbOrTx,
   entityFields,
   tenantUsers,
@@ -39,10 +40,7 @@ import type { EntityField } from "@platform/entity-engine";
 import { compactTeamPositions } from "@platform/teams";
 import { removeWhatsAppUserEntries } from "@platform/notifications";
 import { logger } from "@platform/logger";
-import {
-  eraseFromScheduleTemplates,
-  lockTenantPacks,
-} from "./erase-template-assignee.js";
+import { eraseFromScheduleTemplates } from "./erase-template-assignee.js";
 
 const REDACTED = "[REDACTED]";
 
@@ -199,8 +197,8 @@ export async function eraseUserFromTenant(
   targetUserId: string,
 ): Promise<UserErasureResult> {
   // Before the first write: a pack apply or owner reassignment takes its pack lock first and then
-  // writes, so an erasure taking it after its own writes can deadlock with them (#1722).
-  await lockTenantPacks(tx, tenantId);
+  // writes, so an erasure taking it after its own writes can deadlock with them (#1722, #1729).
+  await lockTenantPackWrites(tx, tenantId);
 
   // Read before tenant_users is deleted below: the text rewrite needs them.
   const [member] = await tx
