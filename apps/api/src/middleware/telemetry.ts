@@ -29,7 +29,12 @@ export function telemetry(): MiddlewareHandler<TelemetryEnv> {
   return async (c, next) => {
     const path = c.req.path;
     // Skip metrics and health check paths to avoid telemetry noise
-    if (path === "/metrics" || path === "/health" || path === "/healthz") {
+    if (
+      path === "/metrics" ||
+      path === "/health" ||
+      path === "/ready" ||
+      path === "/healthz"
+    ) {
       return await next();
     }
 
