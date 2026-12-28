@@ -1,4 +1,4 @@
-## [Unreleased — the audit log names who changed a ticket, and workflow admins see all its parts (#PULL)]
+## [Unreleased — the audit log names who changed a ticket, and workflow admins see all its parts (#1772)]
 
 ### Fixed
 
