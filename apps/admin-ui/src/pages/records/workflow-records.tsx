@@ -1215,6 +1215,8 @@ export function WorkflowRecords(): React.ReactElement {
         ),
       );
 
+      // The fields are saved before the move. If only the move is refused, they stay changed.
+      let savedFields = rec.fields;
       try {
         if (Object.keys(fieldUpdates).length > 0) {
           await fetchWithAuth(`${API_URL}/entities/${recordId}`, {
@@ -1222,6 +1224,7 @@ export function WorkflowRecords(): React.ReactElement {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ fields: fieldUpdates }),
           });
+          savedFields = { ...rec.fields, ...fieldUpdates };
         }
         await fetchWithAuth(`${API_URL}/entities/${recordId}/transitions`, {
           method: "POST",
@@ -1235,7 +1238,7 @@ export function WorkflowRecords(): React.ReactElement {
         setRecords((prev) =>
           prev.map((r) =>
             r.id === recordId
-              ? { ...r, currentState: rec.currentState, fields: rec.fields }
+              ? { ...r, currentState: rec.currentState, fields: savedFields }
               : r,
           ),
         );

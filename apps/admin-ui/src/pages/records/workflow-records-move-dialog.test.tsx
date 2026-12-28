@@ -153,4 +153,35 @@ describe("WorkflowRecords — the move dialog starts fresh for every card", () =
     // The record's own value, not what was typed for card 1.
     expect(resolutionBox()?.value).toBe("Known");
   });
+
+  it("shows the value that was saved when only the move itself was refused", async () => {
+    const answer = mockFetch.getMockImplementation();
+    mockFetch.mockImplementation((url, init) =>
+      url.endsWith("/transitions")
+        ? Promise.reject(new Error("Not allowed yet"))
+        : (answer?.(url, init) ?? Promise.resolve({ data: [] })),
+    );
+    const container = await renderBoard();
+
+    dropOnClosed(container, "card-2");
+    fireEvent.change(await commentBox(), { target: { value: "Done" } });
+    const box = resolutionBox();
+    if (!box) throw new Error("resolution box not shown");
+    fireEvent.change(box, { target: { value: "New" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await waitFor(() =>
+      expect(screen.getByText(/Not allowed yet/)).toBeTruthy(),
+    );
+    const sent = mockFetch.mock.calls.find(
+      ([, init]) => init?.method === "PATCH",
+    );
+    expect(sent?.[0]).toBe("/api/entities/card-2");
+    expect(sent?.[1]?.body).toBe(
+      JSON.stringify({ fields: { resolution: "New" } }),
+    );
+
+    dropOnClosed(container, "card-2");
+    await commentBox();
+    expect(resolutionBox()?.value).toBe("New");
+  });
 });

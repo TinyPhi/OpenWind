@@ -42,6 +42,29 @@ describe("TransitionModal", () => {
     expect(screen.getByText("Move to Resolved")).toBeDefined();
   });
 
+  it("keeps the line breaks of a long text the record already has", () => {
+    render(
+      <TransitionModal
+        open
+        record={{ fields: { summary: "line 1\nline 2" } }}
+        transition={{ requiresComment: false, requiresFields: ["summary"] }}
+        toStateLabel="Resolved"
+        allFields={[
+          {
+            id: "f-1",
+            name: "summary",
+            label: "Summary",
+            fieldType: "longtext",
+            config: {},
+          },
+        ]}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(document.querySelector("textarea")?.value).toBe("line 1\nline 2");
+  });
+
   it("Confirm is disabled until a required comment is entered", () => {
     render(
       <TransitionModal

@@ -52,7 +52,7 @@ export interface TransitionModalProps {
 /**
  * The record's value as its input can show it, or "" when it cannot (a `datetime`, a currency amount, a list,
  * a choice that is no longer among the options).
- * A value kept in state but not shown would be sent back without the person seeing it.
+ * A value kept in state but not shown would let Confirm through without the person seeing it.
  */
 function shownValue(
   value: unknown,
@@ -179,7 +179,7 @@ export function TransitionModal({
                     );
                   })}
                 </select>
-              ) : f.fieldType === "long_text" ? (
+              ) : f.fieldType === "longtext" ? (
                 <textarea
                   className="tm-input tm-textarea"
                   value={fieldValues[f.name] ?? ""}
