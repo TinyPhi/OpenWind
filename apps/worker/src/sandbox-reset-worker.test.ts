@@ -227,8 +227,15 @@ vi.mock("./queues.js", () => ({
   },
 }));
 
-const { processSandboxResetJob, RESET_TENANT_TABLES } =
-  await import("./sandbox-reset-worker.js");
+const {
+  processSandboxResetJob,
+  RESET_TENANT_TABLES,
+  startSandboxResetWorker,
+  stopSandboxResetWorker,
+} = await import("./sandbox-reset-worker.js");
+const { Worker } = await import("bullmq");
+// Read before any beforeEach clears the mock.
+const consumersStartedByImport = vi.mocked(Worker).mock.calls.length;
 const { PackLoadError } = await import("./demo-pack/loader.js");
 const { PURGED_TENANT_TABLES } = await import("./tenant-purge.js");
 
@@ -923,5 +930,19 @@ describe("processSandboxResetJob", () => {
       TENANT_ID,
       expect.any(Function),
     );
+  });
+});
+
+describe("the reset queue consumer", () => {
+  it("is not started by importing the module", () => {
+    expect(consumersStartedByImport).toBe(0);
+  });
+
+  it("is started once, by the explicit call", async () => {
+    startSandboxResetWorker();
+    startSandboxResetWorker();
+    expect(Worker).toHaveBeenCalledOnce();
+    expect(vi.mocked(Worker).mock.calls[0]?.[0]).toBe("sandbox-reset");
+    await stopSandboxResetWorker();
   });
 });

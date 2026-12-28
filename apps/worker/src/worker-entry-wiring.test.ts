@@ -60,4 +60,11 @@ describe("worker entry point wiring", () => {
     expect(index).toMatch(/^startOncallRotationWorker\(\);$/m);
     expect(index).toContain("stopOncallRotationWorker(),");
   });
+
+  // Importing the module starts nothing (demo:apply --wipe imports it too), so the entry point has to.
+  it("starts the sandbox reset worker", () => {
+    const index = readFileSync(join(SRC_DIR, "index.ts"), "utf8");
+    expect(index).toMatch(/^startSandboxResetWorker\(\);$/m);
+    expect(index).toContain("stopSandboxResetWorker(),");
+  });
 });

@@ -585,17 +585,25 @@ export async function processSandboxResetJob(job: JobLike): Promise<void> {
   }
 }
 
-export const sandboxResetWorker = new Worker<ResetJobData, void>(
-  QUEUE_NAME,
-  (job) => processSandboxResetJob(job),
-  {
-    connection,
-    concurrency: 1,
-    removeOnComplete: { age: 3_600 },
-    removeOnFail: { age: 604_800 },
-  },
-);
+let sandboxResetWorker: Worker<ResetJobData, void> | undefined;
 
-export function stopSandboxResetWorker(): Promise<void> {
-  return sandboxResetWorker.close();
+/**
+ * Starts consuming the reset queue. The worker process calls this; importing the module does not, so that
+ * `demo:apply --wipe` can run one reset itself without also picking up (and abandoning) a queued one.
+ */
+export function startSandboxResetWorker(): void {
+  sandboxResetWorker ??= new Worker<ResetJobData, void>(
+    QUEUE_NAME,
+    (job) => processSandboxResetJob(job),
+    {
+      connection,
+      concurrency: 1,
+      removeOnComplete: { age: 3_600 },
+      removeOnFail: { age: 604_800 },
+    },
+  );
+}
+
+export async function stopSandboxResetWorker(): Promise<void> {
+  await sandboxResetWorker?.close();
 }

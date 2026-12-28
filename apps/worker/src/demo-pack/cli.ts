@@ -131,16 +131,12 @@ async function wipeTenant(tenantId: string): Promise<void> {
       `--wipe refused: this sandbox has core modules installed (${installed.join(", ")}) and reset would reseed their sample data. Create the sandbox with "Include the standard business modules" unticked.`,
     ]);
   }
-  // Imported on demand: the module starts a BullMQ worker when loaded, which only a wipe needs.
-  const reset = await import("../sandbox-reset-worker.js");
-  try {
-    await reset.processSandboxResetJob({
-      // skipPack: this command applies the pack itself right after the wipe.
-      data: { tenantId, requestedBy: "demo-pack-cli", skipPack: true },
-    });
-  } finally {
-    await reset.stopSandboxResetWorker();
-  }
+  // Imported on demand: only a wipe needs the reset job's queue connections. Importing it starts no consumer.
+  const { processSandboxResetJob } = await import("../sandbox-reset-worker.js");
+  await processSandboxResetJob({
+    // skipPack: this command applies the pack itself right after the wipe.
+    data: { tenantId, requestedBy: "demo-pack-cli", skipPack: true },
+  });
 }
 
 async function grantRoles(
