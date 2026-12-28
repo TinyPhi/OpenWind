@@ -135,6 +135,15 @@ const LOCAL_COMPOSE = {
   },
 };
 
+// Windows has no O_NOFOLLOW, so the script cannot refuse a link there, and no Unix permission bits.
+const windows = process.platform === "win32";
+const needsNoFollow = {
+  skip: windows ? "Windows has no O_NOFOLLOW" : false,
+};
+const needsFileModes = {
+  skip: windows ? "Windows has no Unix file modes" : false,
+};
+
 let dir: string;
 const savedEnv = { ...process.env };
 
@@ -313,16 +322,20 @@ describe("run: every guard fires before the token is minted or anything is writt
     await refused([], /no docker-compose\.yml/);
   });
 
-  it("a .env.local that is a symbolic link, because writing it would replace the link", async () => {
-    const target = join(dir, "shared.env");
-    writeFileSync(target, LOCAL_ENV);
-    rmSync(join(dir, ".env.local"));
-    symlinkSync(target, join(dir, ".env.local"));
-    await refused([], /symbolic link/);
-    assert.equal(readFileSync(target, "utf8"), LOCAL_ENV);
-  });
+  it(
+    "a .env.local that is a symbolic link, because writing it would replace the link",
+    needsNoFollow,
+    async () => {
+      const target = join(dir, "shared.env");
+      writeFileSync(target, LOCAL_ENV);
+      rmSync(join(dir, ".env.local"));
+      symlinkSync(target, join(dir, ".env.local"));
+      await refused([], /symbolic link/);
+      assert.equal(readFileSync(target, "utf8"), LOCAL_ENV);
+    },
+  );
 
-  it("an override that is a symbolic link", async () => {
+  it("an override that is a symbolic link", needsNoFollow, async () => {
     writeFileSync(join(dir, "elsewhere.yml"), "x");
     symlinkSync(
       join(dir, "elsewhere.yml"),
@@ -337,18 +350,22 @@ describe("run: every guard fires before the token is minted or anything is writt
 });
 
 describe("run: a first run, then a second", () => {
-  it("keeps the mode .env.local already has, so a container user that reads it through a bind mount still can", async () => {
-    for (const mode of [0o600, 0o644]) {
-      chmodSync(join(dir, ".env.local"), mode);
-      assert.equal(await run([], dir, harness().deps), 0);
-      const fd = openSync(join(dir, ".env.local"), "r");
-      try {
-        assert.equal(fstatSync(fd).mode & 0o777, mode);
-      } finally {
-        closeSync(fd);
+  it(
+    "keeps the mode .env.local already has, so a container user that reads it through a bind mount still can",
+    needsFileModes,
+    async () => {
+      for (const mode of [0o600, 0o644]) {
+        chmodSync(join(dir, ".env.local"), mode);
+        assert.equal(await run([], dir, harness().deps), 0);
+        const fd = openSync(join(dir, ".env.local"), "r");
+        try {
+          assert.equal(fstatSync(fd).mode & 0o777, mode);
+        } finally {
+          closeSync(fd);
+        }
       }
-    }
-  });
+    },
+  );
 
   it("does not write when .env.local changed while the script was running, and says so", async () => {
     const h = harness();
@@ -401,7 +418,7 @@ describe("run: a first run, then a second", () => {
     } finally {
       closeSync(fd);
     }
-    assert.equal(mode, 0o600);
+    if (!windows) assert.equal(mode, 0o600);
     assert.equal(
       text,
       `${LOCAL_ENV}ZITADEL_PROVISIONING_KEY_JSON=${KEY_DETAILS}\nPLATFORM_ADMIN_MFA_DEV_BYPASS=true\n`,
