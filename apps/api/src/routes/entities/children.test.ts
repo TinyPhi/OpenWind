@@ -356,6 +356,7 @@ describe("POST /:id/archive", () => {
       TENANT,
       PARENT_ID,
       true,
+      "user-bbb",
     );
   });
 
@@ -387,6 +388,13 @@ describe("POST /:id/restore", () => {
       data: { restored: boolean; count: number };
     };
     expect(body.data.restored).toBe(true);
+    // Who restored it goes into the audit entry
+    expect(mockRestoreEntity).toHaveBeenCalledWith(
+      expect.anything(),
+      TENANT,
+      PARENT_ID,
+      "user-bbb",
+    );
     expect(body.data.count).toBe(3);
   });
 

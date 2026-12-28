@@ -1,4 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import {
+  registerEntityAuditHook,
+  _resetEntityAuditHook,
+} from "./audit-hook.js";
 import { ValidationError, EntityError } from "./errors.js";
 
 // ── Mock @platform/db ─────────────────────────────────────────────────────────
@@ -740,6 +744,34 @@ describe("setEntityState", () => {
 
     expect(result.currentState).toBe("closed");
     expect(dbMock.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("audits the state change as the person who made it, or as system without one", async () => {
+    const hook = vi.fn().mockResolvedValue(undefined);
+    registerEntityAuditHook(hook);
+    dbMock.select.mockReturnValue(makeQueryBuilder(() => [fakeInstance]));
+    mockUpdateReturning.mockResolvedValue([
+      { ...fakeInstance, currentState: "closed" },
+    ]);
+
+    const set = (actorId?: string) =>
+      setEntityState(
+        dbMock as never,
+        TENANT_ID,
+        INSTANCE_ID,
+        "closed",
+        actorId,
+      );
+    await set("user-1");
+    await set();
+    _resetEntityAuditHook();
+
+    expect(
+      hook.mock.calls.map(([p]) => [p.action, p.actorId, p.actorType]),
+    ).toEqual([
+      ["transitioned", "user-1", "user"],
+      ["transitioned", "system", "system"],
+    ]);
   });
 
   it("throws EntityError when the entity does not exist", async () => {
