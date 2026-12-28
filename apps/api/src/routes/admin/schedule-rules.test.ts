@@ -702,6 +702,26 @@ describe("PATCH /admin/schedule-rules/:id — status transitions", () => {
     });
   });
 
+  it("refuses to take the workflow off when the tenant has no ticket entity type", async () => {
+    existingRuleOverride = {
+      ...mockRuleRow,
+      workflowId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    } as unknown as typeof mockRuleRow;
+    resolvedTicketEntityTypeId = null;
+    const res = await makeApp().request(
+      `/admin/schedule-rules/${mockRuleRow.id}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ workflowId: null }),
+      },
+    );
+    expect(res.status).toBe(422);
+    const body = (await res.json()) as { fields: { field: string }[] };
+    expect(body.fields.map((f) => f.field)).toEqual(["workflowId"]);
+    expect(lastSetValues).toBeNull();
+  });
+
   it("keeps the entity type of a rule that never had a workflow", async () => {
     const res = await makeApp().request(
       `/admin/schedule-rules/${mockRuleRow.id}`,

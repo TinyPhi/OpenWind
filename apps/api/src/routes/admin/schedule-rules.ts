@@ -569,14 +569,27 @@ router.patch(
         const workflowChanges =
           !!input.workflowId ||
           (input.workflowId === null && existing.workflowId !== null);
-        const effectiveEntityTypeId = workflowChanges
-          ? ((await resolveEntityTypeId(
+        const resolvedEntityTypeId = workflowChanges
+          ? await resolveEntityTypeId(
               tx,
               auth.tenantId,
               undefined,
               input.workflowId ?? undefined,
-            )) ?? existing.entityTypeId)
-          : existing.entityTypeId;
+            )
+          : null;
+        if (workflowChanges && !input.workflowId && !resolvedEntityTypeId) {
+          return {
+            status: "invalid" as const,
+            refErrors: [
+              {
+                field: "workflowId",
+                message: "No ticket entity type found for this tenant",
+              },
+            ],
+          };
+        }
+        const effectiveEntityTypeId =
+          resolvedEntityTypeId ?? existing.entityTypeId;
 
         if (input.template || workflowChanges) {
           const effectiveWorkflowId = nullToUndefined(
