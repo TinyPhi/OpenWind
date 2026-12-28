@@ -1,0 +1,36 @@
+# Routine version updates. Security alerts are handled separately: their pins live in
+# pnpm-workspace.yaml `overrides:` with the advisory beside each one.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: chore
+      include: scope
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: chore
+      include: scope
+  - package-ecosystem: docker
+    directories: ["/apps/api", "/apps/worker", "/apps/admin-ui"]
+    schedule:
+      interval: monthly
+    # Node's major version is pinned in .nvmrc, CI and the Dockerfiles together.
+    ignore:
+      - dependency-name: node
+        update-types: [version-update:semver-major]
+    commit-message:
+      prefix: chore
+      include: scope
