@@ -7,6 +7,7 @@ import type * as EntityEngine from "@platform/entity-engine";
 // ── Mocks ─────────────────────────────────────────────────────────────────────
 
 const mockCreateEntity = vi.fn();
+const authRoles = vi.hoisted(() => ({ current: ["admin"] as string[] }));
 const mockListUserIdsWithRole = vi.fn();
 // Number of open withTenantContext callbacks, to assert Zitadel-backed work runs outside one.
 const txDepth = vi.hoisted(() => ({ current: 0 }));
@@ -19,7 +20,7 @@ vi.mock("@platform/auth", () => ({
       c.set("auth", {
         tenantId: "t-aaa",
         userId: "u-bbb",
-        roles: ["admin"],
+        roles: authRoles.current,
         email: "test@example.com",
         orgId: "org-ccc",
       });
@@ -611,5 +612,45 @@ describe("POST /entities — remark-as-first-comment warning contract (#1022)", 
     expect(res.status).toBe(201);
     const body = (await res.json()) as Record<string, unknown>;
     expect(body).not.toHaveProperty("warnings");
+  });
+});
+
+describe("POST /entities — source fields (integration contract, Option C)", () => {
+  const sourceLinked = {
+    ...fakeInstance,
+    sourceSystem: "assetflow",
+    externalRef: "AF-1",
+    sourceUrl: "https://assetflow.example.com/af-1",
+  };
+
+  async function createAs(roles: string[]) {
+    authRoles.current = roles;
+    try {
+      mockCreateEntity.mockResolvedValue(sourceLinked);
+      return await makeApp().request("/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: validBody(),
+      });
+    } finally {
+      authRoles.current = ["admin"];
+    }
+  }
+
+  it("omits externalRef and sourceUrl for an agent", async () => {
+    const res = await createAs(["agent"]);
+    expect(res.status).toBe(201);
+    const json = await res.json();
+    expect(json.data.id).toBe("inst-1");
+    expect(json.data).not.toHaveProperty("externalRef");
+    expect(json.data).not.toHaveProperty("sourceUrl");
+  });
+
+  it("returns externalRef and sourceUrl to an admin", async () => {
+    const res = await createAs(["admin"]);
+    expect(res.status).toBe(201);
+    const json = await res.json();
+    expect(json.data.externalRef).toBe("AF-1");
+    expect(json.data.sourceUrl).toBe("https://assetflow.example.com/af-1");
   });
 });

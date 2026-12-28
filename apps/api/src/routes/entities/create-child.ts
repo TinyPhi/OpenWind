@@ -10,6 +10,7 @@ import {
 import { logger } from "@platform/logger";
 import { factory } from "./factory.js";
 import { handleEntityError } from "../../lib/handle-entity-error.js";
+import { applyInternalSourceVisibility } from "../third-party/source-block.js";
 import { assertRecordWorkflowAccess } from "../../lib/assert-record-workflow-access.js";
 import { toWorkflowCaller } from "../../lib/workflow-caller.js";
 import { ensureTenantMembers } from "../../lib/ensure-user-refs.js";
@@ -134,8 +135,12 @@ export const createChildHandler = factory.createHandlers(
         }
       }
 
+      const visible = {
+        ...result,
+        instance: applyInternalSourceVisibility(result.instance, auth.roles),
+      };
       return c.json(
-        warnings.length > 0 ? { data: result, warnings } : { data: result },
+        warnings.length > 0 ? { data: visible, warnings } : { data: visible },
         201,
       );
     } catch (err) {

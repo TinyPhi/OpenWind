@@ -16,6 +16,7 @@ import {
 } from "@platform/entity-engine";
 import { factory } from "./factory.js";
 import { handleEntityError } from "../../lib/handle-entity-error.js";
+import { applyInternalSourceVisibility } from "../third-party/source-block.js";
 import { listUserIdsWithRole } from "../../lib/zitadel-management.js";
 import { ensureUserRefsKnown } from "../../lib/ensure-user-refs.js";
 import { postRemarkComment } from "../../lib/post-remark-comment.js";
@@ -120,7 +121,7 @@ export const createEntityHandler = factory.createHandlers(
   requireRole("admin", "agent", "user"),
   zValidator("json", CreateEntitySchema),
   async (c) => {
-    const { tenantId, userId, orgId } = c.get("auth");
+    const { tenantId, userId, orgId, roles } = c.get("auth");
     const input = c.req.valid("json");
 
     // assignedTo must resolve to a real tenant member holding the "user" role —
@@ -302,8 +303,9 @@ export const createEntityHandler = factory.createHandlers(
         }
       }
 
+      const visible = applyInternalSourceVisibility(instance, roles);
       return c.json(
-        warnings.length > 0 ? { data: instance, warnings } : { data: instance },
+        warnings.length > 0 ? { data: visible, warnings } : { data: visible },
         201,
       );
     } catch (err) {
