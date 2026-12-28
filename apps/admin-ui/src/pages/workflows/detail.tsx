@@ -1583,8 +1583,15 @@ export function WorkflowDetail(): React.ReactElement {
       });
       void refetch();
     } catch (err) {
+      // A number out of range is a validation failure: its message is generic, the reason is per field.
+      const reasons = (
+        (err as { fields?: { message: string }[] }).fields ?? []
+      ).map((f) => f.message);
       setInlineError(
-        err instanceof Error ? err.message : t("workflows.failedToSaveSetting"),
+        reasons.join("; ") ||
+          (err instanceof Error
+            ? err.message
+            : t("workflows.failedToSaveSetting")),
       );
     } finally {
       setSavingChildSettings(false);
@@ -3707,7 +3714,7 @@ export function WorkflowDetail(): React.ReactElement {
                     <input
                       type="number"
                       min={1}
-                      max={200}
+                      max={100}
                       className="portal-input"
                       style={{ width: "120px" }}
                       value={maxChildrenPerParent}

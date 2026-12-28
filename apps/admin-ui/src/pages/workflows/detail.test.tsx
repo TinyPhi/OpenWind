@@ -98,6 +98,21 @@ describe("WorkflowDetail settings — a refused save", () => {
     ).toBeTruthy();
   });
 
+  it("says what is wrong with a limit that is out of range", async () => {
+    refusal = Object.assign(new Error("Request validation failed"), {
+      fields: [
+        {
+          field: "maxChildrenPerParent",
+          message: "Too big: expected number to be <=100",
+        },
+      ],
+    });
+    await renderSettings();
+    fireEvent.click(screen.getByText("Save limits"));
+
+    expect(await screen.findByText(/expected number to be <=100/)).toBeTruthy();
+  });
+
   it("takes the message away when the next try works", async () => {
     await renderSettings();
     fireEvent.click(screen.getByText("Save limits"));
