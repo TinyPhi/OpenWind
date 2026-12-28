@@ -183,9 +183,15 @@ export async function executeAutomationRules(
 
       try {
         await txDb.transaction(async (ruleTx) => {
-          for (const [actionIndex, action] of (
-            rule.actions as ActionConfig[]
-          ).entries()) {
+          const notifiedSoFar = new Map<string, number>();
+          for (const action of rule.actions as ActionConfig[]) {
+            // How many notify actions to this person came before this one.
+            let notifyRepeatIndex = 0;
+            if (action.type === "notify" && action.config.recipientId) {
+              const { recipientId } = action.config;
+              notifyRepeatIndex = notifiedSoFar.get(recipientId) ?? 0;
+              notifiedSoFar.set(recipientId, notifyRepeatIndex + 1);
+            }
             const skipped = await runAction(
               ruleTx,
               tenantId,
@@ -194,7 +200,7 @@ export async function executeAutomationRules(
               execRow.id,
               event,
               action,
-              actionIndex,
+              notifyRepeatIndex,
               depth,
               redis,
               outboxEventId,
@@ -320,7 +326,7 @@ async function runAction(
   execId: string,
   event: TriggerEvent,
   action: ActionConfig,
-  actionIndex: number,
+  notifyRepeatIndex: number,
   depth: number,
   redis?: Redis,
   outboxEventId?: string,
@@ -349,7 +355,7 @@ async function runAction(
           event,
           action.config,
           outboxEventId,
-          actionIndex,
+          notifyRepeatIndex,
         );
         break;
       case "set_field":

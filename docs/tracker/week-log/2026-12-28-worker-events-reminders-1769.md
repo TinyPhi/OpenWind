@@ -9,7 +9,7 @@
 - **SLA breach of an archived ticket.** The SLA job now skips an archived ticket and logs it, as both due date jobs do.
 - **Edited reminder lost.** The old queued job was removed after the commit. A scheduler poll in between had its new job
   ignored (same id), and then the old job was removed too. It is now removed just before the commit.
-- **Second notify action to the same person lost.** The action's position in the rule is now part of the notification id.
+- **Second notify action to the same person lost.** A repeat number is now part of the notification id.
   The first action keeps its old id, and ids stay the same on every retry (#228).
 - **Outbox rows kept forever.** The sweep waited for both delivery markers, but a type only one poller claims never gets
   the second. It now needs only the markers of the pollers that claim the type. Pollers and sweep share the lists in

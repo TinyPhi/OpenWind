@@ -155,7 +155,7 @@ export async function sweepTenant(
   );
   // A row is done when every poller that claims its type has marked it. A type only one poller claims
   // never gets the other marker, so that one marker is enough. Any other type (the schedulers' own
-  // rows, or one nobody claims) stays: sla-breacher.ts still reads old `workflow.sla_scheduled` rows.
+  // rows, or one nobody claims) stays unless both markers are set: sla-breacher.ts still reads old `workflow.sla_scheduled` rows.
   result.outboxEvents = await drain(
     tenantId,
     withTenantContext,

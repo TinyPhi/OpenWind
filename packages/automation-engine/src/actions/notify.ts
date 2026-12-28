@@ -94,18 +94,18 @@ export async function validateNotifyLink(
 // job (the queue uses it as the jobId). execId is only used as a fallback
 // for direct callers (isolation tests, one-off engine calls) where no
 // stable outbox-backed ID exists and retries don't occur (#228).
-// The action's position in the rule keeps two notify actions to the same
-// person apart. It is left out for position 0, so those ids stay what they
-// were before it was added.
+// repeatIndex keeps several notify actions of one rule to the same person
+// apart: 0 for the first, 1 for the second. It is left out for the first, so
+// those ids stay what they were before it was added.
 function deriveNotificationId(
   tenantId: string,
   ruleId: string,
   jobEventId: string,
   recipientId: string,
-  actionIndex: number,
+  repeatIndex: number,
 ): string {
   const parts = [tenantId, ruleId, jobEventId, recipientId];
-  if (actionIndex > 0) parts.push(String(actionIndex));
+  if (repeatIndex > 0) parts.push(String(repeatIndex));
   const hash = createHash("sha256").update(parts.join(":")).digest("hex");
   return [
     hash.slice(0, 8),
@@ -125,7 +125,7 @@ export async function executeNotifyAction(
   _event: TriggerEvent,
   config: NotifyConfig,
   outboxEventId?: string,
-  actionIndex = 0,
+  repeatIndex = 0,
 ): Promise<void> {
   const recipientId = config.recipientId;
   if (!recipientId) {
@@ -154,7 +154,7 @@ export async function executeNotifyAction(
     ruleId,
     outboxEventId ?? execId,
     recipientId,
-    actionIndex,
+    repeatIndex,
   );
 
   await db

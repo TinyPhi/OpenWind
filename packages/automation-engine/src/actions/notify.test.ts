@@ -114,7 +114,7 @@ describe("executeNotifyAction", () => {
     );
   });
 
-  it("keeps the id of a rule's first action what it was before the position was part of it", async () => {
+  it("keeps the id of a rule's first notify action to a person what it was before repeats got their own", async () => {
     await executeNotifyAction(
       dbMock as never,
       "t-1",
@@ -133,7 +133,7 @@ describe("executeNotifyAction", () => {
   });
 
   it("saves and hands out a second notify action to the same person on its own", async () => {
-    for (const actionIndex of [0, 1]) {
+    for (const repeatIndex of [0, 1]) {
       await executeNotifyAction(
         dbMock as never,
         "t-1",
@@ -142,7 +142,7 @@ describe("executeNotifyAction", () => {
         EVENT,
         { recipientId: "u-target" } as never,
         "outbox-1",
-        actionIndex,
+        repeatIndex,
       );
     }
     const handedOut = handoffs().map(

@@ -234,6 +234,45 @@ describe("executeAutomationRules", () => {
     expect(ids.slice(2)).toEqual(ids.slice(0, 2));
   });
 
+  it("does not change a notification's id because of the other actions in the rule", async () => {
+    const savedIds: string[] = [];
+    const insert = vi.spyOn(dbMock, "insert").mockImplementation(((
+      table: unknown,
+    ) => ({
+      values: (row: { id: string; title: string }) => {
+        if (table === "notifications_table" && row.title === "Same")
+          savedIds.push(row.id);
+        return {
+          returning: mockInsert,
+          onConflictDoNothing: () => Promise.resolve(),
+        };
+      },
+    })) as never);
+    const notify = (recipientId: string, title: string) => ({
+      type: "notify",
+      config: { recipientId, payload: { title } },
+    });
+
+    for (const actions of [
+      [notify("u-1", "Same")],
+      [notify("u-2", "Other"), notify("u-1", "Same")],
+    ]) {
+      mockSelect.mockResolvedValue([{ ...NOTIFY_RULE, actions }]);
+      await executeAutomationRules(
+        dbMock as never,
+        TENANT_ID,
+        BASE_EVENT,
+        0,
+        MOCK_REDIS as never,
+        "outbox-1",
+      );
+    }
+    insert.mockRestore();
+
+    expect(savedIds).toHaveLength(2);
+    expect(savedIds[1]).toBe(savedIds[0]);
+  });
+
   it("skips rules whose conditions are not met", async () => {
     const { evaluateConditionTree } = await import("@platform/workflow-engine");
     vi.mocked(evaluateConditionTree).mockReturnValueOnce(false);
