@@ -143,6 +143,9 @@ services:
       ZITADEL_DATABASE_POSTGRES_ADMIN_USERNAME: zitadel
       ZITADEL_DATABASE_POSTGRES_ADMIN_PASSWORD: zitadel_dev_password
       ZITADEL_DATABASE_POSTGRES_ADMIN_SSL_MODE: disable
+      # Read by the `zitadel ready` health check, which otherwise expects TLS and always fails
+      # (the server itself follows --tlsMode). Set true when ZITADEL_TLS_MODE is enabled.
+      ZITADEL_TLS_ENABLED: "${ZITADEL_TLS_ENABLED:-false}"
       ZITADEL_EXTERNALSECURE: "${ZITADEL_EXTERNALSECURE}"
       ZITADEL_EXTERNALPORT: "${ZITADEL_EXTERNAL_PORT}"
       ZITADEL_EXTERNALDOMAIN: "${ZITADEL_EXTERNAL_DOMAIN}"
