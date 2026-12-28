@@ -4,9 +4,11 @@ import { requireAuth, requireRole } from "@platform/auth";
 import {
   workflows,
   workflowTransitions,
+  entityFields,
   withTenantContext,
 } from "@platform/db";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, isNull, or } from "drizzle-orm";
+import { writeAuditEntry } from "@platform/audit";
 import { assertWorkflowOwned, updateWorkflow } from "@platform/workflow-engine";
 import { factory } from "./factory.js";
 import { handleWorkflowError } from "../../lib/handle-workflow-error.js";
@@ -30,6 +32,7 @@ const UpdateWorkflowSchema = z.object({
   initialState: z.string().min(1).max(100).optional(),
   allowAutoGrantOnMention: z.boolean().optional(),
   allowStateOverride: z.boolean().optional(),
+  copiedFields: z.array(z.string().trim().min(1).max(128)).max(50).optional(),
 });
 
 export const updateWorkflowHandler = factory.createHandlers(
@@ -54,6 +57,19 @@ export const updateWorkflowHandler = factory.createHandlers(
         {
           error: "FORBIDDEN",
           message: "Only an admin can change whether state override is allowed",
+        },
+        403,
+      );
+    }
+
+    if (
+      input.copiedFields !== undefined &&
+      (!auth.roles.includes("admin") || auth.userId.startsWith("apikey:"))
+    ) {
+      return c.json(
+        {
+          error: "FORBIDDEN",
+          message: "Only an admin can change a workflow's copied fields list",
         },
         403,
       );
@@ -101,11 +117,14 @@ export const updateWorkflowHandler = factory.createHandlers(
       const workflow = await withTenantContext(tenantId, async (tx) => {
         const [before] =
           input.assignedTo !== undefined ||
-          input.allowStateOverride !== undefined
+          input.allowStateOverride !== undefined ||
+          input.copiedFields !== undefined
             ? await tx
                 .select({
                   assignedTo: workflows.assignedTo,
                   allowStateOverride: workflows.allowStateOverride,
+                  copiedFields: workflows.copiedFields,
+                  entityTypeId: workflows.entityTypeId,
                 })
                 .from(workflows)
                 .where(
@@ -113,6 +132,32 @@ export const updateWorkflowHandler = factory.createHandlers(
                 )
                 .limit(1)
             : [];
+        if (input.copiedFields !== undefined && before) {
+          const deduped = Array.from(new Set(input.copiedFields));
+          if (deduped.length > 0) {
+            const defined = await tx
+              .select({ name: entityFields.name })
+              .from(entityFields)
+              .where(
+                and(
+                  eq(entityFields.entityTypeId, before.entityTypeId),
+                  inArray(entityFields.name, deduped),
+                  or(
+                    isNull(entityFields.tenantId),
+                    eq(entityFields.tenantId, tenantId),
+                  ),
+                ),
+              );
+            const definedNames = new Set(defined.map((f) => f.name));
+            const unknown = deduped.filter((name) => !definedNames.has(name));
+            if (unknown.length > 0) {
+              return {
+                __copiedFieldsInvalid: unknown,
+              };
+            }
+          }
+          input.copiedFields = deduped;
+        }
         // Moving the initial step past a ruled edge starts every new record beyond it, so the rule
         // never runs: on a workflow that carries an actor rule that is admin-only, like rewiring
         // a transition (#1132). Ownership first, so a non-owner gets 404 whatever the rule state.
@@ -165,8 +210,32 @@ export const updateWorkflowHandler = factory.createHandlers(
             after: updated.allowStateOverride,
           });
         }
+        if (before && input.copiedFields !== undefined) {
+          await writeAuditEntry(tx, {
+            tenantId,
+            actorId: auth.userId,
+            actorType: "user",
+            resourceType: "workflow",
+            resourceId: id,
+            action: "workflow.copied_fields_updated",
+            beforeSnapshot: { copiedFields: before.copiedFields },
+            afterSnapshot: { copiedFields: updated.copiedFields },
+          });
+        }
         return updated;
       });
+      if ("__copiedFieldsInvalid" in workflow) {
+        return c.json(
+          {
+            error: "VALIDATION_ERROR",
+            message: "Validation failed",
+            fields: {
+              copiedFields: `Unknown entity field(s): ${workflow.__copiedFieldsInvalid.join(", ")}`,
+            },
+          },
+          422,
+        );
+      }
       return c.json({ data: workflow });
     } catch (err) {
       if (err instanceof SodRuleForbiddenError) {

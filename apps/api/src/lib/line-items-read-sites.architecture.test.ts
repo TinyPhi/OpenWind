@@ -74,6 +74,8 @@ const SITES: Record<string, Verdict> = {
   "apps/api/src/routes/third-party/children.ts": "audited",
   // Locks the row and runs the transition; returns the workflow event, not the record.
   "apps/api/src/routes/third-party/transitions.ts": "audited",
+  // Locks the row FOR UPDATE, merges only declared copied-field keys, and returns { applied } — never returns fields.
+  "apps/api/src/routes/third-party/source-updates.ts": "audited",
   // Reads one key to decide something, or only a title that is text.
   "apps/api/src/routes/admin/schedule-rules.ts": "audited", // `title`, stringified into a label
   "apps/api/src/routes/dashboard/my-view.ts": "audited", // deriveTitle: `title`, `subject` or `name`, only if text
@@ -118,6 +120,10 @@ const WRITERS: Record<string, string> = {
     "soft delete and restore; never fields",
   "packages/entity-engine/src/child-relations.ts":
     "inserts a child: refuses a payload that names a line-items table",
+  "apps/api/src/routes/entities/reset-source-revision.ts":
+    "resets source_revision to 1 only; never reads or writes fields",
+  "apps/api/src/routes/third-party/source-updates.ts":
+    "holds a FOR UPDATE row lock and merges only validated copied_fields keys",
 };
 
 const WRITES_FIELDS =

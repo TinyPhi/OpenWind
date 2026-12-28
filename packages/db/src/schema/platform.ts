@@ -156,6 +156,20 @@ export const registeredServices = pgTable(
       .references(() => tenants.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
     sourceSlug: text("source_slug"),
+    sourceSlugTransferredAt: timestamp("source_slug_transferred_at", {
+      withTimezone: true,
+    }),
+    ignoredSourceUpdatesCount: bigint("ignored_source_updates_count", {
+      mode: "number",
+    })
+      .default(0)
+      .notNull(),
+    revisionConflictCount: bigint("revision_conflict_count", { mode: "number" })
+      .default(0)
+      .notNull(),
+    lastSourceUpdateAt: timestamp("last_source_update_at", {
+      withTimezone: true,
+    }),
     contactEmail: text("contact_email").notNull(),
     status: text("status", { enum: ["active", "disabled"] })
       .default("active")

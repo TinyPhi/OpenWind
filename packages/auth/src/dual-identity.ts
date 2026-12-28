@@ -21,6 +21,10 @@ export interface ActingPersonContext {
   orgId: string | undefined;
   /** True when authenticated via a service API key (no X-Acting-Person-Token). */
   isService?: boolean;
+  /** The registered service's source_slug (integration contract D3), loaded from the same auth join. */
+  serviceSourceSlug?: string | null;
+  /** Timestamp when the service received its source_slug via admin transfer (NULL if direct/minted). */
+  serviceSlugTransferredAt?: Date | null;
 }
 
 type ActingPersonVariables = {
@@ -146,6 +150,9 @@ export const requireActingPerson = (): MiddlewareHandler =>
             serviceId: apiKeys.serviceId,
             serviceStatus: registeredServices.status,
             serviceName: registeredServices.name,
+            serviceSourceSlug: registeredServices.sourceSlug,
+            serviceSlugTransferredAt:
+              registeredServices.sourceSlugTransferredAt,
             oidcClientId: apiKeys.oidcClientId,
             externalIssuer: apiKeys.externalIssuer,
             externalOrgId: apiKeys.externalOrgId,
@@ -188,6 +195,8 @@ export const requireActingPerson = (): MiddlewareHandler =>
           displayName: keyRow.serviceName ?? serviceActorId,
           orgId: auth.orgId,
           isService: true,
+          serviceSourceSlug: keyRow.serviceSourceSlug ?? null,
+          serviceSlugTransferredAt: keyRow.serviceSlugTransferredAt ?? null,
         });
         await next();
         return;

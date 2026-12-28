@@ -26,6 +26,8 @@ export interface WorkflowDefinition {
    * reasoned override (docs/specs/state-override.md). Off by default.
    */
   allowStateOverride: boolean;
+  /** Integration contract D2 / R3 / V2 — declared source-owned copied field names (read-only in OpenWind). */
+  copiedFields: string[];
   createdAt: Date;
 }
 
@@ -159,6 +161,10 @@ export interface ActorContext {
   createdBy: string | null;
   /** The user the record is assigned to, or null when it is unassigned. */
   assignedTo: string | null;
+  /** Integration contract D3: work item's source_system slug, when source-linked. */
+  sourceSystem?: string | null;
+  /** Integration contract D3: calling service's active source_slug (loaded only for service actors). */
+  actorSourceSlug?: string | null;
   /**
    * Users who already performed a transition on this instance, with the state each one left.
    * Undefined when the context was not loaded, which fails any rule that needs it.
@@ -237,6 +243,7 @@ export type UpdateWorkflowInput = {
   initialState?: string | undefined;
   allowAutoGrantOnMention?: boolean | undefined;
   allowStateOverride?: boolean | undefined;
+  copiedFields?: string[] | undefined;
 };
 
 // Caller identity for per-workflow authorization checks (see authorization.ts).

@@ -10,6 +10,7 @@ import {
   listRegisteredServicesHandler,
   updateRegisteredServiceHandler,
   transferRegisteredServiceSlugHandler,
+  releaseRegisteredServiceSlugHandler,
 } from "./registered-services.js";
 
 const router = new Hono<{ Variables: { auth: AuthContext } }>();
@@ -19,6 +20,10 @@ router.patch("/services/:id", ...updateRegisteredServiceHandler);
 router.post(
   "/services/:id/transfer-slug",
   ...transferRegisteredServiceSlugHandler,
+);
+router.post(
+  "/services/:id/release-slug",
+  ...releaseRegisteredServiceSlugHandler,
 );
 router.post("/", ...createApiKeyHandler);
 router.get("/", ...listApiKeysHandler);

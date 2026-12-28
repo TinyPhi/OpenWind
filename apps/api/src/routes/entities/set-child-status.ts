@@ -5,6 +5,7 @@ import { withTenantContext } from "@platform/db";
 import { getParentId, updateEntity } from "@platform/entity-engine";
 import { factory } from "./factory.js";
 import { handleEntityError } from "../../lib/handle-entity-error.js";
+import { applyInternalSourceVisibility } from "../third-party/source-block.js";
 
 const SetChildStatusSchema = z.object({
   status: z.enum(["open", "closed"]),
@@ -23,7 +24,7 @@ export const setChildStatusHandler = factory.createHandlers(
   async (c) => {
     const instanceId = c.req.param("id") ?? "";
     const { status } = c.req.valid("json");
-    const { tenantId, userId } = c.get("auth");
+    const { tenantId, userId, roles } = c.get("auth");
 
     try {
       // Verify this is actually a child ticket
@@ -48,7 +49,7 @@ export const setChildStatusHandler = factory.createHandlers(
           actorType: "user",
         }),
       );
-      return c.json({ data: instance });
+      return c.json({ data: applyInternalSourceVisibility(instance, roles) });
     } catch (err) {
       return handleEntityError(c, err);
     }

@@ -564,6 +564,8 @@ describe("requireActingPerson", () => {
         displayName: "Billing Sync Bot",
         orgId: "org-ccc",
         isService: true,
+        serviceSourceSlug: null,
+        serviceSlugTransferredAt: null,
       });
       // S3: no aud / Client ID verification for service keys.
       expect(mockVerifyJwtWithAudience).not.toHaveBeenCalled();

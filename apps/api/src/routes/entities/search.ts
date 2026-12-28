@@ -5,6 +5,7 @@ import { withTenantContext } from "@platform/db";
 import { searchEntities } from "@platform/entity-engine";
 import { factory } from "./factory.js";
 import { handleEntityError } from "../../lib/handle-entity-error.js";
+import { applyInternalSourceVisibility } from "../third-party/source-block.js";
 
 const SearchQuerySchema = z.object({
   type: z.guid(),
@@ -17,7 +18,7 @@ export const searchEntitiesHandler = factory.createHandlers(
   requireAuth(),
   zValidator("query", SearchQuerySchema),
   async (c) => {
-    const { tenantId } = c.get("auth");
+    const { tenantId, roles } = c.get("auth");
     const { type, q, limit, cursor } = c.req.valid("query");
 
     try {
@@ -29,7 +30,14 @@ export const searchEntitiesHandler = factory.createHandlers(
           cursor,
         }),
       );
-      return c.json({ data: page });
+      return c.json({
+        data: {
+          ...page,
+          data: page.data.map((row) =>
+            applyInternalSourceVisibility(row, roles),
+          ),
+        },
+      });
     } catch (err) {
       return handleEntityError(c, err);
     }

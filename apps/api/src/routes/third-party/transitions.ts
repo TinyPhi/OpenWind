@@ -11,6 +11,7 @@ import { factory } from "./factory.js";
 import { requireTicketScope } from "./require-ticket-scope.js";
 import { forwardResponseHeaders } from "./utils.js";
 import { hasTransitionAccess } from "../../lib/transition-access.js";
+import { isTransferredClosedItem } from "../../lib/entity-access.js";
 import { handleWorkflowError } from "../../lib/handle-workflow-error.js";
 import { writeAuditEntry } from "@platform/audit";
 import { thirdPartyAuditActor } from "./audit-actor.js";
@@ -113,7 +114,12 @@ export const executeThirdPartyTransitionHandler = factory.createHandlers(
   async (c) => {
     const instanceId = c.req.param("id") ?? "";
     const { tenantId, userId: authUserId } = c.get("auth");
-    const { userId: actingPersonId } = c.get("actingPerson");
+    const {
+      userId: actingPersonId,
+      isService,
+      serviceSourceSlug,
+      serviceSlugTransferredAt,
+    } = c.get("actingPerson");
     // `idempotencyKey` here is the pre-existing, narrower body field that
     // feeds workflow-engine's own event-dedup column
     // (workflow_events.idempotency_key) -- distinct from ADR-012 Phase G's
@@ -136,8 +142,19 @@ export const executeThirdPartyTransitionHandler = factory.createHandlers(
       throw err;
     }
 
+    const serviceAccess = {
+      isService,
+      serviceSourceSlug,
+      serviceSlugTransferredAt,
+    };
     const allowed = await withTenantContext(tenantId, (tx) =>
-      hasTransitionAccess(tx, tenantId, instance, actingPersonId),
+      hasTransitionAccess(
+        tx,
+        tenantId,
+        instance,
+        actingPersonId,
+        serviceAccess,
+      ),
     );
     if (!allowed) {
       // Best-effort: nothing has mutated yet on this path, so a failure here
@@ -166,6 +183,19 @@ export const executeThirdPartyTransitionHandler = factory.createHandlers(
         );
       }
       return notFound(c);
+    }
+
+    // Integration contract D3 / R2: work items closed before (or at) a slug transfer
+    // are read-only to the successor service.
+    if (isTransferredClosedItem(instance, serviceAccess)) {
+      return c.json(
+        {
+          error: "SOURCE_TRANSFERRED_READ_ONLY",
+          message:
+            "This work item closed before the source slug transfer and is read-only to the successor service",
+        },
+        403,
+      );
     }
 
     const response = await withIdempotency(

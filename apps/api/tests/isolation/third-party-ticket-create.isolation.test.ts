@@ -466,6 +466,7 @@ describe("POST /api/v1/tickets", () => {
       displayName: "Service",
       orgId: "org-121",
       isService: true,
+      serviceSourceSlug: "assetflow",
     });
     const res = await app.request("/", {
       method: "POST",
@@ -473,7 +474,14 @@ describe("POST /api/v1/tickets", () => {
         "Content-Type": "application/json",
         "Idempotency-Key": `svc-origin-${Date.now()}`,
       },
-      body: ticketBody(),
+      body: ticketBody({
+        source: {
+          contractVersion: 1,
+          externalRef: `svc-origin-${Date.now()}`,
+          sourceVersion: "v1",
+          sourceRevision: 1,
+        },
+      }),
     });
     expect(res.status).toBe(201);
     const body = (await res.json()) as { data: { id: string } };
@@ -599,6 +607,7 @@ describe("POST /api/v1/tickets", () => {
       displayName: "AssetFlow maintenance",
       orgId: "org-121",
       isService: true,
+      serviceSourceSlug: "assetflow",
     });
     const res = await app.request("/", {
       method: "POST",
@@ -606,7 +615,14 @@ describe("POST /api/v1/tickets", () => {
         "Content-Type": "application/json",
         "Idempotency-Key": `svc-audit-${Date.now()}`,
       },
-      body: ticketBody(),
+      body: ticketBody({
+        source: {
+          contractVersion: 1,
+          externalRef: `svc-audit-${Date.now()}`,
+          sourceVersion: "v1",
+          sourceRevision: 1,
+        },
+      }),
     });
     expect(res.status).toBe(201);
     const body = (await res.json()) as { data: { id: string } };

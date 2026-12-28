@@ -48,6 +48,11 @@ export const workflows = pgTable(
     allowStateOverride: boolean("allow_state_override")
       .default(false)
       .notNull(),
+    /**
+     * Integration contract D2 / R3 / V2 (migration 0198) — declared list of field names
+     * copied from and owned by the source system (read-only in OpenWind).
+     */
+    copiedFields: text("copied_fields").array().default([]).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),

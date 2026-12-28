@@ -87,6 +87,7 @@ function makeServiceApp(): Hono<Vars> {
       displayName: "AssetFlow maintenance",
       orgId: undefined,
       isService: true,
+      serviceSourceSlug: "assetflow",
     });
     await next();
   });
@@ -141,6 +142,12 @@ describe("events a service key writes name the service as their actor (#1473)", 
         assignedTo: "some-assignee",
         dueDate: DUE_DATE,
         remark: "created by a service",
+        source: {
+          contractVersion: 1,
+          externalRef: `svc-event-actor-${Date.now()}`,
+          sourceVersion: "v1",
+          sourceRevision: 1,
+        },
       }),
     });
     expect(res.status).toBe(201);

@@ -66,6 +66,14 @@ export interface EntityInstance {
    * feature shipped (§V) — every creation path since writes a real value.
    */
   severity: TicketSeverity | null;
+  /** Integration contract source block (migration 0192, ADR-012 Amendment 2 C1). */
+  sourceSystem?: string | null;
+  externalRef?: string | null;
+  sourceUrl?: string | null;
+  sourceVersion?: string | null;
+  sourceRevision?: number | null;
+  sourceUpdatedAt?: Date | null;
+  closedAt?: Date | null;
 }
 
 export interface EntityRelation {
@@ -194,6 +202,13 @@ export type CreateEntityInput = {
    * deliberately create in another step leave it off.
    */
   enforceInitialState?: boolean | undefined;
+  /** Integration contract source block (migration 0192). Always stamped with the caller's registered service slug, never raw request input. */
+  sourceSystem?: string | undefined;
+  externalRef?: string | undefined;
+  sourceUrl?: string | undefined;
+  sourceVersion?: string | undefined;
+  sourceRevision?: number | undefined;
+  sourceUpdatedAt?: string | undefined;
 };
 
 export type UpdateEntityInput = {
@@ -243,6 +258,18 @@ export type ListEntitiesInput = {
    * scope" guard) — passing it alongside `assignedTo` applies both as an AND.
    */
   scopeToUserId?: string | undefined;
+  /**
+   * Integration contract D3 / R2 — SQL-level ownership scope for registered
+   * service callers (`service:<id>`). Matches `(source_system = sourceSlug) OR
+   * (source_system IS NULL AND created_by = actorId)` so pagination cursors
+   * never span or expose other callers' records.
+   */
+  serviceScope?:
+    | {
+        sourceSlug: string | null;
+        actorId: string;
+      }
+    | undefined;
   fieldFilters?: Record<string, unknown> | undefined;
   /** docs/specs/ticket-severity-and-tags.md R6 — one or more severity levels (OR'd). */
   severity?: TicketSeverity[] | undefined;

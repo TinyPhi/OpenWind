@@ -1,6 +1,7 @@
 import { z } from "zod";
+import { and, eq, isNull } from "drizzle-orm";
 import { requireAuth, requireActingPerson } from "@platform/auth";
-import { withTenantContext, db } from "@platform/db";
+import { withTenantContext, db, entityInstances } from "@platform/db";
 import {
   getEntity,
   createEntity,
@@ -34,6 +35,14 @@ import { postRemarkComment } from "../../lib/post-remark-comment.js";
 import { writeAuditEntry } from "@platform/audit";
 import { thirdPartyAuditActor } from "./audit-actor.js";
 import { logger } from "@platform/logger";
+import { isOpenSourceRefViolation } from "../../lib/source-ref-violation.js";
+import {
+  SourceBlockCreateSchema,
+  SUPPORTED_CONTRACT_VERSIONS,
+  isSupportedContractVersion,
+  formatSourceBlock,
+  validateSummaryPayload,
+} from "./source-block.js";
 
 function isEntityNotFound(err: unknown): boolean {
   return (
@@ -41,6 +50,15 @@ function isEntityNotFound(err: unknown): boolean {
     err.name === "EntityError" &&
     (err as Error & { code?: string }).code === "ENTITY_NOT_FOUND"
   );
+}
+
+class SummaryValidationError extends Error {
+  readonly fields: Record<string, string>;
+  constructor(fields: Record<string, string>) {
+    super("Summary validation failed");
+    this.name = "SummaryValidationError";
+    this.fields = fields;
+  }
 }
 
 /**
@@ -79,7 +97,11 @@ export const getThirdPartyTicketHandler = factory.createHandlers(
       );
 
       const allowed = await withTenantContext(tenantId, (tx) =>
-        hasEntityAccess(tx, tenantId, instance, userId, []),
+        hasEntityAccess(tx, tenantId, instance, userId, [], {
+          isService: actingPerson.isService,
+          serviceSourceSlug: actingPerson.serviceSourceSlug,
+          serviceSlugTransferredAt: actingPerson.serviceSlugTransferredAt,
+        }),
       );
       if (!allowed) {
         // Best-effort: an audit-write failure must never turn a correct 404
@@ -135,9 +157,27 @@ export const getThirdPartyTicketHandler = factory.createHandlers(
         );
       }
 
+      const includeExternalRefAndUrl =
+        actingPerson.isService === true &&
+        Boolean(actingPerson.serviceSourceSlug) &&
+        instance.sourceSystem === actingPerson.serviceSourceSlug;
+      const source = formatSourceBlock(instance, { includeExternalRefAndUrl });
+      const {
+        externalRef: _externalRef,
+        sourceUrl: _sourceUrl,
+        ...publicInstance
+      } = instance;
+
       return c.json({
         data: {
-          ...instance,
+          ...publicInstance,
+          ...(includeExternalRefAndUrl && instance.sourceSystem
+            ? {
+                externalRef: instance.externalRef ?? null,
+                sourceUrl: instance.sourceUrl ?? null,
+              }
+            : {}),
+          ...(source ? { source } : {}),
           fields: stripInternalFields(redactedFields),
         },
       });
@@ -174,6 +214,8 @@ const CreateThirdPartyTicketSchema = z.object({
   // ADR-012 Phase D, spec R3 -- references completed attachment uploads
   // presigned without a ticketId (the create-time-attach case).
   attachmentIds: z.array(z.guid()).max(MAX_ATTACHMENTS_PER_TICKET).default([]),
+  // Integration contract source block (docs/specs/integration-contract.md §I, R1).
+  source: SourceBlockCreateSchema.optional(),
 });
 
 /**
@@ -200,7 +242,11 @@ export const createThirdPartyTicketHandler = factory.createHandlers(
   zValidator("json", CreateThirdPartyTicketSchema),
   async (c) => {
     const { tenantId, orgId, userId: authUserId } = c.get("auth");
-    const { userId: actingPersonId, isService } = c.get("actingPerson");
+    const {
+      userId: actingPersonId,
+      isService,
+      serviceSourceSlug,
+    } = c.get("actingPerson");
     const input = c.req.valid("json");
     const applicationActorId = applicationActorIdFromUserId(authUserId);
     const createAuditActor = thirdPartyAuditActor(applicationActorId, {
@@ -217,6 +263,69 @@ export const createThirdPartyTicketHandler = factory.createHandlers(
           message: "Idempotency-Key header is required for service keys",
         },
         400,
+      );
+    }
+
+    // Integration contract R1 / R11 / D3: validate source block ownership and version.
+    let resolvedSourceSystem: string | undefined;
+    if (isService === true) {
+      if (!serviceSourceSlug) {
+        return c.json(
+          {
+            error: "SOURCE_NOT_REGISTERED",
+            message:
+              "Service has no registered source_slug and cannot create through the contract",
+          },
+          422,
+        );
+      }
+      if (!input.source) {
+        return c.json(
+          {
+            error: "VALIDATION_ERROR",
+            message: "Validation failed",
+            fields: {
+              source: "source block is required for service-key create",
+            },
+          },
+          422,
+        );
+      }
+      if (!isSupportedContractVersion(input.source.contractVersion)) {
+        return c.json(
+          {
+            error: "CONTRACT_VERSION_UNSUPPORTED",
+            message: `Unsupported contractVersion ${input.source.contractVersion}. Supported versions: ${SUPPORTED_CONTRACT_VERSIONS.join(", ")}`,
+            supportedVersions: [...SUPPORTED_CONTRACT_VERSIONS],
+          },
+          422,
+        );
+      }
+      if (
+        input.source.sourceSystem !== undefined &&
+        input.source.sourceSystem !== serviceSourceSlug
+      ) {
+        return c.json(
+          {
+            error: "VALIDATION_ERROR",
+            message: "Validation failed",
+            fields: {
+              sourceSystem:
+                "sourceSystem must match the calling service's registered source_slug",
+            },
+          },
+          422,
+        );
+      }
+      resolvedSourceSystem = serviceSourceSlug;
+    } else if (input.source !== undefined) {
+      return c.json(
+        {
+          error: "SOURCE_NOT_REGISTERED",
+          message:
+            "Partner keys acting with a person cannot send a source block",
+        },
+        422,
       );
     }
 
@@ -319,6 +428,20 @@ export const createThirdPartyTicketHandler = factory.createHandlers(
         dueDate: input.dueDate,
         remark: input.remark,
         attachmentIds: input.attachmentIds,
+        ...(input.source
+          ? {
+              source: {
+                contractVersion: input.source.contractVersion,
+                sourceSystem: resolvedSourceSystem ?? null,
+                externalRef: input.source.externalRef,
+                sourceUrl: input.source.sourceUrl ?? null,
+                sourceVersion: input.source.sourceVersion,
+                sourceRevision: input.source.sourceRevision,
+                sourceUpdatedAt: input.source.sourceUpdatedAt ?? null,
+                summary: input.source.summary ?? null,
+              },
+            }
+          : {}),
       },
       async () => {
         try {
@@ -327,10 +450,21 @@ export const createThirdPartyTicketHandler = factory.createHandlers(
               userId: actingPersonId,
               isGlobalAdmin: false,
             });
+            let mergedFields = input.fields;
+            if (input.source?.summary !== undefined) {
+              const summaryCheck = validateSummaryPayload(
+                input.source.summary,
+                workflow.copiedFields,
+              );
+              if (!summaryCheck.ok) {
+                throw new SummaryValidationError(summaryCheck.fields);
+              }
+              mergedFields = { ...input.fields, ...summaryCheck.sanitized };
+            }
             const created = await createEntity(tx, tenantId, {
               entityTypeId: workflow.entityTypeId,
               workflowId: workflow.id,
-              fields: input.fields,
+              fields: mergedFields,
               assignedTo: resolvedAssignedTo,
               dueDate: input.dueDate,
               remark: input.remark,
@@ -348,6 +482,16 @@ export const createThirdPartyTicketHandler = factory.createHandlers(
               // API always creates at Medium, unconditionally; no request
               // param can set this (out of scope for this feature's v1).
               severity: DEFAULT_TICKET_SEVERITY,
+              ...(input.source && resolvedSourceSystem
+                ? {
+                    sourceSystem: resolvedSourceSystem,
+                    externalRef: input.source.externalRef,
+                    sourceUrl: input.source.sourceUrl,
+                    sourceVersion: input.source.sourceVersion,
+                    sourceRevision: input.source.sourceRevision,
+                    sourceUpdatedAt: input.source.sourceUpdatedAt,
+                  }
+                : {}),
             });
             // Same transaction as the create above -- a rejected attachment
             // reference rolls back the whole ticket creation, never leaving a
@@ -372,9 +516,13 @@ export const createThirdPartyTicketHandler = factory.createHandlers(
               created.entityTypeId,
               created.fields,
             );
+            const source = formatSourceBlock(created, {
+              includeExternalRefAndUrl: Boolean(resolvedSourceSystem),
+            });
             return {
               created: {
                 ...created,
+                ...(source ? { source } : {}),
                 fields: stripInternalFields(redactedFields),
               },
               workflowId: workflow.id,
@@ -451,12 +599,56 @@ export const createThirdPartyTicketHandler = factory.createHandlers(
 
           return { status: 201, body: { data: instance.created } };
         } catch (err) {
+          if (err instanceof SummaryValidationError) {
+            return {
+              status: 422,
+              body: {
+                error: "VALIDATION_ERROR",
+                message: "Validation failed",
+                fields: err.fields,
+              },
+            };
+          }
           if (err instanceof AttachmentReferenceError) {
             const status = isIdempotencyStatus(err.status) ? err.status : 500;
             return {
               status,
               body: err.body,
               doNotCache: status >= 500,
+            };
+          }
+          const sourceInput = input.source;
+          if (
+            isOpenSourceRefViolation(err) &&
+            resolvedSourceSystem &&
+            sourceInput
+          ) {
+            // Lookup is strictly scoped to the caller's own (tenant, workflow, source_system,
+            // external_ref) so 409 SOURCE_REF_OPEN never leaks another caller's or tenant's id.
+            const [existing] = await withTenantContext(tenantId, (tx) =>
+              tx
+                .select({ id: entityInstances.id })
+                .from(entityInstances)
+                .where(
+                  and(
+                    eq(entityInstances.tenantId, tenantId),
+                    eq(entityInstances.workflowId, input.workflowId),
+                    eq(entityInstances.sourceSystem, resolvedSourceSystem),
+                    eq(entityInstances.externalRef, sourceInput.externalRef),
+                    isNull(entityInstances.closedAt),
+                    isNull(entityInstances.deletedAt),
+                  ),
+                )
+                .limit(1),
+            );
+            return {
+              status: 409,
+              body: {
+                error: "SOURCE_REF_OPEN",
+                message:
+                  "An open work item already exists for this source reference in this workflow",
+                ...(existing ? { existingId: existing.id } : {}),
+              },
             };
           }
           const errResponse = handleEntityError(c, err);

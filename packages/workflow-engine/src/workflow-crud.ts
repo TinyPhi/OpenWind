@@ -54,6 +54,7 @@ function rowToWorkflow(r: typeof workflows.$inferSelect): WorkflowDefinition {
     maxChildrenPerParent: r.maxChildrenPerParent,
     allowAutoGrantOnMention: r.allowAutoGrantOnMention,
     allowStateOverride: r.allowStateOverride,
+    copiedFields: r.copiedFields,
     createdAt: r.createdAt,
   };
 }
@@ -502,6 +503,8 @@ export async function updateWorkflow(
     updates.allowAutoGrantOnMention = input.allowAutoGrantOnMention;
   if (input.allowStateOverride !== undefined)
     updates.allowStateOverride = input.allowStateOverride;
+  if (input.copiedFields !== undefined)
+    updates.copiedFields = input.copiedFields;
 
   if (Object.keys(updates).length === 0) {
     const [current] = await db

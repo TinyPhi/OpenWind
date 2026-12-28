@@ -12,6 +12,50 @@ import { isWorkflowAdmin } from "./authorization.js";
 // existing call sites are unaffected.
 
 /**
+ * Optional caller metadata for the D3 service-slug precedence rule
+ * (docs/specs/integration-contract.md D3, ADR-012 Amendment 2 C1).
+ */
+export interface ServiceAccessContext {
+  isService?: boolean | undefined;
+  serviceSourceSlug?: string | null | undefined;
+  serviceSlugTransferredAt?: Date | null | undefined;
+}
+
+/**
+ * Single D3 precedence check for a service caller (`service:<id>`):
+ * 1. If the work item has a `sourceSystem`, the slug decides (`createdBy` is ignored).
+ * 2. If it has none (pre-T3 items), `createdBy` decides as before.
+ */
+export function matchesServiceOwner(
+  instance: { createdBy: string | null; sourceSystem?: string | null },
+  actorId: string,
+  service?: ServiceAccessContext,
+): boolean {
+  if (instance.sourceSystem) {
+    return Boolean(
+      service?.serviceSourceSlug &&
+      service.serviceSourceSlug === instance.sourceSystem,
+    );
+  }
+  return instance.createdBy === actorId;
+}
+
+/**
+ * Fail-closed check for items that closed before (or at the exact timestamp of)
+ * a slug transfer. Such items are read-only to the successor service.
+ */
+export function isTransferredClosedItem(
+  instance: { closedAt?: Date | null },
+  service?: ServiceAccessContext,
+): boolean {
+  if (!service?.isService || !service.serviceSlugTransferredAt) return false;
+  if (!instance.closedAt) return false;
+  return (
+    instance.closedAt.getTime() <= service.serviceSlugTransferredAt.getTime()
+  );
+}
+
+/**
  * Shared record-level read-access check for entity instances gated by the
  * __accessUsers field ACL (see create-attachment.ts / add-comment.ts for the
  * sibling write-side checks this mirrors). Does NOT consider workflow-admin
@@ -22,10 +66,15 @@ export function hasEntityReadAccess(
     createdBy: string | null;
     assignedTo: string | null;
     fields: unknown;
+    sourceSystem?: string | null;
   },
   userId: string,
   roles: string[],
+  service?: ServiceAccessContext,
 ): boolean {
+  if (service?.isService === true || userId.startsWith("service:")) {
+    return matchesServiceOwner(instance, userId, service);
+  }
   if (roles.includes("admin") || roles.includes("agent")) return true;
   if (instance.createdBy === userId || instance.assignedTo === userId) {
     return true;
@@ -87,10 +136,15 @@ export function hasEntityCommentAccess(
     createdBy: string | null;
     assignedTo: string | null;
     fields: unknown;
+    sourceSystem?: string | null;
   },
   userId: string,
   roles: string[],
+  service?: ServiceAccessContext,
 ): boolean {
+  if (service?.isService === true || userId.startsWith("service:")) {
+    return matchesServiceOwner(instance, userId, service);
+  }
   if (roles.includes("admin") || roles.includes("agent")) return true;
   if (instance.createdBy === userId || instance.assignedTo === userId) {
     return true;
@@ -118,10 +172,15 @@ export async function hasEntityAccess(
     assignedTo: string | null;
     fields: unknown;
     workflowId: string | null;
+    sourceSystem?: string | null;
   },
   userId: string,
   roles: string[],
+  service?: ServiceAccessContext,
 ): Promise<boolean> {
+  if (service?.isService === true || userId.startsWith("service:")) {
+    return matchesServiceOwner(instance, userId, service);
+  }
   if (hasEntityReadAccess(instance, userId, roles)) return true;
   if (!instance.workflowId) return false;
 
@@ -146,10 +205,15 @@ export async function hasEntityCommentAccessFull(
     assignedTo: string | null;
     fields: unknown;
     workflowId: string | null;
+    sourceSystem?: string | null;
   },
   userId: string,
   roles: string[],
+  service?: ServiceAccessContext,
 ): Promise<boolean> {
+  if (service?.isService === true || userId.startsWith("service:")) {
+    return matchesServiceOwner(instance, userId, service);
+  }
   if (hasEntityCommentAccess(instance, userId, roles)) return true;
   if (!instance.workflowId) return false;
 

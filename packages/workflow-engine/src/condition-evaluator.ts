@@ -31,11 +31,20 @@ export function evaluateConditionTree(
     return !evaluateConditionTree(tree.child, fields, actor);
   }
   const actorId = actor?.actorId ?? null;
+  // Integration contract D3: when the actor is a service and the work item has a
+  // sourceSystem, slug equality decides creator identity (createdBy is ignored).
+  const isCreator =
+    actorId !== null &&
+    (actorId.startsWith("service:") && actor?.sourceSystem
+      ? Boolean(
+          actor.actorSourceSlug && actor.actorSourceSlug === actor.sourceSystem,
+        )
+      : actorId === (actor?.createdBy ?? null));
   if (tree.op === "actor_not_creator") {
-    return actorId !== null && actorId !== (actor?.createdBy ?? null);
+    return actorId !== null && !isCreator;
   }
   if (tree.op === "actor_is_creator") {
-    return actorId !== null && actorId === actor?.createdBy;
+    return isCreator;
   }
   if (tree.op === "actor_is_assignee") {
     return actorId !== null && actorId === actor?.assignedTo;

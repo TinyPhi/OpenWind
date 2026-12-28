@@ -53,6 +53,7 @@ import { updateSeverityHandler } from "./update-severity.js";
 import { addTagHandler } from "./add-tag.js";
 import { listTagsHandler } from "./list-tags.js";
 import { removeTagHandler } from "./remove-tag.js";
+import { resetSourceRevisionHandler } from "./reset-source-revision.js";
 
 const router = new Hono<{ Variables: { auth: AuthContext } }>();
 
@@ -132,5 +133,6 @@ router.patch("/:id/severity", ...updateSeverityHandler);
 router.post("/:id/tags", ...addTagHandler);
 router.get("/:id/tags", ...listTagsHandler);
 router.delete("/:id/tags/:tagId", ...removeTagHandler);
+router.post("/:id/reset-source-revision", ...resetSourceRevisionHandler);
 
 export { router as entitiesRouter };

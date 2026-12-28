@@ -15,6 +15,7 @@ import { resolveOriginDisplay } from "../../lib/resolve-origin-display.js";
 import { memberNameFilter } from "../../lib/member-details.js";
 import { resolveTeamDisplayName } from "../../lib/resolve-team-display.js";
 import { stripInternalFields } from "../../lib/strip-internal-fields.js";
+import { applyInternalSourceVisibility } from "../third-party/source-block.js";
 
 async function getAncestorDepth(
   db: Parameters<Parameters<typeof withTenantContext>[1]>[0],
@@ -115,7 +116,7 @@ export const getEntityHandler = factory.createHandlers(
 
       return c.json({
         data: {
-          ...instance,
+          ...applyInternalSourceVisibility(instance, roles),
           // PR #659 review (Vijit), G1: __accessUsers (internal ACL
           // bookkeeping) was stripped from every third-party route but not
           // this first-party one -- any caller with read access, including
