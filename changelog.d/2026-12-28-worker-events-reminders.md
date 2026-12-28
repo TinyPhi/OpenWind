@@ -1,4 +1,4 @@
-## [Unreleased — worker fixes for SLA breaches, reminders, rule notifications and old events (#PULL)]
+## [Unreleased — worker fixes for SLA breaches, reminders, rule notifications and old events (#1769)]
 
 ### Fixed
 
