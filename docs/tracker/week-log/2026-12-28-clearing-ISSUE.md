@@ -15,4 +15,4 @@
 - Taking the workflow off a schedule rule sets its entity type back to the tenant's ticket type, as when creating a rule with no workflow (`docs/specs/schedule-rules-mandate-fields.md` R7). A rule that never had a workflow keeps its type.
 - Widening a policy to "any" can meet an existing policy with the same scope and severity: that is the existing 409.
 - The audit entry of a schedule rule edit records only the status, as before, so a cleared workflow does not show there. The other four record the old and new values.
-- Checked with unit and page tests. Not run in a browser, and no isolation test covers clearing.
+- Checked with unit, page and isolation tests; the isolation tests clear the fields on a real Postgres. Not run in a browser.

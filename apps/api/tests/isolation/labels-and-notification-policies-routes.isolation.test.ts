@@ -10,7 +10,7 @@
  */
 
 import { describe, it, expect, afterAll } from "vitest";
-import { inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import type { Context, Next } from "hono";
 import { db, tenants, labels, notificationPolicies } from "@platform/db";
@@ -145,5 +145,42 @@ describe("notification-policies router — tenant isolation", () => {
       data: { policyId: string | null };
     };
     expect(resolved.policyId).not.toBe(created.id);
+  });
+
+  it("PATCH sets the team and workflow back to any, and keeps the two notify flags it was not given", async () => {
+    const [policy] = await db
+      .insert(notificationPolicies)
+      .values({
+        tenantId: TENANT_A,
+        severity: "low",
+        teamId: "aaaaaaaa-7777-4000-a000-000000000010",
+        workflowTypeId: "aaaaaaaa-7777-4000-a000-000000000011",
+        channels: ["email"],
+        notifyBackup: false,
+        notifyEscalationManager: true,
+        createdBy: "u-test",
+      })
+      .returning({ id: notificationPolicies.id });
+
+    const res = await makeApp(TENANT_A, ["admin"]).request(
+      `/admin/notification-policies/${policy!.id}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ teamId: null, workflowTypeId: null }),
+      },
+    );
+    expect(res.status).toBe(200);
+
+    const [row] = await db
+      .select()
+      .from(notificationPolicies)
+      .where(eq(notificationPolicies.id, policy!.id));
+    expect(row).toMatchObject({
+      teamId: null,
+      workflowTypeId: null,
+      notifyBackup: false,
+      notifyEscalationManager: true,
+    });
   });
 });
