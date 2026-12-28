@@ -1,4 +1,4 @@
-## [Unreleased — the ticket page keeps edits apart, explains refusals and lists every sub-task (#PULL)]
+## [Unreleased — the ticket page keeps edits apart, explains refusals and lists every sub-task (#1767)]
 
 ### Fixed
 
