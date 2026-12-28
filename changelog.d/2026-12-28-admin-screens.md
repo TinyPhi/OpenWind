@@ -1,4 +1,4 @@
-## [Unreleased — admin screens show failures and keep the right week (#ISSUE)]
+## [Unreleased — admin screens show failures and keep the right week (#1777)]
 
 ### Fixed
 
