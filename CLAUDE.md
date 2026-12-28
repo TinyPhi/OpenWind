@@ -96,7 +96,7 @@ apps/
 packages/
   db/             Drizzle schema, migrations, client
   entity-engine/  workflow-engine/  automation-engine/
-  auth/           Zitadel JWT + RBAC helpers
+  auth/           Identity provider adapter (Zitadel, ADR-032) + RBAC helpers
   notifications/  Novu wrapper
   files/          Tenant-scoped local-disk storage + async ClamAV scan (PR #340; async exports moved to local storage in #787)
   audit/          Append-only audit log

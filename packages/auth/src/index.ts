@@ -70,8 +70,8 @@ export { introspectToken } from "./introspection.js";
 export {
   parseProvisioningServiceAccountKey,
   SANDBOX_GRANTED_ROLE_KEYS,
-  listMachineKeys,
 } from "./zitadel-management.js";
+export { listMachineKeys } from "./identity-provider/service-keys.js";
 export {
   listOrgUsers,
   getUserById,
