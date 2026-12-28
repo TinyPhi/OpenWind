@@ -1,6 +1,11 @@
 {
   "$schema": "https://turbo.build/schema.json",
   "ui": "stream",
+  "globalDependencies": [
+    "eslint.config.mjs",
+    "apps/*/package.json",
+    "packages/tsconfig/**"
+  ],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
@@ -34,12 +39,10 @@
     },
     "typecheck": {
       "dependsOn": ["^build"],
-      "inputs": ["src/**", "tsconfig.json"],
       "outputs": []
     },
     "lint": {
       "dependsOn": ["^build"],
-      "inputs": ["src/**", ".eslintrc.*", "eslint.config.*"],
       "outputs": []
     },
     "lint:fix": {
