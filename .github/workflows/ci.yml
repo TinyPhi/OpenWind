@@ -34,7 +34,6 @@ jobs:
     if: github.event_name != 'schedule'
     outputs:
       code: ${{ steps.filter.outputs.code }}
-      db: ${{ steps.filter.outputs.db }}
       deps: ${{ steps.filter.outputs.deps }}
       superset: ${{ steps.filter.outputs.superset }}
       images: ${{ steps.filter.outputs.images }}
@@ -55,13 +54,6 @@ jobs:
               - 'turbo.json'
               - '**/tsconfig*.json'
               - 'apps/**/Dockerfile'
-            db:
-              - 'packages/db/**'
-              - 'packages/entity-engine/**'
-              - 'packages/workflow-engine/**'
-              - 'packages/automation-engine/**'
-              - 'apps/**'
-              - 'tests/isolation/**'
             deps:
               - '**/package.json'
               - 'pnpm-lock.yaml'
@@ -131,6 +123,15 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # Lint, typecheck and build results from earlier runs. Not in the test job: a replayed test
+      # result could hide a failure that its listed inputs do not cover.
+      - name: Restore the Turborepo cache
+        uses: actions/cache@v4
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-${{ github.job }}-${{ github.sha }}
+          restore-keys: turbo-${{ runner.os }}-${{ github.job }}-
+
       - name: Determine turbo affected-filter base
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
@@ -167,6 +168,15 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      # Lint, typecheck and build results from earlier runs. Not in the test job: a replayed test
+      # result could hide a failure that its listed inputs do not cover.
+      - name: Restore the Turborepo cache
+        uses: actions/cache@v4
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-${{ github.job }}-${{ github.sha }}
+          restore-keys: turbo-${{ runner.os }}-${{ github.job }}-
 
       - name: Determine turbo affected-filter base
         run: |
@@ -326,6 +336,8 @@ jobs:
         env:
           DATABASE_URL: ${{ env.DATABASE_MIGRATION_URL }}
 
+      # `vitest run` in apps/api and apps/worker includes tests/isolation, so the shards are also the
+      # tenant isolation gate.
       - name: Run unit + integration tests (shard ${{ matrix.shard }} of 3)
         run: pnpm exec turbo run test --filter="$TURBO_FILTER" -- --shard=${{ matrix.shard }}/3 --passWithNoTests
 
@@ -334,102 +346,6 @@ jobs:
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
-
-  # ── 3. Tenant isolation tests (mandatory on db/ changes) ──────────────────
-  isolation-tests:
-    name: Tenant isolation
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    needs: [changes]
-    # Always run on push (post-merge safety net); on PRs, only when db-relevant
-    # paths changed — this suite is the heaviest job after CodeQL and most PRs
-    # (UI-only, docs-only, config-only) never touch these paths. `always()` plus
-    # an explicit quality-success check replaces the implicit needs-gating so a
-    # `changes` job failure fails OPEN (runs the suite) instead of silently
-    # skipping a tenant-isolation check — silent-skip-on-tooling-hiccup is not
-    # an acceptable failure mode for this particular suite.
-    if: >-
-      always() &&
-      github.event_name != 'schedule' &&
-      github.event.pull_request.draft != true &&
-      (github.event_name == 'push' || needs.changes.result == 'failure' || needs.changes.outputs.db == 'true')
-
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: platform
-          POSTGRES_PASSWORD: platform_test_password
-          POSTGRES_DB: platform_test
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-        ports:
-          - 5432:5432
-
-      redis:
-        image: redis:7-alpine
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 10
-        ports:
-          - 6379:6379
-
-    env:
-      DATABASE_URL: postgresql://platform:platform_test_password@localhost:5432/platform_test
-      DATABASE_MIGRATION_URL: postgresql://platform:platform_test_password@localhost:5432/platform_test
-      ANALYTICS_DATABASE_URL: postgresql://analytics_user:analytics_user_test_password@localhost:5432/platform_test
-      REDIS_URL: redis://localhost:6379
-      NODE_ENV: test
-      APP_URL: https://platform.example.com
-
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0 # needed to resolve HEAD^1 / origin/<base> for the turbo affected-filter
-
-      - uses: pnpm/action-setup@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Determine turbo affected-filter base
-        run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            echo "TURBO_FILTER=...[origin/${{ github.event.pull_request.base.ref }}]" >> "$GITHUB_ENV"
-          else
-            echo "TURBO_FILTER=...[HEAD^1]" >> "$GITHUB_ENV"
-          fi
-
-      - name: Build
-        run: pnpm build --filter="$TURBO_FILTER"
-
-      # The reporting role normally comes from docker/postgres/init, which the
-      # service container does not run. It must exist before migrating so the
-      # reporting grants and policies are applied, and the reporting isolation
-      # tests connect as it.
-      - name: Create reporting role
-        run: >-
-          psql "$DATABASE_MIGRATION_URL" -v ON_ERROR_STOP=1
-          -c "CREATE ROLE analytics_user LOGIN PASSWORD 'analytics_user_test_password'"
-          -c "GRANT USAGE ON SCHEMA public TO analytics_user"
-
-      - name: Run database migrations
-        run: pnpm db:migrate
-        env:
-          DATABASE_URL: ${{ env.DATABASE_MIGRATION_URL }}
-
-      - name: Run tenant isolation tests
-        run: pnpm test:isolation --filter="$TURBO_FILTER"
 
   # ── 4. Security scan ──────────────────────────────────────────────────────
   security:
@@ -457,18 +373,6 @@ jobs:
         with:
           languages: typescript
           queries: security-and-quality
-
-      - uses: pnpm/action-setup@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: pnpm
-
-      - name: Install and build
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm build
 
       - name: Perform CodeQL analysis
         uses: github/codeql-action/analyze@v4
@@ -513,12 +417,11 @@ jobs:
     name: Docker build
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    needs: [test, isolation-tests]
+    needs: [test]
     if: >-
       always() &&
       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop') &&
-      needs.test.result == 'success' &&
-      (needs.isolation-tests.result == 'success' || needs.isolation-tests.result == 'skipped')
+      needs.test.result == 'success'
 
     strategy:
       fail-fast: false
@@ -662,7 +565,6 @@ jobs:
         quality,
         observability,
         test,
-        isolation-tests,
         security,
         dependency-audit,
         superset-guard,
@@ -678,7 +580,6 @@ jobs:
              ! ok "${{ needs.quality.result }}" || \
              ! ok "${{ needs.observability.result }}" || \
              ! ok "${{ needs.test.result }}" || \
-             ! ok "${{ needs.isolation-tests.result }}" || \
              ! ok "${{ needs.security.result }}" || \
              ! ok "${{ needs.superset-guard.result }}" || \
              ! ok "${{ needs.runtime-images.result }}" || \
