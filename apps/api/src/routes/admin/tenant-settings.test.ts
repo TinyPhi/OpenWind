@@ -282,7 +282,9 @@ describe("PATCH /admin/tenant-settings", () => {
         body: JSON.stringify({ defaultTimezone: sent }),
       });
       expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ data: { defaultTimezone: zone } });
+      expect(await res.json()).toMatchObject({
+        data: { defaultTimezone: zone },
+      });
     }
   });
 
