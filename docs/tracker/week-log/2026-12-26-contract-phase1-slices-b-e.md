@@ -25,3 +25,16 @@ Branch: `feat/PLAT-1600-contract-phase1` (single branch for Slices B–E after P
   - Added `POST /entities/:id/reset-source-revision` (human admin only, audited without raw `externalRef`/`sourceUrl`).
 - **Tests:** `source-block.test.ts`, `entity-access-d3.test.ts`, `condition-evaluator-d3.test.ts`, and `tests/isolation/integration-contract-phase1.isolation.test.ts`.
 - **Docs:** updated `docs/third-party-api-design.md`, `integration-contract-phase1-tasks.md`, `integration-contract.md` §T, and `changelog.d/2026-12-26-contract-phase1.md`.
+
+## 2026-12-28 — re-review follow-up (head `d52a64c3`)
+
+- Merged `origin/main` again and restored `docs/decisions/ADR-022-sandboxing.md` and `docs/decisions/README.md` from `main`: an
+  earlier merge resolution had dropped ADR-022 Amendment 3 (`#1711`). The PR no longer touches any ADR file.
+- Added the regression tests the re-review asked for:
+  - `apps/api/src/routes/entities/set-state.test.ts`: an agent gets no `externalRef` or `sourceUrl` from `POST /entities/:id/state`,
+    and an admin does.
+  - `apps/api/tests/isolation/inline-service-slug-cutoff.isolation.test.ts` (real Postgres): release a slug that has a closed item,
+    register a service inline with that `sourceSlug`, and the new service gets `403 SOURCE_TRANSFERRED_READ_ONLY` on the pre-claim
+    closed item, while it can still comment on an item opened after the claim. A slug with no closed items gets no cutoff.
+- Not done in this push (good to fix, not blocking): one central place that strips source fields (G-1), and a lock on the
+  closed-item check in `api-keys/create.ts` and `PATCH` (G-2).

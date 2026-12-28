@@ -65,7 +65,7 @@ security-relevant.
 | [019](ADR-019-reporting-tenant-isolation.md)                     | Reporting tenant isolation (Superset)      | Accepted (Stage 2 gated)              | Amendment 1 (records the edit of 2026-11-02) | 3G            |
 | [020](ADR-020-module-ownership-model.md)                         | Module ownership model                     | Accepted (2026-12-21)                 | Amendment 1                                  | 3H            |
 | [021](ADR-021-ticket-relations-and-participant-access.md)        | Ticket relations and participant access    | Accepted (2026-12-08)                 | —                                            | 3H            |
-| [022](ADR-022-sandboxing.md)                                     | Platform admin and the sandbox lifecycle   | Accepted                              | Amendments 1, 2                              | Sandbox       |
+| [022](ADR-022-sandboxing.md)                                     | Platform admin and the sandbox lifecycle   | Accepted                              | Amendments 1, 2, 3                           | Sandbox       |
 | [023](ADR-023-openbao-secrets-manager.md)                        | OpenBao as the secrets manager             | Accepted (2026-12-09)                 | —                                            | Ops           |
 | [024](ADR-024-multi-lingual-ui.md)                               | Multi-lingual UI                           | Accepted                              | —                                            | UI            |
 | [025](ADR-025-whatsapp-ticket-alerts.md)                         | WhatsApp ticket alerts                     | Accepted (2026-12-08)                 | Amendment 1                                  | 3E            |

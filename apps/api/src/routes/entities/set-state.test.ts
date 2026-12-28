@@ -7,6 +7,7 @@ import type * as EntityEngine from "@platform/entity-engine";
 // ── Mocks ─────────────────────────────────────────────────────────────────────
 
 const mockSetEntityState = vi.fn();
+let mockRoles: string[] = ["admin"];
 
 vi.mock("@platform/auth", () => ({
   requireAuth:
@@ -15,7 +16,7 @@ vi.mock("@platform/auth", () => ({
       c.set("auth", {
         tenantId: "t-aaa",
         userId: "u-bbb",
-        roles: ["admin"],
+        roles: mockRoles,
         email: "test@example.com",
       });
       await next();
@@ -69,7 +70,49 @@ const fakeInstance = {
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 describe("POST /entities/:id/state", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockRoles = ["admin"];
+  });
+
+  const sourceLinkedInstance = {
+    ...fakeInstance,
+    sourceSystem: "billing",
+    externalRef: "INV-42",
+    sourceUrl: "https://billing.example.com/inv/42",
+  };
+
+  it("omits externalRef and sourceUrl from the response for an agent", async () => {
+    mockRoles = ["agent"];
+    mockSetEntityState.mockResolvedValue(sourceLinkedInstance);
+
+    const res = await makeApp().request(`/${INST_ID}/state`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ state: "closed" }),
+    });
+
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.data.currentState).toBe("closed");
+    expect(json.data).not.toHaveProperty("externalRef");
+    expect(json.data).not.toHaveProperty("sourceUrl");
+  });
+
+  it("returns externalRef and sourceUrl to an admin", async () => {
+    mockSetEntityState.mockResolvedValue(sourceLinkedInstance);
+
+    const res = await makeApp().request(`/${INST_ID}/state`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ state: "closed" }),
+    });
+
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.data.externalRef).toBe("INV-42");
+    expect(json.data.sourceUrl).toBe("https://billing.example.com/inv/42");
+  });
 
   it("returns 200 with the updated instance when state change succeeds", async () => {
     mockSetEntityState.mockResolvedValue(fakeInstance);
