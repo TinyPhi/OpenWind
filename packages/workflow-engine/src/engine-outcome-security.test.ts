@@ -36,6 +36,7 @@ vi.mock("@platform/db", () => ({
 }));
 
 vi.mock("@platform/entity-engine", () => ({
+  lockStateForEntry: vi.fn(async () => true),
   loadFillContext: vi.fn(async () => ({
     types: new Map<string, string>(),
     labels: new Map<string, string>(),

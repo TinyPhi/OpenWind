@@ -14,6 +14,7 @@ function makeSelectBuilder(results: () => unknown[]) {
   q["from"] = () => q;
   q["where"] = () => q;
   q["orderBy"] = () => q;
+  q["groupBy"] = () => q;
   q["limit"] = () => q;
   q["for"] = () => q;
   q["offset"] = () => Promise.resolve(results());
@@ -302,6 +303,8 @@ describe("updateWorkflowState — rename cascade", () => {
     selectQueue = [
       () => [ownedWorkflowRow], // assertWorkflowOwned
       () => [currentStateRow], // load current state
+      () => [], // #1694: workflow row lock
+      () => [], // #1694: step lock
       () => [{ id: "some-other-state" }], // duplicate-name check — conflict
     ];
 
@@ -324,6 +327,8 @@ describe("updateWorkflowState — rename cascade", () => {
     selectQueue = [
       () => [ownedWorkflowRow], // assertWorkflowOwned
       () => [{ ...currentStateRow, name: "done", isTerminal: true }], // load current state
+      () => [], // #1694: workflow row lock
+      () => [], // #1694: step lock
       () => [], // duplicate-name check — no conflict
       () => [], // no automation rule names the step
       () => [], // workflow row lock
@@ -717,7 +722,7 @@ describe("assertStatesNotOccupied (#1661)", () => {
   });
 
   it("throws WORKFLOW_STATE_IN_USE when an entity instance occupies a given state", async () => {
-    selectQueue = [() => [{ id: "inst-1" }]];
+    selectQueue = [() => [{ name: "review", count: 2 }]];
     await expect(
       assertStatesNotOccupied(
         dbMock as never,
@@ -728,7 +733,7 @@ describe("assertStatesNotOccupied (#1661)", () => {
       ),
     ).rejects.toMatchObject({
       code: "WORKFLOW_STATE_IN_USE",
-      meta: { stateId: STATE_ID },
+      meta: { stateId: STATE_ID, occupied: [{ name: "review", count: 2 }] },
     });
   });
 });

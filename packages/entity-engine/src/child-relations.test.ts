@@ -39,6 +39,11 @@ const dbMock = {
   update: vi.fn(() => ({ set: vi.fn(() => ({ where: mockUpdateWhere })) })),
 };
 
+// The step lock needs a real database; state-delete-race.isolation.test.ts covers it.
+vi.mock("./state-locks.js", () => ({
+  lockStateForEntry: vi.fn(async () => true),
+}));
+
 vi.mock("@platform/db", () => ({
   entityRelations: {
     id: "id",

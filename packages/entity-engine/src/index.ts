@@ -134,3 +134,4 @@ export {
   lineItemFields,
   redactLineItemsForThirdParty,
 } from "./line-items-wiring.js";
+export { lockStateForEntry } from "./state-locks.js";
