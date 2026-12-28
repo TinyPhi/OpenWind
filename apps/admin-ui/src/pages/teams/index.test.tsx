@@ -248,6 +248,21 @@ describe("TeamsPage members", () => {
     );
   });
 
+  it("sends null for a description that was cleared on an edit", async () => {
+    routeFetch([TEAM_WITH_MEMBERS]);
+    renderPage();
+    fireEvent.click(await screen.findByLabelText("Edit team"));
+    fireEvent.change(screen.getByDisplayValue("Handles platform incidents"), {
+      target: { value: "" },
+    });
+    fireEvent.click(screen.getByText("Save changes"));
+    await waitFor(() =>
+      expect(bodiesFor("PATCH", "/admin/teams/team-1")).toEqual([
+        { name: "Platform On-Call", description: null },
+      ]),
+    );
+  });
+
   it("does not call the members endpoint when only the name changes", async () => {
     routeFetch([TEAM_WITH_MEMBERS]);
     renderPage();

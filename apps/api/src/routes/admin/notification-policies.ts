@@ -70,7 +70,14 @@ const CreatePolicySchema = z.object({
   notifyEscalationManager: z.boolean().default(false),
 });
 
-const UpdatePolicySchema = CreatePolicySchema.partial();
+// partial() keeps a field's default, so the two flags are declared again without one: a PATCH that
+// leaves them out must not reset them. null means any team / any workflow.
+const UpdatePolicySchema = CreatePolicySchema.extend({
+  teamId: CreatePolicySchema.shape.teamId.nullable(),
+  workflowTypeId: CreatePolicySchema.shape.workflowTypeId.nullable(),
+  notifyBackup: z.boolean(),
+  notifyEscalationManager: z.boolean(),
+}).partial();
 
 const ResolvePolicyQuerySchema = z.object({
   severity: z.enum(SEVERITIES),
@@ -96,7 +103,10 @@ function isUniqueViolation(err: unknown): boolean {
 async function validatePolicyRefs(
   tx: DbOrTx,
   tenantId: string,
-  input: { teamId?: string | undefined; workflowTypeId?: string | undefined },
+  input: {
+    teamId?: string | null | undefined;
+    workflowTypeId?: string | null | undefined;
+  },
 ): Promise<{ field: string; message: string }[]> {
   const errors: { field: string; message: string }[] = [];
 

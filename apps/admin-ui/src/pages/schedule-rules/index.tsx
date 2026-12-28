@@ -859,10 +859,11 @@ function RuleFormModal({
       // client-side lookup against a possibly-paginated entity-types list.
       const body: Record<string, unknown> = {
         name: formData.name,
-        description: formData.description || undefined,
+        // JSON drops undefined, so an edit has to send null to clear a field.
+        description: formData.description || (rule ? null : undefined),
         cronExpr,
         timezone: formData.timezone,
-        workflowId: formData.workflowId || undefined,
+        workflowId: formData.workflowId || (rule ? null : undefined),
         catchUp: formData.catchUp,
         template,
       };

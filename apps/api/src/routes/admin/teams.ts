@@ -83,9 +83,10 @@ const CreateTeamSchema = TeamFieldsSchema.extend({
   memberUserIds: MemberUserIdsSchema.optional(),
 });
 
-const UpdateTeamSchema = CreateTeamSchema.omit({
-  memberUserIds: true,
-}).partial();
+// null clears a field; leaving it out keeps what is stored.
+const UpdateTeamSchema = CreateTeamSchema.omit({ memberUserIds: true })
+  .partial()
+  .extend({ description: CreateTeamSchema.shape.description.nullable() });
 
 const SetMembersSchema = z.object({ memberUserIds: MemberUserIdsSchema });
 

@@ -233,8 +233,9 @@ function ServiceFormModal({
         method: service ? "PATCH" : "POST",
         body: JSON.stringify({
           name: name.trim(),
-          description: description.trim() || undefined,
-          teamId: teamId || undefined,
+          // JSON drops undefined, so an edit has to send null to clear a field.
+          description: description.trim() || (service ? null : undefined),
+          teamId: teamId || (service ? null : undefined),
         }),
       });
       onSaved();

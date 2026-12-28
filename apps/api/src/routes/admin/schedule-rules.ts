@@ -146,10 +146,11 @@ async function resolveEntityTypeId(
 
 const UpdateRuleSchema = z.object({
   name: z.string().trim().min(1).max(200).optional(),
-  description: z.string().trim().max(2000).optional(),
+  // null clears the description or the workflow; leaving it out keeps what is stored.
+  description: z.string().trim().max(2000).nullable().optional(),
   cronExpr: z.string().min(1).optional(),
   timezone: z.string().min(1).optional(),
-  workflowId: z.guid().optional(),
+  workflowId: z.guid().nullable().optional(),
   catchUp: z.boolean().optional(),
   template: TemplateSchema.optional(),
   status: z.enum(["active", "paused", "archived"]).optional(),
@@ -566,18 +567,39 @@ router.patch(
         // pinned to its OLD workflow's entity type after moving to a new
         // workflow on a different one, reintroducing the exact
         // entity-type/workflow mismatch this whole change exists to fix.
-        const effectiveEntityTypeId = input.workflowId
-          ? ((await resolveEntityTypeId(
+        // Taking the workflow off re-resolves too, as on create; a rule that never had one keeps
+        // the type it was made with.
+        const workflowChanges =
+          !!input.workflowId ||
+          (input.workflowId === null && existing.workflowId !== null);
+        const resolvedEntityTypeId = workflowChanges
+          ? await resolveEntityTypeId(
               tx,
               auth.tenantId,
               undefined,
-              input.workflowId,
-            )) ?? existing.entityTypeId)
-          : existing.entityTypeId;
+              input.workflowId ?? undefined,
+            )
+          : null;
+        if (workflowChanges && !input.workflowId && !resolvedEntityTypeId) {
+          return {
+            status: "invalid" as const,
+            refErrors: [
+              {
+                field: "workflowId",
+                message: "No ticket entity type found for this tenant",
+              },
+            ],
+          };
+        }
+        const effectiveEntityTypeId =
+          resolvedEntityTypeId ?? existing.entityTypeId;
 
-        if (input.template || input.workflowId) {
-          const effectiveWorkflowId =
-            input.workflowId ?? nullToUndefined(existing.workflowId);
+        if (input.template || workflowChanges) {
+          const effectiveWorkflowId = nullToUndefined(
+            input.workflowId === undefined
+              ? existing.workflowId
+              : input.workflowId,
+          );
           if (input.template?.assignedTo) {
             await ensureTenantMembers(
               tx,
@@ -636,9 +658,7 @@ router.patch(
           .update(scheduleRules)
           .set({
             ...input,
-            ...(input.workflowId
-              ? { entityTypeId: effectiveEntityTypeId }
-              : {}),
+            ...(workflowChanges ? { entityTypeId: effectiveEntityTypeId } : {}),
             updatedAt: new Date(),
             ...(nextFireAtUpdate !== undefined
               ? { nextFireAt: nextFireAtUpdate }

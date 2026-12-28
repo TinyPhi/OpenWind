@@ -433,6 +433,41 @@ describe("RosterPage repeating roster (oncall-team-rotation R4, R9)", () => {
     );
   }
 
+  it("sends null for a backup and an escalation manager that were cleared", async () => {
+    const DAY = 24 * 3_600_000;
+    schedulesData = [
+      {
+        ...SCHEDULE_A,
+        startsAt: new Date(Date.now() + 60_000).toISOString(),
+        endsAt: new Date(Date.now() + 60_000 + 3 * DAY).toISOString(),
+        primaryUserId: "u-9",
+        backupUserId: "u-2",
+        escalationManagerUserId: "u-1",
+      },
+    ];
+    routeFetch();
+    renderPage();
+    fireEvent.click(
+      (await screen.findByText("Week 1")).closest("button") as Element,
+    );
+    await screen.findByLabelText("Save changes");
+
+    fireEvent.click(screen.getByText("Ben Cole"));
+    fireEvent.click(await screen.findByText("Unassign"));
+    fireEvent.click(screen.getByText("Ada Lovelace"));
+    fireEvent.click(await screen.findByText("Unassign"));
+    fireEvent.click(screen.getByLabelText("Save changes"));
+
+    await waitFor(() =>
+      expect(bodiesFor("PATCH", "/admin/on-call-schedules/sched-1")).toEqual([
+        expect.objectContaining({
+          backupUserId: null,
+          escalationManagerUserId: null,
+        }),
+      ]),
+    );
+  });
+
   it("has no separate repeating roster box on the page", async () => {
     rotations = [ROTATION];
     routeFetch();
