@@ -1,4 +1,4 @@
-## [Unreleased — the board's move dialog and dates show the right values (#PULL)]
+## [Unreleased — the board's move dialog and dates show the right values (#1778)]
 
 ### Fixed
 
