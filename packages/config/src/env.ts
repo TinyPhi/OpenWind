@@ -11,6 +11,7 @@ import {
   DEV_SUPERSET_ADMIN_PASSWORD,
   DEV_METRICS_TOKEN,
 } from "./dev-defaults.js";
+import { readsEnvFile } from "./env-file.js";
 
 // Load .env.local from the monorepo root (walk up from cwd until we find it)
 function findEnvLocal(): string | undefined {
@@ -28,8 +29,7 @@ function findEnvLocal(): string | undefined {
 // Never in production: there, every setting comes from the container
 // environment (the OpenBao startup loader, ADR-023 Decision 2). A stray
 // .env.local must not silently fill a key that is missing from OpenBao.
-const envLocalPath =
-  process.env["NODE_ENV"] === "production" ? undefined : findEnvLocal();
+const envLocalPath = readsEnvFile(process.env) ? findEnvLocal() : undefined;
 if (envLocalPath) {
   loadDotenv({ path: envLocalPath, override: false });
 }
