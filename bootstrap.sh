@@ -5,6 +5,6 @@ echo ""
 echo " ⚠  This script has been replaced."
 echo ""
 echo " See SETUP.md for the new setup flow."
-echo " Run  ./setup.sh --pat <token>  instead."
+echo " Run  ./setup.sh  instead."
 echo ""
 exit 1

@@ -115,9 +115,14 @@ baked into `docker-compose.yml`:
 export COMPOSE_PROJECT_NAME=openwind-xxxxxxxx   # value from the setup summary
 ```
 
-(The `../zitadel/` project doesn't need this — its generated `docker-compose.yml`
-has the isolated name baked in directly, so plain `docker compose` commands
-there are always correctly scoped.)
+The `../zitadel/` project has its own name (`zitadel-xxxxxxxx`) baked into its
+generated `docker-compose.yml`, but an exported `COMPOSE_PROJECT_NAME` beats
+that. In a terminal where you exported the OpenWind name, put
+`env -u COMPOSE_PROJECT_NAME` in front of `docker compose` commands there, or use
+another terminal.
+
+Checkouts in the same parent folder share one `../zitadel/` folder, and it holds
+what the last setup run wrote.
 
 ### Antivirus scanning (ClamAV) is off locally
 
@@ -165,13 +170,20 @@ has the previous OIDC app/client secret, which no longer matches what the
 fresh bootstrap will write to `.env.local`, and login breaks. Same problem in
 reverse if only Zitadel is wiped.
 
-If you'd rather run the steps yourself (e.g. a non-default checkout where
-`COMPOSE_PROJECT_NAME` isn't exported — see above):
+It prints the two project names before it asks. It refuses, and deletes nothing,
+unless both belong to this checkout: for example when `../zitadel/` was set up
+last by another checkout, when this checkout's containers run under a different
+name, or when `COMPOSE_PROJECT_NAME` is set to any name but the one setup derives for
+this checkout. If you chose your own name, run the steps below yourself.
+
+If you'd rather run the steps yourself, use the name setup printed (see above),
+and check that the `name:` on the first line of `../zitadel/docker-compose.yml`
+is this checkout's: it ends in the same letters and digits.
 
 ```bash
-docker compose down -v                              # stop app containers, wipe their volumes
-(cd ../zitadel && docker compose down -v)            # wipe Zitadel's volume too
-rm .env.local                                        # remove generated credentials
+docker compose -p openwind-xxxxxxxx down -v                                # stop app containers, wipe their volumes
+(cd ../zitadel && env -u COMPOSE_PROJECT_NAME docker compose down -v)      # wipe Zitadel's volume too
+rm .env.local                                                              # remove generated credentials
 ```
 
 ### Day-to-day commands
@@ -828,8 +840,10 @@ BACKUP_DIR=/var/backups/openwind ./scripts/backup.sh
 The script uses `pg_dump --format=custom` (compressed, restorable with
 `pg_restore`) and a plain recursive copy of the host's
 `FILES_STORAGE_PATH_HOST` directory (default `../openwind-files`, same
-variable `docker-compose.yml` bind-mounts into `ow-backend`/`ow-worker`). See
-the script's own header comment for the full list of overridable env vars.
+variable `docker-compose.yml` bind-mounts into `ow-backend`/`ow-worker`). Like
+Compose, it takes that variable from the shell first and then from `.env`, so
+the cron and systemd examples below need not set it. See the script's own
+header comment for the full list of overridable env vars.
 
 **Version-bump policy applies here too**: this script assumes the `pg_dump`
 client version bundled in this repo's pinned `postgres` image (see the
@@ -921,7 +935,9 @@ file mid-ClamAV-scan gets clobbered:
 # Stop the application before restoring files to avoid write conflicts
 docker compose stop ow-backend ow-worker
 
-cp -a ./backups/<timestamp>/files/. "${FILES_STORAGE_PATH_HOST:-../openwind-files}/"
+# Prints the directory the containers use (from the shell, else .env, else the default). Check it before copying.
+FILES_PATH="$(bash scripts/files-storage-path.sh)" && echo "$FILES_PATH"
+cp -a ./backups/<timestamp>/files/. "${FILES_PATH:?no storage path}/"
 
 # Restart after restore is verified
 docker compose start ow-backend ow-worker
@@ -968,7 +984,7 @@ _before_ running setup again. See the first-time setup warning in the
 
 ```bash
 export ZITADEL_EXTERNALSECURE=true   # plus the rest of the deployment env vars
-(cd ../zitadel && docker compose down -v)
+(cd ../zitadel && env -u COMPOSE_PROJECT_NAME docker compose down -v)
 rm .env.local
 ./setup.sh
 ```
@@ -1011,14 +1027,19 @@ Zitadel takes up to 90s on first boot (runs its own database initialisation).
 Check logs from inside the Zitadel compose project:
 
 ```bash
-cd ../zitadel && docker compose logs zitadel --tail=50
+cd ../zitadel && env -u COMPOSE_PROJECT_NAME docker compose logs zitadel --tail=50
 ```
 
-Common causes: a stale `zitadel_zitadel_db_data` volume left over from a
-previous run with _different_ generated credentials (the script tries to
-remove this automatically — if it can't, `docker volume rm
-zitadel_zitadel_db_data` manually and re-run setup), or Postgres inside that
-project not yet healthy.
+Common causes: a stale Zitadel database volume left over from a previous run
+with _different_ generated credentials, or Postgres inside that project not yet
+healthy. `setup.sh` stops when it finds such a volume and `.env.local` has no key
+for it, and never deletes it, because it holds every Zitadel user. Restore
+`.env.local` to keep those users, or remove Zitadel's containers and volume as in
+[Resetting everything](#resetting-everything), then re-run setup. **On Windows,
+`setup.bat` does not stop: it tries to delete that volume without asking**, so
+restore `.env.local` before you run it if you need those users. The volume is
+called `<project>_zitadel_db_data`, where `<project>` is the `name:` on the
+first line of `../zitadel/docker-compose.yml`; other checkouts have their own.
 
 ### Setup fails at "Running OpenWind bootstrap"
 

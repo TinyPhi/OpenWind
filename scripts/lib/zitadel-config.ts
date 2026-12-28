@@ -132,3 +132,16 @@ export function planProjectUpdate(
 export function isNoChangeError(error: unknown): boolean {
   return /no changes|not changed|NotChanged/i.test(String(error));
 }
+
+/** Runs an update. False when Zitadel says there was nothing to change; any other error is thrown. */
+export async function updateIfChanged(
+  update: () => Promise<unknown>,
+): Promise<boolean> {
+  try {
+    await update();
+    return true;
+  } catch (error) {
+    if (isNoChangeError(error)) return false;
+    throw error;
+  }
+}

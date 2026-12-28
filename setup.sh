@@ -10,6 +10,17 @@ OUTPUT_DIR="$ZITA_DIR/output"
 PAT_FILE="$OUTPUT_DIR/pat.txt"
 GEN_PAT_SRC="$OW_DIR/scripts/gen-pat.mjs"
 
+# The env file is looked up by relative path below. From another directory it would look missing,
+# and this script would make new secrets that do not fit the existing Zitadel volume.
+cd "$OW_DIR"
+
+# ── Colours ───────────────────────────────────────────────────────────────────
+C='\033[0;36m'; G='\033[0;32m'; Y='\033[0;33m'; R='\033[0m'; DIM='\033[2m'
+banner() { echo -e "\n  ${C}$1${R}"; }
+ok()     { echo -e "  ${G}[+]${R} $1"; }
+info()   { echo -e "  ${DIM}-->  $1${R}"; }
+fail()   { echo -e "\n  ${Y}[!] $1${R}\n"; exit 1; }
+
 # ── Compose project isolation ───────────────────────────────────────────────
 # Docker volumes/networks are named "{project}_{resource}" — a GLOBAL engine
 # namespace, not scoped to this checkout's path. Without a unique project name,
@@ -65,23 +76,21 @@ else
   #   • No $ or % so Docker Compose variable interpolation can't mangle the YAML value
   ZITADEL_ADMIN_PASSWORD="$(LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 22 || true)@!"
 
-  # Remove stale Zitadel DB volume if it exists.  If we generated NEW secrets above,
-  # an old volume would cause start-from-init to skip re-initialization, leaving the
-  # old (different) password in the DB — gen-pat.mjs would then fail with "Password
-  # is invalid".  Safe to remove: the volume is purely Zitadel bootstrap state; all
-  # OpenWind business data lives in the separate postgres volume.
-  if docker volume inspect zitadel_zitadel_db_data > /dev/null 2>&1; then
-    info "Removing stale Zitadel DB volume so Zitadel can reinitialise with new credentials…"
-    docker volume rm zitadel_zitadel_db_data > /dev/null 2>&1 || true
+  # An old Zitadel volume cannot be used with new secrets: Zitadel would skip its first-time
+  # setup, keep the old password, and gen-pat.mjs would fail with "Password is invalid".
+  # Never remove it here. It holds every Zitadel user, and a missing .env.local does not prove
+  # it is stale: docs/runbooks/openbao-secrets.md tells servers to delete that file.
+  # Only this checkout's volume: another checkout has its own project name.
+  ZITA_DB_VOLUME="${ZITA_PROJECT_NAME}_zitadel_db_data"
+  if docker volume inspect "$ZITA_DB_VOLUME" > /dev/null 2>&1; then
+    fail "The Zitadel volume $ZITA_DB_VOLUME exists, but .env.local has no ZITADEL_MASTERKEY for it.
+      To keep its users, restore .env.local (on a server, from your secret store) and run setup again.
+      If setup has never finished here, it has no users to keep yet.
+      To start over and DELETE all its users, run:
+        (cd '$ZITA_DIR' && docker compose -p $ZITA_PROJECT_NAME down)
+        docker volume rm $ZITA_DB_VOLUME"
   fi
 fi
-
-# ── Colours ───────────────────────────────────────────────────────────────────
-C='\033[0;36m'; G='\033[0;32m'; Y='\033[0;33m'; R='\033[0m'; DIM='\033[2m'
-banner() { echo -e "\n  ${C}$1${R}"; }
-ok()     { echo -e "  ${G}[+]${R} $1"; }
-info()   { echo -e "  ${DIM}-->  $1${R}"; }
-fail()   { echo -e "\n  ${Y}[!] $1${R}\n"; exit 1; }
 
 echo ""
 echo "  ============================================="
@@ -207,6 +216,17 @@ banner "Step 2/4  Starting Zitadel and generating bootstrap PAT"
 info "(First boot takes 60-90s while Zitadel initialises)"
 echo ""
 
+if [[ ! -f ".env.local" ]]; then
+  [[ -f ".env.example" ]] && cp ".env.example" ".env.local" || touch ".env.local"
+fi
+
+# Saved before Zitadel starts, because its volume only works with these values: a run that fails
+# after this point can simply be repeated.
+if ! grep -q "^ZITADEL_MASTERKEY=" ".env.local" 2>/dev/null; then
+  printf '\nZITADEL_MASTERKEY=%s\nZITADEL_ADMIN_PASSWORD=%s\n' \
+    "$ZITADEL_MASTERKEY" "$ZITADEL_ADMIN_PASSWORD" >> ".env.local"
+fi
+
 cd "$ZITA_DIR"
 # Temporarily unset COMPOSE_FILE so zitadel docker compose commands don't
 # pick up the openwind compose file list (e.g. docker-compose.server.yml).
@@ -244,16 +264,6 @@ echo ""
 banner "Step 3/4  Running OpenWind bootstrap"
 info "(Migrations, seed data, Zitadel OIDC config, demo users)"
 echo ""
-
-if [[ ! -f ".env.local" ]]; then
-  [[ -f ".env.example" ]] && cp ".env.example" ".env.local" || touch ".env.local"
-fi
-
-# Persist generated secrets for re-run idempotency (values already set above if re-run)
-if ! grep -q "^ZITADEL_MASTERKEY=" ".env.local" 2>/dev/null; then
-  printf '\nZITADEL_MASTERKEY=%s\nZITADEL_ADMIN_PASSWORD=%s\n' \
-    "$ZITADEL_MASTERKEY" "$ZITADEL_ADMIN_PASSWORD" >> ".env.local"
-fi
 
 docker compose up -d postgres pgbouncer redis \
   || fail "Failed to start infrastructure containers"
