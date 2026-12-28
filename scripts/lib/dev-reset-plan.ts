@@ -77,8 +77,14 @@ export function planReset(input: ResetInput): ResetPlan {
     );
   }
 
-  const derived = `openwind-${hash}`;
-  const openwind = composeName === SHARED_NAME ? derived : composeName;
+  // Only the name setup derives from this checkout's path. Any other one can be another checkout's, exported in this
+  // shell by mistake: setup keeps an exported name, so even containers of this checkout under it prove nothing.
+  const openwind = `openwind-${hash}`;
+  if (composeName !== SHARED_NAME && composeName !== openwind) {
+    refuse(
+      `COMPOSE_PROJECT_NAME is "${composeName}", but setup's own name for this checkout is "${openwind}".`,
+    );
+  }
 
   const own = input.containers.filter((c) =>
     samePath(c.workingDir, checkoutDir),
@@ -87,12 +93,6 @@ export function planReset(input: ResetInput): ResetPlan {
   if (elsewhere) {
     refuse(
       `This checkout has containers in the project "${elsewhere.project}", but the reset would wipe "${openwind}".`,
-    );
-  }
-  // A name that setup did not derive could be another checkout's, exported in this shell by mistake.
-  if (openwind !== derived && own.length === 0) {
-    refuse(
-      `COMPOSE_PROJECT_NAME is "${openwind}" and no container shows that this project belongs to this checkout.`,
     );
   }
   for (const [project, dir] of [

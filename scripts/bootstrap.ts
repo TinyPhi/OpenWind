@@ -210,7 +210,7 @@ async function waitForHttp(
     await sleep(intervalMs);
   }
   fail(
-    `${label} did not become healthy after ${Math.round((maxAttempts * intervalMs) / 1000)}s.\nCheck logs: docker compose logs ${label.toLowerCase()}`,
+    `${label} did not become healthy after ${Math.round((maxAttempts * intervalMs) / 1000)}s.\nCheck logs: docker logs ${label.toLowerCase()}`,
   );
 }
 
@@ -488,7 +488,8 @@ async function getAdminToken(): Promise<string> {
     ${CYAN}./setup.sh${RESET}         (Linux / Mac)
 
   If you already have a Zitadel admin token, set it as ZITADEL_SETUP_PAT in your
-  shell instead and run:
+  shell instead and run the command below. In a new terminal, first set
+  COMPOSE_PROJECT_NAME to the name the setup script printed.
 
     ${CYAN}docker compose --profile bootstrap run --rm bootstrap${RESET}
 `);
@@ -1234,7 +1235,8 @@ ${BOLD}${GREEN}  ✅  OpenWind is ready!${RESET}
 
   ${BOLD}─────────────────────────────────────────────────────────────${RESET}
   ${YELLOW}${BOLD}  ⚠  One last step:${RESET} recreate the app containers to apply credentials
-  (setup.sh and setup.bat do this for you; a plain restart keeps the old values):
+  (setup.sh and setup.bat do this for you; a plain restart keeps the old values).
+  In a new terminal, first set COMPOSE_PROJECT_NAME to the name setup printed:
 
     ${BOLD}docker compose up -d --force-recreate ow-backend ow-frontend${RESET}
 

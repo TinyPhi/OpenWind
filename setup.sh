@@ -86,7 +86,8 @@ else
     fail "The Zitadel volume $ZITA_DB_VOLUME exists, but .env.local has no ZITADEL_MASTERKEY for it.
       To keep its users, restore .env.local (on a server, from your secret store) and run setup again.
       If setup has never finished here, it has no users to keep yet.
-      To start over and DELETE all its users, remove Zitadel's containers, then run:
+      To start over and DELETE all its users, run:
+        (cd '$ZITA_DIR' && docker compose -p $ZITA_PROJECT_NAME down)
         docker volume rm $ZITA_DB_VOLUME"
   fi
 fi
@@ -215,6 +216,17 @@ banner "Step 2/4  Starting Zitadel and generating bootstrap PAT"
 info "(First boot takes 60-90s while Zitadel initialises)"
 echo ""
 
+if [[ ! -f ".env.local" ]]; then
+  [[ -f ".env.example" ]] && cp ".env.example" ".env.local" || touch ".env.local"
+fi
+
+# Saved before Zitadel starts, because its volume only works with these values: a run that fails
+# after this point can simply be repeated.
+if ! grep -q "^ZITADEL_MASTERKEY=" ".env.local" 2>/dev/null; then
+  printf '\nZITADEL_MASTERKEY=%s\nZITADEL_ADMIN_PASSWORD=%s\n' \
+    "$ZITADEL_MASTERKEY" "$ZITADEL_ADMIN_PASSWORD" >> ".env.local"
+fi
+
 cd "$ZITA_DIR"
 # Temporarily unset COMPOSE_FILE so zitadel docker compose commands don't
 # pick up the openwind compose file list (e.g. docker-compose.server.yml).
@@ -252,16 +264,6 @@ echo ""
 banner "Step 3/4  Running OpenWind bootstrap"
 info "(Migrations, seed data, Zitadel OIDC config, demo users)"
 echo ""
-
-if [[ ! -f ".env.local" ]]; then
-  [[ -f ".env.example" ]] && cp ".env.example" ".env.local" || touch ".env.local"
-fi
-
-# Persist generated secrets for re-run idempotency (values already set above if re-run)
-if ! grep -q "^ZITADEL_MASTERKEY=" ".env.local" 2>/dev/null; then
-  printf '\nZITADEL_MASTERKEY=%s\nZITADEL_ADMIN_PASSWORD=%s\n' \
-    "$ZITADEL_MASTERKEY" "$ZITADEL_ADMIN_PASSWORD" >> ".env.local"
-fi
 
 docker compose up -d postgres pgbouncer redis \
   || fail "Failed to start infrastructure containers"

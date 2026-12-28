@@ -173,7 +173,8 @@ reverse if only Zitadel is wiped.
 It prints the two project names before it asks. It refuses, and deletes nothing,
 unless both belong to this checkout: for example when `../zitadel/` was set up
 last by another checkout, when this checkout's containers run under a different
-name, or when `COMPOSE_PROJECT_NAME` is set to a name nothing ties to it.
+name, or when `COMPOSE_PROJECT_NAME` is set to any name but the one setup derives for
+this checkout. If you chose your own name, run the steps below yourself.
 
 If you'd rather run the steps yourself, use the name setup printed (see above),
 and check that the `name:` on the first line of `../zitadel/docker-compose.yml`

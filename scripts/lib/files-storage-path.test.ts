@@ -48,6 +48,11 @@ describe("files-storage-path.sh", () => {
       "export FILES_STORAGE_PATH_HOST=/from/shell",
     );
     assert.equal(run.out, "/from/shell");
+    const empty = storagePath(
+      "FILES_STORAGE_PATH_HOST=/from/dotenv\n",
+      "export FILES_STORAGE_PATH_HOST=",
+    );
+    assert.equal(empty.out, "../openwind-files");
   });
 
   it("uses the default with no .env, no such line, or an empty value", () => {
@@ -63,6 +68,7 @@ describe("files-storage-path.sh", () => {
       ["FILES_STORAGE_PATH_HOST=/srv/files  # note\n", "/srv/files"],
       ["FILES_STORAGE_PATH_HOST=/srv/files\r\n", "/srv/files"],
       ["export FILES_STORAGE_PATH_HOST=/srv/files\n", "/srv/files"],
+      ["FILES_STORAGE_PATH_HOST: /srv/files\n", "/srv/files"],
       ["FILES_STORAGE_PATH_HOST=/old\nFILES_STORAGE_PATH_HOST=/new\n", "/new"],
       ["#FILES_STORAGE_PATH_HOST=/srv/off\n", "../openwind-files"],
     ] as const) {

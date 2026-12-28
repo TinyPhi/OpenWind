@@ -48,6 +48,13 @@ describe("setup.sh: the stale Zitadel volume", () => {
     }
   });
 
+  it("saves the new key before it starts Zitadel, so a run that fails there can be repeated", () => {
+    const saved = SETUP.search(/^\s*printf '\\nZITADEL_MASTERKEY=/m);
+    const started = SETUP.search(/^docker compose up -d/m);
+    assert.ok(saved >= 0 && started >= 0);
+    assert.ok(saved < started);
+  });
+
   it("looks for .env.local in the checkout, not where the caller stands, before deciding", () => {
     const enters = SETUP.search(/^cd "\$OW_DIR"\r?$/m);
     assert.ok(enters >= 0);

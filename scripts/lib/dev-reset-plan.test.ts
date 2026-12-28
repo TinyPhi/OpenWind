@@ -47,12 +47,6 @@ describe("planReset: what it wipes", () => {
     });
   });
 
-  it("a name of the user's own, once this checkout's containers prove it", () => {
-    const containers = [{ project: "staging", workingDir: "/work/OpenWind" }];
-    const plan = planReset(input({ composeName: "staging", containers }));
-    assert.deepEqual(plan, { openwind: "staging", zitadel: "zitadel-123" });
-  });
-
   it("knows a Windows path in its Windows, Git Bash and WSL spellings", () => {
     for (const written of ["D:/Work/OpenWind", "/d/Work/OpenWind"]) {
       const plan = planReset(
@@ -105,11 +99,16 @@ describe("planReset: what it refuses", () => {
     );
   });
 
-  it("an exported name that nothing ties to this checkout", () => {
-    refused(
-      { composeName: "openwind-999" },
-      /no container shows that this project belongs/,
-    );
+  it("an exported name that setup did not derive for this checkout, even when its containers use it", () => {
+    // Setup keeps an exported name, so this checkout can be running on another one's volumes.
+    for (const project of ["openwind-999", "staging"]) {
+      const containers = [{ project, workingDir: "/work/OpenWind" }];
+      refused(
+        { composeName: project, containers },
+        /own name for this checkout is "openwind-123"/,
+      );
+      refused({ composeName: project }, /COMPOSE_PROJECT_NAME is/);
+    }
   });
 
   it("a project that also has another folder's containers", () => {

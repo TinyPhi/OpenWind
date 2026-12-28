@@ -7,8 +7,9 @@
 set -euo pipefail
 
 value="${FILES_STORAGE_PATH_HOST:-}"
-if [ -z "$value" ] && [ -e .env ]; then
-  value="$(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?FILES_STORAGE_PATH_HOST[[:space:]]*=[[:space:]]*//p' .env | tail -n 1 | tr -d '\r')"
+# Set but empty in the shell still beats `.env`, and then means the default.
+if [ -z "${FILES_STORAGE_PATH_HOST+set}" ] && [ -e .env ]; then
+  value="$(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?FILES_STORAGE_PATH_HOST[[:space:]]*[=:][[:space:]]*//p' .env | tail -n 1 | tr -d '\r')"
   case "$value" in
     \"*\"*)
       value="${value#\"}"
