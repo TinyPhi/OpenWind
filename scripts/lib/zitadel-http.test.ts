@@ -27,7 +27,7 @@ import {
   type TestContext,
 } from "node:test";
 import type { TLSSocket } from "node:tls";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { inspect, promisify } from "node:util";
 import { throwawayCert } from "./test-certificate.js";
 import { createZitadelCall, zitadelHttp } from "./zitadel-http.js";
@@ -278,8 +278,8 @@ describe("zitadelHttp over https (#1764)", () => {
     );
     // In a process of its own, so that the other tests here never run with the setting.
     const code = `
-      const { zitadelHttp } = await import(process.argv[1]);
-      await zitadelHttp("GET", process.argv[2], "localhost", {}).then(
+      const { zitadelHttp } = require(process.argv[1]);
+      zitadelHttp("GET", process.argv[2], "localhost", {}).then(
         () => console.log("connected"),
         (e) => console.log(e.code),
       );`;
@@ -288,10 +288,10 @@ describe("zitadelHttp over https (#1764)", () => {
       [
         "--import",
         pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href,
-        "--input-type=module",
+        "--input-type=commonjs",
         "-e",
         code,
-        new URL("./zitadel-http.ts", import.meta.url).href,
+        fileURLToPath(new URL("./zitadel-http.ts", import.meta.url)),
         `https://127.0.0.1:${port}/x`,
       ],
       { env: { ...process.env, NODE_TLS_REJECT_UNAUTHORIZED: "0" } },
