@@ -38,7 +38,7 @@
     "@platform/workflow-engine": "workspace:*",
     "@types/pdfkit": "^0.17.6",
     "bullmq": "^5.0.0",
-    "canonicalize": "^4.0.0",
+    "canonicalize": "^5.1.0",
     "csv-stringify": "^6.8.0",
     "drizzle-orm": "^0.45.2",
     "exceljs": "^4.4.0",
