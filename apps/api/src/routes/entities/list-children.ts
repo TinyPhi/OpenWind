@@ -10,6 +10,7 @@ import {
 } from "@platform/entity-engine";
 import { factory } from "./factory.js";
 import { handleEntityError } from "../../lib/handle-entity-error.js";
+import { applyInternalSourceVisibility } from "../third-party/source-block.js";
 import {
   batchLookupApplicationNames,
   batchLookupPerformerNames,
@@ -62,7 +63,7 @@ export const listChildrenHandler = factory.createHandlers(
       ]);
       await maskMemberNames(c.get("auth"), performerNameByUserId);
       const data = page.data.map((row) => ({
-        ...row,
+        ...applyInternalSourceVisibility(row, roles),
         origin: toOriginDisplay(row, nameByClientId, performerNameByUserId),
       }));
 

@@ -281,3 +281,72 @@ describe("release then inline registration keeps the slug transfer cutoff (#1705
     expect(service.sourceSlugTransferredAt).toBeNull();
   });
 });
+
+describe("a close in flight during an inline claim (#1705 review G-2), real Postgres", () => {
+  const RACE_SLUG = "racecheck";
+
+  it("waits for the close and stamps a cutoff after it, so the item stays read-only", async () => {
+    const item = await insertSourceItem(RACE_SLUG, "open", "RC-1");
+
+    // Close the item and hold the transaction open, so its row lock is held while
+    // the claim runs.
+    let releaseClose!: () => void;
+    const closeGate = new Promise<void>((resolve) => {
+      releaseClose = resolve;
+    });
+    let closeLocked!: () => void;
+    const closeHoldsLock = new Promise<void>((resolve) => {
+      closeLocked = resolve;
+    });
+    const closing = withTenantContext(TENANT, async (tx) => {
+      await tx
+        .update(entityInstances)
+        .set({ currentState: "closed" })
+        .where(
+          and(
+            eq(entityInstances.id, item.id),
+            eq(entityInstances.tenantId, TENANT),
+          ),
+        );
+      closeLocked();
+      await closeGate;
+    });
+    await closeHoldsLock;
+
+    let claimSettled = false;
+    const claim = registerInline("RaceCheck", RACE_SLUG).then((res) => {
+      claimSettled = true;
+      return res;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(claimSettled).toBe(false);
+
+    releaseClose();
+    await closing;
+    const res = await claim;
+    expect(res.status).toBe(201);
+
+    const service = await storedService(RACE_SLUG);
+    const [closed] = await withTenantContext(TENANT, (tx) =>
+      tx
+        .select({ closedAt: entityInstances.closedAt })
+        .from(entityInstances)
+        .where(
+          and(
+            eq(entityInstances.id, item.id),
+            eq(entityInstances.tenantId, TENANT),
+          ),
+        ),
+    );
+    expect(closed?.closedAt).toBeInstanceOf(Date);
+    expect(service.sourceSlugTransferredAt).toBeInstanceOf(Date);
+    expect(closed!.closedAt!.getTime()).toBeLessThanOrEqual(
+      service.sourceSlugTransferredAt!.getTime(),
+    );
+
+    const comment = await postComment(service, item.id);
+    expect(comment.status).toBe(403);
+    const json = (await comment.json()) as { error: string };
+    expect(json.error).toBe("SOURCE_TRANSFERRED_READ_ONLY");
+  });
+});

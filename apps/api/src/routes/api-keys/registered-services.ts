@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { and, desc, eq, gt, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, or, sql } from "drizzle-orm";
 import { requireAuth, requireRole, requireIntrospection } from "@platform/auth";
 import {
   withTenantContext,
@@ -11,6 +11,7 @@ import {
 import { writeAuditEntry } from "@platform/audit";
 import { zValidator } from "../../lib/validator.js";
 import { factory } from "./factory.js";
+import { lockSlugItemsForClaim } from "./slug-claim-cutoff.js";
 
 const UpdateRegisteredServiceSchema = z
   .object({
@@ -127,6 +128,11 @@ export const updateRegisteredServiceHandler = factory.createHandlers(
     const input = c.req.valid("json");
 
     const result = await withTenantContext(tenantId, async (tx) => {
+      // Before the registered_services lock (see lockSlugItemsForClaim's lock order).
+      const claim =
+        input.sourceSlug !== undefined
+          ? await lockSlugItemsForClaim(tx, tenantId, input.sourceSlug)
+          : null;
       const [existing] = await tx
         .select({
           id: registeredServices.id,
@@ -185,25 +191,6 @@ export const updateRegisteredServiceHandler = factory.createHandlers(
         }
       }
 
-      // If claiming a sourceSlug that already has closed work items (e.g. after a
-      // release -> re-claim or transfer -> release -> set), stamp the DB-clock
-      // transfer cutoff so pre-claim closed items remain read-only (D3 / R2).
-      let hasPriorClosedItems = false;
-      if (input.sourceSlug !== undefined) {
-        const [closedItem] = await tx
-          .select({ id: entityInstances.id })
-          .from(entityInstances)
-          .where(
-            and(
-              eq(entityInstances.tenantId, tenantId),
-              eq(entityInstances.sourceSystem, input.sourceSlug),
-              isNotNull(entityInstances.closedAt),
-            ),
-          )
-          .limit(1);
-        hasPriorClosedItems = Boolean(closedItem);
-      }
-
       let updated;
       try {
         [updated] = await tx
@@ -217,8 +204,8 @@ export const updateRegisteredServiceHandler = factory.createHandlers(
             ...(input.sourceSlug !== undefined
               ? {
                   sourceSlug: input.sourceSlug,
-                  ...(hasPriorClosedItems
-                    ? { sourceSlugTransferredAt: sql`now()` }
+                  ...(claim?.cutoff
+                    ? { sourceSlugTransferredAt: claim.cutoff }
                     : {}),
                 }
               : {}),
@@ -397,6 +384,28 @@ export const transferRegisteredServiceSlugHandler = factory.createHandlers(
     let result;
     try {
       result = await withTenantContext(tenantId, async (tx) => {
+        // The slug's work items are locked before the registered_services rows (see
+        // lockSlugItemsForClaim's lock order), so read the slug unlocked first and check
+        // below that the locked row still holds it.
+        const [unlockedSource] = await tx
+          .select({ sourceSlug: registeredServices.sourceSlug })
+          .from(registeredServices)
+          .where(
+            and(
+              eq(registeredServices.id, sourceId),
+              eq(registeredServices.tenantId, tenantId),
+            ),
+          )
+          .limit(1);
+        const claim = unlockedSource?.sourceSlug
+          ? await lockSlugItemsForClaim(
+              tx,
+              tenantId,
+              unlockedSource.sourceSlug,
+              { alwaysStampCutoff: true },
+            )
+          : null;
+
         // Lock both rows in deterministic id order so concurrent A->B and B->A
         // transfers can never deadlock.
         const [first] = await tx
@@ -436,7 +445,11 @@ export const transferRegisteredServiceSlugHandler = factory.createHandlers(
         const target = firstId === sourceId ? second : first;
         if (!source || !target) return { error: "not_found" as const };
 
-        if (!source.sourceSlug) {
+        if (
+          !source.sourceSlug ||
+          !claim?.cutoff ||
+          source.sourceSlug !== unlockedSource?.sourceSlug
+        ) {
           return { error: "source_slug_missing" as const };
         }
         if (target.sourceSlug) {
@@ -477,8 +490,7 @@ export const transferRegisteredServiceSlugHandler = factory.createHandlers(
             .update(registeredServices)
             .set({
               sourceSlug: slug,
-              // Use Postgres DB clock so cutoff aligns with entity_instances.closed_at.
-              sourceSlugTransferredAt: sql`now()`,
+              sourceSlugTransferredAt: claim.cutoff,
               updatedAt: now,
             })
             .where(

@@ -99,6 +99,25 @@ const {
   },
 }));
 
+// The slug-claim lock and cutoff run against real Postgres in
+// tests/isolation/inline-service-slug-cutoff.isolation.test.ts; here only the call matters.
+const mockLockSlugItemsForClaim = vi.hoisted(() =>
+  vi.fn(
+    async (
+      _tx: unknown,
+      _tenantId: string,
+      _slug: string,
+      options: { alwaysStampCutoff?: boolean } = {},
+    ) => ({
+      hasClosedItems: false,
+      cutoff: options.alwaysStampCutoff === true ? "CUTOFF" : null,
+    }),
+  ),
+);
+vi.mock("./slug-claim-cutoff.js", () => ({
+  lockSlugItemsForClaim: mockLockSlugItemsForClaim,
+}));
+
 vi.mock("@platform/db", async (importOriginal) => {
   const actual = await importOriginal<typeof dbType>();
   // The bare `db` client — used only for the pre-insert Client ID
