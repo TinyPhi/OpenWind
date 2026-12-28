@@ -1,4 +1,4 @@
-## [Unreleased — setup, reset and backup scripts keep the right data (#ISSUE)]
+## [Unreleased — setup, reset and backup scripts keep the right data (#1788)]
 
 ### Fixed
 

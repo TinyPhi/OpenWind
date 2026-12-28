@@ -1,4 +1,4 @@
-## 2026-12-28 — setup, reset and backup scripts keep the right data (#ISSUE)
+## 2026-12-28 — setup, reset and backup scripts keep the right data (#1788)
 
 **Session type:** bug fix
 
