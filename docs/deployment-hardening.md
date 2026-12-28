@@ -402,6 +402,36 @@ named volume mounted at `/data/files` needs nothing: the image creates the direc
 by uid 1000, and Docker copies that ownership into an empty named volume. Rollback to the old
 image is safe (root can read and write uid 1000 files).
 
+## A demo server
+
+A server that shows made-up data to people, with the demo packs on it. It is a production deployment in every
+other way: everything in this document applies, and it holds no customer data.
+
+Plain production leaves the demo packs out. `docker-compose.demo.yml` puts them back, read-only, on the API and
+the worker. Set `DEMO_PACKS_HOST_DIR` in `.env` to the packs checkout, then:
+
+```bash
+pnpm --filter @platform/openbao-deploy check:prod-compose --demo
+docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.demo.yml up -d
+```
+
+**Demo accounts have addresses at the identity server's host name** (`first.last@<issuer host>`), where no
+mailbox exists. Limit the email provider to an allow list of real addresses, or escalation emails bounce.
+
+**Putting a sandbox back.** The platform-admin Reset re-applies the recorded pack. To do the same from a schedule,
+run the pack command inside the running worker, through the secrets loader (a `compose run` would clash with the
+worker's fixed address on the OpenBao network):
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.demo.yml \
+  exec -T ow-worker node /app/packages/openbao-deploy/src/bao-env-loader.mjs \
+  node dist/demo-pack/cli.js apply <pack> --tenant <sandbox-id> --wipe --grant-roles
+```
+
+**Not yet tried on a running production stack.** The command and the mounted packs were checked in the production
+worker image with `validate`; `apply` through the loader has not been run against OpenBao. Run it by hand once,
+follow it with `verify`, and only then schedule it.
+
 ## Go-live checklist
 
 - [ ] Public HTTP redirects to HTTPS for both OpenWind and Zitadel.

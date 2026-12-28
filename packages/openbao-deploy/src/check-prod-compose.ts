@@ -89,6 +89,8 @@ export const ALLOWED_ENV: Record<string, readonly string[]> = {
     "SUPERSET_SERVICE_ACCOUNT_USER",
     "SUPERSET_DEPLOYMENT",
     "FILES_STORAGE_PATH",
+    // A path (docker-compose.demo.yml).
+    "DEMO_PACKS_DIR",
   ],
   "ow-worker": [
     ...LOADER_ENV,
@@ -105,6 +107,7 @@ export const ALLOWED_ENV: Record<string, readonly string[]> = {
     "FILES_STORAGE_PATH",
     "CLAMAV_HOST",
     "CLAMAV_PORT",
+    "DEMO_PACKS_DIR",
   ],
   "ow-frontend": [
     "VITE_API_PROXY_TARGET",
@@ -404,10 +407,12 @@ function main(): number {
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
   const rollback = process.argv.includes("--rollback");
   const secretFiles = process.argv.includes("--secret-files");
+  const demo = process.argv.includes("--demo");
   const prod = render(repoRoot, [
     "docker-compose.yml",
     "docker-compose.prod.yml",
     ...(secretFiles ? ["docker-compose.secret-files.yml"] : []),
+    ...(demo ? ["docker-compose.demo.yml"] : []),
     ...(rollback ? ["docker-compose.rollback.yml"] : []),
   ]);
   const base = render(repoRoot, ["docker-compose.yml"]);

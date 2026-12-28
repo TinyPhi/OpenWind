@@ -42,7 +42,6 @@ vi.mock("./loader.js", () => ({
 }));
 vi.mock("../sandbox-reset-worker.js", () => ({
   processSandboxResetJob: mockReset,
-  stopSandboxResetWorker: vi.fn(),
 }));
 
 const argv = process.argv;

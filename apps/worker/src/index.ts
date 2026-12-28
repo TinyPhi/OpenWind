@@ -99,7 +99,10 @@ import {
   stopOrgDirectorySyncScheduler,
 } from "./org-directory-sync-scheduler.js";
 import { stopSandboxProvisioningWorker } from "./sandbox-provisioning-worker.js";
-import { stopSandboxResetWorker } from "./sandbox-reset-worker.js";
+import {
+  startSandboxResetWorker,
+  stopSandboxResetWorker,
+} from "./sandbox-reset-worker.js";
 import { stopSandboxDeleteWorker } from "./sandbox-delete-worker.js";
 import { logAvScanSkipWarning } from "@platform/files";
 import { warnIfClamavUnreachable } from "./av-reachability.js";
@@ -120,6 +123,7 @@ startNotificationPoller();
 startConnectorPollScheduler();
 startScheduleTickWorker();
 startOncallRotationWorker();
+startSandboxResetWorker();
 startApiKeyExpiryWorker();
 startOrgDirectorySyncScheduler();
 
@@ -154,7 +158,7 @@ scheduleWhatsAppSummary().catch((err: unknown) => {
 
 // automationWorker, slaBreacher, avScanWorker, fileCleanupWorker,
 // notificationWorker, notificationOutboundWorker, connectorOutboundWorker,
-// connectorPollWorker, sandboxProvisioningWorker, sandboxResetWorker, sandboxDeleteWorker
+// connectorPollWorker, sandboxProvisioningWorker, sandboxDeleteWorker
 // all start processing on import above
 // (each module's own `new Worker(...)` call runs as a side effect of being imported).
 
