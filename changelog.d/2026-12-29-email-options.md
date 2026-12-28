@@ -1,4 +1,4 @@
-## [Unreleased — notification e-mail can go through Novu (#1764)]
+## [Unreleased — notification e-mail can go through Novu (#1791)]
 
 ### Added
 
