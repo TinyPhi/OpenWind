@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { env } from "@platform/config";
-import { listMachineKeys } from "./zitadel-management.js";
+import { listMachineKeys } from "./identity-provider/service-keys.js";
 
 /**
  * The live expiry of every Zitadel machine key OpenWind is configured with

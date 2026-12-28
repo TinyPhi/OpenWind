@@ -44,6 +44,13 @@ async function introspect(token: string): Promise<IntrospectedIdentity> {
 
 export { identityFromZitadelClaims };
 
+/** Looks the function up when it is called, so loading the adapter touches nothing in the module. */
+function atCallTime<A extends unknown[], R>(
+  pick: () => (...args: A) => R,
+): (...args: A) => R {
+  return (...args) => pick()(...args);
+}
+
 export const zitadelAdapter: IdentityProvider = {
   id: "zitadel",
   capabilities: new Set(IDENTITY_CAPABILITIES),
@@ -60,29 +67,29 @@ export const zitadelAdapter: IdentityProvider = {
     identityFromClaims: identityFromZitadelClaims,
   },
   roles: {
-    listProjectRoles: management.listProjectRoles,
-    readUserRoles: management.readUserRoles,
-    listUserRolesByUserId: management.listUserRolesByUserId,
-    listUserIdsWithRole: management.listUserIdsWithRole,
-    authorizeUser: management.authorizeUser,
-    ensureSandboxUserRoles: management.ensureSandboxUserRoles,
+    listProjectRoles: atCallTime(() => management.listProjectRoles),
+    readUserRoles: atCallTime(() => management.readUserRoles),
+    listUserRolesByUserId: atCallTime(() => management.listUserRolesByUserId),
+    listUserIdsWithRole: atCallTime(() => management.listUserIdsWithRole),
+    authorizeUser: atCallTime(() => management.authorizeUser),
+    ensureSandboxUserRoles: atCallTime(() => management.ensureSandboxUserRoles),
   },
   users: {
-    getUserById: management.getUserById,
-    readUserState: management.readUserState,
-    listOrgUsers: management.listOrgUsers,
-    createHumanUser: management.createHumanUser,
-    deleteUser: management.deleteUser,
-    invalidateUserCache: management.invalidateUserCache,
+    getUserById: atCallTime(() => management.getUserById),
+    readUserState: atCallTime(() => management.readUserState),
+    listOrgUsers: atCallTime(() => management.listOrgUsers),
+    createHumanUser: atCallTime(() => management.createHumanUser),
+    deleteUser: atCallTime(() => management.deleteUser),
+    invalidateUserCache: atCallTime(() => management.invalidateUserCache),
   },
   organisations: {
-    createOrg: management.createOrg,
-    deleteOrg: management.deleteOrg,
-    grantProjectToOrg: management.grantProjectToOrg,
-    getOrgMetadataForUser: management.getOrgMetadataForUser,
-    setUserOrgMetadata: management.setUserOrgMetadata,
+    createOrg: atCallTime(() => management.createOrg),
+    deleteOrg: atCallTime(() => management.deleteOrg),
+    grantProjectToOrg: atCallTime(() => management.grantProjectToOrg),
+    getOrgMetadataForUser: atCallTime(() => management.getOrgMetadataForUser),
+    setUserOrgMetadata: atCallTime(() => management.setUserOrgMetadata),
   },
   serviceKeys: {
-    listMachineKeys: management.listMachineKeys,
+    listMachineKeys: atCallTime(() => management.listMachineKeys),
   },
 };

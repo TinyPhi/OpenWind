@@ -45,6 +45,14 @@ vi.mock("@platform/automation-engine", () => ({
   OUTBOUND_HANDOFF_EVENT: "notification.outbound_requested",
 }));
 
+const mockRunWithTraceparent = vi.fn(
+  (_traceparent: string | undefined, fn: () => unknown) => fn(),
+);
+vi.mock("@platform/telemetry", () => ({
+  runWithTraceparent: (traceparent: string | undefined, fn: () => unknown) =>
+    mockRunWithTraceparent(traceparent, fn),
+}));
+
 vi.mock("@platform/logger", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
@@ -62,6 +70,27 @@ const fakeRow = {
 
 describe("outbox poller tick", () => {
   beforeEach(() => vi.clearAllMocks());
+
+  it("queues the job inside the trace stored on the handoff row (#1726)", async () => {
+    const traceparent =
+      "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+    mockExecute.mockResolvedValue([
+      {
+        ...fakeRow,
+        event_type: "notification.outbound_requested",
+        payload: { notificationId: "n-1", traceparent },
+      },
+    ]);
+
+    startOutboxPoller(50);
+    await new Promise((r) => setTimeout(r, 100));
+    await stopOutboxPoller();
+
+    expect(mockRunWithTraceparent).toHaveBeenCalledWith(
+      traceparent,
+      expect.any(Function),
+    );
+  });
 
   it("turns an outbound handoff row into a notify-outbound job (#1695)", async () => {
     mockExecute.mockResolvedValue([

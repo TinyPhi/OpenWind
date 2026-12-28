@@ -14,6 +14,7 @@ import {
   MAX_PAGE_SIZE,
 } from "./pagination.js";
 import { logger } from "@platform/logger";
+import { lockStateForEntry } from "./state-locks.js";
 import { EntityError, ValidationError } from "./errors.js";
 import { validateReservedFieldNames } from "./validation/index.js";
 import { DEFAULT_TICKET_SEVERITY } from "./severity-and-tags.js";
@@ -359,6 +360,11 @@ export async function createChildRelation(
       ? { [assignedTo]: { level: "read_write", tag: "assigned" } }
       : {}),
   };
+
+  // #1694: a workflow may declare a step named "open".
+  if (parent.workflowId) {
+    await lockStateForEntry(db, tenantId, parent.workflowId, "open");
+  }
 
   // Insert child instance — inherit parent's workflowId so comments/history work
   const [childInstance] = await db

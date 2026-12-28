@@ -34,6 +34,7 @@ export {
   withMessagingCredentialReadContext,
 } from "./middleware.js";
 export type { DbOrTx } from "./middleware.js";
+export { lockTenantPackWrites } from "./pack-lock.js";
 export * from "./schema/index.js";
 export {
   isOutboundNotificationsEnabled,

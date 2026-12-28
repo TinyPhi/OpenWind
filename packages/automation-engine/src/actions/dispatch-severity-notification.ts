@@ -333,36 +333,43 @@ export async function executeDispatchSeverityNotificationAction(
           recipientId,
         );
 
-        await db
-          .insert(notifications)
-          .values({
-            id: notificationId,
-            tenantId,
-            type: "ticket.severity_notification",
-            channel,
-            title: `Ticket severity: ${severity}`,
-            body: `A ticket was set to ${severity} severity and requires attention.`,
-            link,
-          })
-          .onConflictDoNothing();
+        // A savepoint: without it a failed statement aborts the rule's transaction, and every
+        // later recipient, channel and audit write fails with it (#1725).
+        await db.transaction(async (tx) => {
+          await tx
+            .insert(notifications)
+            .values({
+              id: notificationId,
+              tenantId,
+              type: "ticket.severity_notification",
+              channel,
+              title: `Ticket severity: ${severity}`,
+              body: `A ticket was set to ${severity} severity and requires attention.`,
+              link,
+            })
+            .onConflictDoNothing();
 
-        await db
-          .insert(notificationRecipients)
-          .values({
-            notificationId,
-            tenantId,
-            userId: recipientId,
-          })
-          .onConflictDoNothing();
+          await tx
+            .insert(notificationRecipients)
+            .values({
+              notificationId,
+              tenantId,
+              userId: recipientId,
+            })
+            .onConflictDoNothing();
 
-        if (outboundEnabled) {
-          await requestOutboundHandoff(db, tenantId, notificationId);
-        }
+          if (outboundEnabled) {
+            await requestOutboundHandoff(tx, tenantId, notificationId);
+          }
+        });
       } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : String(err);
+        // The driver's own message, not the query wrapper's: that one carries SQL and parameters,
+        // and this summary is shown to tenant admins in the audit log.
+        const cause = err instanceof Error && err.cause ? err.cause : err;
+        const message = cause instanceof Error ? cause.message : String(cause);
         channelFailure ??= message.slice(0, 200);
         logger.warn(
-          { tenantId, instanceId, channel, recipientId },
+          { err, tenantId, instanceId, channel, recipientId },
           "Automation: dispatch_severity_notification recipient insert failed",
         );
         // continue — do not abort remaining recipients on this channel

@@ -11,6 +11,7 @@ import {
   DEV_SUPERSET_ADMIN_PASSWORD,
   DEV_METRICS_TOKEN,
 } from "./dev-defaults.js";
+import { readsEnvFile } from "./env-file.js";
 
 // Load .env.local from the monorepo root (walk up from cwd until we find it)
 function findEnvLocal(): string | undefined {
@@ -28,8 +29,7 @@ function findEnvLocal(): string | undefined {
 // Never in production: there, every setting comes from the container
 // environment (the OpenBao startup loader, ADR-023 Decision 2). A stray
 // .env.local must not silently fill a key that is missing from OpenBao.
-const envLocalPath =
-  process.env["NODE_ENV"] === "production" ? undefined : findEnvLocal();
+const envLocalPath = readsEnvFile(process.env) ? findEnvLocal() : undefined;
 if (envLocalPath) {
   loadDotenv({ path: envLocalPath, override: false });
 }
@@ -583,6 +583,11 @@ const EnvSchema = z
       .string()
       .optional()
       .transform((v) => (v && v.trim() !== "" ? v : undefined)),
+    // Or the path of a file holding the secret ID, so it is not in the environment (ADR-023 OQ-2).
+    OPENBAO_SECRET_ID_FILE: z
+      .string()
+      .optional()
+      .transform((v) => (v && v.trim() !== "" ? v : undefined)),
     // Telemetry and Tracing (Stage 0)
     TELEMETRY_ENABLED: z
       .string()
@@ -693,11 +698,19 @@ const EnvSchema = z
     (v) =>
       v.SECRETS_PROVIDER !== "openbao" ||
       v.OPENBAO_TOKEN !== undefined ||
-      (v.OPENBAO_ROLE_ID !== undefined && v.OPENBAO_SECRET_ID !== undefined),
+      (v.OPENBAO_ROLE_ID !== undefined &&
+        (v.OPENBAO_SECRET_ID !== undefined ||
+          v.OPENBAO_SECRET_ID_FILE !== undefined)),
     {
       message:
-        "Either OPENBAO_TOKEN (dev) or both OPENBAO_ROLE_ID and OPENBAO_SECRET_ID (prod) must be set for 'openbao' provider",
+        "Either OPENBAO_TOKEN (dev) or OPENBAO_ROLE_ID with OPENBAO_SECRET_ID or OPENBAO_SECRET_ID_FILE (prod) must be set for 'openbao' provider",
     },
+  )
+  .refine(
+    (v) =>
+      v.OPENBAO_SECRET_ID === undefined ||
+      v.OPENBAO_SECRET_ID_FILE === undefined,
+    { message: "Set OPENBAO_SECRET_ID or OPENBAO_SECRET_ID_FILE, not both" },
   )
   // OpenBao in production (ADR-023 Decision 7): AppRole over https only, and
   // never the local provider, whose AES key is published in this repo.

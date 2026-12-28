@@ -30,6 +30,7 @@ const mockState = {
     zitadelOrgId: "org-1" as string | null,
   },
   memberExists: true,
+  erasedWhileWaiting: false,
   versions: [] as Array<{
     packId: string;
     rowHashes: Record<string, string>;
@@ -83,6 +84,10 @@ function makeTx() {
 }
 
 vi.mock("@platform/db", () => ({
+  // Stands in for an erasure that committed while the run waited for the lock.
+  lockTenantPackWrites: () => {
+    if (mockState.erasedWhileWaiting) mockState.memberExists = false;
+  },
   tenants: "tenants",
   tenantUsers: "tenantUsers",
   tenantPackVersions: "tenantPackVersions",
@@ -532,6 +537,24 @@ describe("reassignPackOwner", () => {
       updatedAssignedTo: true,
       updatedHash: true,
     });
+  });
+
+  it("writes nothing when the target owner is erased before the lock is granted", async () => {
+    mockState.erasedWhileWaiting = true;
+    try {
+      await expect(
+        reassignPackOwner({
+          tenantId: TENANT_ID,
+          packId: PACK_ID,
+          toUserId: NEW_OWNER,
+          actorSub: ACTOR_SUB,
+        }),
+      ).rejects.toThrow("no longer a member");
+    } finally {
+      mockState.erasedWhileWaiting = false;
+    }
+    expect(mockState.updatedScheduleSets).toEqual([]);
+    expect(mockState.updatedVersionSets).toEqual([]);
   });
 
   it("writes nothing to tables or audit logs in dry-run mode", async () => {

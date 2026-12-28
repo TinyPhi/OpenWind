@@ -202,7 +202,16 @@ things make them fail on a fresh checkout even when the code is fine:
 - **A shared test database drifts.** A long-lived `platform_test` picks up schema and rows
   from other branches, and that causes failures unrelated to your change.
 
-Run the suites against a fresh, fully migrated database:
+The simplest way is `pnpm test:db`. It starts a Postgres and a Redis of its own on random ports, creates
+the roles CI creates, migrates, runs every test with CI's settings and removes the containers. Nothing from
+your shell, `.env` or `.env.local` reaches the tests (`OPENWIND_NO_ENV_FILE=1`). Narrow it with turbo arguments, then vitest ones after `--`:
+
+```bash
+pnpm test:db
+pnpm test:db --filter=@platform/api -- erasure
+```
+
+To do the same by hand, run the suites against a fresh, fully migrated database:
 
 ```bash
 DB=platform_test_$(date +%m%d%H%M)

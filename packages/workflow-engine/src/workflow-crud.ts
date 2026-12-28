@@ -770,6 +770,10 @@ export async function updateWorkflowState(
   // currentState that no longer matches anything, silently stuck (their
   // currentState would never again equal any transition's fromState).
   if (newName !== undefined) {
+    // #1694: the workflow, then the step, as a delete takes them. An item being moved into the old
+    // name then commits first, and the rename below carries it.
+    await lockWorkflow(db, tenantId, workflowId);
+    await lockStatesForDelete(db, tenantId, workflowId, [stateId]);
     const [duplicate] = await db
       .select({ id: workflowStates.id })
       .from(workflowStates)
@@ -907,7 +911,9 @@ export async function deleteWorkflowState(
     .select({ initialState: workflows.initialState })
     .from(workflows)
     .where(and(eq(workflows.id, workflowId), eq(workflows.tenantId, tenantId)))
-    .for("update")
+    // NO KEY UPDATE, as the canvas save: a transition holding the step's row goes on to insert its
+    // event, which references this row, and FOR UPDATE would deadlock the two (#1694).
+    .for("no key update")
     .limit(1);
 
   if (!wf) throw new WorkflowError("WORKFLOW_NOT_FOUND", { workflowId });
@@ -1024,8 +1030,9 @@ export async function assertStatesNotOccupied(
 ): Promise<void> {
   if (stateNames.length === 0) return;
   const uniqueNames = [...new Set(stateNames)];
-  const [occupant] = await db
-    .select({ id: entityInstances.id })
+  // Deleted items count too: restoring one puts it back in its step.
+  const occupied = await db
+    .select({ name: entityInstances.currentState, count: count() })
     .from(entityInstances)
     .where(
       and(
@@ -1034,11 +1041,36 @@ export async function assertStatesNotOccupied(
         inArray(entityInstances.currentState, uniqueNames),
       ),
     )
-    .limit(1);
+    .groupBy(entityInstances.currentState)
+    .orderBy(entityInstances.currentState);
 
-  if (occupant) {
-    throw new WorkflowError("WORKFLOW_STATE_IN_USE", meta);
+  if (occupied.length > 0) {
+    throw new WorkflowError("WORKFLOW_STATE_IN_USE", { ...meta, occupied });
   }
+}
+
+/**
+ * Locks steps about to be deleted, before their items are counted. See lockStateForEntry in
+ * @platform/entity-engine for the other side.
+ */
+export async function lockStatesForDelete(
+  db: DbOrTx,
+  tenantId: string,
+  workflowId: string,
+  stateIds: ReadonlyArray<string>,
+): Promise<void> {
+  if (stateIds.length === 0) return;
+  await db
+    .select({ id: workflowStates.id })
+    .from(workflowStates)
+    .where(
+      and(
+        eq(workflowStates.workflowId, workflowId),
+        eq(workflowStates.tenantId, tenantId),
+        inArray(workflowStates.id, [...stateIds]),
+      ),
+    )
+    .for("update");
 }
 
 /**
@@ -1087,7 +1119,7 @@ export async function assertStateNotNamedByRule(
  * NO KEY UPDATE, so inserts that only reference the workflow (workflow_events) are not held back;
  * the canvas save takes the same mode.
  */
-async function lockWorkflowForServicePermitted(
+async function lockWorkflow(
   db: DbOrTx,
   tenantId: string,
   workflowId: string,
@@ -1107,7 +1139,7 @@ async function assertNoServicePermittedInto(
   workflowId: string,
   stateName: string,
 ): Promise<void> {
-  await lockWorkflowForServicePermitted(db, tenantId, workflowId);
+  await lockWorkflow(db, tenantId, workflowId);
   const flagged = await db
     .select({
       id: workflowTransitions.id,
@@ -1135,7 +1167,7 @@ export async function assertServicePermittedValid(
   transitions: ReadonlyArray<ServicePermittedCandidate>,
 ): Promise<void> {
   if (!transitions.some((t) => t.servicePermitted)) return;
-  await lockWorkflowForServicePermitted(db, tenantId, workflowId);
+  await lockWorkflow(db, tenantId, workflowId);
   const terminalSet = await loadTerminalStates(db, tenantId, workflowId);
   const terminalOffending = findServicePermittedTerminal(
     transitions,
@@ -1259,6 +1291,8 @@ export async function addWorkflowTransition(
   input: CreateWorkflowTransitionInput,
 ): Promise<WorkflowTransition> {
   await assertWorkflowOwned(db, tenantId, workflowId, caller);
+  // #1694: so a step delete cannot miss a transition that is being written.
+  await lockWorkflow(db, tenantId, workflowId);
   await assertRuleStatesExist(db, tenantId, workflowId, input.conditions);
   if (input.servicePermitted === true) {
     await assertServicePermittedValid(db, tenantId, workflowId, [
@@ -1309,6 +1343,8 @@ export async function updateWorkflowTransition(
   input: UpdateWorkflowTransitionInput,
 ): Promise<WorkflowTransition & { servicePermittedCleared?: boolean }> {
   await assertWorkflowOwned(db, tenantId, workflowId, caller);
+  // #1694: so a step delete cannot miss a transition that is being written.
+  await lockWorkflow(db, tenantId, workflowId);
   await assertRuleStatesExist(db, tenantId, workflowId, input.conditions);
 
   const updates: Partial<typeof workflowTransitions.$inferInsert> = {};
@@ -1327,7 +1363,7 @@ export async function updateWorkflowTransition(
   let servicePermittedCleared = false;
   if (input.servicePermitted !== undefined || input.outcome !== undefined) {
     // Lock workflow row so a flag save and an outcome save cannot interleave (spec T2).
-    await lockWorkflowForServicePermitted(db, tenantId, workflowId);
+    await lockWorkflow(db, tenantId, workflowId);
     const [existing] = await db
       .select({
         id: workflowTransitions.id,

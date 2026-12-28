@@ -6,7 +6,7 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import Redis from "ioredis";
 import {
   db,
@@ -267,5 +267,94 @@ describe("dispatch_severity_notification action — tenant isolation", () => {
         buildRecordLink(tx, TENANT_A, instance.id),
       ),
     ).toBeNull();
+  });
+});
+
+describe("dispatch_severity_notification action — one failing recipient (#1725)", () => {
+  const BAD = "u-1725-rejected";
+
+  // A real failed statement inside the rule's transaction, which no mock can reproduce.
+  beforeAll(async () => {
+    await db.execute(
+      sql.raw(
+        `ALTER TABLE notification_recipients ADD CONSTRAINT test_1725_reject CHECK (user_id <> '${BAD}') NOT VALID`,
+      ),
+    );
+  });
+  afterAll(async () => {
+    await db.execute(
+      sql`ALTER TABLE notification_recipients DROP CONSTRAINT IF EXISTS test_1725_reject`,
+    );
+  });
+
+  it("still notifies the other recipients and records the failure", async () => {
+    const instance = await withTenantContext(TENANT_A, (tx) =>
+      createEntity(tx, TENANT_A, {
+        entityTypeId: entityTypeA.id,
+        fields: { title: "One bad recipient", team_id: teamAId },
+        severity: "high",
+        // The assignee is first in the recipient list, so the backup comes after the failure.
+        assignedTo: BAD,
+      }),
+    );
+
+    await executeAutomationRules(
+      db,
+      TENANT_A,
+      {
+        version: 1,
+        tenantId: TENANT_A,
+        eventType: "entity.created",
+        instanceId: instance.id,
+        entityTypeId: entityTypeA.id,
+        fields: { team_id: teamAId },
+        createdBy: USER_A,
+      },
+      0,
+      redis,
+    );
+
+    const audit = await db
+      .select({
+        action: adminAuditLog.action,
+        metadata: adminAuditLog.metadata,
+      })
+      .from(adminAuditLog)
+      .where(
+        and(
+          eq(adminAuditLog.tenantId, TENANT_A),
+          eq(adminAuditLog.resourceId, instance.id),
+        ),
+      );
+    expect(audit.map((a) => a.action)).toEqual(
+      expect.arrayContaining([
+        "notification.channel_failed",
+        "notification.dispatched",
+      ]),
+    );
+
+    const failed = audit.find(
+      (a) => a.action === "notification.channel_failed",
+    );
+    expect(JSON.stringify(failed?.metadata)).toContain("test_1725_reject");
+    expect(JSON.stringify(failed?.metadata)).not.toContain("insert into");
+
+    const delivered = await db
+      .select({ userId: notificationRecipients.userId })
+      .from(notificationRecipients)
+      .innerJoin(
+        notifications,
+        eq(notifications.id, notificationRecipients.notificationId),
+      )
+      .where(
+        and(
+          eq(notificationRecipients.tenantId, TENANT_A),
+          eq(
+            notifications.link,
+            await buildRecordLink(db, TENANT_A, instance.id),
+          ),
+        ),
+      );
+    expect(delivered.map((d) => d.userId)).toEqual([USER_A]);
   });
 });

@@ -167,10 +167,28 @@ def check_server_address(addr, cidr):
         )
 
 
+def secret_id_setting():
+    """The secret ID from the variable or from the file it names (ADR-023 OQ-2)."""
+    direct = need("OPENBAO_SECRET_ID")
+    path = need("OPENBAO_SECRET_ID_FILE")
+    if not path:
+        return direct
+    if direct:
+        fail(EXIT_CONFIG, "set OPENBAO_SECRET_ID or OPENBAO_SECRET_ID_FILE, not both")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            value = handle.read().strip()
+    except (OSError, UnicodeError) as err:
+        fail(EXIT_CONFIG, f"cannot read OPENBAO_SECRET_ID_FILE ({type(err).__name__})")
+    if not value:
+        fail(EXIT_CONFIG, "OPENBAO_SECRET_ID_FILE is empty")
+    return value
+
+
 def main():
     addr = (need("OPENBAO_ADDR") or "").rstrip("/")
     role_id = need("OPENBAO_ROLE_ID")
-    secret_id = need("OPENBAO_SECRET_ID")
+    secret_id = secret_id_setting()
     kv_path = need("BAO_KV_PATH")
     cidr = need("OPENBAO_NETWORK_CIDR")
     required = [k.strip() for k in os.environ.get("BAO_REQUIRED_KEYS", "").split(",") if k.strip()]
@@ -236,6 +254,7 @@ def main():
     if not keep_login:
         env.pop("OPENBAO_ROLE_ID", None)
         env.pop("OPENBAO_SECRET_ID", None)
+        env.pop("OPENBAO_SECRET_ID_FILE", None)
     log(
         f"applied {len(data)} keys from secret/{kv_path}"
         f"{'; login passed on' if keep_login else ''} (values never logged)"

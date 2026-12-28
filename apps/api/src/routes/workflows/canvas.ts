@@ -7,6 +7,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import {
   assertStateNotNamedByRule,
   assertStatesNotOccupied,
+  lockStatesForDelete,
   findServicePermittedInvalid,
   findServicePermittedTerminal,
   getWorkflow,
@@ -296,6 +297,8 @@ export const canvasSaveHandler = factory.createHandlers(
               .filter((name) => !survivingStateNames.has(name)),
           ),
         ];
+        // #1694: before the count, so an item being moved into one of these is counted.
+        await lockStatesForDelete(tx, tenantId, workflowId, deletedStateIds);
         await assertStatesNotOccupied(
           tx,
           tenantId,

@@ -80,7 +80,11 @@ vi.mock("drizzle-orm", () => ({
 // The real entity-engine pulls in @platform/config, which refuses to load without a full environment. The
 // shared fill rule is covered in entity-engine's own tests and the isolation suite; here it is the plain
 // "null, undefined or empty string is missing" rule these cases were written against.
+const mockLockStateForEntry = vi.fn().mockResolvedValue(true);
+
 vi.mock("@platform/entity-engine", () => ({
+  // Hoisted mock: read the outer function at call time.
+  lockStateForEntry: (...args: unknown[]) => mockLockStateForEntry(...args),
   loadFillContext: vi.fn(async () => ({
     types: new Map<string, string>(),
     labels: new Map<string, string>(),
@@ -467,6 +471,27 @@ describe("executeTransition", () => {
 
   // Integration contract V3 (migration 0192): leaving a final step can reopen a source pair that
   // already has another open work item, and the partial unique index refuses the state write.
+  it("refuses the move, writing nothing, when the target step was just deleted (#1694)", async () => {
+    selectResults = [
+      () => [fakeInstance],
+      () => [fakeWorkflow],
+      () => [fakeTransition],
+      () => [],
+      () => [],
+    ];
+    mockLockStateForEntry.mockResolvedValueOnce(false);
+    mockUpdate.mockClear();
+
+    await expect(
+      executeTransition(dbMock as never, TENANT_ID, {
+        instanceId: INSTANCE_ID,
+        transitionId: TRANSITION_ID,
+      }),
+    ).rejects.toMatchObject({ code: "TRANSITION_NOT_AVAILABLE" });
+    expect(mockUpdate).not.toHaveBeenCalled();
+    expect(mockInsertValues).not.toHaveBeenCalled();
+  });
+
   it("throws SOURCE_REF_OPEN when the state write hits the open-source-ref index, and writes no event", async () => {
     selectResults = [
       () => [fakeInstance],
