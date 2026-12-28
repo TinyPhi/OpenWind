@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import type { Context, Next } from "hono";
 import type { AuthContext } from "@platform/auth";
 import type * as DrizzleOrm from "drizzle-orm";
+import { eq } from "drizzle-orm";
 
 // ── Drizzle mock helpers ───────────────────────────────────────────────────────
 
@@ -58,7 +59,11 @@ let mockTxResolve: unknown = [];
 let mockWithTenantAndUserContext: ReturnType<typeof vi.fn>;
 
 vi.mock("@platform/db", () => {
-  const savedViews = { id: "sv.id", tenantId: "sv.tenant_id" }; // shape hint only
+  const savedViews = {
+    id: "sv.id",
+    tenantId: "sv.tenant_id",
+    entityTypeId: "sv.entity_type_id",
+  }; // shape hint only
   return {
     savedViews,
     withTenantAndUserContext: (...args: unknown[]) =>
@@ -380,6 +385,47 @@ describe("PATCH /saved-views/:id", () => {
       body: JSON.stringify({ name: "Ghost" }),
     });
     expect(res.status).toBe(404);
+  });
+});
+
+describe("PATCH /saved-views/:id with isDefault: true", () => {
+  /** Runs the request against a tx that finds `found`, and returns what each UPDATE set. */
+  async function setAsDefault(
+    found: unknown[],
+  ): Promise<{ status: number; sets: Record<string, unknown>[] }> {
+    const sets: Record<string, unknown>[] = [];
+    mockWithTenantAndUserContext = vi.fn(
+      (_t: string, _u: string, fn: (tx: unknown) => Promise<unknown>) =>
+        fn({
+          update: () => ({
+            set: (values: Record<string, unknown>) => {
+              sets.push(values);
+              return { where: () => ({ returning: async () => found }) };
+            },
+          }),
+        }),
+    );
+    const res = await makeApp().request(`/${VIEW_ID}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ isDefault: true }),
+    });
+    return { status: res.status, sets };
+  }
+
+  it("clears the other defaults of the same entity type only", async () => {
+    const { status, sets } = await setAsDefault([
+      { ...fakeView, isDefault: true },
+    ]);
+    expect(status).toBe(200);
+    expect(sets.map((s) => s["isDefault"])).toEqual([true, false]);
+    expect(eq).toHaveBeenCalledWith("sv.entity_type_id", ENTITY_TYPE_ID);
+  });
+
+  it("clears nothing when the view does not exist", async () => {
+    const { status, sets } = await setAsDefault([]);
+    expect(status).toBe(404);
+    expect(sets.map((s) => s["isDefault"])).toEqual([true]);
   });
 });
 
