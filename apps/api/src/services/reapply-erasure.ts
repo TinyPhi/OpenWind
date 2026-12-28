@@ -137,8 +137,9 @@ async function reapplyForUser(
         resourceType: "user",
         resourceId: auditResourceId(userId),
         action: "updated",
+        // No user id in the metadata: each run would keep it for another 90 days (#1723).
+        // resourceId identifies the person (hashed, unless the id is a UUID).
         metadata: {
-          userId,
           reason: "erasure_reapplied",
           rotatedApiKeyIds: result.rotatedApiKeys.map((k) => k.id),
         },

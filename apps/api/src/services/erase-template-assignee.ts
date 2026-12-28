@@ -1,28 +1,6 @@
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { scheduleRules, tenantPackVersions, type DbOrTx } from "@platform/db";
 import { scheduleRuleContentHash } from "@platform/scheduler";
-
-/**
- * Takes the lock that pack apply and owner reassignment take, for every pack of the tenant. Both
- * read a version's row hashes and write the whole map back, and both lock schedule rules, so
- * erasure must hold this before its first write to schedule_rules: otherwise the two can
- * deadlock, or a refreshed hash is overwritten.
- */
-export async function lockTenantPacks(
-  tx: DbOrTx,
-  tenantId: string,
-): Promise<void> {
-  const packs = await tx
-    .select({ packId: tenantPackVersions.packId })
-    .from(tenantPackVersions)
-    .where(eq(tenantPackVersions.tenantId, tenantId))
-    .orderBy(asc(tenantPackVersions.packId));
-  for (const { packId } of packs) {
-    await tx.execute(
-      sql`SELECT pg_advisory_xact_lock(hashtextextended(${`${tenantId}:${packId}`}, 0))`,
-    );
-  }
-}
 
 function replaceValue(value: unknown, from: string, to: string): unknown {
   if (value === from) return to;
@@ -41,7 +19,7 @@ function replaceValue(value: unknown, from: string, to: string): unknown {
  * exactly one of assignedTo or teamId: a rule that named the user as assignee then logs failed
  * executions until an admin picks someone else, as for an erased creator (ADR-017 Decision 5).
  * A pack rule nobody had edited keeps a matching stored hash, so the next pack upgrade does not
- * treat the redaction as the tenant's own edit. The caller holds lockTenantPacks.
+ * treat the redaction as the tenant's own edit. The caller holds lockTenantPackWrites.
  */
 export async function eraseFromScheduleTemplates(
   tx: DbOrTx,

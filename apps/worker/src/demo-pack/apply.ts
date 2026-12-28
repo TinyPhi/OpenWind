@@ -32,6 +32,7 @@ import {
   tenantPackVersions,
   tenants,
   tenantUsers,
+  lockTenantPackWrites,
   withTenantContext,
   workflows,
   workflowTransitions,
@@ -395,6 +396,25 @@ async function runConfigSql(pack: LoadedPack, tenantId: string): Promise<void> {
       );
     }
   }
+}
+
+/**
+ * Whether the user is still in the tenant. Call it after lockTenantPackWrites: a check made before
+ * the lock can be overtaken by an erasure, and writing the id then would undo it (#1729).
+ */
+export async function isStillMember(
+  tx: DbOrTx,
+  tenantId: string,
+  userId: string,
+): Promise<boolean> {
+  const [row] = await tx
+    .select({ userId: tenantUsers.userId })
+    .from(tenantUsers)
+    .where(
+      and(eq(tenantUsers.tenantId, tenantId), eq(tenantUsers.userId, userId)),
+    )
+    .limit(1);
+  return row !== undefined;
 }
 
 async function bindPersonas(
@@ -872,10 +892,13 @@ async function applySolutionPack(
   let txResult: SolutionTxResult;
   try {
     txResult = await withTenantContext(tenantId, async (tx) => {
-      // Serialize concurrent applies per (tenant_id, pack_id) for the duration of this transaction.
-      await tx.execute(
-        sql`SELECT pg_advisory_xact_lock(hashtextextended(${`${tenantId}:${pack.manifest.id}`}, 0))`,
-      );
+      // Serializes this apply with other applies, owner reassignment and user erasure.
+      await lockTenantPackWrites(tx, tenantId);
+      if (!(await isStillMember(tx, tenantId, ownerUserId))) {
+        throw new PackApplyError([
+          `owner "${ownerUserId}" is no longer a member of tenant ${tenantId}`,
+        ]);
+      }
 
       // Re-check applied version inside the serialized write transaction.
       const [currentVersion] = await tx
@@ -1067,6 +1090,10 @@ async function applySolutionPack(
       );
       try {
         await withTenantContext(tenantId, async (tx) => {
+          await lockTenantPackWrites(tx, tenantId);
+          // An erased owner must not come back as applied_by.
+          if (ownerUserId && !(await isStillMember(tx, tenantId, ownerUserId)))
+            return;
           await tx
             .insert(tenantPackVersions)
             .values({
@@ -1236,6 +1263,7 @@ export async function applyPack(
   ];
 
   const result = await withTenantContext(tenantId, async (tx) => {
+    await lockTenantPackWrites(tx, tenantId);
     // assertApplicableTenant ran before the config SQL and the sandbox reset. Look again inside this
     // transaction, so a tenant that stopped being a sandbox in between is not written to.
     const [stillSandbox] = await tx
@@ -1247,6 +1275,13 @@ export async function applyPack(
       throw new PackApplyError([
         "tenant is not a sandbox — demo packs only apply to sandboxes",
       ]);
+    }
+    for (const { userId } of personas) {
+      if (!(await isStillMember(tx, tenantId, userId))) {
+        throw new PackApplyError([
+          `account "${userId}" is no longer a member of this tenant; run the apply again`,
+        ]);
+      }
     }
     const types = await loadTypeInfo(tx, tenantId, typeNames);
     const problems = preflightEntities(expanded, types, userOf);

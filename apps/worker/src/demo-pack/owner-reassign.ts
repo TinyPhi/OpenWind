@@ -11,10 +11,11 @@
  *   `row_hashes` atomically only for previously unmodified rows when `template.assignedTo` moves,
  *   and writes `pack.owner_reassigned` to both audit logs.
  */
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { writeAuditEntry } from "@platform/audit";
 import { readUserRoles, readUserState } from "@platform/auth";
 import {
+  lockTenantPackWrites,
   db,
   recordPlatformAdminAction,
   scheduleRules,
@@ -26,7 +27,11 @@ import {
 } from "@platform/db";
 import { logger } from "@platform/logger";
 import { PackApplyError, scheduleRuleContentHash } from "./apply-config.js";
-import { assertApplicableTenant, assertOwnerIsTenantAdmin } from "./apply.js";
+import {
+  assertApplicableTenant,
+  assertOwnerIsTenantAdmin,
+  isStillMember,
+} from "./apply.js";
 
 const REDACTED = "[REDACTED]";
 const ACTIVE_USER_STATE = "USER_STATE_ACTIVE";
@@ -600,10 +605,13 @@ export async function reassignPackOwner(
   let txResult: ReassignInTxResult;
   try {
     txResult = await withTenantContext(tenantId, async (tx) => {
-      // Serialize with concurrent demo:apply / demo:reassign-owner runs for the same (tenant, pack).
-      await tx.execute(
-        sql`SELECT pg_advisory_xact_lock(hashtextextended(${`${tenantId}:${packId}`}, 0))`,
-      );
+      // Serializes with demo:apply, demo:reassign-owner and user erasure for this tenant.
+      await lockTenantPackWrites(tx, tenantId);
+      if (!(await isStillMember(tx, tenantId, toUserId))) {
+        throw new PackApplyError([
+          `target owner "${toUserId}" is no longer a member of tenant ${tenantId}`,
+        ]);
+      }
       const [stillReal] = await tx
         .select({ isSandbox: tenants.isSandbox })
         .from(tenants)
