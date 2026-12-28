@@ -4,22 +4,16 @@ import {
   notifications,
   notificationRecipients,
 } from "@platform/db";
-import { eq, and, or, lt, desc } from "drizzle-orm";
+import { eq, and, desc } from "drizzle-orm";
+import {
+  cursorTimestamp,
+  formatCreatedAtCursor,
+  olderThanCursor,
+  parseCreatedAtCursor,
+} from "../../lib/created-at-cursor.js";
 import { zValidator } from "../../lib/validator.js";
 import { factory } from "./factory.js";
 import { ListNotificationsQuerySchema } from "./schemas.js";
-
-function parseCursor(
-  cursor: string | undefined,
-): { createdAt: Date; id: string } | null {
-  if (!cursor) return null;
-  const idx = cursor.lastIndexOf("_");
-  if (idx === -1) return null;
-  const createdAt = new Date(cursor.slice(0, idx));
-  const id = cursor.slice(idx + 1);
-  if (Number.isNaN(createdAt.getTime()) || !id) return null;
-  return { createdAt, id };
-}
 
 export const listNotificationsHandler = factory.createHandlers(
   requireAuth(),
@@ -33,7 +27,7 @@ export const listNotificationsHandler = factory.createHandlers(
   async (c) => {
     const { tenantId, userId } = c.get("auth");
     const { cursor, limit } = c.req.valid("query");
-    const parsedCursor = parseCursor(cursor);
+    const parsedCursor = parseCreatedAtCursor(cursor);
 
     const rows = await withTenantAndUserContext(tenantId, userId, (tx) =>
       tx
@@ -44,6 +38,7 @@ export const listNotificationsHandler = factory.createHandlers(
           body: notifications.body,
           link: notifications.link,
           createdAt: notifications.createdAt,
+          cursorAt: cursorTimestamp(notifications.createdAt),
           readAt: notificationRecipients.readAt,
         })
         .from(notificationRecipients)
@@ -57,12 +52,10 @@ export const listNotificationsHandler = factory.createHandlers(
             eq(notificationRecipients.tenantId, tenantId),
             eq(notificationRecipients.userId, userId),
             parsedCursor
-              ? or(
-                  lt(notifications.createdAt, parsedCursor.createdAt),
-                  and(
-                    eq(notifications.createdAt, parsedCursor.createdAt),
-                    lt(notifications.id, parsedCursor.id),
-                  ),
+              ? olderThanCursor(
+                  notifications.createdAt,
+                  notifications.id,
+                  parsedCursor,
                 )
               : undefined,
           ),
@@ -73,7 +66,7 @@ export const listNotificationsHandler = factory.createHandlers(
 
     const last = rows.at(-1);
     const nextCursor = last
-      ? `${last.createdAt.toISOString()}_${last.id}`
+      ? formatCreatedAtCursor({ createdAt: last.cursorAt, id: last.id })
       : null;
 
     return c.json({

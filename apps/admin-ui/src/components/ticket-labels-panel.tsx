@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { fetchWithAuth, API_URL } from "../lib/api.js";
+import { fetchAllPages } from "../lib/fetch-all-pages.js";
 import { showAlert } from "./global-alert-dialog.js";
 import { useOutsideClick } from "../hooks/use-outside-click.js";
 
@@ -50,13 +51,18 @@ export function TicketLabelsPanel({
   useEffect(() => {
     refresh();
     if (!canManage) return;
-    const requestId = requestIdRef.current;
-    fetchWithAuth(`${API_URL}/admin/labels`)
-      .then((res) => {
-        if (requestId !== requestIdRef.current) return;
-        setAvailable((res as { data: AvailableLabel[] }).data);
+    // Its own flag, not requestIdRef: adding or removing a label meanwhile must not drop this list.
+    let cancelled = false;
+    fetchAllPages<AvailableLabel>("/admin/labels")
+      .then((rows) => {
+        if (!cancelled) setAvailable(rows);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (!cancelled) showAlert("Failed to load labels.");
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [refresh, canManage]);
 
   useOutsideClick(pickerRef, () => {

@@ -1,4 +1,4 @@
-import { eq, and, asc, gt, or, isNull, count } from "drizzle-orm";
+import { eq, and, asc, or, isNull, count } from "drizzle-orm";
 import type { DbOrTx } from "@platform/db";
 import { entityTypes, entityInstances } from "@platform/db";
 import { logger } from "@platform/logger";
@@ -6,6 +6,8 @@ import type { EntityType } from "./types.js";
 import { EntityError } from "./errors.js";
 import { addEntityField } from "./engine.js";
 import {
+  afterCursor,
+  cursorTime,
   encodeCursor,
   decodeCursor,
   DEFAULT_PAGE_SIZE,
@@ -162,14 +164,9 @@ export async function listEntityTypes(
   if (input.cursor) {
     const decoded = decodeCursor(input.cursor);
     if (decoded) {
-      const cursorCond = or(
-        gt(entityTypes.createdAt, decoded.createdAt),
-        and(
-          eq(entityTypes.createdAt, decoded.createdAt),
-          gt(entityTypes.id, decoded.id),
-        ),
+      conditions.push(
+        afterCursor(entityTypes.createdAt, entityTypes.id, decoded),
       );
-      if (cursorCond) conditions.push(cursorCond);
     }
   }
 
@@ -177,7 +174,7 @@ export async function listEntityTypes(
     .select()
     .from(entityTypes)
     .where(and(...conditions))
-    .orderBy(asc(entityTypes.createdAt), asc(entityTypes.id))
+    .orderBy(asc(cursorTime(entityTypes.createdAt)), asc(entityTypes.id))
     .limit(limit + 1);
 
   const hasMore = rows.length > limit;

@@ -8,7 +8,7 @@
 import { Hono } from "hono";
 import { zValidator } from "../../lib/validator.js";
 import { z } from "zod";
-import { and, eq, gt, or, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import type { AuthContext } from "@platform/auth";
 import { requireAuth, requireRole } from "@platform/auth";
 import { db, withTenantContext, labels } from "@platform/db";
@@ -54,8 +54,13 @@ router.get(
           isNull(labels.deletedAt),
         ];
         if (cursor) {
+          // createdAt as text: a JS Date drops its microseconds, and the cursor's own row would
+          // then come after the cursor and be listed again.
           const [cursorRow] = await tx
-            .select({ createdAt: labels.createdAt, id: labels.id })
+            .select({
+              createdAt: sql<string>`${labels.createdAt}::text`,
+              id: labels.id,
+            })
             .from(labels)
             .where(
               and(eq(labels.id, cursor), eq(labels.tenantId, auth.tenantId)),
@@ -64,14 +69,9 @@ router.get(
           if (cursorRow) {
             // id as tiebreaker (same reasoning as teams.ts's GET / -- PR
             // #590 review, B3): createdAt alone is not unique.
-            const cursorCondition = or(
-              gt(labels.createdAt, cursorRow.createdAt),
-              and(
-                eq(labels.createdAt, cursorRow.createdAt),
-                gt(labels.id, cursorRow.id),
-              ),
+            conditions.push(
+              sql`(${labels.createdAt}, ${labels.id}) > (${cursorRow.createdAt}::timestamptz, ${cursorRow.id}::uuid)`,
             );
-            if (cursorCondition) conditions.push(cursorCondition);
           }
         }
         const rows = await tx

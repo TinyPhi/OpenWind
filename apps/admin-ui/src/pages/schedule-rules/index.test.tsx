@@ -120,6 +120,25 @@ describe("ScheduleRulesPage", () => {
     expect(screen.getByText("Ticket Workflow")).toBeTruthy();
   });
 
+  it("lists the rules after the first page, so a rule saved last still appears", async () => {
+    const newest = { ...RULE_A, id: "rule-2", name: "Newest Rule" };
+    mockFetchWithAuth.mockImplementation((...args: unknown[]) => {
+      const url = String(args[0]);
+      if (!url.startsWith("/api/admin/schedule-rules")) {
+        return Promise.resolve({ data: [] });
+      }
+      return Promise.resolve(
+        url.includes("cursor=rule-1")
+          ? { data: [newest], meta: { hasMore: false, nextCursor: null } }
+          : { data: [RULE_A], meta: { hasMore: true, nextCursor: "rule-1" } },
+      );
+    });
+    renderPage();
+
+    expect(await screen.findByText("Newest Rule")).toBeTruthy();
+    expect(screen.getByText("Weekly Standup")).toBeTruthy();
+  });
+
   it("shows an empty state when there are no rules", async () => {
     queueRefresh([]);
     renderPage();

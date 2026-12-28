@@ -61,6 +61,29 @@ describe("ServicesPage", () => {
     expect(screen.getByText("Platform On-Call")).toBeTruthy();
   });
 
+  it("lists services, and offers teams, after the first page too", async () => {
+    mockFetchWithAuth.mockImplementation((...args: unknown[]) => {
+      const url = String(args[0]);
+      if (url.includes("cursor=svc-1"))
+        return Promise.resolve({
+          data: [{ ...SERVICE_A, id: "svc-2", name: "Newest", teamId: "t2" }],
+        });
+      if (url.includes("cursor=team-1"))
+        return Promise.resolve({
+          data: [{ ...TEAM_A, id: "t2", name: "Late Team" }],
+        });
+      return Promise.resolve(
+        url.includes("/admin/services")
+          ? { data: [SERVICE_A], meta: { nextCursor: "svc-1" } }
+          : { data: [TEAM_A], meta: { nextCursor: "team-1" } },
+      );
+    });
+    renderPage();
+
+    expect(await screen.findByText("Newest")).toBeTruthy();
+    expect(screen.getByText("Late Team")).toBeTruthy();
+  });
+
   it("shows an empty state when there are no services", async () => {
     mockFetchWithAuth.mockResolvedValueOnce({ data: [] });
     mockFetchWithAuth.mockResolvedValueOnce({ data: [] });

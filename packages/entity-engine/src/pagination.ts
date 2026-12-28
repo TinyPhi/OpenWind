@@ -1,3 +1,5 @@
+import { sql, type AnyColumn, type SQL } from "drizzle-orm";
+
 export type CursorPage<T> = {
   data: T[];
   nextCursor: string | null;
@@ -44,6 +46,23 @@ export function decodeCursor(
   } catch {
     return null;
   }
+}
+
+/**
+ * `created_at` cut to the millisecond a cursor can hold. Sort by this, not by the column: Postgres keeps
+ * microseconds, so a cursor's own row would otherwise come after its cursor and be listed again.
+ */
+export function cursorTime(createdAt: AnyColumn): SQL {
+  return sql`date_trunc('milliseconds', ${createdAt})`;
+}
+
+/** The rows after an ascending cursor, for a list sorted by `cursorTime(createdAt)` and then `id`. */
+export function afterCursor(
+  createdAt: AnyColumn,
+  id: AnyColumn,
+  cursor: { createdAt: Date; id: string },
+): SQL {
+  return sql`(${cursorTime(createdAt)}, ${id}) > (${cursor.createdAt.toISOString()}::timestamptz, ${cursor.id}::uuid)`;
 }
 
 export const MAX_PAGE_SIZE = 100;

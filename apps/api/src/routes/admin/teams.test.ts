@@ -149,6 +149,7 @@ vi.mock("@platform/audit", () => ({
 }));
 
 vi.mock("drizzle-orm", () => ({
+  sql: (_text: unknown, ...args: unknown[]) => ({ op: "sql", args }),
   and: (...args: unknown[]) => ({ op: "and", args }),
   asc: (...args: unknown[]) => ({ op: "asc", args }),
   inArray: (...args: unknown[]) => ({ op: "inArray", args }),
