@@ -121,6 +121,11 @@ vi.mock("@platform/auth", () => ({
   getUserById: vi.fn().mockResolvedValue({ email: "u@example.com" }),
 }));
 
+const mockSendNovuEmail = vi.fn().mockResolvedValue(1);
+vi.mock("@platform/notifications", () => ({
+  sendNovuEmail: (...args: unknown[]) => mockSendNovuEmail(...args),
+}));
+
 vi.mock("@platform/config", () => ({
   env: {
     NOTIFICATION_SERVICE_URL: "https://outbound.example/hook",
@@ -282,6 +287,45 @@ describe("notification outbound worker: de-dupe gate", () => {
     const [, init] = fetchMock.mock.calls[0] as [string, { body: string }];
     const sentPayload = JSON.parse(init.body) as Record<string, unknown>;
     expect(sentPayload["tenantId"]).toBe("t-6");
+  });
+
+  it("sends through Novu instead of the service when it is the provider", async () => {
+    const { env } = await import("@platform/config");
+    claimedRows = [{ title: "T", body: "B", link: "/records/ticket/1" }];
+    Object.assign(env, { NOTIFICATION_PROVIDER: "novu" });
+    try {
+      await capturedProcessor?.({
+        data: { notificationId: "n-8", tenantId: "t-8" },
+      });
+    } finally {
+      Object.assign(env, { NOTIFICATION_PROVIDER: "service" });
+    }
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(mockSendNovuEmail).toHaveBeenCalledTimes(1);
+    expect(mockSendNovuEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        notificationId: "n-8",
+        link: "https://openwind.example.com/records/ticket/1",
+        recipients: [{ userId: "u-1", email: "u@example.com" }],
+      }),
+    );
+  });
+
+  it("fails when Novu does not take the e-mail, so the job is retried", async () => {
+    const { env } = await import("@platform/config");
+    claimedRows = [{ title: "T", body: "B", link: null }];
+    mockSendNovuEmail.mockRejectedValueOnce(new Error("Novu did not take it"));
+    Object.assign(env, { NOTIFICATION_PROVIDER: "novu" });
+    try {
+      await expect(
+        capturedProcessor?.({
+          data: { notificationId: "n-9", tenantId: "t-9" },
+        }),
+      ).rejects.toThrow("Novu did not take it");
+    } finally {
+      Object.assign(env, { NOTIFICATION_PROVIDER: "service" });
+    }
   });
 
   it("resolves a relative notification link to a full URL using APP_URL", async () => {

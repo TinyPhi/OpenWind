@@ -27,6 +27,8 @@ export type { NotificationPreferences } from "./preferences.js";
 export { fireMisuseAlert } from "./misuse-alert.js";
 export { sendDirectNotification } from "./outbound-dispatch.js";
 export type { DirectNotificationPayload } from "./outbound-dispatch.js";
+export { sendNovuEmail } from "./novu-email.js";
+export type { NovuEmail } from "./novu-email.js";
 export {
   NmsError,
   NMS_DELIVERY_STATUSES,

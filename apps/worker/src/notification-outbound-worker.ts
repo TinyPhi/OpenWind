@@ -9,6 +9,7 @@ import {
   registeredServices,
 } from "@platform/db";
 import { getUserById } from "@platform/auth";
+import { sendNovuEmail } from "@platform/notifications";
 import { env } from "@platform/config";
 import { logger } from "@platform/logger";
 import { z } from "zod";
@@ -154,6 +155,11 @@ export function maskEmail(email: string | null): string | null {
 }
 
 async function dispatchOutbound(payload: OutboundPayload): Promise<void> {
+  if (env.NOTIFICATION_PROVIDER === "novu") {
+    await sendNovuEmail(payload);
+    return;
+  }
+
   if (!env.NOTIFICATION_SERVICE_URL) {
     logger.info(
       { notificationId: payload.notificationId },

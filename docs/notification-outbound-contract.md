@@ -7,6 +7,9 @@
 > worker to each organisation's NMS project, with the organisation's own key and templates
 > (ADR-025). This contract stays the path for email, SMS and voice.
 
+> **Only with `NOTIFICATION_PROVIDER=service`, the default.** OpenWind can also send e-mail through Novu without a
+> service of yours: see [e-mail options](email-options.md).
+
 Status: **draft — request format is stable, response contract needs your input** (see
 "Open questions" at the bottom).
 
