@@ -246,7 +246,7 @@ export type AuditAction =
   // Integration contract R17: `servicePermitted` set or cleared on an existing transition.
   // Migration 0191 extends the DB CHECK constraint in the same commit.
   | "workflow.transition_service_permitted_updated"
-  // Integration contract Phase 1 (T4/T5, migration 0197): copied_fields edits, source updates,
+  // Integration contract Phase 1 (T4/T5, migration 0198): copied_fields edits, source updates,
   // and admin source_revision resets.
   | "workflow.copied_fields_updated"
   | "source.updated"
@@ -258,12 +258,15 @@ export type AuditAction =
   // the DB CHECK constraint in the same commit.
   | "pack.applied"
   // #1540, ADR-022 Amendment 2 — pack-managed schedule_rules reassigned to a new active tenant
-  // admin. Migration 0197 extends the DB CHECK constraint in the same commit.
+  // admin. Migration 0198 extends the DB CHECK constraint in the same commit.
   | "pack.owner_reassigned"
   // #1599, contract T21 — outbound personal-data register version written or retired.
-  // Migration 0197 extends the DB CHECK constraint in the same commit.
+  // Migration 0198 extends the DB CHECK constraint in the same commit.
   | "data_register.entry_written"
-  | "data_register.entry_retired";
+  | "data_register.entry_retired"
+  // #1592, transition-outcomes — outcome set, changed, or cleared on a transition.
+  // Migration 0196 extends the DB CHECK constraint in the same commit.
+  | "workflow.transition_outcome_updated";
 
 export type AuditEntryInput = {
   tenantId: string;

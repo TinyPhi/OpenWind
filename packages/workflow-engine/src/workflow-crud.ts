@@ -1,4 +1,4 @@
-import { eq, and, or, isNull, asc, inArray, count } from "drizzle-orm";
+import { eq, and, or, isNull, asc, inArray, count, sql } from "drizzle-orm";
 import type { DbOrTx } from "@platform/db";
 import {
   isOpenSourceRefViolation,
@@ -10,10 +10,16 @@ import {
 import { logger } from "@platform/logger";
 import { WorkflowError } from "./errors.js";
 import {
+  findServicePermittedInvalid,
   findServicePermittedTerminal,
+  throwServicePermittedDeciding,
   throwServicePermittedTerminal,
   type ServicePermittedCandidate,
 } from "./service-permitted.js";
+import {
+  isTransitionDeciding,
+  type TransitionOutcome,
+} from "./transition-outcome.js";
 import { hasReachableTerminal } from "./graph.js";
 import { collectRuleStates } from "./condition-evaluator.js";
 import { isWorkflowAdmin, isWorkflowAdminListEditor } from "./authorization.js";
@@ -68,7 +74,9 @@ function rowToState(r: typeof workflowStates.$inferSelect): WorkflowState {
 
 function rowToTransition(
   r: typeof workflowTransitions.$inferSelect,
+  terminalStates: ReadonlySet<string>,
 ): WorkflowTransition {
+  const outcome = (r.outcome as TransitionOutcome | null) ?? null;
   return {
     id: r.id,
     workflowId: r.workflowId,
@@ -80,8 +88,30 @@ function rowToTransition(
     requiresComment: r.requiresComment,
     requiresFields: r.requiresFields,
     servicePermitted: r.servicePermitted,
+    outcome,
+    deciding: isTransitionDeciding(outcome, terminalStates.has(r.toState)),
+    servicePermittedClearedAt: r.servicePermittedClearedAt ?? null,
+    servicePermittedClearedBy: r.servicePermittedClearedBy ?? null,
     sortOrder: r.sortOrder,
   };
+}
+
+async function loadTerminalStates(
+  db: DbOrTx,
+  tenantId: string,
+  workflowId: string,
+): Promise<Set<string>> {
+  const rows = await db
+    .select({ name: workflowStates.name })
+    .from(workflowStates)
+    .where(
+      and(
+        eq(workflowStates.workflowId, workflowId),
+        eq(workflowStates.tenantId, tenantId),
+        eq(workflowStates.isTerminal, true),
+      ),
+    );
+  return new Set(rows.map((r) => r.name));
 }
 
 // ── Workflow visibility predicate ─────────────────────────────────────────────
@@ -199,10 +229,14 @@ export async function getWorkflow(
       .orderBy(asc(workflowTransitions.sortOrder)),
   ]);
 
+  const mappedStates = states.map(rowToState);
+  const terminalStates = new Set(
+    mappedStates.filter((s) => s.isTerminal).map((s) => s.name),
+  );
   return {
     ...rowToWorkflow(row),
-    states: states.map(rowToState),
-    transitions: transitions.map(rowToTransition),
+    states: mappedStates,
+    transitions: transitions.map((t) => rowToTransition(t, terminalStates)),
   };
 }
 
@@ -345,9 +379,23 @@ export async function listWorkflows(
     statesByWorkflow.get(mapped.workflowId)?.push(mapped);
   }
 
+  const terminalByWorkflow = new Map<string, Set<string>>();
+  for (const s of allStates) {
+    if (!s.isTerminal) continue;
+    let set = terminalByWorkflow.get(s.workflowId);
+    if (!set) {
+      set = new Set<string>();
+      terminalByWorkflow.set(s.workflowId, set);
+    }
+    set.add(s.name);
+  }
+
   const transitionsByWorkflow = new Map<string, WorkflowTransition[]>();
   for (const t of allTransitions) {
-    const mapped = rowToTransition(t);
+    const mapped = rowToTransition(
+      t,
+      terminalByWorkflow.get(t.workflowId) ?? new Set<string>(),
+    );
     if (!transitionsByWorkflow.has(mapped.workflowId)) {
       transitionsByWorkflow.set(mapped.workflowId, []);
     }
@@ -1088,21 +1136,119 @@ export async function assertServicePermittedValid(
 ): Promise<void> {
   if (!transitions.some((t) => t.servicePermitted)) return;
   await lockWorkflowForServicePermitted(db, tenantId, workflowId);
-  const terminal = await db
-    .select({ name: workflowStates.name })
+  const terminalSet = await loadTerminalStates(db, tenantId, workflowId);
+  const terminalOffending = findServicePermittedTerminal(
+    transitions,
+    terminalSet,
+  );
+  if (terminalOffending.length > 0)
+    throwServicePermittedTerminal(terminalOffending);
+  const decidingOffending = findServicePermittedInvalid(
+    transitions,
+    terminalSet,
+  );
+  if (decidingOffending.length > 0)
+    throwServicePermittedDeciding(decidingOffending);
+}
+
+export interface ServicePermittedTransitionItem {
+  id: string;
+  workflowId: string;
+  workflowName: string;
+  fromState: string;
+  toState: string;
+  label: string | null;
+  outcome: TransitionOutcome | null;
+  deciding: boolean;
+  servicePermitted: boolean;
+  servicePermittedClearedAt: Date | null;
+  servicePermittedClearedBy: string | null;
+}
+
+/**
+ * Integration contract R17 / transition-outcomes R6 (#1607):
+ * lists every transition in the tenant currently flagged `servicePermitted`, plus every
+ * transition whose flag was cleared by saving a deciding outcome (with when and by whom).
+ */
+export async function listServicePermittedTransitions(
+  db: DbOrTx,
+  tenantId: string,
+): Promise<ServicePermittedTransitionItem[]> {
+  const rows = await db
+    .select({
+      id: workflowTransitions.id,
+      workflowId: workflowTransitions.workflowId,
+      workflowName: workflows.name,
+      fromState: workflowTransitions.fromState,
+      toState: workflowTransitions.toState,
+      label: workflowTransitions.label,
+      outcome: workflowTransitions.outcome,
+      servicePermitted: workflowTransitions.servicePermitted,
+      servicePermittedClearedAt: workflowTransitions.servicePermittedClearedAt,
+      servicePermittedClearedBy: workflowTransitions.servicePermittedClearedBy,
+    })
+    .from(workflowTransitions)
+    .innerJoin(
+      workflows,
+      and(
+        eq(workflows.id, workflowTransitions.workflowId),
+        eq(workflows.tenantId, tenantId),
+      ),
+    )
+    .where(
+      and(
+        eq(workflowTransitions.tenantId, tenantId),
+        or(
+          eq(workflowTransitions.servicePermitted, true),
+          sql`${workflowTransitions.servicePermittedClearedAt} IS NOT NULL`,
+        ),
+      ),
+    )
+    .orderBy(asc(workflows.name), asc(workflowTransitions.sortOrder));
+
+  if (rows.length === 0) return [];
+
+  const workflowIds = [...new Set(rows.map((r) => r.workflowId))];
+  const terminalRows = await db
+    .select({
+      workflowId: workflowStates.workflowId,
+      name: workflowStates.name,
+    })
     .from(workflowStates)
     .where(
       and(
-        eq(workflowStates.workflowId, workflowId),
         eq(workflowStates.tenantId, tenantId),
+        inArray(workflowStates.workflowId, workflowIds),
         eq(workflowStates.isTerminal, true),
       ),
     );
-  const offending = findServicePermittedTerminal(
-    transitions,
-    new Set(terminal.map((r) => r.name)),
-  );
-  if (offending.length > 0) throwServicePermittedTerminal(offending);
+  const terminalByWf = new Map<string, Set<string>>();
+  for (const s of terminalRows) {
+    let set = terminalByWf.get(s.workflowId);
+    if (!set) {
+      set = new Set<string>();
+      terminalByWf.set(s.workflowId, set);
+    }
+    set.add(s.name);
+  }
+
+  return rows.map((r) => {
+    const outcome = (r.outcome as TransitionOutcome | null) ?? null;
+    const isTerm = terminalByWf.get(r.workflowId)?.has(r.toState) ?? false;
+    return {
+      id: r.id,
+      workflowId: r.workflowId,
+      workflowName: r.workflowName,
+      fromState: r.fromState,
+      toState: r.toState,
+      label: r.label ?? null,
+      outcome,
+      deciding: isTransitionDeciding(outcome, isTerm),
+      servicePermitted: r.servicePermitted,
+      servicePermittedClearedAt: r.servicePermittedClearedAt ?? null,
+      servicePermittedClearedBy: r.servicePermittedClearedBy ?? null,
+    };
+  });
 }
 
 export async function addWorkflowTransition(
@@ -1122,6 +1268,7 @@ export async function addWorkflowTransition(
         toState: input.toState,
         label: input.label ?? null,
         servicePermitted: true,
+        outcome: input.outcome ?? null,
       },
     ]);
   }
@@ -1139,16 +1286,18 @@ export async function addWorkflowTransition(
       requiresComment: input.requiresComment ?? false,
       requiresFields: input.requiresFields ?? [],
       servicePermitted: input.servicePermitted ?? false,
+      outcome: input.outcome ?? null,
     })
     .returning();
 
   if (!row) throw new WorkflowError("WORKFLOW_TRANSITION_NOT_FOUND");
 
+  const terminalStates = await loadTerminalStates(db, tenantId, workflowId);
   logger.info(
     { tenantId, workflowId, transitionId: row.id },
     "Workflow transition added",
   );
-  return rowToTransition(row);
+  return rowToTransition(row, terminalStates);
 }
 
 export async function updateWorkflowTransition(
@@ -1158,7 +1307,7 @@ export async function updateWorkflowTransition(
   transitionId: string,
   caller: WorkflowCaller,
   input: UpdateWorkflowTransitionInput,
-): Promise<WorkflowTransition> {
+): Promise<WorkflowTransition & { servicePermittedCleared?: boolean }> {
   await assertWorkflowOwned(db, tenantId, workflowId, caller);
   await assertRuleStatesExist(db, tenantId, workflowId, input.conditions);
 
@@ -1173,35 +1322,73 @@ export async function updateWorkflowTransition(
     updates.requiresComment = input.requiresComment;
   if (input.requiresFields !== undefined)
     updates.requiresFields = input.requiresFields;
-  if (input.servicePermitted !== undefined) {
-    if (input.servicePermitted) {
-      const [existing] = await db
-        .select({
-          id: workflowTransitions.id,
-          fromState: workflowTransitions.fromState,
-          toState: workflowTransitions.toState,
-          label: workflowTransitions.label,
-        })
-        .from(workflowTransitions)
-        .where(
-          and(
-            eq(workflowTransitions.id, transitionId),
-            eq(workflowTransitions.workflowId, workflowId),
-            eq(workflowTransitions.tenantId, tenantId),
-          ),
-        )
-        .limit(1);
-      if (existing) {
+  if (input.outcome !== undefined) updates.outcome = input.outcome;
+
+  let servicePermittedCleared = false;
+  if (input.servicePermitted !== undefined || input.outcome !== undefined) {
+    // Lock workflow row so a flag save and an outcome save cannot interleave (spec T2).
+    await lockWorkflowForServicePermitted(db, tenantId, workflowId);
+    const [existing] = await db
+      .select({
+        id: workflowTransitions.id,
+        fromState: workflowTransitions.fromState,
+        toState: workflowTransitions.toState,
+        label: workflowTransitions.label,
+        servicePermitted: workflowTransitions.servicePermitted,
+        outcome: workflowTransitions.outcome,
+      })
+      .from(workflowTransitions)
+      .where(
+        and(
+          eq(workflowTransitions.id, transitionId),
+          eq(workflowTransitions.workflowId, workflowId),
+          eq(workflowTransitions.tenantId, tenantId),
+        ),
+      )
+      .limit(1);
+
+    if (existing) {
+      const nextOutcome =
+        input.outcome !== undefined
+          ? input.outcome
+          : ((existing.outcome as TransitionOutcome | null) ?? null);
+      const nextFlag = input.servicePermitted ?? existing.servicePermitted;
+
+      if (input.servicePermitted === true) {
+        // Explicit attempt to set servicePermitted=true (including combined save with a deciding outcome): 422.
         await assertServicePermittedValid(db, tenantId, workflowId, [
           {
-            ...existing,
+            id: existing.id,
+            fromState: existing.fromState,
+            toState: existing.toState,
             label: input.label ?? existing.label,
             servicePermitted: true,
+            outcome: nextOutcome,
           },
         ]);
+        updates.servicePermitted = true;
+      } else if (input.servicePermitted === false) {
+        updates.servicePermitted = false;
+      } else if (
+        existing.servicePermitted &&
+        nextFlag &&
+        input.outcome !== undefined
+      ) {
+        // R6: saving a deciding outcome on an already-flagged transition without touching the flag
+        // clears the flag in the same save, recording when and by whom.
+        const terminalSet = await loadTerminalStates(db, tenantId, workflowId);
+        if (
+          isTransitionDeciding(nextOutcome, terminalSet.has(existing.toState))
+        ) {
+          updates.servicePermitted = false;
+          updates.servicePermittedClearedAt = new Date();
+          updates.servicePermittedClearedBy = caller.userId;
+          servicePermittedCleared = true;
+        }
       }
+    } else if (input.servicePermitted !== undefined) {
+      updates.servicePermitted = input.servicePermitted;
     }
-    updates.servicePermitted = input.servicePermitted;
   }
 
   const [row] = await db
@@ -1219,11 +1406,15 @@ export async function updateWorkflowTransition(
   if (!row)
     throw new WorkflowError("WORKFLOW_TRANSITION_NOT_FOUND", { transitionId });
 
+  const terminalStates = await loadTerminalStates(db, tenantId, workflowId);
   logger.info(
-    { tenantId, workflowId, transitionId },
+    { tenantId, workflowId, transitionId, servicePermittedCleared },
     "Workflow transition updated",
   );
-  return rowToTransition(row);
+  return {
+    ...rowToTransition(row, terminalStates),
+    ...(servicePermittedCleared ? { servicePermittedCleared: true } : {}),
+  };
 }
 
 export async function deleteWorkflowTransition(

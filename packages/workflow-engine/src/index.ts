@@ -37,12 +37,23 @@ export {
   assertStateNotNamedByRule,
   assertStatesNotOccupied,
   assertServicePermittedValid,
+  listServicePermittedTransitions,
+  type ServicePermittedTransitionItem,
 } from "./workflow-crud.js";
 export {
   findServicePermittedTerminal,
+  findServicePermittedInvalid,
   throwServicePermittedTerminal,
+  throwServicePermittedDeciding,
   type ServicePermittedCandidate,
 } from "./service-permitted.js";
+export {
+  TRANSITION_OUTCOMES,
+  isTransitionOutcome,
+  isTransitionDeciding,
+  classifyStateChangeByTransitions,
+  type TransitionOutcome,
+} from "./transition-outcome.js";
 export {
   hasEntityReadAccess,
   explicitAccessListUserIds,

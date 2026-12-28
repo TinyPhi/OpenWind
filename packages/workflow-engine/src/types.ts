@@ -1,3 +1,5 @@
+import type { TransitionOutcome } from "./transition-outcome.js";
+
 export interface WorkflowDefinition {
   id: string;
   tenantId: string | null;
@@ -51,6 +53,10 @@ export interface WorkflowTransition {
   requiresComment: boolean;
   requiresFields: string[];
   servicePermitted: boolean;
+  outcome: TransitionOutcome | null;
+  deciding: boolean;
+  servicePermittedClearedAt?: Date | null | undefined;
+  servicePermittedClearedBy?: string | null | undefined;
   sortOrder: number;
 }
 
@@ -274,6 +280,7 @@ export type CreateWorkflowTransitionInput = {
   requiresComment?: boolean | undefined;
   requiresFields?: string[] | undefined;
   servicePermitted?: boolean | undefined;
+  outcome?: TransitionOutcome | null | undefined;
 };
 
 export type UpdateWorkflowTransitionInput = {
@@ -283,6 +290,7 @@ export type UpdateWorkflowTransitionInput = {
   requiresComment?: boolean | undefined;
   requiresFields?: string[] | undefined;
   servicePermitted?: boolean | undefined;
+  outcome?: TransitionOutcome | null | undefined;
 };
 
 // Domain event written to outbox on successful transition
@@ -303,6 +311,8 @@ export interface WorkflowTransitionedEvent {
   // the async worker path and the sync in-process automation path can agree
   // on which transition this is, for exactly-once rule execution (#143).
   transitionEventId?: string;
+  /** Transition outcomes (#1592, R2): declared outcome when the transition ran, if any. */
+  outcome?: TransitionOutcome;
 }
 
 // Domain event written to outbox when an SLA timer breaches.

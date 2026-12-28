@@ -20,11 +20,12 @@ import {
   withTenantContext,
   apiKeys,
   registeredServices,
+  entityInstances,
   isUniqueViolation,
   isCheckViolation,
 } from "@platform/db";
 import { writeAuditEntry } from "@platform/audit";
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { factory } from "./factory.js";
 import { scopeCeilingError } from "./scope-ceiling.js";
 
@@ -602,12 +603,33 @@ export const createApiKeyHandler = factory.createHandlers(
             }
             let newService;
             try {
+              // If claiming a released sourceSlug that already has closed work
+              // items, stamp the DB-clock transfer cutoff so pre-claim closed
+              // items stay read-only to the new service (D3 / R2).
+              let hasPriorClosedItems = false;
+              if (sourceSlug !== undefined) {
+                const [closedItem] = await tx
+                  .select({ id: entityInstances.id })
+                  .from(entityInstances)
+                  .where(
+                    and(
+                      eq(entityInstances.tenantId, tenantId),
+                      eq(entityInstances.sourceSystem, sourceSlug),
+                      isNotNull(entityInstances.closedAt),
+                    ),
+                  )
+                  .limit(1);
+                hasPriorClosedItems = Boolean(closedItem);
+              }
               [newService] = await tx
                 .insert(registeredServices)
                 .values({
                   tenantId,
                   name: serviceName,
                   sourceSlug: sourceSlug ?? null,
+                  ...(hasPriorClosedItems
+                    ? { sourceSlugTransferredAt: sql`now()` }
+                    : {}),
                   contactEmail: serviceContactEmail,
                   status: "active",
                   createdBy: userId,

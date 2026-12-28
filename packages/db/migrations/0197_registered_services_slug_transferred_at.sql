@@ -1,7 +1,7 @@
 -- analytics: excluded (source_slug_transferred_at is service registry metadata, no business data)
 --
 -- ============================================================
--- Migration: 0196_registered_services_slug_transferred_at
+-- Migration: 0197_registered_services_slug_transferred_at
 -- Integration contract T3, Slice C (docs/specs/integration-contract.md D3, R2):
 -- records when a registered service received its source_slug via admin transfer.
 -- Work items with closed_at <= source_slug_transferred_at are read-only to the

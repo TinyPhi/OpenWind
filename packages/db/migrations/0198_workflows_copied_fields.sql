@@ -1,7 +1,7 @@
 -- analytics: excluded (copied_fields is workflow integration configuration, no business data)
 --
 -- ============================================================
--- Migration: 0197_workflows_copied_fields
+-- Migration: 0198_workflows_copied_fields
 -- Integration contract T4 (docs/specs/integration-contract.md D2, R3, V2):
 -- declares which entity_fields keys are source-owned copied fields on a workflow.
 -- Copied fields are writable only by the owning source service and read-only to
@@ -63,6 +63,7 @@ ALTER TABLE admin_audit_log ADD CONSTRAINT audit_log_action_check CHECK (
         'workflow.transition_service_permitted_updated',
         'pack.owner_reassigned',
         'data_register.entry_written', 'data_register.entry_retired',
+        'workflow.transition_outcome_updated',
         'workflow.copied_fields_updated', 'source.updated', 'source.revision_reset'
     ])
 ) NOT VALID;

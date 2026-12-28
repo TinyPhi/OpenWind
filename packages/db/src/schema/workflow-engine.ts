@@ -49,7 +49,7 @@ export const workflows = pgTable(
       .default(false)
       .notNull(),
     /**
-     * Integration contract D2 / R3 / V2 (migration 0197) — declared list of field names
+     * Integration contract D2 / R3 / V2 (migration 0198) — declared list of field names
      * copied from and owned by the source system (read-only in OpenWind).
      */
     copiedFields: text("copied_fields").array().default([]).notNull(),
@@ -110,8 +110,18 @@ export const workflowTransitions = pgTable(
     requiresComment: boolean("requires_comment").default(false).notNull(),
     requiresFields: text("requires_fields").array().default([]).notNull(),
     /** Integration contract D9: a service actor may make only a transition marked true.
-     * Never true on a transition into a terminal state (V6). */
+     * Never true on a transition into a terminal state (V6) or with a deciding outcome (R6). */
     servicePermitted: boolean("service_permitted").default(false).notNull(),
+    /** Transition outcomes (#1592, migration 0194): fixed platform set or null. */
+    outcome: text("outcome", {
+      enum: ["approved", "returned", "rejected", "cancelled", "completed"],
+    }),
+    /** Set when R6 automatically clears servicePermitted because a deciding outcome was saved. */
+    servicePermittedClearedAt: timestamp("service_permitted_cleared_at", {
+      withTimezone: true,
+    }),
+    /** User id of the admin whose save cleared servicePermitted (redacted on user erasure). */
+    servicePermittedClearedBy: text("service_permitted_cleared_by"),
     /** Monotonically increasing per-row insertion order (global sequence) — lets the
      * Actions tab list transitions in creation order instead of by (random) id. */
     sortOrder: integer("sort_order").generatedAlwaysAsIdentity().notNull(),

@@ -286,6 +286,46 @@ export function auditTransitionsRemoved(
   return auditTransitions(tx, input, "workflow.transition_removed");
 }
 
+export interface TransitionOutcomeChange {
+  transitionId: string;
+  fromState: string;
+  toState: string;
+  before: string | null;
+  after: string | null;
+}
+
+export async function auditTransitionOutcomeChanges(
+  tx: AuditDb,
+  input: Actor & {
+    workflowId: string;
+    changes: readonly TransitionOutcomeChange[];
+  },
+): Promise<void> {
+  const changed = input.changes.filter((ch) => ch.before !== ch.after);
+  if (changed.length === 0) return;
+  await writeAuditEntry(tx, {
+    tenantId: input.tenantId,
+    actorId: input.actorId,
+    actorType: "user",
+    resourceType: "workflow",
+    resourceId: input.workflowId,
+    action: "workflow.transition_outcome_updated",
+    beforeSnapshot: Object.fromEntries(
+      changed.map((ch) => [ch.transitionId, { outcome: ch.before }]),
+    ),
+    afterSnapshot: Object.fromEntries(
+      changed.map((ch) => [ch.transitionId, { outcome: ch.after }]),
+    ),
+    metadata: {
+      transitions: changed.map((ch) => ({
+        transitionId: ch.transitionId,
+        fromState: ch.fromState,
+        toState: ch.toState,
+      })),
+    },
+  });
+}
+
 export interface FieldDefinition {
   id: string;
   name: string;

@@ -60,7 +60,7 @@ source_system, external_ref)`.
     **Slug lifecycle & D3 access precedence:** `PATCH /api-keys/services/:id` can set `sourceSlug`
     when currently empty (`409 SOURCE_SLUG_TAKEN` on collision). `POST /api-keys/services/:id/release-slug`
     releases a slug only when zero open, non-deleted work items exist. Transfers stamp
-    `source_slug_transferred_at` (migration `0196`); items with `closed_at <= source_slug_transferred_at`
+    `source_slug_transferred_at` (migration `0197`); items with `closed_at <= source_slug_transferred_at`
     are read-only to the successor (`403 SOURCE_TRANSFERRED_READ_ONLY` on transitions and by-id source
     updates, skipped on by-key updates). All third-party routes, `hasEntityAccess`,
     `hasTransitionAccess`, and service actor guards (`actor_is_creator` / `actor_not_creator`) use
@@ -74,7 +74,7 @@ source_system, external_ref)`.
     way. Items already closed when `0192` ran have `closed_at` set to their last `updated_at`: an
     approximate close time, not an exact one, for anything closed before 2026-12-26.
   - **Copied fields (integration contract T4, #1601)**: workflows declare `copied_fields` (migration
-    `0197`, editable by human tenant admins via `PATCH /workflows/:id`, validated against
+    `0198`, editable by human tenant admins via `PATCH /workflows/:id`, validated against
     `entity_fields`, audited). `summary` on create and source update accepts only declared keys,
     capped at 4000 serialized characters per value and 16 KB total UTF-8 bytes. Copied fields are
     read-only in OpenWind: internal API/UI writes and `set_field` automation actions are rejected
@@ -85,7 +85,7 @@ source_system, external_ref)`.
     requires `entity:ticket:transition`). Higher `sourceRevision` applies and writes a timeline
     entry attributed to `service:<id>`. Lower or equal-with-same-version returns
     `{ applied: false, reason: "older_revision" | "same_revision" }` and increments
-    `ignored_source_updates_count` (migration `0198`). Same revision with different `sourceVersion`
+    `ignored_source_updates_count` (migration `0199`). Same revision with different `sourceVersion`
     returns `409 SOURCE_REVISION_CONFLICT` and increments `revision_conflict_count`. Human tenant
     admins can reset a runaway revision to `1` via `POST /entities/:id/reset-source-revision` (audited).
   - **Third-party caller behavior**: `POST /api/v1/tickets` requires `Idempotency-Key` for
