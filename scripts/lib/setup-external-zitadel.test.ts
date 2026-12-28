@@ -1,0 +1,340 @@
+/**
+ * Runs the real setup.sh and scripts/setup.ps1 in a temporary copy, with a fake `docker` first on
+ * PATH that records its calls. DOCKER_HOST points at a closed port, so even a real docker that got
+ * called by mistake could not reach an engine.
+ *
+ * setup.ps1 is the Windows entry point (setup.bat calls Windows PowerShell), so its half runs on
+ * Windows only and is reported as skipped on the Linux CI.
+ */
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join, resolve } from "node:path";
+import { afterEach, beforeEach, describe, it } from "node:test";
+
+const ROOT = resolve(import.meta.dirname, "..", "..");
+const URL = "https://my-instance.zitadel.cloud";
+const TOKEN = "not-a-real-token-only-for-this-test";
+const EXTERNAL = {
+  ZITADEL_DEPLOYMENT: "external",
+  ZITADEL_URL: URL,
+  ZITADEL_SETUP_PAT: TOKEN,
+};
+const DEMO_LOGIN = /owAdmin \/ /;
+const ADMIN_LOGIN = /owZitadelAdmin@/;
+
+// Records what docker was asked, and writes the token file the real PAT generator would write.
+const FAKE_DOCKER = `
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+const args = process.argv.slice(2);
+const { FAKE_DOCKER_LOG: log, FAKE_NETWORK_EXISTS: network, ...env } = process.env;
+appendFileSync(log, JSON.stringify({
+  args,
+  project: env.COMPOSE_PROJECT_NAME ?? "",
+  zitadelUrl: env.ZITADEL_URL ?? "",
+  deployment: env.ZITADEL_DEPLOYMENT ?? "",
+  demoUsers: env.BOOTSTRAP_DEMO_USERS ?? "",
+  token: env.ZITADEL_SETUP_PAT ?? "",
+}) + "\\n");
+if (args.includes("ow-zita-setup")) writeFileSync("output/pat.txt", "generated-local-pat");
+if (args[0] === "volume" && args[1] === "inspect") process.exit(1);
+if (args[0] === "network" && args[1] === "inspect") process.exit(network ? 0 : 1);
+`;
+
+interface DockerCall {
+  args: string[];
+  project: string;
+  zitadelUrl: string;
+  deployment: string;
+  demoUsers: string;
+  token: string;
+}
+
+interface Result {
+  status: number | null;
+  out: string;
+  calls: DockerCall[];
+  /** Each call's arguments as one line. */
+  lines: string[];
+}
+
+let parent = "";
+let checkout = "";
+
+function setup(command: string[], settings: Record<string, string>): Result {
+  const log = join(parent, "docker.log");
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    // Settings of the machine running the test must not leak in. Windows calls PATH "Path".
+    if (
+      !/^(ZITADEL_|BOOTSTRAP_|COMPOSE_|DOCKER_|APP_URL$|ADMIN_UI_|PATH$)/i.test(
+        key,
+      )
+    )
+      env[key] = value;
+  }
+  const run = spawnSync(command[0] ?? "", command.slice(1), {
+    cwd: checkout,
+    encoding: "utf8",
+    env: {
+      ...env,
+      PATH: `${join(parent, "bin")}${delimiter}${process.env["PATH"] ?? ""}`,
+      DOCKER_HOST: "tcp://127.0.0.1:1",
+      FAKE_DOCKER_LOG: log,
+      ...settings,
+    },
+  });
+  const calls = existsSync(log)
+    ? readFileSync(log, "utf8")
+        .trim()
+        .split("\n")
+        // The fake docker above writes exactly this shape.
+        .map((line) => JSON.parse(line) as DockerCall)
+    : [];
+  return {
+    status: run.status,
+    out: `${run.stdout}${run.stderr}`,
+    calls,
+    lines: calls.map((c) => c.args.join(" ")),
+  };
+}
+
+function writeEnvLocal(...lines: string[]): void {
+  writeFileSync(join(checkout, ".env.local"), `${lines.join("\n")}\n`);
+}
+
+function bootstrapCall(result: Result): DockerCall {
+  const call = result.calls.find((c) => c.args.includes("bootstrap"));
+  assert.ok(call, result.out);
+  return call;
+}
+
+beforeEach(() => {
+  parent = mkdtempSync(join(tmpdir(), "setup-zitadel-"));
+  checkout = join(parent, "openwind");
+  mkdirSync(join(checkout, "scripts"), { recursive: true });
+  for (const file of [
+    "setup.sh",
+    "scripts/setup.ps1",
+    "scripts/zitadel-compose-template.yml",
+  ])
+    copyFileSync(join(ROOT, file), join(checkout, file));
+  writeFileSync(
+    join(checkout, ".env.example"),
+    "ZITADEL_URL=http://localhost:8080\nZITADEL_KEY_JSON=\n",
+  );
+
+  const bin = join(parent, "bin");
+  mkdirSync(bin);
+  const fake = join(bin, "fake-docker.mjs");
+  writeFileSync(fake, FAKE_DOCKER);
+  const node = process.execPath.replaceAll("\\", "/");
+  writeFileSync(
+    join(bin, "docker"),
+    `#!/usr/bin/env bash\nexec "${node}" "${fake.replaceAll("\\", "/")}" "$@"\n`,
+  );
+  chmodSync(join(bin, "docker"), 0o755);
+  writeFileSync(
+    join(bin, "docker.cmd"),
+    `@"${process.execPath}" "${fake}" %*\r\n`,
+  );
+});
+
+afterEach(() => {
+  rmSync(parent, { recursive: true, force: true });
+});
+
+const SCRIPTS: Array<{
+  name: string;
+  command: string[];
+  skip: false | string;
+}> = [
+  { name: "setup.sh", command: ["bash", "setup.sh"], skip: false },
+  {
+    name: "scripts/setup.ps1",
+    command: [
+      "powershell",
+      "-NoProfile",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      "scripts/setup.ps1",
+    ],
+    skip: process.platform === "win32" ? false : "needs Windows PowerShell",
+  },
+];
+
+for (const { name, command, skip } of SCRIPTS) {
+  const run = (settings: Record<string, string> = {}): Result =>
+    setup(command, settings);
+
+  describe(name, { skip }, () => {
+    it("starts the local Zitadel and prints its logins by default", () => {
+      const result = run();
+      assert.equal(result.status, 0, result.out);
+      assert.equal(result.lines[1], "compose up -d");
+      assert.match(result.lines[2] ?? "", /ow-zita-setup$/);
+      assert.deepEqual(bootstrapCall(result).args, [
+        ..."compose --profile bootstrap run --build -e".split(" "),
+        "ZITADEL_SETUP_PAT=generated-local-pat",
+        "--rm",
+        "bootstrap",
+      ]);
+      assert.ok(existsSync(join(parent, "zitadel", "docker-compose.yml")));
+      assert.match(
+        readFileSync(join(checkout, ".env.local"), "utf8"),
+        /^ZITADEL_MASTERKEY=.{32}$/m,
+      );
+      assert.match(result.out, /Zitadel: {3}http:\/\/localhost:8080/);
+      assert.match(result.out, ADMIN_LOGIN);
+      assert.match(result.out, DEMO_LOGIN);
+    });
+
+    it("treats an empty ZITADEL_DEPLOYMENT as local", () => {
+      const result = run({ ZITADEL_DEPLOYMENT: "" });
+      assert.equal(result.status, 0, result.out);
+      assert.equal(result.lines[1], "compose up -d");
+    });
+
+    it("hides the demo logins for a local Zitadel without demo users", () => {
+      const result = run({ BOOTSTRAP_DEMO_USERS: "false" });
+      assert.equal(result.status, 0, result.out);
+      assert.equal(bootstrapCall(result).demoUsers, "false");
+      assert.ok(bootstrapCall(result).args.includes("BOOTSTRAP_DEMO_USERS"));
+      assert.match(result.out, ADMIN_LOGIN);
+      assert.doesNotMatch(result.out, DEMO_LOGIN);
+    });
+
+    it("runs bootstrap against an external Zitadel without touching a local one", () => {
+      const result = run({ ...EXTERNAL, ZITADEL_URL: `${URL}/` });
+      assert.equal(result.status, 0, result.out);
+      // Labelled as the local Zitadel's own, so a later switch to local can start with it.
+      const zitadelProject = result.calls
+        .find((c) => c.args[0] === "compose")
+        ?.project.replace(/^openwind-/, "zitadel-");
+      // The complete list: no volume command, no plain `up`, no PAT generator.
+      assert.deepEqual(result.lines, [
+        "network inspect openwind_zitadel",
+        `network create --label com.docker.compose.network=openwind_zitadel --label com.docker.compose.project=${zitadelProject} openwind_zitadel`,
+        "compose up -d postgres pgbouncer redis",
+        "compose --profile bootstrap run --build -e ZITADEL_DEPLOYMENT -e ZITADEL_URL -e ZITADEL_SETUP_PAT --rm bootstrap",
+        "compose up -d --force-recreate ow-backend ow-frontend",
+      ]);
+      const composeCalls = result.calls.filter((c) => c.args[0] === "compose");
+      for (const call of composeCalls) {
+        assert.equal(call.zitadelUrl, URL);
+        assert.match(call.project, /^openwind-/);
+      }
+      assert.equal(existsSync(join(parent, "zitadel")), false);
+      assert.doesNotMatch(
+        readFileSync(join(checkout, ".env.local"), "utf8"),
+        /MASTERKEY|ADMIN_PASSWORD/,
+      );
+      assert.ok(result.out.includes(`Zitadel:   ${URL}`), result.out);
+      assert.doesNotMatch(result.out, ADMIN_LOGIN);
+      assert.doesNotMatch(result.out, DEMO_LOGIN);
+      assert.match(result.out, /"admin" role on the OpenWind project/);
+    });
+
+    it("gives the token to bootstrap only, never in output, arguments or files", () => {
+      const result = run(EXTERNAL);
+      assert.equal(result.status, 0, result.out);
+      assert.equal(bootstrapCall(result).token, TOKEN);
+      assert.equal(result.calls.at(-1)?.token, "");
+      assert.ok(!result.out.includes(TOKEN));
+      assert.ok(!result.lines.join("\n").includes(TOKEN));
+      assert.ok(
+        !readFileSync(join(checkout, ".env.local"), "utf8").includes(TOKEN),
+      );
+    });
+
+    it("keeps an existing Docker network", () => {
+      const result = run({ ...EXTERNAL, FAKE_NETWORK_EXISTS: "1" });
+      assert.equal(result.status, 0, result.out);
+      assert.ok(!result.lines.some((l) => l.startsWith("network create")));
+    });
+
+    it("prints the demo logins for an external Zitadel when they are enabled", () => {
+      const result = run({ ...EXTERNAL, BOOTSTRAP_DEMO_USERS: "true" });
+      assert.equal(result.status, 0, result.out);
+      assert.equal(bootstrapCall(result).demoUsers, "true");
+      assert.match(result.out, DEMO_LOGIN);
+      assert.doesNotMatch(result.out, ADMIN_LOGIN);
+    });
+
+    it("reads the settings from .env.local and needs no token once the key is saved", () => {
+      writeEnvLocal(
+        "ZITADEL_DEPLOYMENT=external",
+        `ZITADEL_URL="${URL}"`,
+        "ZITADEL_KEY_JSON=c2F2ZWQ=",
+      );
+      const result = run();
+      assert.equal(result.status, 0, result.out);
+      const call = bootstrapCall(result);
+      assert.equal(call.zitadelUrl, URL);
+      assert.ok(!call.args.includes("ZITADEL_SETUP_PAT"));
+    });
+
+    it("lets the environment win over .env.local", () => {
+      writeEnvLocal("ZITADEL_DEPLOYMENT=external", `ZITADEL_URL=${URL}`);
+      const result = run({ ZITADEL_DEPLOYMENT: "local" });
+      assert.equal(result.status, 0, result.out);
+      assert.equal(result.lines[1], "compose up -d");
+      assert.equal(bootstrapCall(result).deployment, "local");
+    });
+
+    const refused: Array<[string, Record<string, string>, RegExp]> = [
+      [
+        "an unknown ZITADEL_DEPLOYMENT",
+        { ZITADEL_DEPLOYMENT: "cloud" },
+        /ZITADEL_DEPLOYMENT must be/,
+      ],
+      [
+        "an unknown BOOTSTRAP_DEMO_USERS",
+        { BOOTSTRAP_DEMO_USERS: "yes" },
+        /BOOTSTRAP_DEMO_USERS must be/,
+      ],
+      ["a missing URL", { ...EXTERNAL, ZITADEL_URL: "" }, /needs ZITADEL_URL/],
+      [
+        "an http:// URL",
+        { ...EXTERNAL, ZITADEL_URL: "http://my-instance.zitadel.cloud" },
+        /ZITADEL_URL must be an https/,
+      ],
+      [
+        "a URL without a host",
+        { ...EXTERNAL, ZITADEL_URL: "https://" },
+        /ZITADEL_URL must be an https/,
+      ],
+      [
+        "a URL with a path",
+        { ...EXTERNAL, ZITADEL_URL: `${URL}/ui/console` },
+        /ZITADEL_URL must be an https/,
+      ],
+      [
+        "a first external run without a token",
+        { ...EXTERNAL, ZITADEL_SETUP_PAT: "" },
+        /needs ZITADEL_SETUP_PAT/,
+      ],
+    ];
+    for (const [what, settings, message] of refused) {
+      it(`stops before any docker call for ${what}`, () => {
+        const result = run(settings);
+        assert.equal(result.status, 1, result.out);
+        assert.match(result.out, message);
+        assert.deepEqual(result.lines, []);
+        assert.equal(existsSync(join(parent, "zitadel")), false);
+        assert.equal(existsSync(join(checkout, ".env.local")), false);
+      });
+    }
+  });
+}

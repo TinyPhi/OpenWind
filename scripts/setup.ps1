@@ -1,6 +1,13 @@
 # setup.ps1 -- Full OpenWind setup orchestrator (called by setup.bat)
 # Creates ../zitadel/ at runtime, pulls the official Zitadel image, generates a
 # PAT, then runs the OpenWind bootstrap -- all in one shot.
+#
+# To use a Zitadel that already runs elsewhere (for example Zitadel Cloud), set these in the
+# environment or in .env.local (the environment wins). No Zitadel container is started then:
+#   ZITADEL_DEPLOYMENT=external
+#   ZITADEL_URL=https://<your instance>
+#   ZITADEL_SETUP_PAT=<service user token>   first run only
+#   BOOTSTRAP_DEMO_USERS=true                optional; external creates no demo users by default
 
 param()
 $ErrorActionPreference = 'Stop'
@@ -44,6 +51,73 @@ function Get-EnvLocalValue($key) {
     return ($line.Line -split '=', 2)[1]
 }
 
+# A setting from .env.local: last line wins, surrounding spaces and quotes removed.
+function Get-EnvLocalSetting($key) {
+    if (-not (Test-Path $envLocal)) { return '' }
+    $line = Select-String -Path $envLocal -Pattern "^$key=" -CaseSensitive | Select-Object -Last 1
+    if (-not $line) { return '' }
+    return ConvertTo-Setting (($line.Line -split '=', 2)[1])
+}
+
+function ConvertTo-Setting($raw) {
+    $value = "$raw".Trim()
+    if ($value -match '^"(.*)"$' -or $value -match "^'(.*)'$") { $value = $Matches[1] }
+    return $value
+}
+
+# A setting from the environment, else from .env.local; empty counts as unset.
+function Get-Setting($key) {
+    $value = ConvertTo-Setting ([Environment]::GetEnvironmentVariable($key))
+    if ($value) { return $value }
+    return Get-EnvLocalSetting $key
+}
+
+# -- Which Zitadel: the local one (default) or an existing external one --------
+# Checked before anything else, so a wrong value stops with nothing created or started.
+$deploymentSetting = Get-Setting 'ZITADEL_DEPLOYMENT'
+$demoUsersSetting  = Get-Setting 'BOOTSTRAP_DEMO_USERS'
+$zitadelMode = if ($deploymentSetting) { $deploymentSetting } else { 'local' }
+if ($zitadelMode -cnotin 'local', 'external') {
+    Fail "ZITADEL_DEPLOYMENT must be 'local' or 'external' (empty means local)."
+}
+$demoUsers = if ($demoUsersSetting) { $demoUsersSetting } elseif ($zitadelMode -eq 'local') { 'true' } else { 'false' }
+if ($demoUsers -cnotin 'true', 'false') { Fail "BOOTSTRAP_DEMO_USERS must be 'true' or 'false'." }
+
+# Passed to the bootstrap container only when set, so a value from the environment reaches it and
+# an unset one never hides the value in .env.local.
+$bootstrapEnv = @()
+if ($deploymentSetting) {
+    $env:ZITADEL_DEPLOYMENT = $deploymentSetting
+    $bootstrapEnv += '-e', 'ZITADEL_DEPLOYMENT'
+}
+if ($demoUsersSetting) {
+    $env:BOOTSTRAP_DEMO_USERS = $demoUsersSetting
+    $bootstrapEnv += '-e', 'BOOTSTRAP_DEMO_USERS'
+}
+
+if ($zitadelMode -eq 'external') {
+    $externalUrl = Get-Setting 'ZITADEL_URL'
+    if (-not $externalUrl) {
+        Fail "ZITADEL_DEPLOYMENT=external needs ZITADEL_URL, the https:// address of your Zitadel."
+    }
+    if ($externalUrl -cnotmatch '^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?/?$') {
+        Fail "ZITADEL_URL must be an https:// address with a host and no path, for example https://my-instance.zitadel.cloud"
+    }
+    # Set in the environment because docker-compose.yml builds the backend's Zitadel endpoints from it.
+    $env:ZITADEL_URL = $externalUrl.TrimEnd('/')
+    $bootstrapEnv += '-e', 'ZITADEL_URL'
+
+    # Handed to docker by name only, so the token is never on a command line.
+    $setupPat = Get-Setting 'ZITADEL_SETUP_PAT'
+    if ($setupPat) {
+        $env:ZITADEL_SETUP_PAT = $setupPat
+        $bootstrapEnv += '-e', 'ZITADEL_SETUP_PAT'
+    } elseif (-not (Get-EnvLocalSetting 'ZITADEL_KEY_JSON')) {
+        Fail "The first run against an external Zitadel needs ZITADEL_SETUP_PAT, a service user's token."
+    }
+    $setupPat = ''
+}
+
 Write-Host ""
 Write-Host "  =============================================" -ForegroundColor Cyan
 Write-Host "   OpenWind Setup" -ForegroundColor Cyan
@@ -63,8 +137,36 @@ if ($env:ZITADEL_EXTERNALSECURE -eq 'true') {
 } else {
     $zitadelBrowserUrl = "http://localhost:$($env:ZITADEL_HOST_PORT)"
 }
+if ($zitadelMode -eq 'external') { $zitadelBrowserUrl = $env:ZITADEL_URL }
 $adminUiPort = if ($env:ADMIN_UI_HOST_PORT) { $env:ADMIN_UI_HOST_PORT } else { '3001' }
 $openwindUrl = if ($env:APP_URL) { $env:APP_URL } else { "http://localhost:$adminUiPort" }
+
+if ($zitadelMode -eq 'external') {
+    Banner "Step 1/4  Using the existing Zitadel at $($env:ZITADEL_URL)"
+    Ok "No local Zitadel is created or started"
+
+    Banner "Step 2/4  Preparing the Docker network"
+    Set-Location $owDir
+    $env:COMPOSE_PROJECT_NAME = $owProjectName
+    # docker-compose.yml declares this network external; normally the local Zitadel creates it.
+    # Relaxed error handling for the same reason as the volume check below.
+    $prevEAP = $ErrorActionPreference
+    $ErrorActionPreference = 'SilentlyContinue'
+    docker network inspect openwind_zitadel *> $null
+    $networkExists = ($LASTEXITCODE -eq 0)
+    $ErrorActionPreference = $prevEAP
+    if ($networkExists) {
+        Info "Network openwind_zitadel already exists"
+    } else {
+        # Labelled as the local Zitadel's own network: Compose refuses one without these labels, which would
+        # block a later switch back to ZITADEL_DEPLOYMENT=local.
+        docker network create --label com.docker.compose.network=openwind_zitadel --label "com.docker.compose.project=$zitaProjectName" openwind_zitadel | Out-Null
+        if ($LASTEXITCODE -ne 0) { Fail "Could not create the Docker network openwind_zitadel" }
+        Ok "Created the Docker network openwind_zitadel"
+    }
+    Write-Host ""
+} else {
+# The local path, down to the matching brace before step 3, keeps its original indentation.
 
 # ── Generated secrets (one-time, not persisted unless re-run) ────────────────
 # If .env.local already has these (re-run scenario), reuse them so Zitadel's
@@ -153,10 +255,16 @@ if ([string]::IsNullOrEmpty($pat)) { Fail "PAT file is empty" }
 Remove-Item $patFile -Force
 Ok "PAT received (in memory -- not stored on disk)"
 Write-Host ""
+$bootstrapEnv = @('-e', "ZITADEL_SETUP_PAT=$pat") + $bootstrapEnv
+}
 
 # Step 3 -- Run OpenWind bootstrap
 Banner "Step 3/4  Running OpenWind bootstrap"
-Info "(Migrations, seed data, Zitadel OIDC config, demo users)"
+if ($demoUsers -eq 'true') {
+    Info "(Migrations, seed data, Zitadel OIDC config, demo users)"
+} else {
+    Info "(Migrations, seed data, Zitadel OIDC config)"
+}
 Write-Host ""
 
 if (-not (Test-Path '.env.local' -PathType Leaf)) {
@@ -169,17 +277,19 @@ if (-not (Test-Path '.env.local' -PathType Leaf)) {
 }
 
 # Persist generated secrets for re-run idempotency (values already set above if re-run)
-if (-not (Get-EnvLocalValue 'ZITADEL_MASTERKEY')) {
+if ($zitadelMode -eq 'local' -and -not (Get-EnvLocalValue 'ZITADEL_MASTERKEY')) {
     Add-Content -Path '.env.local' -Value "`nZITADEL_MASTERKEY=$zitadelMasterkey`nZITADEL_ADMIN_PASSWORD=$zitadelAdminPassword"
 }
 
 docker compose up -d postgres pgbouncer redis
 if ($LASTEXITCODE -ne 0) { Fail "Failed to start infrastructure containers" }
 
-docker compose --profile bootstrap run --build -e "ZITADEL_SETUP_PAT=$pat" --rm bootstrap
+docker compose --profile bootstrap run --build @bootstrapEnv --rm bootstrap
 if ($LASTEXITCODE -ne 0) { Fail "Bootstrap failed -- check the output above" }
 
 $pat = ''
+$bootstrapEnv = @()
+$env:ZITADEL_SETUP_PAT = $null
 
 # Step 4 -- Start app containers
 Banner "Step 4/4  Starting app containers"
@@ -200,13 +310,29 @@ Write-Host "   OpenWind:  $openwindUrl" -ForegroundColor White
 Write-Host "   Zitadel:   $zitadelBrowserUrl" -ForegroundColor White
 Write-Host "  =============================================" -ForegroundColor Green
 Write-Host ""
-Write-Host "   Zitadel admin (identity provider console):" -ForegroundColor White
-Write-Host "     owZitadelAdmin@openwind.local / $zitadelAdminPassword" -ForegroundColor White
-Write-Host ""
+if ($zitadelMode -eq 'local') {
+    Write-Host "   Zitadel admin (identity provider console):" -ForegroundColor White
+    Write-Host "     owZitadelAdmin@openwind.local / $zitadelAdminPassword" -ForegroundColor White
+    Write-Host ""
+}
 Write-Host "   OpenWind app:" -ForegroundColor White
-Write-Host "     owAdmin / OpenWind1234!   (admin)" -ForegroundColor White
-Write-Host "     owUser  / OpenWind1234!   (user)" -ForegroundColor White
+if ($demoUsers -eq 'true') {
+    Write-Host "     owAdmin / OpenWind1234!   (admin)" -ForegroundColor White
+    Write-Host "     owUser  / OpenWind1234!   (user)" -ForegroundColor White
+} else {
+    Write-Host "     No demo users were created. Create a user in Zitadel and grant it" -ForegroundColor White
+    Write-Host "     the `"admin`" role on the OpenWind project, then sign in." -ForegroundColor White
+}
 Write-Host ""
+if ($zitadelMode -eq 'external') {
+    Write-Host "   Before running 'docker compose ...' yourself, set ZITADEL_URL=$($env:ZITADEL_URL)" -ForegroundColor White
+    Write-Host "   in .env or in the shell: the backend's Zitadel address comes from there," -ForegroundColor White
+    Write-Host "   not from .env.local." -ForegroundColor White
+    if (Get-EnvLocalSetting 'ZITADEL_SETUP_PAT') {
+        Write-Host "   Remove ZITADEL_SETUP_PAT from .env.local: it was only needed for this run." -ForegroundColor White
+    }
+    Write-Host ""
+}
 Write-Host "   This checkout's Docker Compose project: $owProjectName" -ForegroundColor DarkGray
 Write-Host "   (isolated per checkout path -- safe to run alongside other clones." -ForegroundColor DarkGray
 Write-Host "    For ad-hoc 'docker compose ...' commands in a new terminal, run:" -ForegroundColor DarkGray

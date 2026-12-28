@@ -10,7 +10,7 @@
  *   5.  Dependencies — pnpm install
  *   6.  Database — migrate + base seed
  *   7.  Auth — Zitadel project, OIDC app, roles  (one manual PAT step)
- *   8.  Demo users — admin@openwind.local + user@openwind.local
+ *   8.  Demo users — admin@openwind.local + user@openwind.local (BOOTSTRAP_DEMO_USERS)
  *   9.  Templates — seed module registry so all templates appear on the Templates page
  *  10.  Summary — all URLs and credentials printed
  *
@@ -22,6 +22,9 @@
  * The Zitadel introspection client secret is generated once and then kept.
  * To replace it on purpose:
  *   pnpm bootstrap --rotate-introspection-secret
+ *
+ * An existing Zitadel, such as Zitadel Cloud, instead of the local one (docs/identity-options.md):
+ *   ZITADEL_DEPLOYMENT=external and ZITADEL_URL=https://...
  *
  * Production (NODE_ENV=production, ADR-023): .env.local is never written. Any
  * secret this run creates goes to a new 0600 JSON file named by
@@ -57,6 +60,13 @@ import {
   ensureIntrospectionApp,
   INTROSPECTION_APP_NAME,
 } from "./lib/zitadel-introspection-app.js";
+import {
+  ZitadelTargetError,
+  assertIssuer,
+  resolveZitadelTarget,
+  signInUris,
+  type ZitadelTarget,
+} from "./lib/zitadel-target.js";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -64,35 +74,6 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const ENV_FILE = join(ROOT, ".env.local");
 const ENV_EXAMPLE = join(ROOT, ".env.example");
 const IN_DOCKER = process.env["RUNNING_IN_DOCKER"] === "true";
-const _ZITADEL_EXTERNAL_DOMAIN =
-  process.env["ZITADEL_EXTERNAL_DOMAIN"] ?? "localhost";
-const _ZITADEL_HOST_PORT = process.env["ZITADEL_HOST_PORT"] ?? "8080";
-// ZITADEL_BASE is used for API calls from within the bootstrap container.
-// When IN_DOCKER, always connect via Docker service name (zitadel:8080) regardless
-// of the external domain — the httpPost/httpGet helpers set the Host header separately
-// so Zitadel's instance routing still works. This avoids routing through the public
-// internet when ExternalDomain is a real hostname (e.g. owzitadel.rokkalabs.com).
-const ZITADEL_BASE =
-  process.env["ZITADEL_BOOTSTRAP_URL"] ??
-  (IN_DOCKER
-    ? "http://zitadel:8080"
-    : `http://localhost:${_ZITADEL_HOST_PORT}`);
-// Health check always uses the internal container address — no Host header
-// routing needed, and it works regardless of EXTERNALSECURE setting.
-const ZITADEL_HEALTH_URL = IN_DOCKER
-  ? "http://zitadel:8080"
-  : `http://localhost:${_ZITADEL_HOST_PORT}`;
-// Browser-accessible URL — shown in PAT instructions and final summary.
-// When EXTERNALSECURE=true the subdomain is served over HTTPS by a reverse proxy
-// on the standard port (443) — no port suffix needed.
-const _ZITADEL_EXTERNAL_SECURE =
-  process.env["ZITADEL_EXTERNALSECURE"] === "true";
-const ZITADEL_BROWSER_URL =
-  _ZITADEL_EXTERNAL_DOMAIN !== "localhost"
-    ? _ZITADEL_EXTERNAL_SECURE
-      ? `https://${_ZITADEL_EXTERNAL_DOMAIN}`
-      : `http://${_ZITADEL_EXTERNAL_DOMAIN}:${_ZITADEL_HOST_PORT}`
-    : `http://localhost:${_ZITADEL_HOST_PORT}`;
 const TOTAL_STEPS = 10;
 const ROTATE_INTROSPECTION_SECRET = process.argv
   .slice(2)
@@ -287,9 +268,80 @@ function saveProducedVars(vars: Record<string, string>): void {
   }
 }
 
+// ── Which Zitadel ─────────────────────────────────────────────────────────────
+
+/** From the environment, or from .env.local when it is not set there (never in production). */
+function readSetting(key: string): string | undefined {
+  const fromEnv = process.env[key]?.trim();
+  if (fromEnv || process.env["NODE_ENV"] === "production") return fromEnv;
+  return readEnvLocal().get(key);
+}
+
+function resolveTarget(): ZitadelTarget {
+  try {
+    return resolveZitadelTarget(
+      {
+        ...process.env,
+        ZITADEL_DEPLOYMENT: readSetting("ZITADEL_DEPLOYMENT"),
+        ZITADEL_URL: readSetting("ZITADEL_URL"),
+        BOOTSTRAP_DEMO_USERS: readSetting("BOOTSTRAP_DEMO_USERS"),
+      },
+      IN_DOCKER,
+    );
+  } catch (e) {
+    if (e instanceof ZitadelTargetError) fail(e.message);
+    throw e;
+  }
+}
+
+const TARGET = resolveTarget();
+const EXTERNAL = TARGET.deployment === "external";
+const ZITADEL_BASE = TARGET.apiBase;
+// docker-compose.yml builds the backend's Zitadel addresses from the shell or .env, not from .env.local.
+if (EXTERNAL) process.env["ZITADEL_URL"] = TARGET.browserUrl;
+const ZITADEL_BROWSER_URL = TARGET.browserUrl;
+
+/** An external Zitadel is already up: a few tries, then stop. No credential is sent before this passes. */
+async function checkExternalZitadel(): Promise<void> {
+  for (let i = 1; i <= 5; i++) {
+    let text: string | null = null;
+    try {
+      const res = await zitadelHttp(
+        "GET",
+        TARGET.healthUrl,
+        TARGET.hostHeader,
+        {},
+      );
+      if (res.status === 200) text = res.text;
+    } catch {
+      // not reachable yet: tried again below
+    }
+    if (text !== null) {
+      let body: unknown = null;
+      try {
+        body = JSON.parse(text);
+      } catch {
+        // not Zitadel: assertIssuer refuses null
+      }
+      try {
+        assertIssuer(body, TARGET.browserUrl);
+      } catch (e) {
+        if (e instanceof ZitadelTargetError) fail(e.message);
+        throw e;
+      }
+      ok(`Zitadel answers at ${TARGET.browserUrl}`);
+      return;
+    }
+    if (i < 5) await sleep(3000);
+  }
+  fail(
+    `Could not reach Zitadel at ${TARGET.browserUrl}. Check ZITADEL_URL and the network.`,
+  );
+}
+
 // ── Zitadel API helper ────────────────────────────────────────────────────────
 // Node.js fetch treats `Host` as a forbidden header and ignores it — the URL
-// hostname always becomes the Host header. We use node:http directly so we can
+// hostname always becomes the Host header. We use node:http(s) directly so we can
 // connect to http://zitadel:8080 (internal Docker name) while sending
 // Host: localhost (the EXTERNALDOMAIN Zitadel's instance is registered for).
 
@@ -308,7 +360,7 @@ const httpGet = (
 ): Promise<{ status: number; text: string }> =>
   zitadelHttp("GET", url, hostOverride, headers);
 
-const zCall = createZitadelCall(ZITADEL_BASE, _ZITADEL_EXTERNAL_DOMAIN);
+const zCall = createZitadelCall(ZITADEL_BASE, TARGET.hostHeader);
 
 // ── JWT Profile Grant (authNexus pattern) ────────────────────────────────────
 // Once ZITADEL_KEY_JSON is in .env.local, bootstrap is fully headless — no PAT.
@@ -340,7 +392,7 @@ async function discoverIssuer(): Promise<string> {
   try {
     const res = await httpGet(
       `${ZITADEL_BASE}/.well-known/openid-configuration`,
-      _ZITADEL_EXTERNAL_DOMAIN,
+      TARGET.hostHeader,
       {},
     );
     if (res.status === 200) {
@@ -369,7 +421,7 @@ async function getTokenFromKeyJson(keyJson: ZitadelKeyJson): Promise<string> {
   );
   const result = await httpPost(
     `${ZITADEL_BASE}/oauth/v2/token`,
-    _ZITADEL_EXTERNAL_DOMAIN,
+    TARGET.hostHeader,
     { "Content-Type": "application/x-www-form-urlencoded" },
     new URLSearchParams({
       grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
@@ -379,7 +431,7 @@ async function getTokenFromKeyJson(keyJson: ZitadelKeyJson): Promise<string> {
   );
   if (result.status < 200 || result.status >= 300) {
     throw new Error(
-      `JWT token exchange failed ${result.status}: ${result.text}`,
+      `JWT token exchange failed ${result.status}: ${result.text.replaceAll(jwt, "[redacted]")}`,
     );
   }
   const data = JSON.parse(result.text) as { access_token: string };
@@ -401,7 +453,14 @@ function readKeyJsonFromEnv(): ZitadelKeyJson | null {
   }
 }
 
-async function generateAndSaveKeyJson(token: string): Promise<void> {
+/** Whose key is saved: the setup script's bot, or on an external Zitadel the token's own user. */
+async function findKeyOwner(token: string): Promise<string | undefined> {
+  if (EXTERNAL) {
+    const me = (await zCall("/auth/v1/users/me", token)) as {
+      user?: { id?: string };
+    };
+    return me.user?.id;
+  }
   const search = (await zCall("/management/v1/users/_search", token, {
     method: "POST",
     body: {
@@ -416,10 +475,16 @@ async function generateAndSaveKeyJson(token: string): Promise<void> {
     },
   })) as { result?: Array<{ id: string }> };
 
-  const userId = search.result?.[0]?.id;
+  return search.result?.[0]?.id;
+}
+
+async function generateAndSaveKeyJson(token: string): Promise<void> {
+  const userId = await findKeyOwner(token);
   if (!userId) {
     warn(
-      "Could not find openwind-api-bot machine user — skipping key JSON generation",
+      EXTERNAL
+        ? "Could not find the user ZITADEL_SETUP_PAT belongs to — skipping key JSON generation"
+        : "Could not find openwind-api-bot machine user — skipping key JSON generation",
     );
     return;
   }
@@ -455,6 +520,9 @@ async function getAdminToken(): Promise<string> {
         warn(
           `Saved key auth failed (${String(e)}) — remove the stale ZITADEL_KEY_JSON from OpenBao`,
         );
+      } else if (EXTERNAL) {
+        // Kept: a network fault looks the same, and only the operator can provide a new token.
+        warn(`Saved key auth failed (${String(e)})`);
       } else {
         warn(`Saved key auth failed (${String(e)}) — clearing stale key`);
         writeEnvVars({ ZITADEL_KEY_JSON: "" });
@@ -477,6 +545,14 @@ async function getAdminToken(): Promise<string> {
       );
     }
     return setupPat;
+  }
+
+  if (EXTERNAL) {
+    fail(`No working Zitadel credentials found for ${TARGET.browserUrl}.
+
+  In the Zitadel console, create a service user that is an organisation owner, create a
+  personal access token for it with a short expiry, and run setup again with it in the
+  ZITADEL_SETUP_PAT environment variable. It is needed once: setup then saves a key.`);
   }
 
   fail(`No Zitadel credentials found.
@@ -520,6 +596,16 @@ async function runZitadelSetup(
   );
   let projectId = existingProject?.id ?? null;
 
+  // An external Zitadel can already serve another OpenWind. Taking over its project would replace its introspection
+  // secret and add this checkout's addresses to its sign-in, so only a project named by the operator is continued.
+  if (EXTERNAL && projectId && readSetting("ZITADEL_AUDIENCE") !== projectId) {
+    fail(`This Zitadel organisation already has a project named "${PROJECT_NAME}" (id ${projectId}), and this setup did not create it.
+  Nothing in it was changed. Continuing would replace the introspection secret of the OpenWind that uses it.
+
+  If it belongs to this install, set ZITADEL_AUDIENCE=${projectId} and run setup again.
+  If it belongs to another OpenWind, use a different Zitadel organisation for this one.`);
+  }
+
   if (projectId && existingProject) {
     ok(`Project "${PROJECT_NAME}" already exists`);
     // Roles won't appear in the JWT without projectRoleAssertion. Change only that: a role or grant check an
@@ -550,12 +636,15 @@ async function runZitadelSetup(
       body: {
         name: PROJECT_NAME,
         projectRoleAssertion: true,
-        projectRoleCheck: false,
+        // On an external Zitadel, only people who were given an OpenWind role may sign in: it can hold many others.
+        projectRoleCheck: EXTERNAL,
         hasProjectCheck: false,
       },
     })) as { id: string };
     projectId = created.id;
     ok(`Created project "${PROJECT_NAME}"`);
+    // Saved now, not at the end: after a failed run, the next one must know that this project is its own.
+    if (EXTERNAL) saveProducedVars({ ZITADEL_AUDIENCE: projectId });
   }
 
   // 2. Roles: platform roles, plus the department roles that gate the
@@ -616,14 +705,11 @@ async function runZitadelSetup(
 
   // Include APP_URL / CORS_ORIGIN in redirect URIs when set.
   // APP_URL is the new base var; CORS_ORIGIN is the legacy alias — check both.
-  const corsOrigin = process.env["APP_URL"] || process.env["CORS_ORIGIN"];
-  const extraOrigins: string[] = corsOrigin ? [corsOrigin] : [];
+  const appUrl = EXTERNAL
+    ? readSetting("APP_URL") || readSetting("CORS_ORIGIN")
+    : process.env["APP_URL"] || process.env["CORS_ORIGIN"];
   const oidcPayload = {
-    redirectUris: [
-      "http://localhost:3001/auth/callback",
-      "http://localhost:3000/auth/callback",
-      ...extraOrigins.map((o) => `${o}/auth/callback`),
-    ],
+    ...signInUris(TARGET.deployment, appUrl),
     responseTypes: ["OIDC_RESPONSE_TYPE_CODE"],
     grantTypes: [
       "OIDC_GRANT_TYPE_AUTHORIZATION_CODE",
@@ -631,13 +717,6 @@ async function runZitadelSetup(
     ],
     appType: "OIDC_APP_TYPE_WEB",
     authMethodType: "OIDC_AUTH_METHOD_TYPE_NONE",
-    postLogoutRedirectUris: [
-      "http://localhost:3001",
-      "http://localhost:3001/login",
-      "http://localhost:3000",
-      ...extraOrigins,
-      ...extraOrigins.map((o) => `${o}/login`),
-    ],
     accessTokenType: "OIDC_TOKEN_TYPE_JWT",
     accessTokenRoleAssertion: true,
     idTokenRoleAssertion: true,
@@ -742,57 +821,61 @@ async function runZitadelSetup(
     );
   }
 
-  // 5. Grant admin role to root admin user
-  const adminSearch = (await zCall("/management/v1/users/_search", pat, {
-    method: "POST",
-    body: {
-      queries: [
-        {
-          userNameQuery: {
-            userName: "owZitadelAdmin",
-            method: "TEXT_QUERY_METHOD_EQUALS",
+  // Steps 5 and 7 are for the instance setup created. An external one belongs to the operator: who is an admin and
+  // how people sign in stay their choice.
+  if (!EXTERNAL) {
+    // 5. Grant admin role to root admin user
+    const adminSearch = (await zCall("/management/v1/users/_search", pat, {
+      method: "POST",
+      body: {
+        queries: [
+          {
+            userNameQuery: {
+              userName: "owZitadelAdmin",
+              method: "TEXT_QUERY_METHOD_EQUALS",
+            },
           },
-        },
-      ],
-    },
-  })) as { result?: Array<{ id: string }> };
-  const rootAdminId = adminSearch.result?.[0]?.id;
-  if (rootAdminId) {
-    try {
-      await zCall(`/management/v1/users/${rootAdminId}/grants`, pat, {
-        method: "POST",
-        body: { projectId, roleKeys: ["admin"] },
-      });
-      ok(`Granted "admin" role to owZitadelAdmin`);
-    } catch (e) {
-      if (
-        !String(e).includes("409") &&
-        !String(e).toLowerCase().includes("already exist")
-      ) {
-        warn(`Could not grant admin role to root admin: ${String(e)}`);
-      } else {
-        ok(`owZitadelAdmin already has "admin" role`);
+        ],
+      },
+    })) as { result?: Array<{ id: string }> };
+    const rootAdminId = adminSearch.result?.[0]?.id;
+    if (rootAdminId) {
+      try {
+        await zCall(`/management/v1/users/${rootAdminId}/grants`, pat, {
+          method: "POST",
+          body: { projectId, roleKeys: ["admin"] },
+        });
+        ok(`Granted "admin" role to owZitadelAdmin`);
+      } catch (e) {
+        if (
+          !String(e).includes("409") &&
+          !String(e).toLowerCase().includes("already exist")
+        ) {
+          warn(`Could not grant admin role to root admin: ${String(e)}`);
+        } else {
+          ok(`owZitadelAdmin already has "admin" role`);
+        }
       }
     }
-  }
 
-  // 7. Allow username-only login (no @domain suffix required)
-  try {
-    await zCall("/management/v1/policies/domain", pat, {
-      method: "PUT",
-      body: {
-        userLoginMustBeDomain: false,
-        validateOrgDomains: false,
-        smtpSenderAddressMatchesInstanceDomain: false,
-      },
-    });
-    ok(
-      "Login policy updated — users can log in with username only (no @domain needed)",
-    );
-  } catch (e) {
-    warn(
-      `Could not update domain policy (a known problem, see #1391; sign-in by username already works on a stock instance): ${String(e).slice(0, 200)}`,
-    );
+    // 7. Allow username-only login (no @domain suffix required)
+    try {
+      await zCall("/management/v1/policies/domain", pat, {
+        method: "PUT",
+        body: {
+          userLoginMustBeDomain: false,
+          validateOrgDomains: false,
+          smtpSenderAddressMatchesInstanceDomain: false,
+        },
+      });
+      ok(
+        "Login policy updated — users can log in with username only (no @domain needed)",
+      );
+    } catch (e) {
+      warn(
+        `Could not update domain policy (a known problem, see #1391; sign-in by username already works on a stock instance): ${String(e).slice(0, 200)}`,
+      );
+    }
   }
 
   // 8. Write env vars
@@ -814,6 +897,11 @@ async function runZitadelSetup(
     VITE_ZITADEL_ISSUER: ZITADEL_BROWSER_URL,
     VITE_ZITADEL_OIDC_CLIENT_ID: oidcClientId,
   });
+
+  // Remembered, so that a later run without the shell settings does not start a local Zitadel instead.
+  if (!secretsFile && (EXTERNAL || readEnvLocal().has("ZITADEL_DEPLOYMENT"))) {
+    writeEnvVars({ ZITADEL_DEPLOYMENT: TARGET.deployment });
+  }
 
   return { projectId, oidcClientId };
 }
@@ -915,6 +1003,96 @@ async function createDemoUser(
   }
 }
 
+async function createDemoUsers(
+  authToken: string,
+  projectId: string,
+): Promise<void> {
+  await createDemoUser(authToken, projectId, {
+    email: DEMO_ADMIN_EMAIL,
+    firstName: "Admin",
+    lastName: "Demo",
+    userName: "owAdmin",
+    roles: ["admin"],
+  });
+
+  await createDemoUser(authToken, projectId, {
+    email: DEMO_USER_EMAIL,
+    firstName: "Portal",
+    lastName: "User",
+    userName: "owUser",
+    roles: ["user"],
+  });
+
+  // Test users — 5 users with "user" role for development / demo purposes
+  const TEST_USERS = [
+    {
+      firstName: "Alice",
+      lastName: "Tester",
+      userName: "testUser1",
+      email: "testUser1@openwind.local",
+    },
+    {
+      firstName: "Bob",
+      lastName: "Tester",
+      userName: "testUser2",
+      email: "testUser2@openwind.local",
+    },
+    {
+      firstName: "Carol",
+      lastName: "Tester",
+      userName: "testUser3",
+      email: "testUser3@openwind.local",
+    },
+    {
+      firstName: "David",
+      lastName: "Tester",
+      userName: "testUser4",
+      email: "testUser4@openwind.local",
+    },
+    {
+      firstName: "Eve",
+      lastName: "Tester",
+      userName: "testUser5",
+      email: "testUser5@openwind.local",
+    },
+  ];
+
+  for (const u of TEST_USERS) {
+    await createDemoUser(authToken, projectId, { ...u, roles: ["user"] });
+  }
+
+  // Department approvers for the vendor-approval module — each holds "agent"
+  // (required by the entity routes and admin-ui's agent views) plus one
+  // department role that gates a single review stage.
+  const APPROVERS = [
+    {
+      firstName: "Ivy",
+      lastName: "Security",
+      userName: "itSecurity",
+      email: "itSecurity@openwind.local",
+      roles: ["agent", "it_security"],
+    },
+    {
+      firstName: "Leo",
+      lastName: "Legal",
+      userName: "legal",
+      email: "legal@openwind.local",
+      roles: ["agent", "legal"],
+    },
+    {
+      firstName: "Fay",
+      lastName: "Finance",
+      userName: "financeApprover",
+      email: "financeApprover@openwind.local",
+      roles: ["agent", "finance_approver"],
+    },
+  ];
+
+  for (const u of APPROVERS) {
+    await createDemoUser(authToken, projectId, u);
+  }
+}
+
 // ── Main ──────────────────────────────────────────────────────────────────────
 
 async function main(): Promise<void> {
@@ -1008,7 +1186,9 @@ async function main(): Promise<void> {
 
   step(4, "Waiting for services to be healthy");
 
-  info("This can take up to 60s on first boot while Zitadel initialises...");
+  if (!EXTERNAL) {
+    info("This can take up to 60s on first boot while Zitadel initialises...");
+  }
 
   if (IN_DOCKER) {
     ok(
@@ -1017,13 +1197,17 @@ async function main(): Promise<void> {
   } else {
     await waitForPostgres();
   }
-  await waitForHttp(`${ZITADEL_HEALTH_URL}/healthz`, "Zitadel", 80, 3000);
+  if (EXTERNAL) {
+    await checkExternalZitadel();
+  } else {
+    await waitForHttp(TARGET.healthUrl, "Zitadel", 80, 3000);
 
-  info(`Zitadel bootstrap URL: ${ZITADEL_BASE}`);
+    info(`Zitadel bootstrap URL: ${ZITADEL_BASE}`);
 
-  // Extra buffer for Zitadel internal startup (database migrations, admin user creation)
-  info("Giving Zitadel 10s to complete internal setup...");
-  await sleep(10_000);
+    // Extra buffer for Zitadel internal startup (database migrations, admin user creation)
+    info("Giving Zitadel 10s to complete internal setup...");
+    await sleep(10_000);
+  }
 
   // ── 5. Dependencies ───────────────────────────────────────────────────────────
 
@@ -1094,89 +1278,15 @@ async function main(): Promise<void> {
 
   step(8, "Creating demo users");
 
-  await createDemoUser(authToken, projectId, {
-    email: DEMO_ADMIN_EMAIL,
-    firstName: "Admin",
-    lastName: "Demo",
-    userName: "owAdmin",
-    roles: ["admin"],
-  });
-
-  await createDemoUser(authToken, projectId, {
-    email: DEMO_USER_EMAIL,
-    firstName: "Portal",
-    lastName: "User",
-    userName: "owUser",
-    roles: ["user"],
-  });
-
-  // Test users — 5 users with "user" role for development / demo purposes
-  const TEST_USERS = [
-    {
-      firstName: "Alice",
-      lastName: "Tester",
-      userName: "testUser1",
-      email: "testUser1@openwind.local",
-    },
-    {
-      firstName: "Bob",
-      lastName: "Tester",
-      userName: "testUser2",
-      email: "testUser2@openwind.local",
-    },
-    {
-      firstName: "Carol",
-      lastName: "Tester",
-      userName: "testUser3",
-      email: "testUser3@openwind.local",
-    },
-    {
-      firstName: "David",
-      lastName: "Tester",
-      userName: "testUser4",
-      email: "testUser4@openwind.local",
-    },
-    {
-      firstName: "Eve",
-      lastName: "Tester",
-      userName: "testUser5",
-      email: "testUser5@openwind.local",
-    },
-  ];
-
-  for (const u of TEST_USERS) {
-    await createDemoUser(authToken, projectId, { ...u, roles: ["user"] });
-  }
-
-  // Department approvers for the vendor-approval module — each holds "agent"
-  // (required by the entity routes and admin-ui's agent views) plus one
-  // department role that gates a single review stage.
-  const APPROVERS = [
-    {
-      firstName: "Ivy",
-      lastName: "Security",
-      userName: "itSecurity",
-      email: "itSecurity@openwind.local",
-      roles: ["agent", "it_security"],
-    },
-    {
-      firstName: "Leo",
-      lastName: "Legal",
-      userName: "legal",
-      email: "legal@openwind.local",
-      roles: ["agent", "legal"],
-    },
-    {
-      firstName: "Fay",
-      lastName: "Finance",
-      userName: "financeApprover",
-      email: "financeApprover@openwind.local",
-      roles: ["agent", "finance_approver"],
-    },
-  ];
-
-  for (const u of APPROVERS) {
-    await createDemoUser(authToken, projectId, u);
+  if (TARGET.demoUsers) {
+    if (EXTERNAL) {
+      warn(
+        "Demo users share a password that is public. Anyone who can reach this Zitadel can sign in as them.",
+      );
+    }
+    await createDemoUsers(authToken, projectId);
+  } else {
+    ok("Demo users are off — none created");
   }
 
   // ── 9. Module templates ───────────────────────────────────────────────────────
@@ -1199,15 +1309,8 @@ async function main(): Promise<void> {
     process.env["CORS_ORIGIN"] ||
     `http://localhost:${process.env["ADMIN_UI_HOST_PORT"] ?? "3001"}`;
 
-  console.log(`
-${BOLD}${GREEN}  ✅  OpenWind is ready!${RESET}
-
-  ${BOLD}Open the app in your browser:${RESET}
-
-    ${CYAN}${BOLD}${appUrl}${RESET}
-
-  ${BOLD}─────────────────────────────────────────────────────────────${RESET}
-  ${BOLD}Login accounts${RESET}
+  const loginAccounts = TARGET.demoUsers
+    ? `  ${BOLD}Login accounts${RESET}
 
   ${BOLD}OpenWind Admin${RESET}  (full platform access)
     Username:  ${YELLOW}owAdmin${RESET}
@@ -1223,14 +1326,31 @@ ${BOLD}${GREEN}  ✅  OpenWind is ready!${RESET}
 
   ${BOLD}Vendor Approvers${RESET}  (agent + department role)
     itSecurity / legal / financeApprover
-    Password:  ${YELLOW}${DEMO_PASSWORD}${RESET}
+    Password:  ${YELLOW}${DEMO_PASSWORD}${RESET}`
+    : `  ${BOLD}Login accounts${RESET}
+
+    No demo users were created. In the Zitadel console, create a user (or pick one) and
+    grant it the "admin" role on the OpenWind project, then sign in with it.`;
+  const consoleLogin = EXTERNAL
+    ? ""
+    : `
+    Username:  ${DIM}owZitadelAdmin@openwind.local${RESET}
+    Password:  ${DIM}see ZITADEL_ADMIN_PASSWORD in .env.local${RESET}`;
+
+  console.log(`
+${BOLD}${GREEN}  ✅  OpenWind is ready!${RESET}
+
+  ${BOLD}Open the app in your browser:${RESET}
+
+    ${CYAN}${BOLD}${appUrl}${RESET}
+
+  ${BOLD}─────────────────────────────────────────────────────────────${RESET}
+${loginAccounts}
 
   ${BOLD}─────────────────────────────────────────────────────────────${RESET}
   ${BOLD}Zitadel console${RESET}  (identity provider — manage users, orgs, apps)
 
-    URL:       ${CYAN}${ZITADEL_BROWSER_URL}${RESET}
-    Username:  ${DIM}owZitadelAdmin@openwind.local${RESET}
-    Password:  ${DIM}see ZITADEL_ADMIN_PASSWORD in .env.local${RESET}
+    URL:       ${CYAN}${ZITADEL_BROWSER_URL}${RESET}${consoleLogin}
 
   ${BOLD}─────────────────────────────────────────────────────────────${RESET}
   ${YELLOW}${BOLD}  ⚠  One last step:${RESET} restart the app containers to apply credentials:
