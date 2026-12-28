@@ -921,7 +921,12 @@ export async function ensureSandboxUserRoles(
     }
 
     const listed = await post("ListAuthorizations", {
-      filters: [{ inUserIds: { ids: [userId] } }],
+      // Filters are ANDed. `organizationId` is the organisation holding the grant.
+      filters: [
+        { inUserIds: { ids: [userId] } },
+        { projectId: { id: projectId } },
+        { organizationId: { id: orgId } },
+      ],
     });
     if (listed.status < 200 || listed.status >= 300) {
       logger.error(
