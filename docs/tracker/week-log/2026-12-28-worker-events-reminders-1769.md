@@ -1,7 +1,7 @@
 ## 2026-12-28 — four worker fixes: SLA breaches, reminders, rule notifications, old events (#1769)
 
 **Session type:** Bug fix
-**PR:** #1769
+**PR:** #1770
 **Branch:** `fix/PLAT-1769-worker-lost-events`
 
 ### Done
