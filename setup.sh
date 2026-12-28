@@ -11,7 +11,7 @@ PAT_FILE="$OUTPUT_DIR/pat.txt"
 GEN_PAT_SRC="$OW_DIR/scripts/gen-pat.mjs"
 
 # The env file is looked up by relative path below. From another directory it would look missing,
-# and this script would make new secrets and remove the Zitadel volume.
+# and this script would make new secrets that do not fit the existing Zitadel volume.
 cd "$OW_DIR"
 
 # ── Colours ───────────────────────────────────────────────────────────────────
@@ -85,6 +85,7 @@ else
   if docker volume inspect "$ZITA_DB_VOLUME" > /dev/null 2>&1; then
     fail "The Zitadel volume $ZITA_DB_VOLUME exists, but .env.local has no ZITADEL_MASTERKEY for it.
       To keep its users, restore .env.local (on a server, from your secret store) and run setup again.
+      If setup has never finished here, it has no users to keep yet.
       To start over and DELETE all its users, remove Zitadel's containers, then run:
         docker volume rm $ZITA_DB_VOLUME"
   fi
