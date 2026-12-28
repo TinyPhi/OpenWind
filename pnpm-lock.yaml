@@ -262,8 +262,8 @@ importers:
         specifier: ^5.0.0
         version: 5.76.8
       canonicalize:
-        specifier: ^4.0.0
-        version: 4.0.0
+        specifier: ^5.1.0
+        version: 5.1.0
       csv-stringify:
         specifier: ^6.8.0
         version: 6.8.0
@@ -3893,9 +3893,9 @@ packages:
   caniuse-lite@1.0.30001810:
     resolution: {integrity: sha512-TITQPUkaz+aVk5GL6NhOdwk1aEaNTSDPsGFWrTuhKGtjTF70jL/Oht2W4c6rXUe5fu7Ie19VIahAXHIIiWWNeg==}
 
-  canonicalize@4.0.0:
-    resolution: {integrity: sha512-FEdXzwWs+N3rZqEqpqleiY9M1A6IAf9oo1zHFABnLW9FcJ/jzsu+G/Ks3Hq3FglmPKe80GeGBw8ZXLEnwPB0vQ==}
-    engines: {node: '>=18'}
+  canonicalize@5.1.0:
+    resolution: {integrity: sha512-bab9+WefZljqQ8jT0qRwVmTyzAUU63K97QIQD3agynIBrb6sa5M2eAy8Hv8K3p4V9+ONVYZKtGYl4Dg+/5Gumw==}
+    engines: {node: '>=22'}
     hasBin: true
 
   chai@6.2.2:
@@ -9060,7 +9060,7 @@ snapshots:
 
   caniuse-lite@1.0.30001810: {}
 
-  canonicalize@4.0.0: {}
+  canonicalize@5.1.0: {}
 
   chai@6.2.2: {}
 
