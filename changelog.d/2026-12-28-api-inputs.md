@@ -1,4 +1,4 @@
-## [Unreleased — API fixes for list filters, timezones, record ids and default views (#ISSUE)]
+## [Unreleased — API fixes for list filters, timezones, record ids and default views (#1785)]
 
 ### Fixed
 
