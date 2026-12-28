@@ -1571,6 +1571,7 @@ export function WorkflowDetail(): React.ReactElement {
   async function handleSaveChildSettings(): Promise<void> {
     if (!id) return;
     setSavingChildSettings(true);
+    setInlineError(null);
     try {
       await fetchWithAuth(`${API_URL}/workflows/${id}`, {
         method: "PATCH",
@@ -1581,8 +1582,17 @@ export function WorkflowDetail(): React.ReactElement {
         }),
       });
       void refetch();
-    } catch {
-      // ignore
+    } catch (err) {
+      // A number out of range is a validation failure: its message is generic, the reason is per field.
+      const reasons = (
+        (err as { fields?: { message: string }[] }).fields ?? []
+      ).map((f) => f.message);
+      setInlineError(
+        reasons.join("; ") ||
+          (err instanceof Error
+            ? err.message
+            : t("workflows.failedToSaveSetting")),
+      );
     } finally {
       setSavingChildSettings(false);
     }
@@ -1609,14 +1619,18 @@ export function WorkflowDetail(): React.ReactElement {
     if (!id) return;
     setAllowAutoGrantOnMention(checked);
     setSavingMentionToggle(true);
+    setInlineError(null);
     try {
       await fetchWithAuth(`${API_URL}/workflows/${id}`, {
         method: "PATCH",
         body: JSON.stringify({ allowAutoGrantOnMention: checked }),
       });
       void refetch();
-    } catch {
+    } catch (err) {
       setAllowAutoGrantOnMention(!checked);
+      setInlineError(
+        err instanceof Error ? err.message : t("workflows.failedToSaveSetting"),
+      );
     } finally {
       setSavingMentionToggle(false);
     }
@@ -1705,6 +1719,7 @@ export function WorkflowDetail(): React.ReactElement {
         : userIds;
 
     setSavingAssign(true);
+    setInlineError(null);
     try {
       await fetchWithAuth(`${API_URL}/workflows/${id}`, {
         method: "PATCH",
@@ -1712,8 +1727,10 @@ export function WorkflowDetail(): React.ReactElement {
       });
       setAssignedTo(nextIds);
       void refetch();
-    } catch {
-      // ignore — keep current assignment
+    } catch (err) {
+      setInlineError(
+        err instanceof Error ? err.message : t("workflows.failedToSaveSetting"),
+      );
     } finally {
       setSavingAssign(false);
     }
@@ -1722,14 +1739,17 @@ export function WorkflowDetail(): React.ReactElement {
   async function handleToggleActive(): Promise<void> {
     if (!id || !workflow) return;
     setTogglingActive(true);
+    setInlineError(null);
     try {
       await fetchWithAuth(`${API_URL}/workflows/${id}`, {
         method: "PATCH",
         body: JSON.stringify({ isActive: !workflow.isActive }),
       });
       void refetch();
-    } catch {
-      // ignore — refetch will keep current state
+    } catch (err) {
+      setInlineError(
+        err instanceof Error ? err.message : t("workflows.failedToSaveSetting"),
+      );
     } finally {
       setTogglingActive(false);
     }
@@ -3694,7 +3714,7 @@ export function WorkflowDetail(): React.ReactElement {
                     <input
                       type="number"
                       min={1}
-                      max={200}
+                      max={100}
                       className="portal-input"
                       style={{ width: "120px" }}
                       value={maxChildrenPerParent}
