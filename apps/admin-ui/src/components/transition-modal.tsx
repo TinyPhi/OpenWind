@@ -50,16 +50,27 @@ export interface TransitionModalProps {
 }
 
 /**
- * The record's value as its input can show it, or "" when it cannot (a `datetime`, a currency amount, a list).
+ * The record's value as its input can show it, or "" when it cannot (a `datetime`, a currency amount, a list,
+ * a choice that is no longer among the options).
  * A value kept in state but not shown would be sent back without the person seeing it.
  */
-function shownValue(value: unknown, fieldType: string | undefined): string {
+function shownValue(
+  value: unknown,
+  field: TransitionModalField | undefined,
+): string {
+  const fieldType = field?.fieldType;
   if (fieldType === "number") {
     return typeof value === "number" ? String(value) : "";
   }
   if (typeof value !== "string" || fieldType === "datetime") return "";
   if (fieldType === "date")
     return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : "";
+  if (fieldType === "enum") {
+    const known = (field?.config.options ?? []).some(
+      (opt) => (typeof opt === "string" ? opt : opt.value) === value,
+    );
+    return known ? value : "";
+  }
   return value;
 }
 
@@ -80,7 +91,7 @@ export function TransitionModal({
         name,
         shownValue(
           record.fields[name],
-          allFields.find((f) => f.name === name)?.fieldType,
+          allFields.find((f) => f.name === name),
         ),
       ]),
     ),

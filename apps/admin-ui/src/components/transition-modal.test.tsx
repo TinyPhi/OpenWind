@@ -128,7 +128,13 @@ describe("TransitionModal", () => {
           transition={{ requiresComment: false, requiresFields: ["due"] }}
           toStateLabel="Resolved"
           allFields={[
-            { id: "f1", name: "due", label: "Due", fieldType, config: {} },
+            {
+              id: "f1",
+              name: "due",
+              label: "Due",
+              fieldType,
+              config: { options: ["low", { label: "High", value: "high" }] },
+            },
           ]}
           onConfirm={onConfirm}
           onCancel={vi.fn()}
@@ -144,21 +150,41 @@ describe("TransitionModal", () => {
       ["text", "Known", "Known"],
       ["number", 5, "5"],
       ["date", "2026-10-05", "2026-10-05"],
-    ])("shows a %s and does not send it back", (type, value, shown) => {
-      const { input, confirm, sent } = open(type, value);
-      expect(input.value).toBe(shown);
-      fireEvent.click(confirm);
-      expect(sent()).toEqual(["", {}]);
-    });
+      ["enum", "high", "high"],
+    ])(
+      "shows a value of type %s and does not send it back",
+      (type, value, shown) => {
+        const { input, confirm, sent } = open(type, value);
+        expect(input.value).toBe(shown);
+        fireEvent.click(confirm);
+        expect(sent()).toEqual(["", {}]);
+      },
+    );
 
     it.each([
       ["datetime", "2026-10-05T10:00:00.000Z"],
       ["currency", { amount: 5, currency: "INR" }],
       ["multi_enum", ["a", "b"]],
-    ])("asks for a %s, which its input cannot show", (type, value) => {
+      ["enum", "retired"],
+    ])("asks for a value of type %s its input cannot show", (type, value) => {
       const { input, confirm } = open(type, value);
       expect(input.value).toBe("");
       expect(confirm).toHaveProperty("disabled", true);
+    });
+
+    it("sends a changed value", () => {
+      const { input, confirm, sent } = open("text", "Known");
+      fireEvent.change(input, { target: { value: " New " } });
+      fireEvent.click(confirm);
+      expect(sent()).toEqual(["", { due: "New" }]);
+    });
+
+    it("does not let a value be cleared", () => {
+      const { input, confirm, sent } = open("text", "Known");
+      fireEvent.change(input, { target: { value: "  " } });
+      expect(confirm).toHaveProperty("disabled", true);
+      fireEvent.click(confirm);
+      expect(sent()).toBeUndefined();
     });
   });
 });
