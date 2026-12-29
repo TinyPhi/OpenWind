@@ -3,7 +3,7 @@
 OpenWind does not store passwords or run a login page of its own. People sign in through an OpenID Connect
 (OIDC) identity provider, and OpenWind trusts the tokens it issues. This page says what you can run today,
 what is untested, and what is not built, so you can pick for a laptop demo, a presentation, or a real
-deployment. Last reviewed 2026-12-09.
+deployment. Last reviewed 2026-12-28.
 
 ## What "identity provider" does for OpenWind
 
@@ -19,12 +19,59 @@ Two different jobs, which matter when you compare options:
 
 ## Options
 
-| Option                                                                       | Status                                                                 | Good for                                                             | What to know                                                                                                                                                                                                                                                                        |
-| ---------------------------------------------------------------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Self-hosted Zitadel** (what `setup.sh` starts)                             | **Supported and tested.** Pinned to v4.20.6                            | A laptop, a single demo or presentation server, a real deployment    | Full feature set: sign-in, sandbox provisioning, user deletion, org-chart metadata. About 1 GB of RAM for Zitadel and its database. Runs fully offline on a laptop.                                                                                                                 |
-| **Zitadel Cloud** (your own instance)                                        | **Expected to work, not verified.** Configuration only, no code change | A demo or hosted box where you would rather not run Zitadel yourself | See below. Needs internet at the demo.                                                                                                                                                                                                                                              |
-| **Another OIDC provider** (Keycloak, Authentik and others)                   | **Not supported yet**                                                  | Nothing today                                                        | OpenWind reads two Zitadel-specific claims (organisation and roles) and calls Zitadel's administration API for provisioning. A provider-neutral layer is planned, not built; the requirements are written down in `docs/specs/identity-provider-requirements.md` once it is merged. |
-| **Built-in demo login** (sign in with an emailed code, no external provider) | **Not built**                                                          | Letting a prospect play with their own email address                 | A real feature: OpenWind would sign its own tokens and accept them only for sandbox tenants. Owner decision 2026-12-09: revisit it when prospects need playground access, not for presentations.                                                                                    |
+| Option                                                                       | Status                                                           | Good for                                                             | What to know                                                                                                                                                                                                                                                                        |
+| ---------------------------------------------------------------------------- | ---------------------------------------------------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Self-hosted Zitadel** (what `setup.sh` starts)                             | **Supported and tested.** Pinned to v4.20.6                      | A laptop, a single demo or presentation server, a real deployment    | Full feature set: sign-in, sandbox provisioning, user deletion, org-chart metadata. About 1 GB of RAM for Zitadel and its database. Runs fully offline on a laptop.                                                                                                                 |
+| **Zitadel Cloud** (your own instance)                                        | **Sign-in tested; setup and sandbox provisioning not verified.** | A demo or hosted box where you would rather not run Zitadel yourself | Set `ZITADEL_DEPLOYMENT=external`, see below. Needs internet at the demo.                                                                                                                                                                                                           |
+| **Another OIDC provider** (Keycloak, Authentik and others)                   | **Not supported yet**                                            | Nothing today                                                        | OpenWind reads two Zitadel-specific claims (organisation and roles) and calls Zitadel's administration API for provisioning. A provider-neutral layer is planned, not built; the requirements are written down in `docs/specs/identity-provider-requirements.md` once it is merged. |
+| **Built-in demo login** (sign in with an emailed code, no external provider) | **Not built**                                                    | Letting a prospect play with their own email address                 | A real feature: OpenWind would sign its own tokens and accept them only for sandbox tenants. Owner decision 2026-12-09: revisit it when prospects need playground access, not for presentations.                                                                                    |
+
+### Using a Zitadel you already run, including Zitadel Cloud
+
+Setup can configure a Zitadel that is already running instead of starting one. Two settings control it:
+
+| Setting                | Values                        | What it does                                                                                                                                                                    |
+| ---------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ZITADEL_DEPLOYMENT`   | `local` (default), `external` | `local`: setup starts Zitadel on this machine. `external`: setup starts no Zitadel and configures the one at `ZITADEL_URL`, which must be `https`. Any other value stops setup. |
+| `BOOTSTRAP_DEMO_USERS` | `true`, `false`               | Whether setup creates the demo users. The default is `true` for `local` and `false` for `external`.                                                                             |
+
+If you set neither, setup works as before. The demo users share a password that is in the public repository, so never
+turn them on for an instance that other people can reach.
+
+**First run**
+
+1. In the Zitadel console, create a service user and make it an owner of the organisation OpenWind will use.
+2. Create a personal access token for that user, with a short expiry.
+3. In the shell, set `ZITADEL_DEPLOYMENT=external`, `ZITADEL_URL` and `APP_URL`, and pass the token once as
+   `ZITADEL_SETUP_PAT`. Then run setup. [SETUP.md](../SETUP.md#use-a-zitadel-you-already-run) has the commands.
+4. Setup creates a key for the same service user and saves it as `ZITADEL_KEY_JSON` and
+   `ZITADEL_SERVICE_ACCOUNT_KEY`. Check that both are saved, then delete the token in the console. Later runs use the key.
+5. In the console, grant the `admin` role on the OpenWind project to the person who will run OpenWind.
+
+**Use one Zitadel organisation per OpenWind.** If the organisation already has a project named OpenWind that this setup
+did not create, setup stops before it changes the project. If the project does belong to this install, for example
+because `.env.local` was lost, set `ZITADEL_AUDIENCE` to the project id shown in the message and run setup again.
+
+**Who can sign in.** Setup turns on the project's role check, so Zitadel lets in only people who have a role on the
+OpenWind project. Keep it on. In a development setup, OpenWind puts everyone who can sign in, from any organisation it
+does not know, into the one development tenant (`DEV_TENANT_ID` in `.env.local`).
+
+**What setup changes in your Zitadel.** It creates or updates the OpenWind project, its roles, the web application and
+the introspection application. It does not change the organisation's sign-in policy, and it does not make anyone an
+admin.
+
+**What the service user can do matters.** The running app uses the same service user, so its rights decide what
+OpenWind can do in Zitadel. Treat its key as a secret and rotate it (see
+[Zitadel machine-key rotation](deployment-hardening.md#zitadel-machine-key-rotation)).
+
+**Sandboxes need a second service account.** Creating a sandbox creates an organisation, which uses a separate key
+(`ZITADEL_PROVISIONING_KEY_JSON`) for an account with the instance-level `IAM_ORG_MANAGER` role. Setup does not create
+that account.
+
+**Current limits.** The compose file still expects the Docker network `openwind_zitadel`, so setup creates an empty one.
+The backend and the worker take the Zitadel address from the shell or `.env`, not from `.env.local`: set `ZITADEL_URL`
+there before you run `docker compose` by hand, or sign-in is refused. A compose file that needs neither is later work in
+[#1764](https://github.com/TinyPhi/OpenWind/issues/1764).
 
 ### Zitadel Cloud, what to check before relying on it
 
@@ -32,15 +79,15 @@ Prices and limits change, so they are not copied here; read the vendor's pricing
 the daily-active-user limit of the free plan against the number of people who will sign in, the regions on offer, and
 which plan lists a custom domain (you need one if the sign-in page should carry your own host name).
 
-To use it, set the Zitadel settings (`ZITADEL_URL` or the issuer, JWKS and introspection URLs, and the client ids) to
-the Cloud instance, and create a service account for provisioning. These parts have **not** been run against a Cloud
-instance, so test them before a demo:
+**Tested:** on a test deployment, sign-in, role checks and ticket work ran against Zitadel Cloud.
 
-- the service account can create and delete organisations and users, and grant roles on the OpenWind project;
-- the OpenWind project, its roles (`admin`, `agent`, `user`) and the web application exist in the instance, with the
-  right redirect URIs (the setup script creates them on a local instance, not on Cloud);
-- a sandbox can be created end to end and a seeded account can sign in;
-- a laptop on the venue's network can reach the instance.
+**Not verified yet.** Test these before you rely on them:
+
+- setup with `ZITADEL_DEPLOYMENT=external` against a Cloud instance, from an empty organisation to a first sign-in;
+- creating a sandbox end to end, and signing in with one of its seeded accounts;
+- deleting a user, for a data-erasure request.
+
+For a demo, also check that a laptop on the venue's network can reach the instance.
 
 ### What a deletion does and does not remove (any Zitadel)
 

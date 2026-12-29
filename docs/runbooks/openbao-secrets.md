@@ -236,7 +236,10 @@ For a new deployment with no running instance. To move an existing one, see
    Load what it wrote into the right KV paths with **`kv patch`** (step 4; never `kv put`, which
    would drop the keys already there), then `shred -u` the file. Bootstrap's key names map to the
    service paths that use them (for example `ZITADEL_INTROSPECTION_CLIENT_SECRET` → `backend` and
-   `worker`; `ZITADEL_KEY_JSON` → `bootstrap` too, so later runs need no PAT).
+   `worker`; `ZITADEL_KEY_JSON` → `bootstrap` too, so later runs need no PAT). With
+   `ZITADEL_DEPLOYMENT=external`, `ZITADEL_AUDIENCE` → `bootstrap` too: without it, a later run
+   stops because it cannot tell that the OpenWind project is its own. Do not put `ZITADEL_URL`
+   there: compose sets it, and the loader refuses a key that is set in both places.
 
    **One-time step when upgrading a deployment that used the earlier introspection credentials
    (#1391).** Those came from a machine user, and Zitadel 4.x refuses them on the introspection

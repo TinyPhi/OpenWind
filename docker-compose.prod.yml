@@ -301,7 +301,14 @@ services:
       BAO_REQUIRED_KEYS: DATABASE_URL,MIGRATION_DATABASE_URL,REPORTING_BINDING_SECRET
       RUNNING_IN_DOCKER: "true"
       REDIS_URL: redis://redis:6379
-      ZITADEL_EXTERNAL_DOMAIN: ${ZITADEL_EXTERNAL_DOMAIN:?set ZITADEL_EXTERNAL_DOMAIN in .env}
+      # Which Zitadel (local or external), its https:// URL when external, and whether to create
+      # demo users. Empty means the default: local, with demo users.
+      ZITADEL_DEPLOYMENT: ${ZITADEL_DEPLOYMENT:-}
+      ZITADEL_URL: ${ZITADEL_URL:-}
+      BOOTSTRAP_DEMO_USERS: ${BOOTSTRAP_DEMO_USERS:-}
+      # Required for an external Zitadel too: Compose cannot make it depend on the value of
+      # ZITADEL_DEPLOYMENT, and an optional one would let a local setup fall back to localhost.
+      ZITADEL_EXTERNAL_DOMAIN: ${ZITADEL_EXTERNAL_DOMAIN:?set ZITADEL_EXTERNAL_DOMAIN in .env (for an external Zitadel, the host in ZITADEL_URL)}
       ZITADEL_HOST_PORT: ${ZITADEL_HOST_PORT:-8080}
       ZITADEL_EXTERNALSECURE: ${ZITADEL_EXTERNALSECURE:-true}
       APP_URL: ${APP_URL:?set APP_URL in .env}
