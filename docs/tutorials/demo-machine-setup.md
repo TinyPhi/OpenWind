@@ -14,7 +14,7 @@ stack uses points at this machine.
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Machine           | macOS or Linux, about 8 GB free memory (the running stack measured about 1.1 GB; builds use more)                                                |
 | Docker            | OrbStack or Docker Desktop on macOS, Docker Engine on Linux, with Compose able to run `docker compose config --format json` (tested with v5.5.0) |
-| Node and pnpm     | Node 22 or newer, pnpm 11.13 or newer (`corepack enable` gives you the right pnpm)                                                               |
+| Node and pnpm     | Node 22 or newer, pnpm 11.13.1 or newer (`corepack enable` gives you the right pnpm)                                                             |
 | git               | Access to this repository and, if you have it, the private packs repository                                                                      |
 | Free ports        | 3001, 3002, 5432, 6379, 6432, 8080, 8200                                                                                                         |
 | Another OpenWind? | Only one stack per machine: container names such as `ow-database` are fixed. See "Troubleshooting".                                              |
