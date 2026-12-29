@@ -72,6 +72,52 @@ function Get-Setting($key) {
     return Get-EnvLocalSetting $key
 }
 
+# -- The Zitadel address for Compose --
+# Compose fills ${ZITADEL_URL} in docker-compose.yml from the shell or .env, never from .env.local.
+# Without this, a later `docker compose up` would point the backend at the local Zitadel.
+$composeEnv = Join-Path $owDir '.env'
+$savedLine  = '# before external setup: '
+
+function Edit-ComposeEnv($change) {
+    $text = if (Test-Path $composeEnv) { [IO.File]::ReadAllText($composeEnv) } else { '' }
+    $newline = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $lines = @(($text -replace "`r?`n$", '') -split "`r?`n")
+    if (-not $text) { $lines = @() }
+    $result = @(& $change $lines)
+    # Without a byte order mark: Compose would read it as part of the first name.
+    [IO.File]::WriteAllText($composeEnv, ($result -join $newline) + $newline, (New-Object Text.UTF8Encoding($false)))
+}
+
+function Save-ComposeUrl($url) {
+    Edit-ComposeEnv {
+        param($lines)
+        $keep = @($lines | Where-Object { $_.StartsWith("${savedLine}ZITADEL_URL=") }).Count -gt 0
+        $found = $false
+        $done = $false
+        foreach ($line in $lines) {
+            if ($line -cnotmatch '^ZITADEL_URL=') { $line; continue }
+            if (-not $keep) { "$savedLine$line"; $found = $true }
+            if (-not $done) { "ZITADEL_URL=$url"; $done = $true }
+        }
+        if (-not $keep -and -not $found) { "${savedLine}ZITADEL_URL=" }
+        if (-not $done) { "ZITADEL_URL=$url" }
+    }
+}
+
+function Restore-ComposeUrl {
+    if (-not (Test-Path $composeEnv)) { return }
+    $saved = "${savedLine}ZITADEL_URL="
+    if (-not (Select-String -Path $composeEnv -Pattern $saved -SimpleMatch -Quiet)) { return }
+    Edit-ComposeEnv {
+        param($lines)
+        foreach ($line in $lines) {
+            if ($line -cmatch '^ZITADEL_URL=') { continue }
+            if ($line.StartsWith($saved)) { $line.Substring($savedLine.Length) } else { $line }
+        }
+    }
+    Info "ZITADEL_URL in .env is back to its value from before the external setup"
+}
+
 # -- Which Zitadel: the local one (default) or an existing external one --------
 # Checked before anything else, so a wrong value stops with nothing created or started.
 $deploymentSetting = Get-Setting 'ZITADEL_DEPLOYMENT'
@@ -287,6 +333,13 @@ if ($LASTEXITCODE -ne 0) { Fail "Failed to start infrastructure containers" }
 docker compose --profile bootstrap run --build @bootstrapEnv --rm bootstrap
 if ($LASTEXITCODE -ne 0) { Fail "Bootstrap failed -- check the output above" }
 
+if ($zitadelMode -eq 'external') {
+    Save-ComposeUrl $env:ZITADEL_URL
+    Ok "Saved ZITADEL_URL in .env, where docker compose reads it"
+} else {
+    Restore-ComposeUrl
+}
+
 $pat = ''
 $bootstrapEnv = @()
 $env:ZITADEL_SETUP_PAT = $null
@@ -325,11 +378,11 @@ if ($demoUsers -eq 'true') {
 }
 Write-Host ""
 if ($zitadelMode -eq 'external') {
-    Write-Host "   Before running 'docker compose ...' yourself, set ZITADEL_URL=$($env:ZITADEL_URL)" -ForegroundColor White
-    Write-Host "   in .env or in the shell: the backend's Zitadel address comes from there," -ForegroundColor White
-    Write-Host "   not from .env.local." -ForegroundColor White
+    Write-Host "   ZITADEL_URL is saved in .env, so 'docker compose ...' keeps using your Zitadel." -ForegroundColor White
+    Write-Host "   Git tracks that file: do not commit this change." -ForegroundColor White
     if (Get-EnvLocalSetting 'ZITADEL_SETUP_PAT') {
-        Write-Host "   Remove ZITADEL_SETUP_PAT from .env.local: it was only needed for this run." -ForegroundColor White
+        Write-Host "   ZITADEL_SETUP_PAT is still in .env.local, because setup could not save a key." -ForegroundColor White
+        Write-Host "   Remove it yourself: it can change everything its service user can." -ForegroundColor White
     }
     Write-Host ""
 }

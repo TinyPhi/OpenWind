@@ -33,7 +33,7 @@ Setup can configure a Zitadel that is already running instead of starting one. T
 | Setting                | Values                        | What it does                                                                                                                                                                    |
 | ---------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ZITADEL_DEPLOYMENT`   | `local` (default), `external` | `local`: setup starts Zitadel on this machine. `external`: setup starts no Zitadel and configures the one at `ZITADEL_URL`, which must be `https`. Any other value stops setup. |
-| `BOOTSTRAP_DEMO_USERS` | `true`, `false`               | Whether setup creates the demo users. The default is `true` for `local` and `false` for `external`.                                                                             |
+| `BOOTSTRAP_DEMO_USERS` | `true`, `false`               | Whether setup creates the demo users. The default is `true` for `local`, and `false` for `external` and in production.                                                          |
 
 If you set neither, setup works as before. The demo users share a password that is in the public repository, so never
 turn them on for an instance that other people can reach.
@@ -46,14 +46,16 @@ turn them on for an instance that other people can reach.
    `ZITADEL_SETUP_PAT`. Then run setup. [SETUP.md](../SETUP.md#use-a-zitadel-you-already-run) has the commands.
 4. Setup creates a key for the same service user and saves it as `ZITADEL_KEY_JSON` and
    `ZITADEL_SERVICE_ACCOUNT_KEY`. Check that both are saved, then delete the token in the console. Later runs use the key.
+   If the token was in `.env.local`, setup removes it from there once the key is saved.
 5. In the console, grant the `admin` role on the OpenWind project to the person who will run OpenWind.
 
 **Use one Zitadel organisation per OpenWind.** If the organisation already has a project named OpenWind that this setup
-did not create, setup stops before it changes the project. If the project does belong to this install, for example
+did not create, setup stops before it changes anything. If the project does belong to this install, for example
 because `.env.local` was lost, set `ZITADEL_AUDIENCE` to the project id shown in the message and run setup again.
 
-**Who can sign in.** Setup turns on the project's role check, so Zitadel lets in only people who have a role on the
-OpenWind project. Keep it on. In a development setup, OpenWind puts everyone who can sign in, from any organisation it
+**Who can sign in.** Setup turns on the role check of a project it creates, so Zitadel lets in only people who have a
+role on the OpenWind project. Keep it on: if the project already exists and its role check is off, setup stops and
+changes nothing. Turn on "Only authorized users can authenticate" on the project in the console, then run it again. In a development setup, OpenWind puts everyone who can sign in, from any organisation it
 does not know, into the one development tenant (`DEV_TENANT_ID` in `.env.local`).
 
 **What setup changes in your Zitadel.** It creates or updates the OpenWind project, its roles, the web application and
@@ -69,8 +71,8 @@ OpenWind can do in Zitadel. Treat its key as a secret and rotate it (see
 that account.
 
 **Current limits.** The compose file still expects the Docker network `openwind_zitadel`, so setup creates an empty one.
-The backend and the worker take the Zitadel address from the shell or `.env`, not from `.env.local`: set `ZITADEL_URL`
-there before you run `docker compose` by hand, or sign-in is refused. A compose file that needs neither is later work in
+The backend and the worker take the Zitadel address from the shell or `.env`, not from `.env.local`, so setup saves
+`ZITADEL_URL` in `.env`. Git tracks that file: do not commit the change. A compose file that needs neither is later work in
 [#1764](https://github.com/TinyPhi/OpenWind/issues/1764).
 
 ### Zitadel Cloud, what to check before relying on it

@@ -97,7 +97,8 @@ export function resolveZitadelTarget(
     hostHeader: domain,
     browserUrl,
     healthUrl: `${internal}/healthz`,
-    demoUsers: demo !== "false",
+    demoUsers:
+      demo === undefined ? env["NODE_ENV"] !== "production" : demo === "true",
   };
 }
 

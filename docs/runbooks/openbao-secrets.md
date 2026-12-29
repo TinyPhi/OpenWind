@@ -241,6 +241,10 @@ For a new deployment with no running instance. To move an existing one, see
    stops because it cannot tell that the OpenWind project is its own. Do not put `ZITADEL_URL`
    there: compose sets it, and the loader refuses a key that is set in both places.
 
+   Bootstrap creates no demo users in production, because their password is public. To get the first
+   OpenWind admin, create a user in the Zitadel console and grant it the `admin` role on the OpenWind
+   project. A server set up before this default may still have the demo users: remove them there.
+
    **One-time step when upgrading a deployment that used the earlier introspection credentials
    (#1391).** Those came from a machine user, and Zitadel 4.x refuses them on the introspection
    endpoint, so admin-only routes answer 401. The first bootstrap run after the upgrade creates an

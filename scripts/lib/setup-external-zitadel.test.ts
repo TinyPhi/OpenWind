@@ -30,6 +30,9 @@ const EXTERNAL = {
   ZITADEL_URL: URL,
   ZITADEL_SETUP_PAT: TOKEN,
 };
+// With a character outside ASCII, as in the real file: Windows PowerShell can damage those.
+const COMPOSE_ENV =
+  "# ─── Ports\nZITADEL_HOST_PORT=8080\nZITADEL_URL=http://host.docker.internal:8080\nAPP_URL=\n";
 const DEMO_LOGIN = /owAdmin \/ /;
 const ADMIN_LOGIN = /owZitadelAdmin@/;
 
@@ -47,6 +50,7 @@ appendFileSync(log, JSON.stringify({
   token: env.ZITADEL_SETUP_PAT ?? "",
 }) + "\\n");
 if (args.includes("ow-zita-setup")) writeFileSync("output/pat.txt", "generated-local-pat");
+if (args.at(-1) === "bootstrap" && env.FAKE_BOOTSTRAP_FAILS) process.exit(1);
 if (args[0] === "volume" && args[1] === "inspect") process.exit(1);
 if (args[0] === "network" && args[1] === "inspect") process.exit(network ? 0 : 1);
 `;
@@ -133,6 +137,8 @@ beforeEach(() => {
     join(checkout, ".env.example"),
     "ZITADEL_URL=http://localhost:8080\nZITADEL_KEY_JSON=\n",
   );
+
+  writeFileSync(join(checkout, ".env"), COMPOSE_ENV);
 
   const bin = join(parent, "bin");
   mkdirSync(bin);
@@ -256,6 +262,58 @@ for (const { name, command, skip } of SCRIPTS) {
       assert.ok(
         !readFileSync(join(checkout, ".env.local"), "utf8").includes(TOKEN),
       );
+    });
+
+    const composeEnv = (): string =>
+      readFileSync(join(checkout, ".env"), "utf8");
+
+    it("saves the external address in .env, where docker compose reads it", () => {
+      const expected = COMPOSE_ENV.replace(
+        "ZITADEL_URL=http://host.docker.internal:8080",
+        `# before external setup: ZITADEL_URL=http://host.docker.internal:8080\nZITADEL_URL=${URL}`,
+      );
+      for (const runNumber of [1, 2]) {
+        const result = run(EXTERNAL);
+        assert.equal(result.status, 0, result.out);
+        assert.equal(composeEnv(), expected, `run ${runNumber}`);
+      }
+      const moved = run({
+        ...EXTERNAL,
+        ZITADEL_URL: "https://new.example.com",
+      });
+      assert.equal(moved.status, 0, moved.out);
+      assert.equal(
+        composeEnv(),
+        expected.replace(URL, "https://new.example.com"),
+      );
+    });
+
+    it("puts .env back when setup goes back to the local Zitadel", () => {
+      assert.equal(run(EXTERNAL).status, 0);
+      assert.notEqual(composeEnv(), COMPOSE_ENV);
+      const result = run({ ZITADEL_DEPLOYMENT: "local" });
+      assert.equal(result.status, 0, result.out);
+      assert.equal(composeEnv(), COMPOSE_ENV);
+    });
+
+    it("leaves .env alone in local mode", () => {
+      assert.equal(run().status, 0);
+      assert.equal(composeEnv(), COMPOSE_ENV);
+    });
+
+    it("writes .env when there is none", () => {
+      rmSync(join(checkout, ".env"));
+      const result = run(EXTERNAL);
+      assert.equal(result.status, 0, result.out);
+      assert.match(composeEnv(), new RegExp(`^ZITADEL_URL=${URL}$`, "m"));
+      assert.equal(run({ ZITADEL_DEPLOYMENT: "local" }).status, 0);
+      assert.equal(composeEnv(), "ZITADEL_URL=\n");
+    });
+
+    it("leaves .env alone when bootstrap fails", () => {
+      const result = run({ ...EXTERNAL, FAKE_BOOTSTRAP_FAILS: "1" });
+      assert.equal(result.status, 1, result.out);
+      assert.equal(composeEnv(), COMPOSE_ENV);
     });
 
     it("keeps an existing Docker network", () => {

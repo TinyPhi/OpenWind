@@ -24,9 +24,11 @@ On Windows, set the same names with `$env:NAME = "value"` in PowerShell and run 
 Afterwards:
 
 1. Check that `.env.local` has `ZITADEL_KEY_JSON` and `ZITADEL_SERVICE_ACCOUNT_KEY`, then delete the token in the console.
+   If you had put the token in `.env.local`, setup has removed it from there.
 2. In the console, grant the `admin` role on the OpenWind project to yourself. Setup does not make anyone an admin.
-3. In a new terminal, export `ZITADEL_URL` and `APP_URL` again before you run `docker compose` by hand. The `.env` file in
-   the repository holds the local values, and they are used when the shell sets nothing.
+3. Setup writes `ZITADEL_URL` to `.env`, so a later `docker compose up` keeps using your Zitadel. Git tracks that file:
+   do not commit the change. Setup puts the old value back when you run it with `ZITADEL_DEPLOYMENT=local`. If you set
+   `APP_URL`, export it again in a new terminal before you run `docker compose` by hand.
 
 Setup creates no demo users in this mode. `BOOTSTRAP_DEMO_USERS=true` turns them on, but they share a password that is
 in the public repository, so never use it on an instance other people can reach.

@@ -289,6 +289,7 @@ function resolveTarget(): ZitadelTarget {
         ZITADEL_DEPLOYMENT: readSetting("ZITADEL_DEPLOYMENT"),
         ZITADEL_URL: readSetting("ZITADEL_URL"),
         BOOTSTRAP_DEMO_USERS: readSetting("BOOTSTRAP_DEMO_USERS"),
+        NODE_ENV: process.env["NODE_ENV"],
       },
       IN_DOCKER,
     );
@@ -509,6 +510,16 @@ async function generateAndSaveKeyJson(token: string): Promise<void> {
   if (!secretsFile) {
     ok("ZITADEL_KEY_JSON + ZITADEL_SERVICE_ACCOUNT_KEY saved to .env.local");
   }
+  forgetSetupToken();
+}
+
+/** The token can do everything its service user can. Once a key works, the copy in .env.local has no use left. */
+function forgetSetupToken(): void {
+  if (secretsFile || !readEnvLocal().get("ZITADEL_SETUP_PAT")) return;
+  writeEnvVars({ ZITADEL_SETUP_PAT: "" });
+  ok(
+    "Removed ZITADEL_SETUP_PAT from .env.local: the saved key replaces it. Delete the token in the Zitadel console too",
+  );
 }
 
 async function getAdminToken(): Promise<string> {
@@ -518,6 +529,7 @@ async function getAdminToken(): Promise<string> {
     try {
       const token = await getTokenFromKeyJson(keyJson);
       ok("Authenticated via saved JWT key — fully headless");
+      forgetSetupToken();
       return token;
     } catch (e) {
       if (secretsFile) {
@@ -538,6 +550,8 @@ async function getAdminToken(): Promise<string> {
   // as ZITADEL_SETUP_PAT.
   const setupPat = process.env["ZITADEL_SETUP_PAT"]?.trim();
   if (setupPat && setupPat.length > 20) {
+    // Before the key is made, so that a refused run leaves nothing behind in the operator's Zitadel.
+    if (EXTERNAL) assertProjectUsable(await findProject(setupPat));
     ok(
       "Using PAT from ZITADEL_SETUP_PAT — generating key JSON for future headless runs...",
     );
@@ -577,15 +591,12 @@ async function getAdminToken(): Promise<string> {
 
 // ── Zitadel setup (mirrors setup-dev-auth.ts but returns projectId) ───────────
 
-async function runZitadelSetup(
-  pat: string,
-): Promise<{ projectId: string; oidcClientId: string }> {
-  const PROJECT_NAME = "OpenWind";
-  const APP_NAME = "openwind-api";
-  const TOKEN_EXPIRY = 15 * 60;
+const PROJECT_NAME = "OpenWind";
 
-  // 1. Project
-  const searchRes = (await zCall("/management/v1/projects/_search", pat, {
+type ZitadelProject = { id: string; name: string } & JsonObject;
+
+async function findProject(token: string): Promise<ZitadelProject | undefined> {
+  const res = (await zCall("/management/v1/projects/_search", token, {
     method: "POST",
     body: {
       queries: [
@@ -594,22 +605,43 @@ async function runZitadelSetup(
         },
       ],
     },
-  })) as { result?: Array<{ id: string; name: string } & JsonObject> };
+  })) as { result?: ZitadelProject[] };
+  return res.result?.find((p) => p.name === PROJECT_NAME);
+}
 
-  const existingProject = searchRes.result?.find(
-    (p) => p.name === PROJECT_NAME,
-  );
-  let projectId = existingProject?.id ?? null;
-
+/** Stops when an external Zitadel's existing project is not ours, or would let people without a role sign in. */
+function assertProjectUsable(project: ZitadelProject | undefined): void {
+  if (!project) return;
   // An external Zitadel can already serve another OpenWind. Taking over its project would replace its introspection
   // secret and add this checkout's addresses to its sign-in, so only a project named by the operator is continued.
-  if (EXTERNAL && projectId && readSetting("ZITADEL_AUDIENCE") !== projectId) {
-    fail(`This Zitadel organisation already has a project named "${PROJECT_NAME}" (id ${projectId}), and this setup did not create it.
-  Nothing in it was changed. Continuing would replace the introspection secret of the OpenWind that uses it.
+  if (readSetting("ZITADEL_AUDIENCE") !== project.id) {
+    fail(`This Zitadel organisation already has a project named "${PROJECT_NAME}" (id ${project.id}), and this setup did not create it.
+  Nothing was changed. Continuing would replace the introspection secret of the OpenWind that uses it.
 
-  If it belongs to this install, set ZITADEL_AUDIENCE=${projectId} and run setup again.
+  If it belongs to this install, set ZITADEL_AUDIENCE=${project.id} and run setup again.
   If it belongs to another OpenWind, use a different Zitadel organisation for this one.`);
   }
+  // Zitadel leaves a setting out of its answer when it is off.
+  if (project["projectRoleCheck"] !== true) {
+    fail(`The role check of the project "${PROJECT_NAME}" (id ${project.id}) is off, so anyone with an account in this Zitadel could sign in.
+  Nothing was changed.
+
+  In the Zitadel console, open the project, turn on "Only authorized users can authenticate"
+  (projectRoleCheck), and run setup again. People who use OpenWind then need a role on this project.`);
+  }
+}
+
+async function runZitadelSetup(
+  pat: string,
+): Promise<{ projectId: string; oidcClientId: string }> {
+  const APP_NAME = "openwind-api";
+  const TOKEN_EXPIRY = 15 * 60;
+
+  // 1. Project
+  const existingProject = await findProject(pat);
+  // Again here, because a run with a saved key has not been checked yet.
+  if (EXTERNAL) assertProjectUsable(existingProject);
+  let projectId = existingProject?.id ?? null;
 
   if (projectId && existingProject) {
     ok(`Project "${PROJECT_NAME}" already exists`);

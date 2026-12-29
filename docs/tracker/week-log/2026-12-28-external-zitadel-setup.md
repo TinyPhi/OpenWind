@@ -8,5 +8,7 @@
 - **Docs:** steps in `docs/identity-options.md` and `SETUP.md`; both settings in the example env files.
 - **Tested before this PR:** sign-in, role checks and ticket work against Zitadel Cloud, on a test deployment.
 - **Not verified:** the new setup mode against Zitadel Cloud, and sandbox creation and user deletion there.
-- **Next in #1764:** a compose file without the local Zitadel network, where a manual `docker compose up` needs no
-  exported `ZITADEL_URL`.
+- **After review (2026-12-29):** setup stops when an existing project's role check is off, looks at the project before it
+  makes a key, saves `ZITADEL_URL` in `.env`, and clears the setup token from `.env.local` once a key works. A production
+  bootstrap creates no demo users by default.
+- **Next in #1764:** a compose file without the local Zitadel network, and without an address saved in the tracked `.env`.

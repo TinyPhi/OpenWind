@@ -4,6 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { generateKeyPairSync } from "node:crypto";
 import {
   chmodSync,
   cpSync,
@@ -40,12 +41,17 @@ let url: string;
 let calls: Call[];
 let issuer: string;
 let projectExists: boolean;
+/** As Zitadel answers it: left out when it is off. */
+let roleCheck: { projectRoleCheck?: boolean };
+let keyRefused: boolean;
 
 /** The fake's answers: everything can be created, and nothing exists yet unless projectExists. */
 function answer(method: string, path: string): [number, unknown] {
   if (path === "/.well-known/openid-configuration") return [200, { issuer }];
   if (path === "/auth/v1/users/me") return [200, { user: { id: "bot-1" } }];
+  if (path === "/oauth/v2/token") return [200, { access_token: "from-key" }];
   if (path === "/management/v1/users/bot-1/keys") {
+    if (keyRefused) return [403, {}];
     const key = JSON.stringify({ keyId: "k", key: "fake", userId: "bot-1" });
     return [
       200,
@@ -55,7 +61,16 @@ function answer(method: string, path: string): [number, unknown] {
   if (projectExists && path === "/management/v1/projects/_search") {
     return [
       200,
-      { result: [{ id: "p-1", name: "OpenWind", projectRoleAssertion: true }] },
+      {
+        result: [
+          {
+            id: "p-1",
+            name: "OpenWind",
+            projectRoleAssertion: true,
+            ...roleCheck,
+          },
+        ],
+      },
     ];
   }
   if (path.endsWith("/_search")) return [200, { result: [] }];
@@ -119,6 +134,19 @@ function external(extra: Record<string, string> = {}): Record<string, string> {
   };
 }
 
+/** ZITADEL_KEY_JSON as an earlier run saved it, with a key made for this test. */
+function savedKey(): string {
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  return Buffer.from(
+    JSON.stringify({
+      type: "serviceaccount",
+      keyId: "k",
+      key: privateKey.export({ type: "pkcs1", format: "pem" }),
+      userId: "bot-1",
+    }),
+  ).toString("base64");
+}
+
 function changes(): Call[] {
   return calls.filter(
     (c) => c.method !== "GET" && !c.path.endsWith("/_search"),
@@ -180,6 +208,8 @@ beforeEach(() => {
   calls = [];
   issuer = url;
   projectExists = false;
+  roleCheck = { projectRoleCheck: true };
+  keyRefused = false;
 });
 
 describe("bootstrap with an external Zitadel", () => {
@@ -230,11 +260,67 @@ describe("bootstrap with an external Zitadel", () => {
     );
     assert.equal(run.code, 1);
     assert.match(run.out, /ZITADEL_AUDIENCE=p-1/);
-    // The key for the token's own user comes first; nothing in the project is touched.
-    assert.deepEqual(
-      changes().map((c) => `${c.method} ${c.path}`),
-      ["POST /management/v1/users/bot-1/keys"],
+    // Not even a key for the token's own user.
+    assert.deepEqual(changes(), []);
+  });
+
+  for (const [name, check] of [
+    ["left out of the answer", {}],
+    ["false", { projectRoleCheck: false }],
+  ] as const) {
+    it(`stops at its own project when the role check is ${name}, and changes nothing`, async () => {
+      projectExists = true;
+      roleCheck = check;
+      const run = await runBootstrap(external(), "ZITADEL_AUDIENCE=p-1\n");
+      assert.equal(run.code, 1);
+      assert.match(run.out, /role check .* is off/);
+      assert.match(run.out, /Only authorized users can authenticate/);
+      assert.deepEqual(changes(), []);
+    });
+  }
+
+  it("checks the role check on a later run with the saved key too", async () => {
+    projectExists = true;
+    roleCheck = {};
+    const run = await runBootstrap(
+      external({ ZITADEL_SETUP_PAT: "" }),
+      `ZITADEL_AUDIENCE=p-1\nZITADEL_KEY_JSON=${savedKey()}\n`,
     );
+    assert.equal(run.code, 1);
+    assert.match(run.out, /role check .* is off/);
+    assert.deepEqual(
+      changes().map((c) => c.path),
+      ["/oauth/v2/token"],
+    );
+  });
+
+  it("removes the setup token from .env.local once the key is saved", async () => {
+    const run = await runBootstrap(
+      external(),
+      `ZITADEL_SETUP_PAT=${SETUP_TOKEN}\n`,
+    );
+    assert.equal(run.code, 0, run.out);
+    assert.match(run.envLocal, /^ZITADEL_KEY_JSON=.+$/m);
+    assert.match(run.envLocal, /^ZITADEL_SETUP_PAT=$/m);
+  });
+
+  it("removes a leftover setup token when the saved key works", async () => {
+    const run = await runBootstrap(
+      external(),
+      `ZITADEL_SETUP_PAT=${SETUP_TOKEN}\nZITADEL_KEY_JSON=${savedKey()}\n`,
+    );
+    assert.equal(run.code, 0, run.out);
+    assert.match(run.envLocal, /^ZITADEL_SETUP_PAT=$/m);
+  });
+
+  it("keeps the setup token when no key could be saved, because it is the only credential", async () => {
+    keyRefused = true;
+    const run = await runBootstrap(
+      external(),
+      `ZITADEL_SETUP_PAT=${SETUP_TOKEN}\n`,
+    );
+    assert.equal(run.code, 0, run.out);
+    assert.ok(run.envLocal.includes(`ZITADEL_SETUP_PAT=${SETUP_TOKEN}`));
   });
 
   it("continues with the project this checkout set up before", async () => {

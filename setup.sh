@@ -92,6 +92,41 @@ if [[ "$ZITADEL_MODE" == "external" ]]; then
   SETUP_PAT=""
 fi
 
+# ── The Zitadel address for Compose ──────────────────────────────────────────
+# Compose fills ${ZITADEL_URL} in docker-compose.yml from the shell or .env, never from the env file the containers
+# read. Without this, a later `docker compose up` would point the backend at the local Zitadel.
+SAVED_LINE="# before external setup: "
+
+save_compose_url() {
+  local keep=""
+  grep -q "^${SAVED_LINE}ZITADEL_URL=" .env 2>/dev/null && keep="1"
+  [[ -f .env ]] || touch .env
+  awk -v url="$ZITADEL_URL" -v saved="$SAVED_LINE" -v keep="$keep" '
+    /^ZITADEL_URL=/ {
+      if (!keep) { print saved $0; found = 1 }
+      if (!done) { print "ZITADEL_URL=" url; done = 1 }
+      next
+    }
+    { print }
+    END {
+      if (!keep && !found) print saved "ZITADEL_URL="
+      if (!done) print "ZITADEL_URL=" url
+    }' .env > .env.setup-tmp
+  cat .env.setup-tmp > .env
+  rm -f .env.setup-tmp
+}
+
+restore_compose_url() {
+  grep -q "^${SAVED_LINE}ZITADEL_URL=" .env 2>/dev/null || return 0
+  awk -v saved="$SAVED_LINE" '
+    /^ZITADEL_URL=/ { next }
+    index($0, saved "ZITADEL_URL=") == 1 { print substr($0, length(saved) + 1); next }
+    { print }' .env > .env.setup-tmp
+  cat .env.setup-tmp > .env
+  rm -f .env.setup-tmp
+  info "ZITADEL_URL in .env is back to its value from before the external setup"
+}
+
 # ── Compose project isolation ───────────────────────────────────────────────
 # Docker volumes/networks are named "{project}_{resource}" — a GLOBAL engine
 # namespace, not scoped to this checkout's path. Without a unique project name,
@@ -374,6 +409,13 @@ docker compose up -d postgres pgbouncer redis \
 docker compose --profile bootstrap run --build "${BOOTSTRAP_ENV[@]}" --rm bootstrap \
   || fail "Bootstrap failed — check the output above"
 
+if [[ "$ZITADEL_MODE" == "external" ]]; then
+  save_compose_url
+  ok "Saved ZITADEL_URL in .env, where docker compose reads it"
+else
+  restore_compose_url
+fi
+
 # Clear PAT — bootstrap has converted it to key JSON in .env.local
 PAT=""
 BOOTSTRAP_ENV=()
@@ -410,11 +452,11 @@ else
 fi
 echo ""
 if [[ "$ZITADEL_MODE" == "external" ]]; then
-  echo "   Before running 'docker compose ...' yourself, set ZITADEL_URL=$ZITADEL_URL"
-  echo "   in .env or in the shell: the backend's Zitadel address comes from there,"
-  echo "   not from .env.local."
+  echo "   ZITADEL_URL is saved in .env, so 'docker compose ...' keeps using your Zitadel."
+  echo "   Git tracks that file: do not commit this change."
   if grep -q "^ZITADEL_SETUP_PAT=." ".env.local" 2>/dev/null; then
-    echo "   Remove ZITADEL_SETUP_PAT from .env.local: it was only needed for this run."
+    echo "   ZITADEL_SETUP_PAT is still in .env.local, because setup could not save a key."
+    echo "   Remove it yourself: it can change everything its service user can."
   fi
   echo ""
 fi
