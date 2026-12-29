@@ -22,6 +22,7 @@ import {
 } from "@platform/ui";
 import { useTranslation } from "react-i18next";
 import { fetchWithAuth, API_URL } from "../../lib/api.js";
+import { fetchAllPages } from "../../lib/fetch-all-pages.js";
 import { showAlert } from "../../components/global-alert-dialog.js";
 
 const SEVERITIES = ["critical", "high", "medium", "low"] as const;
@@ -92,13 +93,13 @@ export function NotificationPoliciesPage(): React.ReactElement {
   const refresh = useCallback((): void => {
     setLoading(true);
     Promise.all([
-      fetchWithAuth(`${API_URL}/admin/notification-policies`),
-      fetchWithAuth(`${API_URL}/admin/teams`),
+      fetchAllPages<NotificationPolicy>("/admin/notification-policies"),
+      fetchAllPages<Team>("/admin/teams"),
       fetchWithAuth(`${API_URL}/workflows`),
     ])
-      .then(([policiesRes, teamsRes, workflowsRes]) => {
-        setPolicies((policiesRes as { data: NotificationPolicy[] }).data);
-        setTeams((teamsRes as { data: Team[] }).data);
+      .then(([allPolicies, allTeams, workflowsRes]) => {
+        setPolicies(allPolicies);
+        setTeams(allTeams);
         setWorkflows((workflowsRes as { data?: WorkflowOption[] }).data ?? []);
       })
       .catch(() => showAlert(t("notificationPolicies.failedToLoad")))
@@ -341,8 +342,10 @@ function PolicyFormModal({
         method: policy ? "PATCH" : "POST",
         body: JSON.stringify({
           severity: formData.severity,
-          teamId: formData.teamId || undefined,
-          workflowTypeId: formData.workflowTypeId || undefined,
+          // JSON drops undefined, so an edit has to send null to go back to "any".
+          teamId: formData.teamId || (policy ? null : undefined),
+          workflowTypeId:
+            formData.workflowTypeId || (policy ? null : undefined),
           channels: formData.channels,
           notifyBackup: formData.notifyBackup,
           notifyEscalationManager: formData.notifyEscalationManager,

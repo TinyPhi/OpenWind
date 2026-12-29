@@ -1,10 +1,12 @@
-import { eq, and, or, asc, gt, isNull, sql } from "drizzle-orm";
+import { eq, and, or, asc, isNull, sql } from "drizzle-orm";
 import type { DbOrTx } from "@platform/db";
 import { entityRelations, entityInstances, workflowEvents } from "@platform/db";
 import { logger } from "@platform/logger";
 import type { EntityRelation } from "./types.js";
 import { EntityError } from "./errors.js";
 import {
+  afterCursor,
+  cursorTime,
   encodeCursor,
   decodeCursor,
   DEFAULT_PAGE_SIZE,
@@ -373,14 +375,9 @@ export async function listRelations(
   if (input.cursor) {
     const decoded = decodeCursor(input.cursor);
     if (decoded) {
-      const cursorCond = or(
-        gt(entityRelations.createdAt, decoded.createdAt),
-        and(
-          eq(entityRelations.createdAt, decoded.createdAt),
-          gt(entityRelations.id, decoded.id),
-        ),
+      conditions.push(
+        afterCursor(entityRelations.createdAt, entityRelations.id, decoded),
       );
-      if (cursorCond) conditions.push(cursorCond);
     }
   }
 
@@ -388,7 +385,10 @@ export async function listRelations(
     .select()
     .from(entityRelations)
     .where(and(...conditions))
-    .orderBy(asc(entityRelations.createdAt), asc(entityRelations.id))
+    .orderBy(
+      asc(cursorTime(entityRelations.createdAt)),
+      asc(entityRelations.id),
+    )
     .limit(limit + 1);
 
   const hasMore = rows.length > limit;

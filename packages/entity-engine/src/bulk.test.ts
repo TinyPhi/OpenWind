@@ -1,6 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { inArray } from "drizzle-orm";
 import { entityInstances } from "@platform/db";
+import {
+  registerEntityAuditHook,
+  _resetEntityAuditHook,
+} from "./audit-hook.js";
 import { ValidationError } from "./errors.js";
 
 // ── Mock @platform/db ─────────────────────────────────────────────────────────
@@ -557,6 +561,25 @@ describe("bulkSetState", () => {
     expect(result.errors).toHaveLength(0);
     // one UPDATE for the shared "open" state
     expect(dbMock.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("audits each state change as the person who made it, or as system without one", async () => {
+    const hook = vi.fn().mockResolvedValue(undefined);
+    registerEntityAuditHook(hook);
+    mockSelectResult.mockReturnValue([makeRow("inst-1")]);
+    mockUpdateReturning.mockResolvedValue([{ id: "inst-1" }]);
+
+    const items = [{ id: "inst-1", state: "open" }];
+    await bulkSetState(dbMock as never, TENANT, items, "user-1");
+    await bulkSetState(dbMock as never, TENANT, items);
+    _resetEntityAuditHook();
+
+    expect(
+      hook.mock.calls.map(([p]) => [p.action, p.actorId, p.actorType]),
+    ).toEqual([
+      ["transitioned", "user-1", "user"],
+      ["transitioned", "system", "system"],
+    ]);
   });
 
   it("issues one UPDATE per unique target state", async () => {

@@ -10,15 +10,17 @@ import {
 } from "@platform/entity-engine";
 import { factory } from "./factory.js";
 import { handleEntityError } from "../../lib/handle-entity-error.js";
+import { applyInternalSourceVisibility } from "../third-party/source-block.js";
 import {
   batchLookupApplicationNames,
   batchLookupPerformerNames,
   toOriginDisplay,
 } from "../../lib/resolve-origin-display.js";
-// Uses the same hasEntityReadAccess gate get.ts applies to this exact parent
+// Uses the same hasEntityAccess gate get.ts applies to this exact parent
 // record — not canUserReadInstance (which lacks createdBy/__accessUsers ACL
-// checks and would be stricter than get.ts's own gate on the parent).
-import { hasEntityReadAccess } from "../../lib/entity-access.js";
+// checks) nor the plain hasEntityReadAccess (which leaves out workflow admins):
+// both would be stricter than get.ts's own gate on the parent.
+import { hasEntityAccess } from "../../lib/entity-access.js";
 import { maskMemberNames } from "../../lib/member-details.js";
 
 const ListChildrenQuerySchema = z.object({
@@ -44,7 +46,10 @@ export const listChildrenHandler = factory.createHandlers(
         getEntity(tx, tenantId, parentId),
       );
 
-      if (!hasEntityReadAccess(parent, userId, roles)) {
+      const allowed = await withTenantContext(tenantId, (tx) =>
+        hasEntityAccess(tx, tenantId, parent, userId, roles),
+      );
+      if (!allowed) {
         return c.json({ error: "NOT_FOUND", message: "Record not found" }, 404);
       }
 
@@ -62,7 +67,7 @@ export const listChildrenHandler = factory.createHandlers(
       ]);
       await maskMemberNames(c.get("auth"), performerNameByUserId);
       const data = page.data.map((row) => ({
-        ...row,
+        ...applyInternalSourceVisibility(row, roles),
         origin: toOriginDisplay(row, nameByClientId, performerNameByUserId),
       }));
 

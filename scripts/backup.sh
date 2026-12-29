@@ -26,7 +26,8 @@
 #   POSTGRES_BACKUP_DB   Database to dump (default: platform)
 #   FILES_STORAGE_PATH_HOST  Host directory holding uploaded files — same variable
 #                        docker-compose.yml bind-mounts into ow-backend/ow-worker
-#                        (default: ../openwind-files, matching .env.example)
+#                        (from the shell, else `.env`, else ../openwind-files;
+#                        see scripts/files-storage-path.sh)
 
 set -euo pipefail
 
@@ -40,7 +41,7 @@ POSTGRES_SERVICE="${POSTGRES_SERVICE:-postgres}"
 POSTGRES_BACKUP_USER="${POSTGRES_BACKUP_USER:-platform}"
 POSTGRES_BACKUP_DB="${POSTGRES_BACKUP_DB:-platform}"
 
-FILES_STORAGE_PATH_HOST="${FILES_STORAGE_PATH_HOST:-../openwind-files}"
+FILES_STORAGE_PATH_HOST="$(bash scripts/files-storage-path.sh)"
 
 mkdir -p "$RUN_DIR"
 

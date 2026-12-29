@@ -55,6 +55,7 @@ vi.mock("@platform/db", () => ({
 }));
 
 vi.mock("drizzle-orm", () => ({
+  sql: vi.fn(() => ({})),
   eq: vi.fn((col, val) => ({ col, val, op: "eq" })),
   and: vi.fn((...args) => ({ args, op: "and" })),
   or: vi.fn((...args) => ({ args, op: "or" })),

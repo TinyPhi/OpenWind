@@ -1,5 +1,7 @@
 import { Hono } from "hono";
-import type { AuthContext } from "@platform/auth";
+import { z } from "zod";
+import { requireAuth, type AuthContext } from "@platform/auth";
+import { zValidator } from "../../lib/validator.js";
 import { createEntityHandler } from "./create.js";
 import { getEntityHandler } from "./get.js";
 import { updateEntityHandler } from "./update.js";
@@ -67,6 +69,28 @@ router.get("/my-tickets", ...myTicketsHandler);
 router.post("/bulk", ...bulkCreateHandler);
 router.patch("/bulk", ...bulkUpdateHandler);
 router.post("/bulk/state", ...bulkSetStateHandler);
+
+// The ids in these paths are uuid columns: a malformed one would fail the cast in Postgres (22P02)
+// and surface as a 500. Checked here once for every route below, after sign-in. The userId of
+// /:id/access/:userId is a sign-in subject, not a uuid.
+router.use(
+  "/:id/*",
+  requireAuth(),
+  zValidator("param", z.object({ id: z.guid() })),
+);
+for (const [path, param] of [
+  ["/:id/relations/:relationId", "relationId"],
+  ["/:id/references/:relationId", "relationId"],
+  ["/:id/access-requests/:reqId", "reqId"],
+  ["/:id/attachments/:fileId", "fileId"],
+  ["/:id/alerts/:alertId", "alertId"],
+  ["/:id/labels/:labelId", "labelId"],
+  ["/:id/comments/:eventId/*", "eventId"],
+  ["/:id/comments/:eventId/attachments/:fileId", "fileId"],
+  ["/:id/tags/:tagId", "tagId"],
+] as const) {
+  router.use(path, zValidator("param", z.object({ [param]: z.guid() })));
+}
 
 router.get("/:id", ...getEntityHandler);
 router.patch("/:id", ...updateEntityHandler);

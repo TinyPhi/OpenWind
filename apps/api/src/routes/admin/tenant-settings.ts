@@ -15,13 +15,22 @@ import { logger } from "@platform/logger";
 import { zValidator } from "../../lib/validator.js";
 import { factory } from "./factory.js";
 
+/** The runtime's own spelling of the zones it lists, by lower-case name. */
+const ZONE_SPELLING = new Map(
+  Intl.supportedValuesOf("timeZone").map((zone) => [zone.toLowerCase(), zone]),
+);
+
 /**
  * Canonicalize timezone casing without rewriting modern IANA zones to legacy aliases
  * (avoids ICU CLDR rewrites such as Asia/Kolkata -> Asia/Calcutta or Europe/Kyiv -> Europe/Kiev).
+ * The spelling is looked up under the same name, so it never swaps one name for another. Names the
+ * runtime does not list (it lists Asia/Calcutta, not Asia/Kolkata) get a capital on every word.
  */
 export function canonicalizeTimezone(tz: string): string {
   const trimmed = tz.trim();
   if (trimmed.toUpperCase() === "UTC") return "UTC";
+  const listed = ZONE_SPELLING.get(trimmed.toLowerCase());
+  if (listed !== undefined) return listed;
   return trimmed
     .split("/")
     .map((seg) =>

@@ -61,7 +61,11 @@ import {
   SEVERITY_LEVELS,
   type Severity,
 } from "../../components/severity-tag.js";
-import { formatFieldValue, initials } from "../../lib/format.js";
+import {
+  formatDateOnly,
+  formatFieldValue,
+  initials,
+} from "../../lib/format.js";
 import { historyStartsAfterRecord } from "../../lib/history-consistency.js";
 import { EntityRefValue } from "../../components/entity-ref-value.js";
 import { rolesFromProfile } from "../../lib/identity-claims.js";
@@ -248,6 +252,8 @@ function FieldValue({
     );
   }
   if (fieldType === "date" || fieldType === "datetime") {
+    const dateOnly = formatDateOnly(value);
+    if (dateOnly !== null) return <span>{dateOnly}</span>;
     const d = new Date(value as string);
     return (
       <span>{isNaN(d.getTime()) ? String(value) : d.toLocaleString()}</span>
@@ -1167,6 +1173,27 @@ const TERMINAL_SCAN_STATUSES = new Set([
   "unscanned",
 ]);
 
+// The most rows the children and relations lists return in one page.
+const LIST_PAGE_SIZE = 100;
+
+/** Reads a cursor-paginated list to its end, so counts and progress cover every row. */
+async function fetchAllPages<T extends { id: string }>(
+  url: string,
+): Promise<T[]> {
+  // Keyed by id: a cursor holds milliseconds, so the API can list its last row again on the next page.
+  const rows = new Map<string, T>();
+  let cursor: string | null | undefined;
+  do {
+    const res = (await fetchWithAuth(
+      `${url}${url.includes("?") ? "&" : "?"}limit=${LIST_PAGE_SIZE}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+    )) as { data?: T[]; nextCursor?: string | null };
+    for (const row of res.data ?? []) rows.set(row.id, row);
+    if (res.nextCursor === cursor) break; // no progress: do not ask for the same page forever
+    cursor = res.nextCursor;
+  } while (cursor);
+  return [...rows.values()];
+}
+
 /**
  * Poll GET /files/:id/status until the AV scan reaches a terminal state.
  * POST /entities/:id/attachments (which writes the file_attached history
@@ -1368,7 +1395,16 @@ function AccessUserRow({
 }
 
 /* ══════════════════════════════════════════════════════════════ */
+/**
+ * One ticket per mounted page. Moving between tickets (parent chip, linked ticket, sub-task) keeps the
+ * same route element, so without the key a half-made edit of one ticket stays open on the next and saves there.
+ */
 export function CustomerRecordDetail(): React.ReactElement {
+  const { id } = useParams<{ id: string }>();
+  return <RecordDetailPage key={id} />;
+}
+
+function RecordDetailPage(): React.ReactElement {
   const { t } = useTranslation();
   const { typeSlug, id } = useParams<{ typeSlug: string; id: string }>();
   const navigate = useNavigate();
@@ -1998,9 +2034,23 @@ export function CustomerRecordDetail(): React.ReactElement {
     return isAdminOrAgent || tag.createdBy === currentUserId;
   }
 
+  /**
+   * Shows why an action on the page was refused. A 5xx is left out: fetchWithAuth already puts it in the
+   * global banner.
+   */
+  function showActionError(
+    err: unknown,
+    fallback = t("recordDetail.saveFailed"),
+  ): void {
+    const status = (err as { status?: number } | undefined)?.status;
+    if (status !== undefined && status >= 500) return;
+    setTransError(err instanceof Error ? err.message : fallback);
+  }
+
   async function handleAccessChange(): Promise<void> {
     if (!id || !accessChangeModal) return;
     setAccessChangeSaving(true);
+    setTransError(null);
     try {
       const { userId: targetId } = accessChangeModal;
       if (accessChangeSelection === "remove") {
@@ -2030,8 +2080,11 @@ export function CustomerRecordDetail(): React.ReactElement {
           setRecord((prev) => (prev ? { ...prev, assignedTo: null } : prev));
         }
       }
-      setAccessChangeModal(null);
+    } catch (err) {
+      showActionError(err);
     } finally {
+      // Closed on failure too: the message is on the page behind it.
+      setAccessChangeModal(null);
       setAccessChangeSaving(false);
     }
   }
@@ -2319,11 +2372,11 @@ export function CustomerRecordDetail(): React.ReactElement {
     if (!targetId) return;
     setChildrenLoading(true);
     try {
-      const res = await fetchWithAuth(
+      const rows = await fetchAllPages<ChildInstance>(
         `${API_URL}/entities/${targetId}/children`,
-      ).catch(() => ({ data: [] }));
+      ).catch(() => []);
       if (activeTicketIdRef.current === targetId) {
-        setChildren((res as { data: ChildInstance[] }).data);
+        setChildren(rows);
       }
     } finally {
       if (activeTicketIdRef.current === targetId) {
@@ -2368,26 +2421,20 @@ export function CustomerRecordDetail(): React.ReactElement {
     if (!id) return;
     setLinkedTicketsLoading(true);
     try {
-      const [refs, refBy] = await Promise.all([
-        fetchWithAuth(
-          `${API_URL}/entities/${id}/relations?relationType=references&direction=from`,
-        ).catch(() => ({ data: [] })),
-        fetchWithAuth(
-          `${API_URL}/entities/${id}/relations?relationType=referenced_by&direction=from`,
-        ).catch(() => ({ data: [] })),
-      ]);
-      const rows = [
-        ...(
-          refs as {
-            data: { id: string; toInstanceId: string; createdAt: string }[];
-          }
-        ).data,
-        ...(
-          refBy as {
-            data: { id: string; toInstanceId: string; createdAt: string }[];
-          }
-        ).data,
-      ];
+      type RelationRow = {
+        id: string;
+        toInstanceId: string;
+        createdAt: string;
+      };
+      const rows = (
+        await Promise.all(
+          ["references", "referenced_by"].map((relationType) =>
+            fetchAllPages<RelationRow>(
+              `${API_URL}/entities/${id}/relations?relationType=${relationType}&direction=from`,
+            ).catch(() => []),
+          ),
+        )
+      ).flat();
 
       const workflowNameCache = new Map<string, string | null>();
       const resolved = await Promise.all(
@@ -2515,6 +2562,7 @@ export function CustomerRecordDetail(): React.ReactElement {
 
   async function unlinkTicket(relationId: string): Promise<void> {
     if (!id) return;
+    setTransError(null);
     try {
       await fetchWithAuth(
         `${API_URL}/entities/${id}/references/${relationId}`,
@@ -2522,10 +2570,11 @@ export function CustomerRecordDetail(): React.ReactElement {
           method: "DELETE",
         },
       );
-      setUnlinkConfirm(null);
       void loadLinkedTickets();
-    } catch {
-      /* best-effort */
+    } catch (err) {
+      showActionError(err);
+    } finally {
+      setUnlinkConfirm(null);
     }
   }
 
@@ -2576,6 +2625,7 @@ export function CustomerRecordDetail(): React.ReactElement {
   ): Promise<void> {
     if (!id || requestingAccess) return;
     setRequestingAccess(true);
+    setTransError(null);
     try {
       await fetchWithAuth(`${API_URL}/entities/${id}/access-requests`, {
         method: "POST",
@@ -2584,8 +2634,8 @@ export function CustomerRecordDetail(): React.ReactElement {
       });
       setMyReqStatusOverride("pending");
       if (isOwner || isAdminOrAgent) void loadAccessRequests();
-    } catch {
-      /* best-effort */
+    } catch (err) {
+      showActionError(err, t("recordDetail.requestFailed"));
     } finally {
       setRequestingAccess(false);
     }
@@ -2598,6 +2648,7 @@ export function CustomerRecordDetail(): React.ReactElement {
   ): Promise<void> {
     if (!id) return;
     setResolveSaving(true);
+    setTransError(null);
     try {
       await fetchWithAuth(
         `${API_URL}/entities/${id}/access-requests/${reqId}`,
@@ -2630,10 +2681,10 @@ export function CustomerRecordDetail(): React.ReactElement {
           });
         }
       }
-      setResolveModal(null);
-    } catch {
-      /* best-effort */
+    } catch (err) {
+      showActionError(err);
     } finally {
+      setResolveModal(null);
       setResolveSaving(false);
     }
   }
@@ -2841,6 +2892,7 @@ export function CustomerRecordDetail(): React.ReactElement {
 
   async function detachParent(): Promise<void> {
     if (!id) return;
+    setTransError(null);
     try {
       await fetchWithAuth(`${API_URL}/entities/${id}/parent`, {
         method: "PATCH",
@@ -2848,8 +2900,8 @@ export function CustomerRecordDetail(): React.ReactElement {
       });
       setParentRecord(null);
       void loadRecord();
-    } catch {
-      /* ignore */
+    } catch (err) {
+      showActionError(err);
     }
   }
 
@@ -3231,12 +3283,15 @@ export function CustomerRecordDetail(): React.ReactElement {
   async function quickAssign(userId: string): Promise<void> {
     if (!id) return;
     setQuickAssigning(true);
+    setTransError(null);
     try {
       await fetchWithAuth(`${API_URL}/entities/${id}`, {
         method: "PATCH",
         body: JSON.stringify({ assignedTo: userId || null }),
       });
       void loadRecord();
+    } catch (err) {
+      showActionError(err);
     } finally {
       setQuickAssigning(false);
     }
@@ -3245,12 +3300,15 @@ export function CustomerRecordDetail(): React.ReactElement {
   async function quickSetSeverity(severity: Severity): Promise<void> {
     if (!id) return;
     setSettingSeverity(true);
+    setTransError(null);
     try {
       await fetchWithAuth(`${API_URL}/entities/${id}/severity`, {
         method: "PATCH",
         body: JSON.stringify({ severity }),
       });
       void loadRecord();
+    } catch (err) {
+      showActionError(err);
     } finally {
       setSettingSeverity(false);
     }
@@ -3299,11 +3357,14 @@ export function CustomerRecordDetail(): React.ReactElement {
   async function removeTag(tagId: string): Promise<void> {
     if (!id) return;
     setRemovingTagId(tagId);
+    setTransError(null);
     try {
       await fetchWithAuth(`${API_URL}/entities/${id}/tags/${tagId}`, {
         method: "DELETE",
       });
       setTags((prev) => prev.filter((tg) => tg.id !== tagId));
+    } catch (err) {
+      showActionError(err);
     } finally {
       setRemovingTagId(null);
     }
@@ -3312,6 +3373,7 @@ export function CustomerRecordDetail(): React.ReactElement {
   async function quickSetDueDate(value: string): Promise<void> {
     if (!id) return;
     setQuickSettingDueDate(true);
+    setTransError(null);
     try {
       await fetchWithAuth(`${API_URL}/entities/${id}`, {
         method: "PATCH",
@@ -3320,6 +3382,8 @@ export function CustomerRecordDetail(): React.ReactElement {
         }),
       });
       await loadRecord();
+    } catch (err) {
+      showActionError(err);
     } finally {
       setQuickSettingDueDate(false);
     }
@@ -4249,6 +4313,12 @@ export function CustomerRecordDetail(): React.ReactElement {
                 {t("recordDetail.accessRequestDeclined")}
               </div>
             ) : null}
+            {/* The page's own error row is behind this overlay. */}
+            {transError && (
+              <div className="portal-alert-error" role="alert">
+                {transError}
+              </div>
+            )}
             <div className="rcd-access-modal-actions">
               <button
                 type="button"
@@ -4324,7 +4394,7 @@ export function CustomerRecordDetail(): React.ReactElement {
         </button>
       </div>
 
-      {transError && (
+      {transError && !accessDenied && (
         <div className="portal-alert-error rcd-trans-error">
           ⚠ {transError}
           <button

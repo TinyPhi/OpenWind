@@ -4,7 +4,7 @@
 # PAT, then runs the OpenWind bootstrap — all in one shot.
 #
 # To use a Zitadel that already runs elsewhere (for example Zitadel Cloud), set these in the
-# environment or in .env.local (the environment wins). No Zitadel container is started then:
+# environment or in the env file of this checkout (the environment wins). No Zitadel container is started then:
 #   ZITADEL_DEPLOYMENT=external
 #   ZITADEL_URL=https://<your instance>
 #   ZITADEL_SETUP_PAT=<service user token>   first run only
@@ -17,15 +17,25 @@ OUTPUT_DIR="$ZITA_DIR/output"
 PAT_FILE="$OUTPUT_DIR/pat.txt"
 GEN_PAT_SRC="$OW_DIR/scripts/gen-pat.mjs"
 
+# The env file is looked up by relative path below. From another directory it would look missing,
+# and this script would make new secrets that do not fit the existing Zitadel volume.
+cd "$OW_DIR"
+
+# ── Colours ───────────────────────────────────────────────────────────────────
+C='\033[0;36m'; G='\033[0;32m'; Y='\033[0;33m'; R='\033[0m'; DIM='\033[2m'
+banner() { echo -e "\n  ${C}$1${R}"; }
+ok()     { echo -e "  ${G}[+]${R} $1"; }
+info()   { echo -e "  ${DIM}-->  $1${R}"; }
+fail()   { echo -e "\n  ${Y}[!] $1${R}\n"; exit 1; }
+
 # ── Which Zitadel: the local one (default) or an existing external one ────────
 # Checked before anything else, so a wrong value stops with nothing created or started.
-stop_setup() { echo -e "\n  [!] $1\n" >&2; exit 1; }
 
 # A setting from the environment, else from .env.local; empty counts as unset.
 read_setting() {
   local value="${!1:-}"
-  if [[ -z "$value" && -f "$OW_DIR/.env.local" ]]; then
-    value="$(sed -n "s/^$1=//p" "$OW_DIR/.env.local" | tail -n 1)"
+  if [[ -z "$value" && -f ".env.local" ]]; then
+    value="$(sed -n "s/^$1=//p" ".env.local" | tail -n 1)"
   fi
   value="$(printf '%s' "$value" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
   case "$value" in
@@ -41,11 +51,11 @@ ZITADEL_MODE="${DEPLOYMENT_SETTING:-local}"
 case "$ZITADEL_MODE" in
   local) DEMO_USERS="${DEMO_USERS_SETTING:-true}" ;;
   external) DEMO_USERS="${DEMO_USERS_SETTING:-false}" ;;
-  *) stop_setup "ZITADEL_DEPLOYMENT must be 'local' or 'external' (empty means local)." ;;
+  *) fail "ZITADEL_DEPLOYMENT must be 'local' or 'external' (empty means local)." ;;
 esac
 case "$DEMO_USERS" in
   true | false) ;;
-  *) stop_setup "BOOTSTRAP_DEMO_USERS must be 'true' or 'false'." ;;
+  *) fail "BOOTSTRAP_DEMO_USERS must be 'true' or 'false'." ;;
 esac
 
 # Passed to the bootstrap container only when set, so a value from the environment reaches it and
@@ -64,9 +74,9 @@ if [[ "$ZITADEL_MODE" == "external" ]]; then
   EXTERNAL_URL="$(read_setting ZITADEL_URL)"
   EXTERNAL_URL_PATTERN='^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?/?$'
   [[ -n "$EXTERNAL_URL" ]] \
-    || stop_setup "ZITADEL_DEPLOYMENT=external needs ZITADEL_URL, the https:// address of your Zitadel."
+    || fail "ZITADEL_DEPLOYMENT=external needs ZITADEL_URL, the https:// address of your Zitadel."
   [[ "$EXTERNAL_URL" =~ $EXTERNAL_URL_PATTERN ]] \
-    || stop_setup "ZITADEL_URL must be an https:// address with a host and no path, for example https://my-instance.zitadel.cloud"
+    || fail "ZITADEL_URL must be an https:// address with a host and no path, for example https://my-instance.zitadel.cloud"
   # Exported because docker-compose.yml builds the backend's Zitadel endpoints from it.
   export ZITADEL_URL="${EXTERNAL_URL%/}"
   BOOTSTRAP_ENV+=(-e ZITADEL_URL)
@@ -77,11 +87,9 @@ if [[ "$ZITADEL_MODE" == "external" ]]; then
     export ZITADEL_SETUP_PAT="$SETUP_PAT"
     BOOTSTRAP_ENV+=(-e ZITADEL_SETUP_PAT)
   elif [[ -z "$(ZITADEL_KEY_JSON='' read_setting ZITADEL_KEY_JSON)" ]]; then
-    stop_setup "The first run against an external Zitadel needs ZITADEL_SETUP_PAT, a service user's token."
+    fail "The first run against an external Zitadel needs ZITADEL_SETUP_PAT, a service user's token."
   fi
   SETUP_PAT=""
-  # The local path gets here through its own cd; external has none.
-  cd "$OW_DIR"
 fi
 
 # ── Compose project isolation ───────────────────────────────────────────────
@@ -143,29 +151,31 @@ else
   #   • No $ or % so Docker Compose variable interpolation can't mangle the YAML value
   ZITADEL_ADMIN_PASSWORD="$(LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 22 || true)@!"
 
-  # Remove stale Zitadel DB volume if it exists.  If we generated NEW secrets above,
-  # an old volume would cause start-from-init to skip re-initialization, leaving the
-  # old (different) password in the DB — gen-pat.mjs would then fail with "Password
-  # is invalid".  Safe to remove: the volume is purely Zitadel bootstrap state; all
-  # OpenWind business data lives in the separate postgres volume.
-  if docker volume inspect zitadel_zitadel_db_data > /dev/null 2>&1; then
-    info "Removing stale Zitadel DB volume so Zitadel can reinitialise with new credentials…"
-    docker volume rm zitadel_zitadel_db_data > /dev/null 2>&1 || true
+  # An old Zitadel volume cannot be used with new secrets: Zitadel would skip its first-time
+  # setup, keep the old password, and gen-pat.mjs would fail with "Password is invalid".
+  # Never remove it here. It holds every Zitadel user, and a missing .env.local does not prove
+  # it is stale: docs/runbooks/openbao-secrets.md tells servers to delete that file.
+  # Only this checkout's volume: another checkout has its own project name.
+  ZITA_DB_VOLUME="${ZITA_PROJECT_NAME}_zitadel_db_data"
+  if docker volume inspect "$ZITA_DB_VOLUME" > /dev/null 2>&1; then
+    fail "The Zitadel volume $ZITA_DB_VOLUME exists, but .env.local has no ZITADEL_MASTERKEY for it.
+      To keep its users, restore .env.local (on a server, from your secret store) and run setup again.
+      If setup has never finished here, it has no users to keep yet.
+      To start over and DELETE all its users, run:
+        (cd '$ZITA_DIR' && docker compose -p $ZITA_PROJECT_NAME down)
+        docker volume rm $ZITA_DB_VOLUME"
   fi
 fi
-
-# ── Colours ───────────────────────────────────────────────────────────────────
-C='\033[0;36m'; G='\033[0;32m'; Y='\033[0;33m'; R='\033[0m'; DIM='\033[2m'
-banner() { echo -e "\n  ${C}$1${R}"; }
-ok()     { echo -e "  ${G}[+]${R} $1"; }
-info()   { echo -e "  ${DIM}-->  $1${R}"; }
-fail()   { echo -e "\n  ${Y}[!] $1${R}\n"; exit 1; }
 
 echo ""
 echo "  ============================================="
 echo "   OpenWind Setup"
 echo "  ============================================="
 echo ""
+
+if [[ ! -f ".env.local" ]]; then
+  [[ -f ".env.example" ]] && cp ".env.example" ".env.local" || touch ".env.local"
+fi
 
 if [[ "$ZITADEL_MODE" == "external" ]]; then
   banner "Step 1/4  Using the existing Zitadel at $ZITADEL_URL"
@@ -307,6 +317,13 @@ banner "Step 2/4  Starting Zitadel and generating bootstrap PAT"
 info "(First boot takes 60-90s while Zitadel initialises)"
 echo ""
 
+# Saved before Zitadel starts, because its volume only works with these values: a run that fails
+# after this point can simply be repeated.
+if ! grep -q "^ZITADEL_MASTERKEY=" ".env.local" 2>/dev/null; then
+  printf '\nZITADEL_MASTERKEY=%s\nZITADEL_ADMIN_PASSWORD=%s\n' \
+    "$ZITADEL_MASTERKEY" "$ZITADEL_ADMIN_PASSWORD" >> ".env.local"
+fi
+
 cd "$ZITA_DIR"
 # Temporarily unset COMPOSE_FILE so zitadel docker compose commands don't
 # pick up the openwind compose file list (e.g. docker-compose.server.yml).
@@ -350,16 +367,6 @@ else
   info "(Migrations, seed data, Zitadel OIDC config)"
 fi
 echo ""
-
-if [[ ! -f ".env.local" ]]; then
-  [[ -f ".env.example" ]] && cp ".env.example" ".env.local" || touch ".env.local"
-fi
-
-# Persist generated secrets for re-run idempotency (values already set above if re-run)
-if [[ "$ZITADEL_MODE" == "local" ]] && ! grep -q "^ZITADEL_MASTERKEY=" ".env.local" 2>/dev/null; then
-  printf '\nZITADEL_MASTERKEY=%s\nZITADEL_ADMIN_PASSWORD=%s\n' \
-    "$ZITADEL_MASTERKEY" "$ZITADEL_ADMIN_PASSWORD" >> ".env.local"
-fi
 
 docker compose up -d postgres pgbouncer redis \
   || fail "Failed to start infrastructure containers"

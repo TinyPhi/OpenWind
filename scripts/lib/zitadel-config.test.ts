@@ -4,6 +4,7 @@ import {
   isNoChangeError,
   planOidcAppUpdate,
   planProjectUpdate,
+  updateIfChanged,
 } from "./zitadel-config.js";
 
 const DESIRED = {
@@ -198,6 +199,27 @@ describe("isNoChangeError", () => {
     assert.equal(
       isNoChangeError(new Error("PUT /x → 405: Method Not Allowed")),
       false,
+    );
+  });
+});
+
+describe("updateIfChanged", () => {
+  it("is true when the update was applied", async () => {
+    assert.equal(await updateIfChanged(() => Promise.resolve({})), true);
+  });
+
+  it("is false when Zitadel says nothing would change, so a second run succeeds", async () => {
+    const answer = 'PUT /x -> 400 {"message":"No changes (COMMAND-1m88i)"}';
+    assert.equal(
+      await updateIfChanged(() => Promise.reject(new Error(answer))),
+      false,
+    );
+  });
+
+  it("throws any other error", async () => {
+    await assert.rejects(
+      updateIfChanged(() => Promise.reject(new Error("PUT /x -> 403 denied"))),
+      /403 denied/,
     );
   });
 });

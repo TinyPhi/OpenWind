@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-// Keyset cursor: "<createdAt ISO>_<id>" — never offset-based (R11), so a
+// Keyset cursor: "<createdAt ISO, microseconds>_<id>" — never offset-based (R11), so a
 // notification arriving live mid-scroll can't cause the next page to skip or
 // repeat a row.
 export const ListNotificationsQuerySchema = z.object({

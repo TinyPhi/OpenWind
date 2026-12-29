@@ -23,7 +23,10 @@ const ListApiKeysQuerySchema = z.object({
   // they'd reappear here forever). The Key Management UI passes this
   // explicitly so it can show the full active/rotating/expired/revoked
   // lifecycle per spec R10, without changing the default for anyone else.
-  includeRevoked: z.coerce.boolean().default(false),
+  includeRevoked: z
+    .enum(["true", "false"])
+    .transform((v) => v === "true")
+    .optional(),
   // Only keys that expire within this many days, soonest first: active (not revoked, not yet
   // expired) and not already being replaced, the same rule the expiry notices use (#1254). The
   // expiry banner asks for this instead of reading a page of keys and filtering in the browser,

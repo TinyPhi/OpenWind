@@ -120,6 +120,25 @@ describe("ScheduleRulesPage", () => {
     expect(screen.getByText("Ticket Workflow")).toBeTruthy();
   });
 
+  it("lists the rules after the first page, so a rule saved last still appears", async () => {
+    const newest = { ...RULE_A, id: "rule-2", name: "Newest Rule" };
+    mockFetchWithAuth.mockImplementation((...args: unknown[]) => {
+      const url = String(args[0]);
+      if (!url.startsWith("/api/admin/schedule-rules")) {
+        return Promise.resolve({ data: [] });
+      }
+      return Promise.resolve(
+        url.includes("cursor=rule-1")
+          ? { data: [newest], meta: { hasMore: false, nextCursor: null } }
+          : { data: [RULE_A], meta: { hasMore: true, nextCursor: "rule-1" } },
+      );
+    });
+    renderPage();
+
+    expect(await screen.findByText("Newest Rule")).toBeTruthy();
+    expect(screen.getByText("Weekly Standup")).toBeTruthy();
+  });
+
   it("shows an empty state when there are no rules", async () => {
     queueRefresh([]);
     renderPage();
@@ -292,6 +311,34 @@ describe("ScheduleRulesPage", () => {
 
     fireEvent.click(catchUpCheckbox);
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("sends null for a description and workflow that were cleared on an edit", async () => {
+    queueRefresh([{ ...RULE_A, description: "Every week" }]);
+    renderPage();
+    fireEvent.click(await screen.findByLabelText("Edit rule"));
+    fireEvent.change(await screen.findByDisplayValue("Every week"), {
+      target: { value: "" },
+    });
+    fireEvent.click(screen.getByTitle("Clear"));
+    fireEvent.click(screen.getByText("Next: Ticket template →"));
+    mockFetchWithAuth.mockResolvedValue({ data: [] });
+    fireEvent.click(await screen.findByText("Save changes"));
+
+    await waitFor(() =>
+      expect(
+        mockFetchWithAuth.mock.calls.some(
+          (c) => (c[1] as { method?: string } | undefined)?.method === "PATCH",
+        ),
+      ).toBe(true),
+    );
+    const call = mockFetchWithAuth.mock.calls.find(
+      (c) => (c[1] as { method?: string } | undefined)?.method === "PATCH",
+    );
+    expect(call?.[0]).toBe("/api/admin/schedule-rules/rule-1");
+    expect(
+      JSON.parse((call?.[1] as { body: string }).body) as unknown,
+    ).toMatchObject({ description: null, workflowId: null });
   });
 
   it("computes a weekly cron expression from the frequency picker on save", async () => {

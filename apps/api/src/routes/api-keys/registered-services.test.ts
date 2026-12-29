@@ -38,6 +38,25 @@ let mockUpdateError: unknown = null;
 let mockUpdateErrorOnCall = 1;
 let mockUpdateCallCount = 0;
 
+// The slug-claim lock and cutoff run against real Postgres in
+// tests/isolation/inline-service-slug-cutoff.isolation.test.ts; here only the call matters.
+const mockLockSlugItemsForClaim = vi.hoisted(() =>
+  vi.fn(
+    async (
+      _tx: unknown,
+      _tenantId: string,
+      _slug: string,
+      options: { alwaysStampCutoff?: boolean } = {},
+    ) => ({
+      hasClosedItems: false,
+      cutoff: options.alwaysStampCutoff === true ? "CUTOFF" : null,
+    }),
+  ),
+);
+vi.mock("./slug-claim-cutoff.js", () => ({
+  lockSlugItemsForClaim: mockLockSlugItemsForClaim,
+}));
+
 vi.mock("@platform/db", () => {
   const tx = {
     select: () => ({
@@ -328,7 +347,11 @@ describe("registered-services routes (#1473 PR 2 / #1508)", () => {
   });
 
   it("returns 404 when updating a missing or cross-tenant service", async () => {
-    mockSelectQueue.push([]);
+    mockSelectQueue.push(
+      // the unlocked slug read before the item lock
+      [{ sourceSlug: null }],
+      [],
+    );
     const res = await makeApp().request(`/services/${SVC_A}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -379,6 +402,8 @@ describe("registered-services routes (#1473 PR 2 / #1508)", () => {
 
   it("atomically transfers source_slug, disables source, and audits both rows", async () => {
     mockSelectQueue.push(
+      // the unlocked slug read before the item lock
+      [{ sourceSlug: "assetflow" }],
       [
         {
           id: SVC_A,
@@ -422,6 +447,12 @@ describe("registered-services routes (#1473 PR 2 / #1508)", () => {
     expect(json.data.source.sourceSlug).toBeNull();
     expect(json.data.target.sourceSlug).toBe("assetflow");
     expect(mockWriteAuditEntry).toHaveBeenCalledTimes(2);
+    expect(mockLockSlugItemsForClaim).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.any(String),
+      "assetflow",
+      { alwaysStampCutoff: true },
+    );
   });
 
   it("refuses transfer-slug from apikey:* callers with 403", async () => {
@@ -446,6 +477,8 @@ describe("registered-services routes (#1473 PR 2 / #1508)", () => {
 
   it("returns 409 when target service already owns a sourceSlug", async () => {
     mockSelectQueue.push(
+      // the unlocked slug read before the item lock
+      [{ sourceSlug: "assetflow" }],
       [
         {
           id: SVC_A,
@@ -475,6 +508,8 @@ describe("registered-services routes (#1473 PR 2 / #1508)", () => {
 
   it("returns 422 when target service is disabled", async () => {
     mockSelectQueue.push(
+      // the unlocked slug read before the item lock
+      [{ sourceSlug: "assetflow" }],
       [
         {
           id: SVC_A,
@@ -528,6 +563,8 @@ describe("registered-services routes (#1473 PR 2 / #1508)", () => {
 
   it("returns 422 SOURCE_SLUG_MISSING when source service has no sourceSlug", async () => {
     mockSelectQueue.push(
+      // the unlocked slug read before the item lock
+      [{ sourceSlug: null }],
       [{ id: SVC_A, name: "No Slug", sourceSlug: null, status: "active" }],
       [{ id: SVC_B, name: "Target", sourceSlug: null, status: "active" }],
     );
@@ -543,6 +580,8 @@ describe("registered-services routes (#1473 PR 2 / #1508)", () => {
 
   it("returns 404 when transfer-slug target is missing or cross-tenant", async () => {
     mockSelectQueue.push(
+      // the unlocked slug read before the item lock
+      [{ sourceSlug: "assetflow" }],
       [
         {
           id: SVC_A,
@@ -566,6 +605,8 @@ describe("registered-services routes (#1473 PR 2 / #1508)", () => {
   // variant digit is not RFC 4122, which z.string().uuid() refused and Postgres accepts.
   it("accepts a well-formed non-RFC targetServiceId and looks it up", async () => {
     mockSelectQueue.push(
+      // the unlocked slug read before the item lock
+      [{ sourceSlug: "assetflow" }],
       [
         {
           id: SVC_A,
@@ -604,6 +645,8 @@ describe("registered-services routes (#1473 PR 2 / #1508)", () => {
 
   it("maps concurrent unique violation on transfer-slug to 409 SOURCE_SLUG_IN_USE", async () => {
     mockSelectQueue.push(
+      // the unlocked slug read before the item lock
+      [{ sourceSlug: "assetflow" }],
       [
         {
           id: SVC_A,
@@ -647,6 +690,8 @@ describe("registered-services routes (#1473 PR 2 / #1508)", () => {
       code: "40P01",
     });
     mockSelectQueue.push(
+      // the unlocked slug read before the item lock
+      [{ sourceSlug: "assetflow" }],
       [{ id: SVC_A, name: "Old", sourceSlug: "assetflow", status: "active" }],
       [{ id: SVC_B, name: "New", sourceSlug: null, status: "active" }],
     );

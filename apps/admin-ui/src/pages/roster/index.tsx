@@ -21,6 +21,7 @@ import {
   AlertDialogCancel,
 } from "@platform/ui";
 import { fetchWithAuth, API_URL } from "../../lib/api.js";
+import { fetchAllPages } from "../../lib/fetch-all-pages.js";
 import { showAlert } from "../../components/global-alert-dialog.js";
 import {
   CircleActionButton,
@@ -141,14 +142,13 @@ export function RosterPage(): React.ReactElement {
 
   useEffect(() => {
     Promise.all([
-      fetchWithAuth(`${API_URL}/admin/teams`),
+      fetchAllPages<Team>("/admin/teams"),
       // Admin-only endpoint for on-call assignee pickers (PR #602 review,
       // BLOCKER-1) -- separate from GET /users, the @mention picker. Returns
       // admin, agent and "user" (employee) members.
       fetchWithAuth(`${API_URL}/admin/members`),
     ])
-      .then(([teamsRes, usersRes]) => {
-        const teamRows = (teamsRes as { data: Team[] }).data;
+      .then(([teamRows, usersRes]) => {
         setTeams(teamRows);
         setUsers((usersRes as { data: TenantUser[] }).data);
         setSelectedTeamId((prev) => prev || (teamRows[0]?.id ?? ""));
@@ -157,15 +157,12 @@ export function RosterPage(): React.ReactElement {
   }, []);
 
   const weekEnd = useMemo(
-    () => new Date(weekStart.getTime() + 7 * DAY_MS),
+    () => addCalendarDaysLocal(weekStart, 7),
     [weekStart],
   );
   const days = useMemo(
     () =>
-      Array.from(
-        { length: 7 },
-        (_, i) => new Date(weekStart.getTime() + i * DAY_MS),
-      ),
+      Array.from({ length: 7 }, (_, i) => addCalendarDaysLocal(weekStart, i)),
     [weekStart],
   );
 
@@ -308,9 +305,7 @@ export function RosterPage(): React.ReactElement {
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <Button
             variant="secondary"
-            onClick={() =>
-              setWeekStart((d) => new Date(d.getTime() - 7 * DAY_MS))
-            }
+            onClick={() => setWeekStart((d) => addCalendarDaysLocal(d, -7))}
           >
             {t("roster.prevWeek")}
           </Button>
@@ -320,19 +315,14 @@ export function RosterPage(): React.ReactElement {
               day: "numeric",
             })}
             {" – "}
-            {new Date(weekEnd.getTime() - DAY_MS).toLocaleDateString(
-              undefined,
-              {
-                month: "short",
-                day: "numeric",
-              },
-            )}
+            {addCalendarDaysLocal(weekEnd, -1).toLocaleDateString(undefined, {
+              month: "short",
+              day: "numeric",
+            })}
           </span>
           <Button
             variant="secondary"
-            onClick={() =>
-              setWeekStart((d) => new Date(d.getTime() + 7 * DAY_MS))
-            }
+            onClick={() => setWeekStart((d) => addCalendarDaysLocal(d, 7))}
           >
             {t("roster.nextWeek")}
           </Button>
@@ -891,6 +881,8 @@ function ScheduleFormModal({
       const path = schedule
         ? `${API_URL}/admin/on-call-schedules/${schedule.id}`
         : `${API_URL}/admin/on-call-schedules`;
+      // JSON drops undefined, so on an edit it would leave the old person on call; null clears.
+      const noPerson = schedule ? null : undefined;
       await fetchWithAuth(path, {
         method: schedule ? "PATCH" : "POST",
         body: JSON.stringify({
@@ -906,12 +898,12 @@ function ScheduleFormModal({
             ? { primaryUserId }
             : {}),
           ...(!schedule || backupUserId !== (schedule.backupUserId ?? "")
-            ? { backupUserId: backupUserId || undefined }
+            ? { backupUserId: backupUserId || noPerson }
             : {}),
           ...(!schedule ||
           escalationManagerUserId !== (schedule.escalationManagerUserId ?? "")
             ? {
-                escalationManagerUserId: escalationManagerUserId || undefined,
+                escalationManagerUserId: escalationManagerUserId || noPerson,
               }
             : {}),
           ...(!schedule && repeating

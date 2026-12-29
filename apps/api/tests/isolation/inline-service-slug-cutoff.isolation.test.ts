@@ -11,7 +11,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { Hono } from "hono";
 import type { Context, Next } from "hono";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import {
   db,
   tenants,
@@ -27,6 +27,7 @@ import type { AuthContext, ActingPersonContext } from "@platform/auth";
 import { createApiKeyHandler } from "../../src/routes/api-keys/create.js";
 import { releaseRegisteredServiceSlugHandler } from "../../src/routes/api-keys/registered-services.js";
 import { createThirdPartyCommentHandler } from "../../src/routes/third-party/comments.js";
+import { lockSlugItemsForClaim } from "../../src/routes/api-keys/slug-claim-cutoff.js";
 
 const TENANT = "eeeeeeee-1705-4000-e000-000000000031";
 const SLUG = "assetflow";
@@ -279,5 +280,118 @@ describe("release then inline registration keeps the slug transfer cutoff (#1705
 
     const service = await storedService(OTHER_SLUG);
     expect(service.sourceSlugTransferredAt).toBeNull();
+  });
+});
+
+describe("a close in flight during an inline claim (#1705 review G-2), real Postgres", () => {
+  const RACE_SLUG = "racecheck";
+
+  it("waits for the close and stamps a cutoff after it, so the item stays read-only", async () => {
+    const item = await insertSourceItem(RACE_SLUG, "open", "RC-1");
+
+    // Close the item and hold the transaction open, so its row lock is held while
+    // the claim runs.
+    let releaseClose!: () => void;
+    const closeGate = new Promise<void>((resolve) => {
+      releaseClose = resolve;
+    });
+    let closeLocked!: () => void;
+    const closeHoldsLock = new Promise<void>((resolve) => {
+      closeLocked = resolve;
+    });
+    const closing = withTenantContext(TENANT, async (tx) => {
+      await tx
+        .update(entityInstances)
+        .set({ currentState: "closed" })
+        .where(
+          and(
+            eq(entityInstances.id, item.id),
+            eq(entityInstances.tenantId, TENANT),
+          ),
+        );
+      closeLocked();
+      await closeGate;
+    });
+    await closeHoldsLock;
+
+    let claimSettled = false;
+    const claim = registerInline("RaceCheck", RACE_SLUG).then((res) => {
+      claimSettled = true;
+      return res;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(claimSettled).toBe(false);
+
+    releaseClose();
+    await closing;
+    const res = await claim;
+    expect(res.status).toBe(201);
+
+    const service = await storedService(RACE_SLUG);
+    const [closed] = await withTenantContext(TENANT, (tx) =>
+      tx
+        .select({ closedAt: entityInstances.closedAt })
+        .from(entityInstances)
+        .where(
+          and(
+            eq(entityInstances.id, item.id),
+            eq(entityInstances.tenantId, TENANT),
+          ),
+        ),
+    );
+    expect(closed?.closedAt).toBeInstanceOf(Date);
+    expect(service.sourceSlugTransferredAt).toBeInstanceOf(Date);
+    expect(closed!.closedAt!.getTime()).toBeLessThanOrEqual(
+      service.sourceSlugTransferredAt!.getTime(),
+    );
+
+    const comment = await postComment(service, item.id);
+    expect(comment.status).toBe(403);
+    const json = (await comment.json()) as { error: string };
+    expect(json.error).toBe("SOURCE_TRANSFERRED_READ_ONLY");
+  });
+});
+
+describe("lockSlugItemsForClaim locks only open items (#1753 review G-2), real Postgres", () => {
+  const LOCK_SLUG = "lockscope";
+
+  it("leaves a closed item unlocked and holds a share lock on an open one", async () => {
+    const closed = await insertSourceItem(LOCK_SLUG, "closed", "LS-1");
+    const open = await insertSourceItem(LOCK_SLUG, "open", "LS-2");
+
+    let releaseClaim!: () => void;
+    const claimGate = new Promise<void>((resolve) => {
+      releaseClaim = resolve;
+    });
+    let claimLocked!: (result: { hasClosedItems: boolean }) => void;
+    const claimHoldsLocks = new Promise<{ hasClosedItems: boolean }>(
+      (resolve) => {
+        claimLocked = resolve;
+      },
+    );
+    const claiming = withTenantContext(TENANT, async (tx) => {
+      const result = await lockSlugItemsForClaim(tx, TENANT, LOCK_SLUG);
+      claimLocked(result);
+      await claimGate;
+    });
+
+    try {
+      const result = await claimHoldsLocks;
+      expect(result.hasClosedItems).toBe(true);
+
+      const tryLock = (id: string) =>
+        withTenantContext(TENANT, (tx) =>
+          tx.execute(
+            sql`SELECT id FROM entity_instances WHERE id = ${id} AND tenant_id = ${TENANT} FOR UPDATE NOWAIT`,
+          ),
+        );
+      await expect(tryLock(closed.id)).resolves.toBeDefined();
+      await expect(tryLock(open.id)).rejects.toMatchObject({
+        cause: expect.objectContaining({ code: "55P03" }),
+      });
+    } finally {
+      releaseClaim();
+      await claiming;
+    }
   });
 });

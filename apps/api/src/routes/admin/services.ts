@@ -9,7 +9,7 @@
 import { Hono } from "hono";
 import { zValidator } from "../../lib/validator.js";
 import { z } from "zod";
-import { and, eq, gt, or, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import type { AuthContext } from "@platform/auth";
 import { requireAuth, requireRole } from "@platform/auth";
 import { db, withTenantContext, services, teams } from "@platform/db";
@@ -38,7 +38,11 @@ const ListServicesQuerySchema = z.object({
 
 const CreateServiceSchema = ServiceFieldsSchema;
 
-const UpdateServiceSchema = CreateServiceSchema.partial();
+// null clears a field; leaving it out keeps what is stored.
+const UpdateServiceSchema = CreateServiceSchema.partial().extend({
+  description: CreateServiceSchema.shape.description.nullable(),
+  teamId: CreateServiceSchema.shape.teamId.nullable(),
+});
 
 // Runs under the caller's withTenantContext tx (not the raw db client) so
 // this lookup is defended by RLS as a second layer, not just the explicit
@@ -48,7 +52,7 @@ const UpdateServiceSchema = CreateServiceSchema.partial();
 async function validateTeamRef(
   tx: DbOrTx,
   tenantId: string,
-  teamId: string | undefined,
+  teamId: string | null | undefined,
 ): Promise<{ field: string; message: string }[]> {
   if (!teamId) return [];
   const lookup = lookupValidIdsInTable(
@@ -85,8 +89,13 @@ router.get(
           isNull(services.deletedAt),
         ];
         if (cursor) {
+          // createdAt as text: a JS Date drops its microseconds, and the cursor's own row would
+          // then come after the cursor and be listed again.
           const [cursorRow] = await tx
-            .select({ createdAt: services.createdAt, id: services.id })
+            .select({
+              createdAt: sql<string>`${services.createdAt}::text`,
+              id: services.id,
+            })
             .from(services)
             .where(
               and(
@@ -98,14 +107,9 @@ router.get(
           if (cursorRow) {
             // id as tiebreaker (PR #590 review, B3) -- see teams.ts's GET /
             // for why createdAt alone is not a safe sort/cursor key.
-            const cursorCondition = or(
-              gt(services.createdAt, cursorRow.createdAt),
-              and(
-                eq(services.createdAt, cursorRow.createdAt),
-                gt(services.id, cursorRow.id),
-              ),
+            conditions.push(
+              sql`(${services.createdAt}, ${services.id}) > (${cursorRow.createdAt}::timestamptz, ${cursorRow.id}::uuid)`,
             );
-            if (cursorCondition) conditions.push(cursorCondition);
           }
         }
         const rows = await tx

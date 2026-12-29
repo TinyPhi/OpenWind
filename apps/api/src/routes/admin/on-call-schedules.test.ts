@@ -114,6 +114,7 @@ let getReturnsRow = true;
 let rotationRowExists = true;
 let teamMemberIds: string[] = [];
 let activeRotationExists = false;
+let lastSchedulePatch: Record<string, unknown> | undefined;
 
 vi.mock("@platform/teams", async () => ({
   // The shared field schemas are the real ones: a route and the demo-pack apply must bound a value the same way.
@@ -216,6 +217,8 @@ vi.mock("@platform/db", () => ({
       set: (patch: Record<string, unknown>) => {
         if ((fromTable as { isRotations?: boolean } | undefined)?.isRotations) {
           Object.assign(mockRotationRow, patch);
+        } else {
+          lastSchedulePatch = patch;
         }
         return tx;
       },
@@ -299,6 +302,7 @@ beforeEach(() => {
   getReturnsRow = true;
   teamMemberIds = [];
   activeRotationExists = false;
+  lastSchedulePatch = undefined;
   mockWriteAuditEntry.mockReset();
   callOrder.length = 0;
   mockResolveTenantMembers.mockReset();
@@ -518,6 +522,62 @@ describe("PATCH /admin/on-call-schedules/:id — future-window-only (R5)", () =>
       },
     );
     expect(res.status).toBe(200);
+  });
+});
+
+describe("PATCH /admin/on-call-schedules/:id — clearing the backup and escalation manager", () => {
+  const url = `/admin/on-call-schedules/${mockScheduleRow.id}`;
+  const patch = async (body: object): Promise<Response> =>
+    makeApp().request(url, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const row = mockScheduleRow as {
+    startsAt: Date;
+    backupUserId: string | null;
+    escalationManagerUserId: string | null;
+  };
+
+  beforeEach(() => {
+    row.backupUserId = "u-backup";
+    row.escalationManagerUserId = "u-manager";
+  });
+  afterEach(() => {
+    row.startsAt = FUTURE_START;
+    row.backupUserId = null;
+    row.escalationManagerUserId = null;
+  });
+
+  it("writes null for both, on a team with members too", async () => {
+    teamMemberIds = ["u-bbb"];
+    const res = await patch({
+      backupUserId: null,
+      escalationManagerUserId: null,
+    });
+    expect(res.status).toBe(200);
+    expect(lastSchedulePatch).toMatchObject({
+      backupUserId: null,
+      escalationManagerUserId: null,
+    });
+  });
+
+  it("leaves them alone when they are not sent", async () => {
+    const res = await patch({ label: "Renamed" });
+    expect(res.status).toBe(200);
+    expect(lastSchedulePatch).not.toHaveProperty("backupUserId");
+    expect(lastSchedulePatch).not.toHaveProperty("escalationManagerUserId");
+  });
+
+  it("still refuses to take someone off a window that is running", async () => {
+    row.startsAt = new Date(Date.now() - 3_600_000);
+    const res = await patch({ backupUserId: null });
+    expect(res.status).toBe(422);
+    expect(lastSchedulePatch).toBeUndefined();
+  });
+
+  it("does not let the primary be cleared", async () => {
+    expect((await patch({ primaryUserId: null })).status).toBe(400);
   });
 });
 

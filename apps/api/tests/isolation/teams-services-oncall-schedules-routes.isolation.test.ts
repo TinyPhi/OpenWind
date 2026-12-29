@@ -11,7 +11,7 @@
  */
 
 import { describe, it, expect, afterAll, vi } from "vitest";
-import { inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import type { Context, Next } from "hono";
 import {
@@ -282,5 +282,85 @@ describe("on-call-schedules router — tenant isolation", () => {
       data: { id: string }[];
     };
     expect(list.some((s) => s.id === created.id)).toBe(true);
+  });
+});
+
+describe("PATCH with null clears an optional field in the database", () => {
+  const patch = (path: string, body: unknown): Promise<Response> =>
+    Promise.resolve(
+      makeApp(TENANT_A, USER_A, ["admin"]).request(path, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    );
+
+  it("clears a team's description, a service's description and team, and an on-call window's backup and escalation manager", async () => {
+    const [team] = await db
+      .insert(teams)
+      .values({
+        tenantId: TENANT_A,
+        name: "Clearing Team",
+        description: "old",
+        createdBy: USER_A,
+      })
+      .returning({ id: teams.id });
+    const [service] = await db
+      .insert(services)
+      .values({
+        tenantId: TENANT_A,
+        name: "Clearing Service",
+        description: "old",
+        teamId: team!.id,
+        createdBy: USER_A,
+      })
+      .returning({ id: services.id });
+    const [window] = await db
+      .insert(onCallSchedules)
+      .values({
+        tenantId: TENANT_A,
+        teamId: team!.id,
+        label: "Clearing Week",
+        startsAt: new Date("2099-11-01T00:00:00Z"),
+        endsAt: new Date("2099-11-08T00:00:00Z"),
+        primaryUserId: USER_A,
+        backupUserId: "old-backup",
+        escalationManagerUserId: "old-manager",
+        createdBy: USER_A,
+      })
+      .returning({ id: onCallSchedules.id });
+
+    const responses = [
+      await patch(`/admin/teams/${team!.id}`, { description: null }),
+      await patch(`/admin/services/${service!.id}`, {
+        description: null,
+        teamId: null,
+      }),
+      await patch(`/admin/on-call-schedules/${window!.id}`, {
+        backupUserId: null,
+        escalationManagerUserId: null,
+      }),
+    ];
+    expect(responses.map((r) => r.status)).toEqual([200, 200, 200]);
+
+    const [teamRow] = await db
+      .select()
+      .from(teams)
+      .where(eq(teams.id, team!.id));
+    expect(teamRow?.description).toBeNull();
+    const [serviceRow] = await db
+      .select()
+      .from(services)
+      .where(eq(services.id, service!.id));
+    expect(serviceRow).toMatchObject({ description: null, teamId: null });
+    const [windowRow] = await db
+      .select()
+      .from(onCallSchedules)
+      .where(eq(onCallSchedules.id, window!.id));
+    expect(windowRow).toMatchObject({
+      primaryUserId: USER_A,
+      backupUserId: null,
+      escalationManagerUserId: null,
+    });
   });
 });

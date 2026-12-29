@@ -11,8 +11,12 @@ BASE="${1:?usage: check-contribution-guardrails.sh <base-sha>}"
 TITLE="${PR_TITLE:-}"
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
-CHANGED=$(git diff --name-only --diff-filter=AM "$BASE"...HEAD)
-ADDED=$(git diff --name-only --diff-filter=A "$BASE"...HEAD)
+# There is no `set -e`: a failed diff would leave both lists empty, and every check below passes on an empty list.
+if ! CHANGED=$(git diff --name-only --diff-filter=AM "$BASE"...HEAD) ||
+  ! ADDED=$(git diff --name-only --diff-filter=A "$BASE"...HEAD); then
+  echo "  ✗ cannot compare with $BASE: nothing was checked. Fetch the base branch with its history and run this again."
+  exit 1
+fi
 fail=0
 bad() {
   echo "  ✗ $1"

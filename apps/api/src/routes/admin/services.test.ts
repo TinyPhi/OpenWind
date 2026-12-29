@@ -69,6 +69,8 @@ vi.mock("@platform/teams", async () => ({
       : new Set(),
 }));
 
+let lastSetValues: Record<string, unknown> | undefined;
+
 vi.mock("@platform/db", () => ({
   db: {},
   teams: { id: "id", tenantId: "tenantId", deletedAt: "deletedAt" },
@@ -89,7 +91,10 @@ vi.mock("@platform/db", () => ({
       insert: () => tx,
       values: () => tx,
       update: () => tx,
-      set: () => tx,
+      set: (values: Record<string, unknown>) => {
+        lastSetValues = values;
+        return tx;
+      },
       returning: () => Promise.resolve([mockServiceRow]),
     };
     return fn(tx);
@@ -108,6 +113,7 @@ vi.mock("@platform/audit", () => ({
 }));
 
 vi.mock("drizzle-orm", () => ({
+  sql: (_text: unknown, ...args: unknown[]) => ({ op: "sql", args }),
   and: (...args: unknown[]) => ({ op: "and", args }),
   eq: (...args: unknown[]) => ({ op: "eq", args }),
   gt: (...args: unknown[]) => ({ op: "gt", args }),
@@ -129,6 +135,7 @@ beforeEach(() => {
   mockAuth.roles = ["admin"];
   teamRefValid = true;
   getReturnsRow = true;
+  lastSetValues = undefined;
 });
 
 describe("GET /admin/services — role enforcement", () => {
@@ -205,5 +212,28 @@ describe("POST /admin/services — team_id cross-tenant validation (R1d)", () =>
       body: JSON.stringify({ name: "Payments API" }),
     });
     expect(res.status).toBe(403);
+  });
+});
+
+describe("PATCH /admin/services/:id — clearing a field", () => {
+  const patch = async (body: object): Promise<Response> =>
+    makeApp().request(`/admin/services/${mockServiceRow.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  it("writes null for the description and the team, without a team lookup", async () => {
+    teamRefValid = false;
+    const res = await patch({ description: null, teamId: null });
+    expect(res.status).toBe(200);
+    expect(lastSetValues).toMatchObject({ description: null, teamId: null });
+  });
+
+  it("leaves both alone when they are not sent, and never clears the name", async () => {
+    expect((await patch({ name: "Renamed" })).status).toBe(200);
+    expect(lastSetValues).not.toHaveProperty("description");
+    expect(lastSetValues).not.toHaveProperty("teamId");
+    expect((await patch({ name: null })).status).toBe(400);
   });
 });

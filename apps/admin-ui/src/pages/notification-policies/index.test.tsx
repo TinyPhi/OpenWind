@@ -69,6 +69,36 @@ describe("NotificationPoliciesPage", () => {
     ).toBe(true);
   });
 
+  it("lists policies, and names their teams, after the first page too", async () => {
+    mockFetchWithAuth.mockImplementation((...args: unknown[]) => {
+      const url = String(args[0]);
+      if (url.includes("cursor=policy-1"))
+        return Promise.resolve({
+          data: [{ ...POLICY_A, id: "policy-2", teamId: "t2" }],
+        });
+      if (url.includes("cursor=team-1"))
+        return Promise.resolve({ data: [{ id: "t2", name: "Late Team" }] });
+      if (url.includes("/admin/notification-policies"))
+        return Promise.resolve({
+          data: [POLICY_A],
+          meta: { nextCursor: "policy-1" },
+        });
+      if (url.includes("/admin/teams"))
+        return Promise.resolve({
+          data: [TEAM_A],
+          meta: { nextCursor: "team-1" },
+        });
+      return Promise.resolve({ data: [WORKFLOW_A] });
+    });
+    renderPage();
+
+    await waitFor(() =>
+      expect(
+        screen.getAllByText("Late Team").some((el) => el.tagName === "TD"),
+      ).toBe(true),
+    );
+  });
+
   it("shows an empty state when there are no policies", async () => {
     mockFetchWithAuth.mockResolvedValueOnce({ data: [] });
     mockFetchWithAuth.mockResolvedValueOnce({ data: [] });
@@ -78,6 +108,39 @@ describe("NotificationPoliciesPage", () => {
     await waitFor(() =>
       expect(screen.getByText("No notification policies yet")).toBeTruthy(),
     );
+  });
+
+  it("sends null for a team and workflow set back to any on an edit", async () => {
+    mockFetchWithAuth.mockResolvedValueOnce({
+      data: [{ ...POLICY_A, workflowTypeId: "wf-1" }],
+    });
+    mockFetchWithAuth.mockResolvedValueOnce({ data: [TEAM_A] });
+    mockFetchWithAuth.mockResolvedValueOnce({ data: [WORKFLOW_A] });
+    renderPage();
+    fireEvent.click(await screen.findByLabelText("Edit Policy"));
+    fireEvent.change(await screen.findByDisplayValue("Platform On-Call"), {
+      target: { value: "" },
+    });
+    fireEvent.change(screen.getByDisplayValue("Ticket Workflow"), {
+      target: { value: "" },
+    });
+    mockFetchWithAuth.mockResolvedValue({ data: [] });
+    fireEvent.click(screen.getByText("Save changes"));
+
+    await waitFor(() =>
+      expect(
+        mockFetchWithAuth.mock.calls.some(
+          (c) => (c[1] as { method?: string } | undefined)?.method === "PATCH",
+        ),
+      ).toBe(true),
+    );
+    const call = mockFetchWithAuth.mock.calls.find(
+      (c) => (c[1] as { method?: string } | undefined)?.method === "PATCH",
+    );
+    expect(call?.[0]).toBe("/api/admin/notification-policies/policy-1");
+    expect(
+      JSON.parse((call?.[1] as { body: string }).body) as unknown,
+    ).toMatchObject({ teamId: null, workflowTypeId: null });
   });
 
   it("opens the create modal and posts a new policy", async () => {

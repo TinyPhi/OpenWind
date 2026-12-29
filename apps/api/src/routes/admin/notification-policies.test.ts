@@ -57,6 +57,7 @@ let getReturnsRow = true;
 let insertShouldConflict = false;
 let updateShouldConflict = false;
 let updateReturnsRow = true;
+let lastSetValues: Record<string, unknown> | null = null;
 let deleteReturnsRow = true;
 let resolveCandidates: (typeof mockPolicyRow)[] = [];
 let activeScheduleFixture: {
@@ -141,7 +142,10 @@ vi.mock("@platform/db", () => ({
       insert: () => tx,
       values: () => tx,
       update: () => tx,
-      set: () => tx,
+      set: (values: Record<string, unknown>) => {
+        lastSetValues = values;
+        return tx;
+      },
       returning: () => {
         if (insertShouldConflict || updateShouldConflict) {
           const err = new Error("duplicate key");
@@ -191,6 +195,7 @@ vi.mock("@platform/audit", () => ({
 }));
 
 vi.mock("drizzle-orm", () => ({
+  sql: (_text: unknown, ...args: unknown[]) => ({ op: "sql", args }),
   and: (...args: unknown[]) => ({ op: "and", args }),
   eq: (...args: unknown[]) => ({ op: "eq", args }),
   gt: (...args: unknown[]) => ({ op: "gt", args }),
@@ -350,6 +355,41 @@ describe("PATCH /admin/notification-policies/:id", () => {
       },
     );
     expect(res.status).toBe(200);
+  });
+
+  it("widens a policy to any team and any workflow when both are null", async () => {
+    teamRefValid = false;
+    workflowRefValid = false;
+    const res = await makeApp().request(
+      `/admin/notification-policies/${mockPolicyRow.id}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ teamId: null, workflowTypeId: null }),
+      },
+    );
+    expect(res.status).toBe(200);
+    expect(lastSetValues).toMatchObject({ teamId: null, workflowTypeId: null });
+  });
+
+  it("changes only the fields that were sent", async () => {
+    const patch = async (body: Record<string, unknown>) => {
+      const res = await makeApp().request(
+        `/admin/notification-policies/${mockPolicyRow.id}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        },
+      );
+      expect(res.status).toBe(200);
+      const { updatedAt: _updatedAt, ...changed } = lastSetValues ?? {};
+      return changed;
+    };
+    expect(await patch({ channels: ["sms"] })).toEqual({ channels: ["sms"] });
+    expect(
+      await patch({ notifyBackup: false, notifyEscalationManager: true }),
+    ).toEqual({ notifyBackup: false, notifyEscalationManager: true });
   });
 
   it("returns 404 when the policy does not exist", async () => {

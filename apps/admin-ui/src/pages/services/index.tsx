@@ -22,6 +22,7 @@ import {
   TableCell,
 } from "@platform/ui";
 import { fetchWithAuth, API_URL } from "../../lib/api.js";
+import { fetchAllPages } from "../../lib/fetch-all-pages.js";
 import { showAlert } from "../../components/global-alert-dialog.js";
 import { useModal } from "../../hooks/use-modal.js";
 import type { Team } from "../teams/index.js";
@@ -51,12 +52,12 @@ export function ServicesPage(): React.ReactElement {
   const refresh = useCallback((): void => {
     setLoading(true);
     Promise.all([
-      fetchWithAuth(`${API_URL}/admin/services`),
-      fetchWithAuth(`${API_URL}/admin/teams`),
+      fetchAllPages<Service>("/admin/services"),
+      fetchAllPages<Team>("/admin/teams"),
     ])
-      .then(([servicesRes, teamsRes]) => {
-        setServices((servicesRes as { data: Service[] }).data);
-        setTeams((teamsRes as { data: Team[] }).data);
+      .then(([allServices, allTeams]) => {
+        setServices(allServices);
+        setTeams(allTeams);
       })
       .catch(() => showAlert(t("services.failedToLoad")))
       .finally(() => setLoading(false));
@@ -99,7 +100,7 @@ export function ServicesPage(): React.ReactElement {
         </div>
         <div className="wfl-header-actions">
           <Button variant="primary" onClick={serviceModal.openCreate}>
-            New Service
+            {t("services.newService")}
           </Button>
         </div>
       </div>
@@ -233,8 +234,9 @@ function ServiceFormModal({
         method: service ? "PATCH" : "POST",
         body: JSON.stringify({
           name: name.trim(),
-          description: description.trim() || undefined,
-          teamId: teamId || undefined,
+          // JSON drops undefined, so an edit has to send null to clear a field.
+          description: description.trim() || (service ? null : undefined),
+          teamId: teamId || (service ? null : undefined),
         }),
       });
       onSaved();

@@ -23,7 +23,7 @@
 import { Hono } from "hono";
 import { zValidator } from "../../lib/validator.js";
 import { z } from "zod";
-import { and, eq, gt, lt, or, isNull, desc } from "drizzle-orm";
+import { and, eq, lt, or, isNull, desc, sql } from "drizzle-orm";
 import type { AuthContext } from "@platform/auth";
 import { requireAuth, requireRole } from "@platform/auth";
 import {
@@ -64,7 +64,10 @@ const RuleIdParamSchema = z.object({ id: z.guid() });
 
 const ListRulesQuerySchema = z.object({
   status: z.enum(["active", "paused", "archived"]).optional(),
-  includeDeleted: z.coerce.boolean().default(false),
+  includeDeleted: z
+    .enum(["true", "false"])
+    .transform((v) => v === "true")
+    .optional(),
   cursor: z.guid().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });
@@ -143,10 +146,11 @@ async function resolveEntityTypeId(
 
 const UpdateRuleSchema = z.object({
   name: z.string().trim().min(1).max(200).optional(),
-  description: z.string().trim().max(2000).optional(),
+  // null clears the description or the workflow; leaving it out keeps what is stored.
+  description: z.string().trim().max(2000).nullable().optional(),
   cronExpr: z.string().min(1).optional(),
   timezone: z.string().min(1).optional(),
-  workflowId: z.guid().optional(),
+  workflowId: z.guid().nullable().optional(),
   catchUp: z.boolean().optional(),
   template: TemplateSchema.optional(),
   status: z.enum(["active", "paused", "archived"]).optional(),
@@ -205,9 +209,11 @@ router.get(
         if (!includeDeleted) conditions.push(isNull(scheduleRules.deletedAt));
         if (status) conditions.push(eq(scheduleRules.status, status));
         if (cursor) {
+          // createdAt as text: a JS Date drops its microseconds, and the cursor's own row would
+          // then come after the cursor and be listed again.
           const [cursorRow] = await tx
             .select({
-              createdAt: scheduleRules.createdAt,
+              createdAt: sql<string>`${scheduleRules.createdAt}::text`,
               id: scheduleRules.id,
             })
             .from(scheduleRules)
@@ -219,14 +225,9 @@ router.get(
             )
             .limit(1);
           if (cursorRow) {
-            const cursorCondition = or(
-              gt(scheduleRules.createdAt, cursorRow.createdAt),
-              and(
-                eq(scheduleRules.createdAt, cursorRow.createdAt),
-                gt(scheduleRules.id, cursorRow.id),
-              ),
+            conditions.push(
+              sql`(${scheduleRules.createdAt}, ${scheduleRules.id}) > (${cursorRow.createdAt}::timestamptz, ${cursorRow.id}::uuid)`,
             );
-            if (cursorCondition) conditions.push(cursorCondition);
           }
         }
         const rows = await tx
@@ -563,18 +564,39 @@ router.patch(
         // pinned to its OLD workflow's entity type after moving to a new
         // workflow on a different one, reintroducing the exact
         // entity-type/workflow mismatch this whole change exists to fix.
-        const effectiveEntityTypeId = input.workflowId
-          ? ((await resolveEntityTypeId(
+        // Taking the workflow off re-resolves too, as on create; a rule that never had one keeps
+        // the type it was made with.
+        const workflowChanges =
+          !!input.workflowId ||
+          (input.workflowId === null && existing.workflowId !== null);
+        const resolvedEntityTypeId = workflowChanges
+          ? await resolveEntityTypeId(
               tx,
               auth.tenantId,
               undefined,
-              input.workflowId,
-            )) ?? existing.entityTypeId)
-          : existing.entityTypeId;
+              input.workflowId ?? undefined,
+            )
+          : null;
+        if (workflowChanges && !input.workflowId && !resolvedEntityTypeId) {
+          return {
+            status: "invalid" as const,
+            refErrors: [
+              {
+                field: "workflowId",
+                message: "No ticket entity type found for this tenant",
+              },
+            ],
+          };
+        }
+        const effectiveEntityTypeId =
+          resolvedEntityTypeId ?? existing.entityTypeId;
 
-        if (input.template || input.workflowId) {
-          const effectiveWorkflowId =
-            input.workflowId ?? nullToUndefined(existing.workflowId);
+        if (input.template || workflowChanges) {
+          const effectiveWorkflowId = nullToUndefined(
+            input.workflowId === undefined
+              ? existing.workflowId
+              : input.workflowId,
+          );
           if (input.template?.assignedTo) {
             await ensureTenantMembers(
               tx,
@@ -633,9 +655,7 @@ router.patch(
           .update(scheduleRules)
           .set({
             ...input,
-            ...(input.workflowId
-              ? { entityTypeId: effectiveEntityTypeId }
-              : {}),
+            ...(workflowChanges ? { entityTypeId: effectiveEntityTypeId } : {}),
             updatedAt: new Date(),
             ...(nextFireAtUpdate !== undefined
               ? { nextFireAt: nextFireAtUpdate }

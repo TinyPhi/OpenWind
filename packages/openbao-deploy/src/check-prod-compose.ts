@@ -38,7 +38,7 @@ interface ComposeService {
   entrypoint?: string[] | string | null;
   environment?: Record<string, unknown> | string[] | null;
   env_file?: { path?: string }[] | null;
-  volumes?: { source?: string; target?: string }[] | null;
+  volumes?: { source?: string; target?: string; read_only?: boolean }[] | null;
 }
 
 export interface ComposeConfig {
@@ -89,8 +89,6 @@ export const ALLOWED_ENV: Record<string, readonly string[]> = {
     "SUPERSET_SERVICE_ACCOUNT_USER",
     "SUPERSET_DEPLOYMENT",
     "FILES_STORAGE_PATH",
-    // A path (docker-compose.demo.yml).
-    "DEMO_PACKS_DIR",
   ],
   "ow-worker": [
     ...LOADER_ENV,
@@ -107,7 +105,6 @@ export const ALLOWED_ENV: Record<string, readonly string[]> = {
     "FILES_STORAGE_PATH",
     "CLAMAV_HOST",
     "CLAMAV_PORT",
-    "DEMO_PACKS_DIR",
   ],
   "ow-frontend": [
     "VITE_API_PROXY_TARGET",
@@ -161,6 +158,14 @@ export const ALLOWED_ENV: Record<string, readonly string[]> = {
   "novu-mongo": [],
 };
 
+// Allowed only with --demo (docker-compose.demo.yml). A real production server must not load demo packs.
+export const DEMO_ENV: Record<string, readonly string[]> = {
+  "ow-backend": ["DEMO_PACKS_DIR"],
+  "ow-worker": ["DEMO_PACKS_DIR"],
+};
+
+const DEMO_PACKS_TARGET = "/app/demo-packs";
+
 // Services whose secrets come from OpenBao through the startup loader.
 export const LOADER_SERVICES = [
   "ow-backend",
@@ -181,6 +186,8 @@ const REBUILT_FROM_BASE = ["novu-api", "novu-worker"];
 export interface CheckOptions {
   /** "rollback" checks prod + docker-compose.rollback.yml (#943). */
   mode?: "prod" | "rollback";
+  /** The stack includes docker-compose.demo.yml. */
+  demo?: boolean;
   /** docker-compose.yml rendered on its own, for the pinned-image comparison. */
   base?: ComposeConfig;
   /** What a host path is; defaults to the real filesystem. */
@@ -300,7 +307,22 @@ export function checkComposeConfig(
       );
     }
 
-    const allowed = new Set(ALLOWED_ENV[name] ?? []);
+    // Packs load from this path even with DEMO_PACKS_DIR unset (its default resolves here).
+    const packMounts = (service.volumes ?? []).filter(
+      (v) =>
+        v.target === DEMO_PACKS_TARGET ||
+        v.target?.startsWith(`${DEMO_PACKS_TARGET}/`),
+    );
+    if (!options.demo && packMounts.length > 0) {
+      problems.push(`${name}: mounts demo packs, which only --demo allows`);
+    } else if (packMounts.some((v) => v.read_only !== true)) {
+      problems.push(`${name}: the demo packs mount is not read-only`);
+    }
+
+    const allowed = new Set([
+      ...(ALLOWED_ENV[name] ?? []),
+      ...(options.demo ? (DEMO_ENV[name] ?? []) : []),
+    ]);
     const keys = envKeys(service.environment);
     const unexpected = keys.filter((key) => !allowed.has(key)).sort();
     if (unexpected.length > 0) {
@@ -430,6 +452,7 @@ function main(): number {
   const problems = checkComposeConfig(prod, profiles, {
     base,
     mode: rollback ? "rollback" : "prod",
+    demo,
   });
   if (problems.length === 0) {
     console.error(

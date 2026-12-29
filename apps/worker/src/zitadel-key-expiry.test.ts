@@ -307,6 +307,19 @@ describe("runZitadelKeyExpiryCheck", () => {
     expect(mockSend).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps the e-mail's id on a retry, so nobody who got it gets it again", async () => {
+    mockCheck.mockResolvedValue(allThree(20));
+    mockSend.mockRejectedValueOnce(new Error("503"));
+
+    await expect(runZitadelKeyExpiryCheck(NOW)).rejects.toThrow("503");
+    await runZitadelKeyExpiryCheck(new Date(NOW.getTime() + 1000));
+
+    const [first, second] = mockSend.mock.calls.map(
+      ([p]) => (p as { notificationId: string }).notificationId,
+    );
+    expect(second).toBe(first);
+  });
+
   it("only logs, and still records the result, when OPS_ALERT_EMAIL is not set", async () => {
     mockEnv.OPS_ALERT_EMAIL = undefined;
     mockCheck.mockResolvedValue(allThree(-1));

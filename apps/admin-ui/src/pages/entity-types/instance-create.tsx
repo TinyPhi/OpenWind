@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { fetchWithAuth, API_URL } from "../../lib/api.js";
+import { fetchAllPages } from "../../lib/fetch-all-pages.js";
 import { useEntityTypes, toTypeSlug } from "../../entity-type-context.js";
 import { FieldInput } from "../../components/field-input.js";
 import { UserPicker } from "../../components/user-picker.js";
@@ -171,9 +172,9 @@ export function EntityInstanceCreate(): React.ReactElement {
         `${API_URL}/workflows?${new URLSearchParams({ entityTypeId }).toString()}`,
       ),
       fetchWithAuth(`${API_URL}/users`),
-      fetchWithAuth(`${API_URL}/admin/teams`),
+      fetchAllPages<TeamOption>("/admin/teams"),
     ])
-      .then(([etRes, fieldsRes, wfRes, usersRes, teamsRes]) => {
+      .then(([etRes, fieldsRes, wfRes, usersRes, allTeams]) => {
         setEntityType((etRes as { data: EntityTypeMeta }).data);
         // isSystem means protected, not hidden (docs/specs/mandatory-ticket-fields.md R2);
         // engine-written fields are never filled in by hand, and virtual fields (helpdesk's
@@ -200,8 +201,7 @@ export function EntityInstanceCreate(): React.ReactElement {
             }
           ).data ?? [];
         setUsers(usrs);
-        const tms = (teamsRes as { data?: TeamOption[] }).data ?? [];
-        setTeams(tms);
+        setTeams(allTeams);
       })
       .catch((err: unknown) =>
         setError(

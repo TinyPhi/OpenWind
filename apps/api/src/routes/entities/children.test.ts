@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Hono } from "hono";
 import type { AuthContext } from "@platform/auth";
 
@@ -12,6 +12,7 @@ vi.mock("@platform/db", () => ({
 // ── Mock @platform/entity-engine ─────────────────────────────────────────────
 
 const mockCreateChildRelation = vi.fn();
+const authRoles = vi.hoisted(() => ({ current: ["agent"] as string[] }));
 const mockListChildInstances = vi.fn();
 const mockMoveChildRelation = vi.fn();
 const mockGetParentId = vi.fn();
@@ -48,7 +49,7 @@ vi.mock("@platform/auth", () => ({
       c.set("auth", {
         tenantId: "tenant-aaa",
         userId: "user-bbb",
-        roles: ["agent"],
+        roles: authRoles.current,
       } as AuthContext);
       return next();
     },
@@ -355,6 +356,7 @@ describe("POST /:id/archive", () => {
       TENANT,
       PARENT_ID,
       true,
+      "user-bbb",
     );
   });
 
@@ -386,6 +388,13 @@ describe("POST /:id/restore", () => {
       data: { restored: boolean; count: number };
     };
     expect(body.data.restored).toBe(true);
+    // Who restored it goes into the audit entry
+    expect(mockRestoreEntity).toHaveBeenCalledWith(
+      expect.anything(),
+      TENANT,
+      PARENT_ID,
+      "user-bbb",
+    );
     expect(body.data.count).toBe(3);
   });
 
@@ -399,5 +408,81 @@ describe("POST /:id/restore", () => {
 
     const res = await app.request(`/${PARENT_ID}/restore`, { method: "POST" });
     expect(res.status).toBe(404);
+  });
+});
+
+// ── Source fields (integration contract, Option C) ────────────────────────────
+
+describe("sub-ticket routes — source fields", () => {
+  const sourceLinkedChild = {
+    ...fakeChild,
+    sourceSystem: "assetflow",
+    externalRef: "AF-7",
+    sourceUrl: "https://assetflow.example.com/af-7",
+  };
+
+  afterEach(() => {
+    authRoles.current = ["agent"];
+  });
+
+  async function createChildAs(roles: string[]) {
+    authRoles.current = roles;
+    mockCreateChildRelation.mockResolvedValue({
+      instance: sourceLinkedChild,
+      relations: [],
+    });
+    const app = buildApp("post", "/:id/children", ...createChildHandler);
+    const res = await app.request(`/${PARENT_ID}/children`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        entityTypeId: ENTITY_TYPE_ID,
+        fields: { title: "Sub" },
+        ...MANDATORY,
+      }),
+    });
+    expect(res.status).toBe(201);
+    return (
+      (await res.json()) as { data: { instance: Record<string, unknown> } }
+    ).data.instance;
+  }
+
+  async function listChildrenAs(roles: string[]) {
+    authRoles.current = roles;
+    mockGetEntity.mockResolvedValue({ ...fakeChild, id: PARENT_ID });
+    mockListChildInstances.mockResolvedValue({
+      data: [sourceLinkedChild],
+      nextCursor: null,
+    });
+    const app = buildApp("get", "/:id/children", ...listChildrenHandler);
+    const res = await app.request(`/${PARENT_ID}/children`);
+    expect(res.status).toBe(200);
+    return ((await res.json()) as { data: Record<string, unknown>[] }).data;
+  }
+
+  it("POST omits externalRef and sourceUrl for an agent", async () => {
+    const instance = await createChildAs(["agent"]);
+    expect(instance.id).toBe(CHILD_ID);
+    expect(instance).not.toHaveProperty("externalRef");
+    expect(instance).not.toHaveProperty("sourceUrl");
+  });
+
+  it("POST returns externalRef and sourceUrl to an admin", async () => {
+    const instance = await createChildAs(["admin"]);
+    expect(instance.externalRef).toBe("AF-7");
+    expect(instance.sourceUrl).toBe("https://assetflow.example.com/af-7");
+  });
+
+  it("GET omits externalRef and sourceUrl for an agent", async () => {
+    const [child] = await listChildrenAs(["agent"]);
+    expect(child?.id).toBe(CHILD_ID);
+    expect(child).not.toHaveProperty("externalRef");
+    expect(child).not.toHaveProperty("sourceUrl");
+  });
+
+  it("GET returns externalRef and sourceUrl to an admin", async () => {
+    const [child] = await listChildrenAs(["admin"]);
+    expect(child?.externalRef).toBe("AF-7");
+    expect(child?.sourceUrl).toBe("https://assetflow.example.com/af-7");
   });
 });

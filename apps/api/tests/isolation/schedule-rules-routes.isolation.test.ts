@@ -19,6 +19,7 @@ import {
   entityTypes,
   scheduleRules,
   tenantUsers,
+  workflows,
 } from "@platform/db";
 import type { AuthContext } from "@platform/auth";
 import { scheduleRulesRouter } from "../../src/routes/admin/schedule-rules.js";
@@ -91,6 +92,8 @@ afterAll(async () => {
     .delete(scheduleRules)
     .where(inArray(scheduleRules.tenantId, [TENANT_A, TENANT_B]));
   await db.delete(tenantUsers).where(eq(tenantUsers.tenantId, TENANT_A));
+  await db.delete(workflows).where(eq(workflows.tenantId, TENANT_A));
+  await db.delete(entityTypes).where(eq(entityTypes.tenantId, TENANT_A));
   await db.delete(entityTypes).where(eq(entityTypes.id, entityTypeId));
   await db.delete(tenants).where(inArray(tenants.id, [TENANT_A, TENANT_B]));
 });
@@ -187,5 +190,61 @@ describe("schedule-rules router — tenant isolation", () => {
       body: JSON.stringify({ name: "Renamed after delete" }),
     });
     expect(patchRes.status).toBe(404);
+  });
+
+  it("PATCH with null takes the workflow and description off and goes back to the ticket type", async () => {
+    const [assetType] = await db
+      .insert(entityTypes)
+      .values({ tenantId: TENANT_A, name: "asset", plural: "Assets" })
+      .returning({ id: entityTypes.id });
+    const [workflow] = await db
+      .insert(workflows)
+      .values({
+        tenantId: TENANT_A,
+        entityTypeId: assetType!.id,
+        name: "Asset check",
+        initialState: "open",
+      })
+      .returning({ id: workflows.id });
+    const [rule] = await db
+      .insert(scheduleRules)
+      .values({
+        tenantId: TENANT_A,
+        name: "Clearing Rule",
+        description: "old",
+        cronExpr: "0 9 1 * *",
+        entityTypeId: assetType!.id,
+        workflowId: workflow!.id,
+        template: {
+          title: "Monthly Review",
+          assignedTo: assigneeUserId,
+          due_days: 3,
+          remark: "Monthly review reminder",
+        },
+        createdBy: "u-test",
+      })
+      .returning({ id: scheduleRules.id });
+
+    const res = await makeApp(TENANT_A, ["admin"]).request(
+      `/admin/schedule-rules/${rule!.id}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ workflowId: null, description: null }),
+      },
+    );
+    expect(res.status).toBe(200);
+
+    const [row] = await db
+      .select()
+      .from(scheduleRules)
+      .where(eq(scheduleRules.id, rule!.id));
+    expect(row).toMatchObject({ workflowId: null, description: null });
+    // Any "ticket" type this tenant can see; a test database may hold more than one shared one.
+    const [type] = await db
+      .select({ name: entityTypes.name })
+      .from(entityTypes)
+      .where(eq(entityTypes.id, row!.entityTypeId));
+    expect(type?.name).toBe("ticket");
   });
 });

@@ -3,6 +3,7 @@ import { importPKCS8, SignJWT } from "jose";
 import { z } from "zod";
 import { env } from "@platform/config";
 import { logger } from "@platform/logger";
+import { sendNovuEmail } from "./novu-email.js";
 
 /**
  * Multi-Org Sandbox System (docs/specs/multi-org-sandbox.md R1, ADR-022). A tenant-INDEPENDENT
@@ -129,6 +130,14 @@ export interface DirectNotificationPayload {
 export async function sendDirectNotification(
   payload: DirectNotificationPayload,
 ): Promise<void> {
+  if (env.NOTIFICATION_PROVIDER === "novu") {
+    const sent = await sendNovuEmail({ ...payload, link: null });
+    if (sent === 0) {
+      throw new Error("outbound-dispatch: no recipient has an e-mail address");
+    }
+    return;
+  }
+
   if (!env.NOTIFICATION_SERVICE_URL) {
     throw new Error(
       "outbound-dispatch: NOTIFICATION_SERVICE_URL not configured",

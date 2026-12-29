@@ -31,7 +31,7 @@ To stop it and keep your data: `pnpm dev:down`. To start over from nothing: `pnp
 Which account is which: [Accounts and sign-ins](accounts-and-sign-ins.md).
 
 Now install the workspace for the commands that run on your machine (tests, hot reload). You need Node 22 or newer and
-pnpm 11.13 or newer; `corepack enable` gives you the right pnpm.
+pnpm 11.13.1 or newer; `corepack enable` gives you the right pnpm.
 
 ```bash
 pnpm install --frozen-lockfile

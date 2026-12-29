@@ -1,3 +1,5 @@
+import i18next from "i18next";
+
 // Some workflow seeds store the machine slug (e.g. "sales_pipeline_workflow")
 // as `workflows.name` directly — there's no separate display label. Humanize
 // it for presentation rather than showing the raw identifier.
@@ -13,14 +15,19 @@ export function humanizeWorkflowName(name: string): string {
     .join(" ");
 }
 
+// Reads the short "5m ago" texts the platform-admin pages already have, so there is one set to translate.
 export function relativeTime(iso: string): string {
   const diffMs = Date.now() - new Date(iso).getTime();
   const mins = Math.floor(diffMs / 60_000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins}m ago`;
+  if (mins < 1) return i18next.t("platformAdmin.format.justNow");
+  if (mins < 60)
+    return i18next.t("platformAdmin.format.minutesAgo", { count: mins });
   const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
-  return `${Math.floor(hours / 24)}d ago`;
+  if (hours < 24)
+    return i18next.t("platformAdmin.format.hoursAgo", { count: hours });
+  return i18next.t("platformAdmin.format.daysAgo", {
+    count: Math.floor(hours / 24),
+  });
 }
 
 // Must match apps/api/src/routes/entities/my-tickets.ts's toWorkflowSlug exactly
@@ -49,6 +56,18 @@ export function initials(name: string): string {
       .map((w) => w[0]?.toUpperCase() ?? "")
       .join("") || "U"
   );
+}
+
+/**
+ * A `date` field's `YYYY-MM-DD` in the viewer's date format; null for anything else. `new Date` reads that
+ * form as midnight UTC, which is the day before west of UTC and "5:30 AM" in India.
+ */
+export function formatDateOnly(value: unknown): string | null {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return null;
+  }
+  const d = new Date(`${value}T00:00:00`);
+  return isNaN(d.getTime()) ? null : d.toLocaleDateString();
 }
 
 export interface AttachmentLike {

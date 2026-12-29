@@ -75,6 +75,7 @@ const mockTeamRow = {
   deletedAt: null,
 };
 
+let lastSetValues: Record<string, unknown> | undefined;
 let insertShouldConflict = false;
 let updateShouldConflict = false;
 let updateReturnsRow = true;
@@ -116,7 +117,10 @@ vi.mock("@platform/db", () => ({
       insert: () => tx,
       values: () => tx,
       update: () => tx,
-      set: () => tx,
+      set: (values: Record<string, unknown>) => {
+        lastSetValues = values;
+        return tx;
+      },
       returning: () => {
         if (insertShouldConflict || updateShouldConflict) {
           const err = new Error("duplicate key");
@@ -145,6 +149,7 @@ vi.mock("@platform/audit", () => ({
 }));
 
 vi.mock("drizzle-orm", () => ({
+  sql: (_text: unknown, ...args: unknown[]) => ({ op: "sql", args }),
   and: (...args: unknown[]) => ({ op: "and", args }),
   asc: (...args: unknown[]) => ({ op: "asc", args }),
   inArray: (...args: unknown[]) => ({ op: "inArray", args }),
@@ -168,6 +173,7 @@ function makeApp() {
 // block in this file, and a flag flipped in one test otherwise leaks into
 // the next describe block's tests (execution order, not describe order).
 beforeEach(() => {
+  lastSetValues = undefined;
   takenElsewhere = [];
   mockAuth.roles = ["admin"];
   lockedMembers = null;
@@ -285,6 +291,19 @@ describe("PATCH /admin/teams/:id", () => {
       body: JSON.stringify({ name: "Renamed" }),
     });
     expect(res.status).toBe(200);
+  });
+
+  it("clears the description when it is null, and keeps it when it is not sent", async () => {
+    const patch = async (body: object): Promise<Response> =>
+      makeApp().request(`/admin/teams/${mockTeamRow.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    expect((await patch({ description: null })).status).toBe(200);
+    expect(lastSetValues).toMatchObject({ description: null });
+    expect((await patch({ name: "Renamed" })).status).toBe(200);
+    expect(lastSetValues).not.toHaveProperty("description");
   });
 
   it("returns 404 when the team does not exist (or belongs to another tenant)", async () => {

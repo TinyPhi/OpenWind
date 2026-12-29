@@ -564,10 +564,12 @@ describe("LineItemsFieldBuilder: phone and access (R4)", () => {
   });
 
   it("makes every control at least 44px high and lets the cards wrap, in the stylesheet", () => {
+    // A Windows checkout has CRLF line endings, and one selector below spans two lines.
+    const css = indexCss.replace(/\r\n/g, "\n");
     const rule = (selector: string): string => {
-      const start = indexCss.indexOf(`${selector} {`);
+      const start = css.indexOf(`${selector} {`);
       expect(start, selector).toBeGreaterThan(-1);
-      return indexCss.slice(start, indexCss.indexOf("}", start));
+      return css.slice(start, css.indexOf("}", start));
     };
     expect(
       rule(

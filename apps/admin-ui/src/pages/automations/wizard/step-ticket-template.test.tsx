@@ -30,7 +30,7 @@ function mockOptions(): void {
         data: [{ id: "wf-1", name: "Support", entityTypeId: "et-1" }],
       });
     }
-    if (url === "/admin/teams") {
+    if (url.startsWith("/admin/teams?")) {
       return Promise.resolve({ data: [{ id: "team-1", name: "Platform" }] });
     }
     if (url === "/users") {

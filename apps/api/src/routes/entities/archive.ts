@@ -24,7 +24,7 @@ export const archiveEntityHandler = factory.createHandlers(
   async (c) => {
     const instanceId = c.req.param("id") ?? "";
     const { confirm } = c.req.valid("query");
-    const { tenantId } = c.get("auth");
+    const { tenantId, userId } = c.get("auth");
 
     try {
       // Computed BEFORE archiving — archiveEntity() soft-deletes the parent_of
@@ -36,7 +36,7 @@ export const archiveEntityHandler = factory.createHandlers(
       );
 
       const result = await withTenantContext(tenantId, (tx) =>
-        archiveEntity(tx, tenantId, instanceId, confirm),
+        archiveEntity(tx, tenantId, instanceId, confirm, userId),
       );
 
       // Only cascade-cancel when the archive actually happened — the

@@ -10,7 +10,13 @@ function lint(message: string): { ok: boolean; output: string } {
   const run = spawnSync(
     "pnpm",
     ["exec", "commitlint", "--config", "commitlint.config.ts"],
-    { cwd: ROOT, input: message, encoding: "utf8" },
+    {
+      cwd: ROOT,
+      input: message,
+      encoding: "utf8",
+      // On Windows pnpm is a .cmd file, which only a shell can start. The arguments above are fixed.
+      shell: process.platform === "win32",
+    },
   );
   return { ok: run.status === 0, output: run.stdout + run.stderr };
 }
@@ -28,6 +34,30 @@ describe("commitlint.config.ts scopes", () => {
 
   it("still rejects a scope that is not in the list", () => {
     const result = lint("chore(not-a-scope): do something");
+    assert.equal(result.ok, false);
+    assert.match(result.output, /scope must be one of/);
+  });
+});
+
+describe("commitlint.config.ts body line length", () => {
+  const long = `| ${"a".repeat(200)} |`;
+  const signed = "Signed-off-by: dependabot[bot] <support@github.com>";
+
+  it("accepts a long line in a Dependabot commit", () => {
+    const result = lint(
+      `chore(deps): bump the minor-and-patch group\n\n${long}\n\n${signed}`,
+    );
+    assert.equal(result.ok, true, result.output);
+  });
+
+  it("rejects a long line in any other commit", () => {
+    const result = lint(`fix(api): correct a thing\n\n${long}`);
+    assert.equal(result.ok, false);
+    assert.match(result.output, /body's lines must not be longer than 150/);
+  });
+
+  it("still checks the header of a Dependabot commit", () => {
+    const result = lint(`chore(not-a-scope): bump x\n\n${long}\n\n${signed}`);
     assert.equal(result.ok, false);
     assert.match(result.output, /scope must be one of/);
   });

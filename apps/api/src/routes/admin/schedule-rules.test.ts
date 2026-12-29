@@ -88,6 +88,7 @@ let resolvedTicketEntityTypeId: string | null = mockRuleRow.entityTypeId;
 // found," which falls through to the ticket-type fallback above.
 let resolvedWorkflowEntityTypeId: string | null = null;
 let lastSetValues: Record<string, unknown> | null = null;
+let lastWhere: unknown = null;
 
 vi.mock("@platform/db", () => ({
   db: {},
@@ -134,7 +135,10 @@ vi.mock("@platform/db", () => ({
         return tx;
       },
       leftJoin: () => tx,
-      where: () => tx,
+      where: (condition: unknown) => {
+        lastWhere = condition;
+        return tx;
+      },
       orderBy: () => tx,
       limit: () => {
         if (lastTable === scheduleRulesTable) {
@@ -221,6 +225,7 @@ vi.mock("@platform/audit", () => ({
 }));
 
 vi.mock("drizzle-orm", () => ({
+  sql: (_text: unknown, ...args: unknown[]) => ({ op: "sql", args }),
   and: (...args: unknown[]) => ({ op: "and", args }),
   eq: (...args: unknown[]) => ({ op: "eq", args }),
   gt: (...args: unknown[]) => ({ op: "gt", args }),
@@ -255,6 +260,26 @@ beforeEach(() => {
   resolvedTicketEntityTypeId = mockRuleRow.entityTypeId;
   resolvedWorkflowEntityTypeId = null;
   lastSetValues = null;
+});
+
+describe("GET /admin/schedule-rules — includeDeleted", () => {
+  it.each([
+    ["", false],
+    ["?includeDeleted=false", false],
+    ["?includeDeleted=true", true],
+  ])("with '%s', deleted rules are listed: %s", async (query, listed) => {
+    const res = await makeApp().request(`/admin/schedule-rules${query}`);
+    expect(res.status).toBe(200);
+    const { args } = lastWhere as { args: { op: string }[] };
+    expect(args.some((a) => a.op === "isNull")).toBe(!listed);
+  });
+
+  it("refuses a value that is neither true nor false", async () => {
+    const res = await makeApp().request(
+      "/admin/schedule-rules?includeDeleted=yes",
+    );
+    expect(res.status).toBe(400);
+  });
 });
 
 describe("GET /admin/schedule-rules — role enforcement", () => {
@@ -674,6 +699,61 @@ describe("PATCH /admin/schedule-rules/:id — status transitions", () => {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: "Renamed" }),
+      },
+    );
+    expect(res.status).toBe(200);
+    expect(lastSetValues?.["entityTypeId"]).toBeUndefined();
+  });
+
+  it("clears the description and the workflow, and goes back to the ticket entity type", async () => {
+    existingRuleOverride = {
+      ...mockRuleRow,
+      workflowId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    } as unknown as typeof mockRuleRow;
+    resolvedTicketEntityTypeId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    const res = await makeApp().request(
+      `/admin/schedule-rules/${mockRuleRow.id}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ description: null, workflowId: null }),
+      },
+    );
+    expect(res.status).toBe(200);
+    expect(lastSetValues).toMatchObject({
+      description: null,
+      workflowId: null,
+      entityTypeId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+    });
+  });
+
+  it("refuses to take the workflow off when the tenant has no ticket entity type", async () => {
+    existingRuleOverride = {
+      ...mockRuleRow,
+      workflowId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    } as unknown as typeof mockRuleRow;
+    resolvedTicketEntityTypeId = null;
+    const res = await makeApp().request(
+      `/admin/schedule-rules/${mockRuleRow.id}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ workflowId: null }),
+      },
+    );
+    expect(res.status).toBe(422);
+    const body = (await res.json()) as { fields: { field: string }[] };
+    expect(body.fields.map((f) => f.field)).toEqual(["workflowId"]);
+    expect(lastSetValues).toBeNull();
+  });
+
+  it("keeps the entity type of a rule that never had a workflow", async () => {
+    const res = await makeApp().request(
+      `/admin/schedule-rules/${mockRuleRow.id}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ workflowId: null }),
       },
     );
     expect(res.status).toBe(200);

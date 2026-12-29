@@ -110,8 +110,9 @@ const UpdateScheduleSchema = z
     startsAt: z.coerce.date().optional(),
     endsAt: z.coerce.date().optional(),
     primaryUserId: z.string().min(1).optional(),
-    backupUserId: z.string().min(1).optional(),
-    escalationManagerUserId: z.string().min(1).optional(),
+    // null takes the person off this window; leaving the field out keeps them.
+    backupUserId: z.string().min(1).nullable().optional(),
+    escalationManagerUserId: z.string().min(1).nullable().optional(),
     rotationStatus: z.enum(["active", "stopped"]).optional(),
   })
   .refine((v) => !(v.startsAt && v.endsAt) || v.startsAt < v.endsAt, {
@@ -135,8 +136,8 @@ function checkPickedPeople(
   auth: AuthContext,
   input: {
     primaryUserId?: string | undefined;
-    backupUserId?: string | undefined;
-    escalationManagerUserId?: string | undefined;
+    backupUserId?: string | null | undefined;
+    escalationManagerUserId?: string | null | undefined;
   },
 ): Promise<PeopleCheck> {
   const picks = (
@@ -162,8 +163,8 @@ async function validateScheduleRefs(
   input: {
     teamId?: string | undefined;
     primaryUserId?: string | undefined;
-    backupUserId?: string | undefined;
-    escalationManagerUserId?: string | undefined;
+    backupUserId?: string | null | undefined;
+    escalationManagerUserId?: string | null | undefined;
   },
 ): Promise<{ field: string; message: string }[]> {
   const errors: { field: string; message: string }[] = [];
@@ -236,7 +237,7 @@ async function validateTeamMembership(
   tx: DbOrTx,
   tenantId: string,
   teamId: string,
-  changed: { field: string; userId: string | undefined }[],
+  changed: { field: string; userId: string | null | undefined }[],
 ): Promise<{ field: string; message: string }[]> {
   const picks = changed.filter(
     (p): p is { field: string; userId: string } => !!p.userId,

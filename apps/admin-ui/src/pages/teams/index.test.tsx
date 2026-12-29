@@ -51,7 +51,29 @@ describe("TeamsPage", () => {
     await waitFor(() =>
       expect(screen.getByText("Platform On-Call")).toBeTruthy(),
     );
-    expect(mockFetchWithAuth).toHaveBeenCalledWith("/api/admin/teams");
+    expect(mockFetchWithAuth).toHaveBeenCalledWith(
+      "/api/admin/teams?limit=100",
+    );
+  });
+
+  it("lists the teams after the first page too", async () => {
+    mockFetchWithAuth.mockImplementation((...args: unknown[]) => {
+      const url = String(args[0]);
+      if (url.includes("cursor=team-1"))
+        return Promise.resolve({
+          data: [{ ...TEAM_A, id: "t2", name: "Newest" }],
+        });
+      if (url.includes("/admin/teams"))
+        return Promise.resolve({
+          data: [TEAM_A],
+          meta: { hasMore: true, nextCursor: "team-1" },
+        });
+      return Promise.resolve({ data: [] });
+    });
+    renderPage();
+
+    expect(await screen.findByText("Newest")).toBeTruthy();
+    expect(screen.getByText("Platform On-Call")).toBeTruthy();
   });
 
   it("shows an empty state when there are no teams", async () => {
@@ -111,10 +133,7 @@ function routeFetch(teams: unknown[]): void {
   mockFetchWithAuth.mockImplementation((...args: unknown[]) => {
     const url = String(args[0]);
     if (url.endsWith("/admin/members")) return Promise.resolve({ data: USERS });
-    if (url.endsWith("/admin/teams")) {
-      const init = args[1] as { method?: string } | undefined;
-      return Promise.resolve(init?.method ? { data: {} } : { data: teams });
-    }
+    if (url.includes("/admin/teams?")) return Promise.resolve({ data: teams });
     return Promise.resolve({ data: {} });
   });
 }
@@ -244,6 +263,21 @@ describe("TeamsPage members", () => {
     await waitFor(() =>
       expect(bodiesFor("PUT", "/admin/teams/team-1/members")).toEqual([
         { memberUserIds: ["u-1"] },
+      ]),
+    );
+  });
+
+  it("sends null for a description that was cleared on an edit", async () => {
+    routeFetch([TEAM_WITH_MEMBERS]);
+    renderPage();
+    fireEvent.click(await screen.findByLabelText("Edit team"));
+    fireEvent.change(screen.getByDisplayValue("Handles platform incidents"), {
+      target: { value: "" },
+    });
+    fireEvent.click(screen.getByText("Save changes"));
+    await waitFor(() =>
+      expect(bodiesFor("PATCH", "/admin/teams/team-1")).toEqual([
+        { name: "Platform On-Call", description: null },
       ]),
     );
   });

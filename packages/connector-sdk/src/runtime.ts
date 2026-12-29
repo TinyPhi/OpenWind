@@ -52,6 +52,10 @@ interface CallApiConfig {
 const HOSTNAME_PATTERN =
   /^(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))*$/i;
 
+// `new Response(body, { status })` throws for these unless the body is null,
+// even when the body is an empty buffer.
+const NULL_BODY_STATUSES = new Set([204, 205, 304]);
+
 /**
  * Builds a ConnectorContext for a single tenant-connector installation.
  *
@@ -242,20 +246,35 @@ export function createConnectorContext(
           const chunks: Buffer[] = [];
           res.on("data", (chunk: Buffer) => chunks.push(chunk));
           res.on("end", () => {
-            const responseHeaders = new Headers();
-            for (const [key, value] of Object.entries(res.headers)) {
-              if (value === undefined) continue;
-              for (const v of Array.isArray(value) ? value : [value]) {
-                responseHeaders.append(key, v);
+            const status = res.statusCode ?? 0;
+            // A throw in this listener is outside the promise: it would leave
+            // callApi() pending forever and surface as an uncaught exception.
+            try {
+              const responseHeaders = new Headers();
+              for (const [key, value] of Object.entries(res.headers)) {
+                if (value === undefined) continue;
+                for (const v of Array.isArray(value) ? value : [value]) {
+                  responseHeaders.append(key, v);
+                }
               }
+              resolve(
+                new Response(
+                  NULL_BODY_STATUSES.has(status) ? null : Buffer.concat(chunks),
+                  {
+                    status,
+                    statusText: res.statusMessage ?? "",
+                    headers: responseHeaders,
+                  },
+                ),
+              );
+            } catch (cause) {
+              reject(
+                new Error(
+                  `Connector "${connectorId}": could not read the response (status ${status})`,
+                  { cause },
+                ),
+              );
             }
-            resolve(
-              new Response(Buffer.concat(chunks), {
-                status: res.statusCode ?? 0,
-                statusText: res.statusMessage ?? "",
-                headers: responseHeaders,
-              }),
-            );
           });
           res.on("error", reject);
         },

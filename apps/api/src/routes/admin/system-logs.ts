@@ -3,29 +3,23 @@
  * (docs/specs/in-app-notification-hub.md, T9). Deliberately small: a raw
  * queryable list, not a full observability/log-aggregation product.
  */
+import {
+  cursorTimestamp,
+  formatCreatedAtCursor,
+  olderThanCursor,
+  parseCreatedAtCursor,
+} from "../../lib/created-at-cursor.js";
 import { zValidator } from "../../lib/validator.js";
 import { z } from "zod";
 import { requireAuth, requireRole } from "@platform/auth";
 import { withTenantContext, notifications } from "@platform/db";
-import { eq, and, lt, or, desc } from "drizzle-orm";
+import { eq, and, desc } from "drizzle-orm";
 import { factory } from "./factory.js";
 
 const SystemLogsQuerySchema = z.object({
   cursor: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(100).optional().default(50),
 });
-
-function parseCursor(
-  cursor: string | undefined,
-): { createdAt: Date; id: string } | null {
-  if (!cursor) return null;
-  const idx = cursor.lastIndexOf("_");
-  if (idx === -1) return null;
-  const createdAt = new Date(cursor.slice(0, idx));
-  const id = cursor.slice(idx + 1);
-  if (Number.isNaN(createdAt.getTime()) || !id) return null;
-  return { createdAt, id };
-}
 
 export const getSystemLogsHandler = factory.createHandlers(
   requireAuth(),
@@ -34,7 +28,7 @@ export const getSystemLogsHandler = factory.createHandlers(
   async (c) => {
     const { tenantId } = c.get("auth");
     const { cursor, limit } = c.req.valid("query");
-    const parsedCursor = parseCursor(cursor);
+    const parsedCursor = parseCreatedAtCursor(cursor);
 
     const rows = await withTenantContext(tenantId, (tx) =>
       tx
@@ -43,6 +37,7 @@ export const getSystemLogsHandler = factory.createHandlers(
           title: notifications.title,
           body: notifications.body,
           createdAt: notifications.createdAt,
+          cursorAt: cursorTimestamp(notifications.createdAt),
         })
         .from(notifications)
         .where(
@@ -50,12 +45,10 @@ export const getSystemLogsHandler = factory.createHandlers(
             eq(notifications.tenantId, tenantId),
             eq(notifications.type, "system.error"),
             parsedCursor
-              ? or(
-                  lt(notifications.createdAt, parsedCursor.createdAt),
-                  and(
-                    eq(notifications.createdAt, parsedCursor.createdAt),
-                    lt(notifications.id, parsedCursor.id),
-                  ),
+              ? olderThanCursor(
+                  notifications.createdAt,
+                  notifications.id,
+                  parsedCursor,
                 )
               : undefined,
           ),
@@ -66,11 +59,16 @@ export const getSystemLogsHandler = factory.createHandlers(
 
     const last = rows.at(-1);
     const nextCursor = last
-      ? `${last.createdAt.toISOString()}_${last.id}`
+      ? formatCreatedAtCursor({ createdAt: last.cursorAt, id: last.id })
       : null;
 
     return c.json({
-      data: rows,
+      data: rows.map((r) => ({
+        id: r.id,
+        title: r.title,
+        body: r.body,
+        createdAt: r.createdAt,
+      })),
       meta: { nextCursor: rows.length === limit ? nextCursor : null },
     });
   },

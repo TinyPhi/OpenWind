@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
+import { i18n } from "../i18n.js";
 import {
   humanizeWorkflowName,
   relativeTime,
@@ -45,6 +46,37 @@ describe("format utilities", () => {
       expect(relativeTime(new Date(now - 2 * 86400_000).toISOString())).toBe(
         "2d ago",
       );
+    });
+  });
+
+  describe("relativeTime in another language", () => {
+    afterEach(async () => {
+      await i18n.changeLanguage("en");
+      i18n.removeResourceBundle("de", "common");
+      vi.restoreAllMocks();
+    });
+
+    it("uses the translated texts", async () => {
+      const now = new Date("2026-10-03T12:00:00Z").getTime();
+      vi.spyOn(Date, "now").mockReturnValue(now);
+      i18n.addResourceBundle("de", "common", {
+        platformAdmin: {
+          format: {
+            justNow: "gerade eben",
+            minutesAgo: "vor {{count}} Min.",
+            hoursAgo: "vor {{count}} Std.",
+            daysAgo: "vor {{count}} T.",
+          },
+        },
+      });
+      await i18n.changeLanguage("de");
+
+      const ago = (ms: number): string =>
+        relativeTime(new Date(now - ms).toISOString());
+      expect(ago(30_000)).toBe("gerade eben");
+      expect(ago(5 * 60_000)).toBe("vor 5 Min.");
+      expect(ago(3 * 3600_000)).toBe("vor 3 Std.");
+      expect(ago(2 * 86400_000)).toBe("vor 2 T.");
     });
   });
 

@@ -24,6 +24,7 @@ import {
   humanizeWorkflowName,
   toWorkflowSlug,
   relativeTime,
+  formatDateOnly,
 } from "../../lib/format.js";
 import { BoardStepDialog } from "../../components/board-step-dialog.js";
 import { TransitionModal } from "../../components/transition-modal.js";
@@ -116,6 +117,8 @@ function fieldDisplay(value: unknown, fieldType: string, t: TFunction): string {
       ? t("workflowRecords.yes")
       : t("workflowRecords.no");
   if (fieldType === "date" || fieldType === "datetime") {
+    const dateOnly = formatDateOnly(value);
+    if (dateOnly !== null) return dateOnly;
     const d = new Date(value as string);
     return isNaN(d.getTime()) ? String(value) : d.toLocaleDateString();
   }
@@ -1123,7 +1126,8 @@ export function WorkflowRecords(): React.ReactElement {
     }
     if (filterDateField && filterDateValue) {
       const recDate = new Date(rec[filterDateField]);
-      const filterDate = new Date(filterDateValue);
+      // Midnight local time: the bare YYYY-MM-DD would be midnight UTC, the day before west of UTC.
+      const filterDate = new Date(`${filterDateValue}T00:00:00`);
       if (
         recDate.getFullYear() !== filterDate.getFullYear() ||
         recDate.getMonth() !== filterDate.getMonth() ||
@@ -1211,6 +1215,8 @@ export function WorkflowRecords(): React.ReactElement {
         ),
       );
 
+      // The fields are saved before the move. If only the move is refused, they stay changed.
+      let savedFields = rec.fields;
       try {
         if (Object.keys(fieldUpdates).length > 0) {
           await fetchWithAuth(`${API_URL}/entities/${recordId}`, {
@@ -1218,6 +1224,7 @@ export function WorkflowRecords(): React.ReactElement {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ fields: fieldUpdates }),
           });
+          savedFields = { ...rec.fields, ...fieldUpdates };
         }
         await fetchWithAuth(`${API_URL}/entities/${recordId}/transitions`, {
           method: "POST",
@@ -1231,7 +1238,7 @@ export function WorkflowRecords(): React.ReactElement {
         setRecords((prev) =>
           prev.map((r) =>
             r.id === recordId
-              ? { ...r, currentState: rec.currentState, fields: rec.fields }
+              ? { ...r, currentState: rec.currentState, fields: savedFields }
               : r,
           ),
         );
@@ -1405,6 +1412,12 @@ export function WorkflowRecords(): React.ReactElement {
         />
       )}
       <TransitionModal
+        // A new dialog per move: its comment and field values belong to one card and one step.
+        key={
+          pendingDrop
+            ? `${pendingDrop.recordId}:${pendingDrop.transition.id}`
+            : "none"
+        }
         open={pendingDrop !== null && pendingRecord !== null}
         record={pendingRecord ?? { fields: {} }}
         transition={
