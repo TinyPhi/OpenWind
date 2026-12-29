@@ -108,6 +108,8 @@ function Restore-ComposeUrl {
     if (-not (Test-Path $composeEnv)) { return }
     $saved = "${savedLine}ZITADEL_URL="
     if (-not (Select-String -Path $composeEnv -Pattern $saved -SimpleMatch -Quiet)) { return }
+    $external = "$(Select-String -Path $composeEnv -Pattern '^ZITADEL_URL=(.*)$' -CaseSensitive |
+        Select-Object -First 1 | ForEach-Object { $_.Matches[0].Groups[1].Value.Trim() })"
     Edit-ComposeEnv {
         param($lines)
         foreach ($line in $lines) {
@@ -116,6 +118,11 @@ function Restore-ComposeUrl {
         }
     }
     Info "ZITADEL_URL in .env is back to its value from before the external setup"
+    # Compose prefers the shell to .env, so a value left from the external setup would still win.
+    if ($external -and "$env:ZITADEL_URL".TrimEnd('/') -ceq $external) {
+        $env:ZITADEL_URL = $null
+        Write-Host "  [!] If this terminal has ZITADEL_URL set to $external, clear it: `$env:ZITADEL_URL = `$null" -ForegroundColor Yellow
+    }
 }
 
 # -- Which Zitadel: the local one (default) or an existing external one --------

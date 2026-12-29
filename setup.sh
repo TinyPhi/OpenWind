@@ -118,6 +118,8 @@ save_compose_url() {
 
 restore_compose_url() {
   grep -q "^${SAVED_LINE}ZITADEL_URL=" .env 2>/dev/null || return 0
+  local external
+  external="$(sed -n 's/^ZITADEL_URL=//p' .env | head -n 1 | tr -d '\r')"
   awk -v saved="$SAVED_LINE" '
     /^ZITADEL_URL=/ { next }
     index($0, saved "ZITADEL_URL=") == 1 { print substr($0, length(saved) + 1); next }
@@ -125,6 +127,11 @@ restore_compose_url() {
   cat .env.setup-tmp > .env
   rm -f .env.setup-tmp
   info "ZITADEL_URL in .env is back to its value from before the external setup"
+  # Compose prefers the shell to .env, so a value left from the external setup would still win.
+  if [[ -n "$external" && "${ZITADEL_URL:-}" =~ ^"$external"/?$ ]]; then
+    unset ZITADEL_URL
+    echo "  [!] This terminal still has ZITADEL_URL set to $external. Run: unset ZITADEL_URL"
+  fi
 }
 
 # ── Compose project isolation ───────────────────────────────────────────────

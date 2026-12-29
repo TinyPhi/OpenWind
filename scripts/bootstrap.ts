@@ -510,12 +510,19 @@ async function generateAndSaveKeyJson(token: string): Promise<void> {
   if (!secretsFile) {
     ok("ZITADEL_KEY_JSON + ZITADEL_SERVICE_ACCOUNT_KEY saved to .env.local");
   }
-  forgetSetupToken();
+  keyWorks = true;
 }
 
-/** The token can do everything its service user can. Once a key works, the copy in .env.local has no use left. */
+// True once this run signed in with the saved key or saved a new one.
+let keyWorks = false;
+
+/**
+ * The token can do everything its service user can, and the saved key replaces it. Called only after the project was
+ * accepted: Zitadel shows a token once, so a refused run must not lose it.
+ */
 function forgetSetupToken(): void {
-  if (secretsFile || !readEnvLocal().get("ZITADEL_SETUP_PAT")) return;
+  if (!EXTERNAL || secretsFile || !keyWorks) return;
+  if (!readEnvLocal().get("ZITADEL_SETUP_PAT")) return;
   writeEnvVars({ ZITADEL_SETUP_PAT: "" });
   ok(
     "Removed ZITADEL_SETUP_PAT from .env.local: the saved key replaces it. Delete the token in the Zitadel console too",
@@ -529,7 +536,7 @@ async function getAdminToken(): Promise<string> {
     try {
       const token = await getTokenFromKeyJson(keyJson);
       ok("Authenticated via saved JWT key — fully headless");
-      forgetSetupToken();
+      keyWorks = true;
       return token;
     } catch (e) {
       if (secretsFile) {
@@ -683,6 +690,8 @@ async function runZitadelSetup(
     // Saved now, not at the end: after a failed run, the next one must know that this project is its own.
     if (EXTERNAL) saveProducedVars({ ZITADEL_AUDIENCE: projectId });
   }
+
+  forgetSetupToken();
 
   // 2. Roles: platform roles, plus the department roles that gate the
   // vendor-approval module's review stages (docs/specs/vendor-approval.md).
@@ -1308,6 +1317,13 @@ async function main(): Promise<void> {
   } catch {
     warn(
       "Could not recreate containers — run `docker compose up -d --force-recreate ow-backend ow-frontend` manually",
+    );
+  }
+
+  // The setup scripts do this themselves.
+  if (EXTERNAL && !IN_DOCKER) {
+    warn(
+      `Set ZITADEL_URL=${ZITADEL_BROWSER_URL} in .env: a later docker compose up reads it there, not in .env.local`,
     );
   }
 

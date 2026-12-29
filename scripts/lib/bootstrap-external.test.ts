@@ -313,6 +313,16 @@ describe("bootstrap with an external Zitadel", () => {
     assert.match(run.envLocal, /^ZITADEL_SETUP_PAT=$/m);
   });
 
+  it("keeps a new setup token when the saved key is used but the run is refused", async () => {
+    projectExists = true;
+    const run = await runBootstrap(
+      external(),
+      `ZITADEL_SETUP_PAT=${SETUP_TOKEN}\nZITADEL_KEY_JSON=${savedKey()}\n`,
+    );
+    assert.equal(run.code, 1);
+    assert.ok(run.envLocal.includes(`ZITADEL_SETUP_PAT=${SETUP_TOKEN}`));
+  });
+
   it("keeps the setup token when no key could be saved, because it is the only credential", async () => {
     keyRefused = true;
     const run = await runBootstrap(

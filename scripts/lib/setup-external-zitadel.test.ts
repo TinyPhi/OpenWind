@@ -296,6 +296,25 @@ for (const { name, command, skip } of SCRIPTS) {
       assert.equal(composeEnv(), COMPOSE_ENV);
     });
 
+    it("drops an external address left in the shell when it goes back to local", () => {
+      assert.equal(run(EXTERNAL).status, 0);
+      const result = run({
+        ZITADEL_DEPLOYMENT: "local",
+        ZITADEL_URL: `${URL}/`,
+      });
+      assert.equal(result.status, 0, result.out);
+      assert.equal(result.calls.at(-1)?.zitadelUrl, "");
+      assert.match(result.out, /terminal .*has ZITADEL_URL set/);
+    });
+
+    it("keeps another ZITADEL_URL from the shell in local mode", () => {
+      assert.equal(run(EXTERNAL).status, 0);
+      const own = "http://192.168.1.5:8080";
+      const result = run({ ZITADEL_DEPLOYMENT: "local", ZITADEL_URL: own });
+      assert.equal(result.status, 0, result.out);
+      assert.equal(result.calls.at(-1)?.zitadelUrl, own);
+    });
+
     it("leaves .env alone in local mode", () => {
       assert.equal(run().status, 0);
       assert.equal(composeEnv(), COMPOSE_ENV);
