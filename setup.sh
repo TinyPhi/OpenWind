@@ -4,7 +4,7 @@
 # PAT, then runs the OpenWind bootstrap — all in one shot.
 #
 # To use a Zitadel that already runs elsewhere (for example Zitadel Cloud), set these in the
-# environment or in .env.local (the environment wins). No Zitadel container is started then:
+# environment or in the local env file (the environment wins). No Zitadel container is started then:
 #   ZITADEL_DEPLOYMENT=external
 #   ZITADEL_URL=https://<your instance>
 #   ZITADEL_SETUP_PAT=<service user token>   first run only

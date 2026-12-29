@@ -1,7 +1,7 @@
 # Choosing how OpenWind sends notification e-mail
 
 In-app notifications (the bell and the inbox) always work. E-mail is optional, and `NOTIFICATION_PROVIDER` chooses who
-delivers it.
+delivers it. For login and secrets as well, see [Choose your services](choose-your-services.md).
 
 | `NOTIFICATION_PROVIDER` | Who delivers                                                                                                     | Settings                                                            |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
