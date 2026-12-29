@@ -185,7 +185,9 @@ export async function executeAutomationRules(
         await txDb.transaction(async (ruleTx) => {
           const notifiedSoFar = new Map<string, number>();
           for (const action of rule.actions as ActionConfig[]) {
-            // How many notify actions to this person came before this one.
+            // How many notify actions to this person came before this one. Actions have no id of their
+            // own, so this is their position: if an admin reorders two actions to the same person
+            // between two attempts of one event, one can repeat and the other be missed.
             let notifyRepeatIndex = 0;
             if (action.type === "notify" && action.config.recipientId) {
               const { recipientId } = action.config;

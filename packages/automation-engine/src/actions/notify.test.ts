@@ -132,6 +132,28 @@ describe("executeNotifyAction", () => {
     );
   });
 
+  it("never gives a repeat the id of another recipient's first notification", async () => {
+    for (const [recipientId, repeatIndex] of [
+      ["x", 1],
+      ["x:1", 0],
+    ] as const) {
+      await executeNotifyAction(
+        dbMock as never,
+        "t-1",
+        RULE_ID,
+        EXEC_ID,
+        EVENT,
+        { recipientId } as never,
+        "outbox-1",
+        repeatIndex,
+      );
+    }
+    const ids = insertedRows
+      .filter((r) => r.table === "notifications_table")
+      .map((r) => (r.values as { id: string }).id);
+    expect(new Set(ids).size).toBe(2);
+  });
+
   it("saves and hands out a second notify action to the same person on its own", async () => {
     for (const repeatIndex of [0, 1]) {
       await executeNotifyAction(

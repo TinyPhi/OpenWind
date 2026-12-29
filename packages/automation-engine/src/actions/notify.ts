@@ -105,8 +105,11 @@ function deriveNotificationId(
   repeatIndex: number,
 ): string {
   const parts = [tenantId, ruleId, jobEventId, recipientId];
-  if (repeatIndex > 0) parts.push(String(repeatIndex));
-  const hash = createHash("sha256").update(parts.join(":")).digest("hex");
+  // A repeat is hashed as JSON: quoted parts cannot run into each other, and the leading "[" keeps it
+  // apart from every first notification, whatever characters a recipient id has.
+  const source =
+    repeatIndex > 0 ? JSON.stringify([...parts, repeatIndex]) : parts.join(":");
+  const hash = createHash("sha256").update(source).digest("hex");
   return [
     hash.slice(0, 8),
     hash.slice(8, 12),
