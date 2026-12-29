@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import {
   checkComposeConfig,
   ALLOWED_ENV,
+  DEMO_ENV,
   type ComposeConfig,
   parseComposeProfiles,
 } from "./check-prod-compose.js";
@@ -482,9 +483,51 @@ describe("the demo server override (docker-compose.demo.yml)", () => {
     "utf8",
   );
 
-  it("sets only keys the production check allows on the API and the worker", () => {
-    expect(ALLOWED_ENV["ow-backend"]).toContain("DEMO_PACKS_DIR");
-    expect(ALLOWED_ENV["ow-worker"]).toContain("DEMO_PACKS_DIR");
+  function withPacks(readOnly: boolean): ComposeConfig {
+    const config = valid();
+    const backend = config.services!["ow-backend"]!;
+    backend.environment = {
+      ...(backend.environment as Record<string, unknown>),
+      DEMO_PACKS_DIR: "/app/demo-packs",
+    };
+    backend.volumes = [
+      { source: "/srv/packs", target: "/app/demo-packs", read_only: readOnly },
+    ];
+    return config;
+  }
+
+  it("is accepted with --demo", () => {
+    expect(
+      checkComposeConfig(withPacks(true), [], { ...FILES_OK, demo: true }),
+    ).toEqual([]);
+  });
+
+  it("is refused by the plain production check", () => {
+    expect(checkComposeConfig(withPacks(true), [], FILES_OK)).toEqual([
+      "ow-backend: mounts demo packs, which only --demo allows",
+      expect.stringContaining("DEMO_PACKS_DIR"),
+    ]);
+    for (const [name, keys] of Object.entries(DEMO_ENV)) {
+      for (const key of keys) expect(ALLOWED_ENV[name]).not.toContain(key);
+    }
+  });
+
+  it("refuses the mount in plain production even with no DEMO_PACKS_DIR", () => {
+    const config = valid();
+    config.services!["ow-worker"] = {
+      entrypoint: LOADER,
+      environment: { ...LOADER_SETTINGS },
+      volumes: [{ source: "./demo-packs", target: "/app/demo-packs/one" }],
+    };
+    expect(checkComposeConfig(config, [], FILES_OK)).toEqual([
+      "ow-worker: mounts demo packs, which only --demo allows",
+    ]);
+  });
+
+  it("fails with --demo when the packs mount is writable", () => {
+    expect(
+      checkComposeConfig(withPacks(false), [], { ...FILES_OK, demo: true }),
+    ).toEqual(["ow-backend: the demo packs mount is not read-only"]);
   });
 
   it("mounts the packs read-only and nowhere else", () => {

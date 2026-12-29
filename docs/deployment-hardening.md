@@ -408,7 +408,10 @@ A server that shows made-up data to people, with the demo packs on it. It is a p
 other way: everything in this document applies, and it holds no customer data.
 
 Plain production leaves the demo packs out. `docker-compose.demo.yml` puts them back, read-only, on the API and
-the worker. Set `DEMO_PACKS_HOST_DIR` in `.env` to the packs checkout, then:
+the worker. Set `DEMO_PACKS_HOST_DIR` in `.env` to the packs checkout, then run the check and start the stack.
+Both containers can read the whole checkout, including its `.git`, so clone it with a read-only deploy key or
+without stored credentials, and keep no token in `.git/config`. Without `--demo`, the check refuses
+`DEMO_PACKS_DIR` and any packs mount.
 
 ```bash
 pnpm --filter @platform/openbao-deploy check:prod-compose --demo
