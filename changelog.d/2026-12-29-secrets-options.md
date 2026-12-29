@@ -1,4 +1,4 @@
-## [Unreleased — production can run without OpenBao (#1796)]
+## [Unreleased — production can run without OpenBao (#1797)]
 
 ### Added
 
