@@ -26,6 +26,7 @@ repo's compose file (there isn't one).
 - [Services reference](#services-reference)
 - [Choosing how people sign in (identity provider options)](identity-options.md)
 - [Choosing how notification e-mail is sent](email-options.md)
+- [Choosing where secrets live (with or without OpenBao)](secrets-options.md)
 - [Environment variables reference](#environment-variables-reference)
 - [Database operations](#database-operations)
 - [Troubleshooting](#troubleshooting)

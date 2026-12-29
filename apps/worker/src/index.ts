@@ -105,10 +105,17 @@ import {
 } from "./sandbox-reset-worker.js";
 import { stopSandboxDeleteWorker } from "./sandbox-delete-worker.js";
 import { logAvScanSkipWarning } from "@platform/files";
+import { isEncryptionConfigured } from "@platform/secrets";
 import { warnIfClamavUnreachable } from "./av-reachability.js";
 
 logger.info({}, "Worker process starting");
 logAvScanSkipWarning();
+if (!isEncryptionConfigured()) {
+  logger.warn(
+    {},
+    "SECRETS_PROVIDER=none: connector and WhatsApp credentials cannot be saved or used, including ones saved earlier; see docs/secrets-options.md",
+  );
+}
 // Not awaited: the check has a 3 s timeout and must never hold up or break start-up.
 void warnIfClamavUnreachable();
 for (const warning of supersetConfigWarnings(env)) logger.warn({}, warning);

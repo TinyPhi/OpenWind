@@ -3,6 +3,7 @@ import { describe, it, expect, vi } from "vitest";
 import { Hono } from "hono";
 import { WorkflowError } from "@platform/workflow-engine";
 import { EntityError, ValidationError } from "@platform/entity-engine";
+import { EncryptionNotConfiguredError } from "@platform/secrets";
 import { handleError } from "./error-handler.js";
 
 // ── Mocks ─────────────────────────────────────────────────────────────────────
@@ -99,6 +100,22 @@ describe("errorHandler — WorkflowError TRANSITION_LOCKED", () => {
     expect(res.headers.get("Retry-After")).toBe("5");
     const json = await res.json();
     expect(json.error).toBe("TRANSITION_LOCKED");
+  });
+});
+
+describe("errorHandler — EncryptionNotConfiguredError (#1764)", () => {
+  it("returns 409 with a message an admin can act on, and reports no crash", async () => {
+    mockCaptureException.mockClear();
+    const res = await makeApp(new EncryptionNotConfiguredError()).request(
+      "/test",
+    );
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({
+      error: "ENCRYPTION_NOT_CONFIGURED",
+      message:
+        "This server is not set up to encrypt credentials, so they cannot be saved or used. Ask the person who runs the server to set up OpenBao.",
+    });
+    expect(mockCaptureException).not.toHaveBeenCalled();
   });
 });
 

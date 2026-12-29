@@ -1,1 +1,6 @@
-export { encryptCredential, decryptCredential } from "./transit.js";
+export {
+  EncryptionNotConfiguredError,
+  decryptCredential,
+  encryptCredential,
+  isEncryptionConfigured,
+} from "./transit.js";

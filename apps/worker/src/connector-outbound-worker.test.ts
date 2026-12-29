@@ -589,6 +589,25 @@ describe("connector-outbound-worker: retry vs exhaustion", () => {
     expect(call.payload.payload["amount"]).toBe(42);
   });
 
+  it("sends nothing and dead-letters the last attempt when the signing secret cannot be decrypted, as with SECRETS_PROVIDER=none (#1764)", async () => {
+    registerTestConnector();
+    mockDecryptCredential.mockRejectedValue(
+      new Error("Encryption is not configured"),
+    );
+    const job = baseJob();
+    job.attemptsMade = 11; // last attempt
+
+    await expect(capturedProcessor!(job)).rejects.toThrow(
+      /Encryption is not configured/,
+    );
+
+    expect(capturedRequestOptions).toBeUndefined();
+    expect(mockUpdateSet).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "exhausted" }),
+    );
+    expect(mockDeadLetterInsert).toHaveBeenCalledTimes(1);
+  });
+
   it("dead-letters withTenantContext (RLS-scoped), not a bare superuser insert", async () => {
     const job = baseJob();
     job.attemptsMade = 11;

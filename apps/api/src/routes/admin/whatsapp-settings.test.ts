@@ -3,6 +3,8 @@ import { Hono } from "hono";
 import type { Context, Next } from "hono";
 import type { AuthContext } from "@platform/auth";
 import type * as NotificationsModule from "@platform/notifications";
+import { EncryptionNotConfiguredError } from "@platform/secrets";
+import { handleError } from "../../middleware/error-handler.js";
 
 // ── Hoisted fixtures ──────────────────────────────────────────────────────────
 
@@ -24,6 +26,7 @@ const { mockAuth, state, audit, logs } = vi.hoisted(() => ({
       updatedBy: string;
     },
     encrypted: [] as Array<[string, string]>,
+    encryptError: null as Error | null,
     // Users with WhatsApp on in this organisation.
     consents: 0,
   },
@@ -103,6 +106,7 @@ vi.mock("@platform/notifications", async (importOriginal) => {
     getWhatsAppCredentialsMetadata: () => Promise.resolve(metadata()),
     countWhatsAppConsents: () => Promise.resolve(state.consents),
     encryptWhatsAppApiKey: (tenantId: string, plain: string) => {
+      if (state.encryptError) return Promise.reject(state.encryptError);
       state.encrypted.push([tenantId, plain]);
       return Promise.resolve(sealed(plain));
     },
@@ -154,6 +158,7 @@ const {
 
 function makeApp() {
   const app = new Hono<{ Variables: { auth: AuthContext } }>();
+  app.onError(handleError);
   app.get("/admin/whatsapp-settings", ...getWhatsAppSettingsHandler);
   app.put("/admin/whatsapp-settings", ...updateWhatsAppSettingsHandler);
   app.put(
@@ -209,6 +214,7 @@ beforeEach(() => {
   state.serverAvailable = true;
   state.credentials = null;
   state.encrypted = [];
+  state.encryptError = null;
   state.consents = 0;
   audit.written = [];
   logs.length = 0;
@@ -378,6 +384,22 @@ describe("PUT /admin/whatsapp-settings/credentials", () => {
       afterSnapshot: { senderNumber: "+10000000002", templateAlerts: [] },
       metadata: { keyChanged: false },
     });
+  });
+
+  it("saves nothing, and keeps an earlier key, when the server cannot encrypt (#1764)", async () => {
+    saved();
+    const before = state.credentials;
+    state.encryptError = new EncryptionNotConfiguredError();
+
+    const res = await putCredentials(body);
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({
+      error: "ENCRYPTION_NOT_CONFIGURED",
+    });
+    expect(state.credentials).toBe(before);
+    expect(audit.written).toHaveLength(0);
+    expect(JSON.stringify(logs)).not.toContain(FAKE_KEY);
   });
 
   it("refuses a first save without a key", async () => {

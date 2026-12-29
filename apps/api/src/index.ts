@@ -10,6 +10,7 @@ import {
   stopTenantStatusInvalidationSubscriber,
 } from "@platform/auth";
 import { logAvScanSkipWarning } from "@platform/files";
+import { isEncryptionConfigured } from "@platform/secrets";
 import { createApp } from "./app.js";
 import { assertModuleCatalog } from "./lib/module-catalog-assertion.js";
 import { logSupersetConfigWarnings } from "./lib/superset-config-warnings.js";
@@ -24,6 +25,12 @@ const port = 3000;
 logger.info({ port }, "API server starting");
 logSupersetConfigWarnings(env);
 logAvScanSkipWarning();
+if (!isEncryptionConfigured()) {
+  logger.warn(
+    {},
+    "SECRETS_PROVIDER=none: connector and WhatsApp credentials cannot be saved or used, including ones saved earlier; see docs/secrets-options.md",
+  );
+}
 
 if (env.NODE_ENV === "production") {
   // TRUST_PROXY defaults to "false" in the config schema, so unset reaches here as "false".

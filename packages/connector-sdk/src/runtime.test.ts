@@ -329,6 +329,25 @@ describe("createConnectorContext — missing credential error", () => {
   });
 });
 
+describe("createConnectorContext — SECRETS_PROVIDER=none (#1764)", () => {
+  it("sends no request when the credential cannot be decrypted", async () => {
+    mockHttpsRequest.mockClear();
+    mockDecryptCredential.mockRejectedValueOnce(
+      new Error("Encryption is not configured"),
+    );
+    const ctx = createConnectorContext(
+      "tenant-1",
+      baseDefinition({ type: "bearer", credentialKey: "accessToken" }),
+      { accessToken: "ciphertext-abc" },
+    );
+
+    await expect(
+      ctx.callApi({ method: "GET", url: "https://api.example.com/v1/x" }),
+    ).rejects.toThrow(/Encryption is not configured/);
+    expect(mockHttpsRequest).not.toHaveBeenCalled();
+  });
+});
+
 // ── allowedHosts format validation (M4) ──────────────────────────────────────
 
 describe("createConnectorContext — allowedHosts format validation", () => {

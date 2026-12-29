@@ -1010,6 +1010,54 @@ describe("OpenBao — production guards (ADR-023)", () => {
   });
 });
 
+describe("SECRETS_PROVIDER=none (#1764)", () => {
+  const {
+    OPENBAO_ADDR: _addr,
+    OPENBAO_ROLE_ID: _role,
+    OPENBAO_SECRET_ID: _secret,
+    ...PRODUCTION_WITHOUT_OPENBAO
+  } = PRODUCTION_ENV;
+  const NONE_ENV = { ...PRODUCTION_WITHOUT_OPENBAO, SECRETS_PROVIDER: "none" };
+
+  it("starts in production without any OpenBao setting", () => {
+    const parsed = EnvSchema.parse(NONE_ENV);
+    expect(parsed.SECRETS_PROVIDER).toBe("none");
+    expect(parsed.OPENBAO_ADDR).toBeUndefined();
+  });
+
+  it("must be chosen: production without it still needs OpenBao", () => {
+    expect(() => EnvSchema.parse(PRODUCTION_WITHOUT_OPENBAO)).toThrow(
+      /OPENBAO_ADDR is required/,
+    );
+  });
+
+  it("still refuses the http OPENBAO_ADDR of docker-compose.yml, so the development stack cannot run as production", () => {
+    expect(() =>
+      EnvSchema.parse({ ...NONE_ENV, OPENBAO_ADDR: "http://openbao:8200" }),
+    ).toThrow(/OPENBAO_ADDR must use https/);
+  });
+
+  it("still refuses a static OPENBAO_TOKEN in production", () => {
+    expect(() =>
+      EnvSchema.parse({ ...NONE_ENV, OPENBAO_TOKEN: "dev-root-token" }),
+    ).toThrow(/OPENBAO_TOKEN must not be set in production/);
+  });
+
+  it.each(["production", "development"])(
+    "refuses WhatsApp alerts in %s, because their key must be encrypted",
+    (nodeEnv) => {
+      expect(() =>
+        EnvSchema.parse({
+          ...NONE_ENV,
+          NODE_ENV: nodeEnv,
+          NOTIFY_WHATSAPP_ENABLED: "true",
+          NOTIFY_BASE_URL: "https://notify.example.test",
+        }),
+      ).toThrow(/NOTIFY_WHATSAPP_ENABLED=true cannot be used with/);
+    },
+  );
+});
+
 describe("Superset secrets — least privilege in production (ADR-023)", () => {
   const SUPERSET_KEYS = [
     "SUPERSET_SECRET_KEY",

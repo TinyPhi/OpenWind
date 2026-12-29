@@ -26,8 +26,13 @@ const plaintext = await decryptCredential(tenantId, ciphertext);
 | ------------------- | ------------------------------------------------ | ------------------------ |
 | `openbao` (default) | OpenBao Transit, key `OPENBAO_TRANSIT_KEY`       | Every environment        |
 | `local`             | AES-256-GCM with a key **published in the repo** | Tests and local dev only |
+| `none`              | Nothing: encrypt and decrypt both throw          | Running without OpenBao  |
 
-Decrypt chooses by the ciphertext itself: values starting with `local:` use the local
+With `none`, every call throws `EncryptionNotConfiguredError` (`ENCRYPTION_NOT_CONFIGURED`) and
+stored ciphertext is left as it is; the API answers 409. Check `isEncryptionConfigured()` first
+where a caller needs another answer. See [docs/secrets-options.md](../../docs/secrets-options.md).
+
+Otherwise, decrypt chooses by the ciphertext itself: values starting with `local:` use the local
 provider, everything else goes to OpenBao. In production, `local` is refused at startup and
 `local:` ciphertext is refused at decrypt. Before relying on that in a database that existed
 earlier, run `pnpm --filter @platform/db db:check-local-ciphertext` (read-only; must report
