@@ -7,9 +7,29 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    # OpenTelemetry's 0.x "minor" releases break APIs, and a new prettier reformats files: each gets its
+    # own pull request, so neither holds back the rest.
     groups:
+      opentelemetry:
+        patterns: ["@opentelemetry/*"]
+      prettier:
+        patterns: ["prettier"]
       minor-and-patch:
         update-types: [minor, patch]
+        exclude-patterns: ["@opentelemetry/*", "prettier"]
+    # Major moves that need planned work: react and react-dom go together (React 19), and postgres 4
+    # rewrites the driver. Security fixes within the current major still arrive.
+    ignore:
+      - dependency-name: react
+        update-types: ["version-update:semver-major"]
+      - dependency-name: react-dom
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@types/react"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@types/react-dom"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: chore
       include: scope
@@ -30,7 +50,7 @@ updates:
     # Node's major version is pinned in .nvmrc, CI and the Dockerfiles together.
     ignore:
       - dependency-name: node
-        update-types: [version-update:semver-major]
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: chore
       include: scope

@@ -1,7 +1,22 @@
 import type { UserConfig } from "@commitlint/types";
 
+const MAX_BODY_LINE = 150;
+// Dependabot writes release tables and links into its commit bodies, and offers no way to wrap them.
+const FROM_DEPENDABOT = /^Signed-off-by: dependabot\[bot\] </m;
+
 const config: UserConfig = {
   extends: ["@commitlint/config-conventional"],
+  plugins: [
+    {
+      rules: {
+        "body-line-length-unless-dependabot": ({ raw, body }) => [
+          FROM_DEPENDABOT.test(raw ?? "") ||
+            (body ?? "").split("\n").every((l) => l.length <= MAX_BODY_LINE),
+          `body's lines must not be longer than ${MAX_BODY_LINE} characters`,
+        ],
+      },
+    },
+  ],
   rules: {
     // Enforce scope from the list of known scopes
     "scope-enum": [
@@ -64,7 +79,8 @@ const config: UserConfig = {
     ],
     "subject-case": [2, "always", "lower-case"],
     "subject-max-length": [2, "always", 100],
-    "body-max-line-length": [2, "always", 150],
+    "body-max-line-length": [0],
+    "body-line-length-unless-dependabot": [2, "always"],
   },
 };
 
