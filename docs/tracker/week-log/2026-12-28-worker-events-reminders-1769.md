@@ -25,8 +25,11 @@
 ### Good to know
 
 - The first sweep after the upgrade deletes the backlog, in the usual batches.
-- A ticket archived when its SLA runs out and restored later raises no breach for that stay. Starting the SLA again on
-  restore is a product choice, left open.
-- If the commit fails right after the reminder's old job was removed, the old reminder is lost. If Redis is down, a
-  reminder edit now waits with its transaction open; before, it waited after the commit.
+- A ticket archived when its SLA runs out and restored later raises no breach for that stay; its next SLA clock starts
+  when it enters a state with an SLA again. Decided by the author; an isolation test holds it.
+- A reminder edit waits at most 2 seconds for Redis inside its transaction, then answers 503 and rolls back (PR review,
+  M-1). A removal that timed out still runs when Redis is back, and Redis does not roll back with a failed commit. In
+  both cases the reminder is scheduled again from its stored row (`apps/api/src/lib/alert-job-removal.ts`). Only a
+  process that stops, or a database that is down, at that moment can still lose the job.
+- The id of a repeated notification is hashed as JSON, so it cannot equal another recipient's first one.
 - If an admin reorders a rule's actions between two attempts of one event, a notification can repeat or be missed.
