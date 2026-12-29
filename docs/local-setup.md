@@ -25,6 +25,7 @@ repo's compose file (there isn't one).
 - [What setup does — step by step](#what-setup-does--step-by-step)
 - [Services reference](#services-reference)
 - [Choosing how people sign in (identity provider options)](identity-options.md)
+- [Choosing how notification e-mail is sent](email-options.md)
 - [Environment variables reference](#environment-variables-reference)
 - [Database operations](#database-operations)
 - [Troubleshooting](#troubleshooting)
@@ -502,9 +503,9 @@ TypeScript) plus the provider's own credentials, configured as Novu integrations
 `http://localhost:2022` when the `notifications` profile is running) rather than platform env
 vars for the credentials themselves. The platform-side env vars this repo owns are:
 
-| Variable       | Purpose                                                                                                                                   |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `NOVU_API_KEY` | Already required (`packages/config/src/env.ts`) — the Novu SDK client authenticates with this for every channel, not one key per channel. |
+| Variable       | Purpose                                                                                                                               |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `NOVU_API_KEY` | Required only with `NOTIFICATION_PROVIDER=novu` ([e-mail options](email-options.md)). One key for every channel, not one per channel. |
 
 No new platform env var is needed per-channel — SMS/WhatsApp/voice provider credentials (Twilio
 Account SID/Auth Token, WhatsApp Business API token, etc.) are entered directly into Novu's own

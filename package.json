@@ -53,6 +53,7 @@
     "files:rescan": "dotenv -e .env.local -- tsx apps/worker/src/files-rescan/cli.ts",
     "seed:reporting": "dotenv -e .env.local -- tsx scripts/seed-reporting-demo.ts",
     "sync:users": "dotenv -e .env.local -- tsx scripts/sync-tenant-users.ts",
+    "setup:novu": "dotenv -e .env.local -- tsx scripts/setup-novu.ts",
     "setup:superset-oauth": "dotenv -e .env.local -- tsx scripts/setup-superset-oauth.ts",
     "rules:below-floor": "tsx scripts/list-rules-below-floor.ts",
     "reset:data": "pnpm exec dotenv -e .env.local -- tsx scripts/reset-data.ts",

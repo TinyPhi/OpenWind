@@ -48,6 +48,13 @@ if (_raw["APP_URL"]) {
   _raw["CORS_ORIGIN"] ??= _raw["APP_URL"];
 }
 
+function isHttpsOrDockerService(url: URL): boolean {
+  return (
+    url.protocol === "https:" ||
+    (url.protocol === "http:" && !/[.:]/.test(url.hostname))
+  );
+}
+
 const EnvSchema = z
   .object({
     NODE_ENV: z
@@ -404,7 +411,23 @@ const EnvSchema = z
     // Required in production — the exact origin the admin-ui is served from.
     // In development/test the API accepts all http://localhost:* origins.
     CORS_ORIGIN: z.string().url().optional(),
-    NOVU_API_KEY: z.string(),
+    // Who delivers notification e-mail: a service of your own at NOTIFICATION_SERVICE_URL that implements
+    // docs/notification-outbound-contract.md, or Novu (Cloud or self-hosted). Empty counts as unset.
+    NOTIFICATION_PROVIDER: z.preprocess(
+      (v) => (v === "" ? undefined : v),
+      z.enum(["service", "novu"]).default("service"),
+    ),
+    // Only for NOTIFICATION_PROVIDER=novu; the refines below require both.
+    NOVU_API_KEY: z.string().optional(),
+    NOVU_API_URL: z.preprocess(
+      (v) => (v === "" ? undefined : v),
+      z.string().url().optional(),
+    ),
+    // The Novu workflow that holds the e-mail template.
+    NOVU_WORKFLOW_ID: z.preprocess(
+      (v) => (v === "" ? undefined : v),
+      z.string().default("openwind-notification"),
+    ),
     // In-app notification hub (docs/specs/in-app-notification-hub.md).
     // Single hardcoded admin recipient for system.error notifications — role
     // membership isn't queryable from our DB today (roles are JWT-only
@@ -416,7 +439,10 @@ const EnvSchema = z
     // service. Contract is unresolved as of this feature — when unset, the
     // outbound worker logs and marks the notification 'sent' as a no-op
     // rather than retrying forever against a service that doesn't exist yet.
-    NOTIFICATION_SERVICE_URL: z.string().url().optional(),
+    NOTIFICATION_SERVICE_URL: z.preprocess(
+      (v) => (v === "" ? undefined : v),
+      z.string().url().optional(),
+    ),
     // WhatsApp ticket alerts through NMS (ADR-025). NMS holds the Meta/WABA
     // setup and the sender; each organisation saves its own NMS project key,
     // sender number and template mapping in Settings (stored Transit-encrypted
@@ -657,6 +683,26 @@ const EnvSchema = z
     {
       message:
         "SENTRY_DSN is required when ERROR_TRACKING_PROVIDER is set to a provider",
+    },
+  )
+  .refine((v) => v.NOTIFICATION_PROVIDER !== "novu" || !!v.NOVU_API_KEY, {
+    message: "NOVU_API_KEY is required when NOTIFICATION_PROVIDER is 'novu'",
+  })
+  .refine((v) => v.NOTIFICATION_PROVIDER !== "novu" || !!v.NOVU_API_URL, {
+    message:
+      "NOVU_API_URL is required when NOTIFICATION_PROVIDER is 'novu' (https://api.novu.co for Novu Cloud in the US, https://eu.api.novu.co in the EU, or your own)",
+  })
+  // The key and people's addresses travel to it. A host name without a dot is a service on the same Docker network;
+  // the colon rules out an IPv6 address.
+  .refine(
+    (v) =>
+      v.NODE_ENV !== "production" ||
+      v.NOTIFICATION_PROVIDER !== "novu" ||
+      v.NOVU_API_URL === undefined ||
+      isHttpsOrDockerService(new URL(v.NOVU_API_URL)),
+    {
+      message:
+        "NOVU_API_URL must use https in production, unless it is a service on the same Docker network",
     },
   )
   .refine(

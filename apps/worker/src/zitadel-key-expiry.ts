@@ -316,7 +316,8 @@ async function sendDigestIfDue(rows: KeyRow[], now: Date): Promise<void> {
   const fingerprint = digestFingerprint(rows);
   const { title, body } = buildDigest(rows);
   await sendDirectNotification({
-    notificationId: `ops-zitadel-key-expiry:${fingerprint}:${now.getTime()}`,
+    // The day, not the time: a retry must keep the id, or people who got the first e-mail get it again.
+    notificationId: `ops-zitadel-key-expiry:${fingerprint}:${now.toISOString().slice(0, 10)}`,
     title,
     body,
     recipients: recipients.map((email) => ({

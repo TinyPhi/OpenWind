@@ -45,6 +45,63 @@ describe("IDENTITY_PROVIDER (ADR-032 Decision 6)", () => {
   });
 });
 
+describe("NOTIFICATION_PROVIDER", () => {
+  const { NOVU_API_KEY: _key, ...WITHOUT_KEY } = MINIMAL_VALID_ENV;
+  const NOVU = {
+    ...WITHOUT_KEY,
+    NOTIFICATION_PROVIDER: "novu",
+    NOVU_API_URL: "https://api.novu.co",
+    NOVU_API_KEY: "made-up",
+  };
+
+  it("defaults to the delivery service and needs no Novu key", () => {
+    for (const NOTIFICATION_PROVIDER of [undefined, ""]) {
+      const parsed = EnvSchema.parse({ ...WITHOUT_KEY, NOTIFICATION_PROVIDER });
+      expect(parsed.NOTIFICATION_PROVIDER).toBe("service");
+    }
+  });
+
+  it("treats an empty service address as unset, as .env.example ships it", () => {
+    expect(
+      EnvSchema.parse({ ...WITHOUT_KEY, NOTIFICATION_SERVICE_URL: "" })
+        .NOTIFICATION_SERVICE_URL,
+    ).toBeUndefined();
+  });
+
+  it("refuses an unknown provider", () => {
+    expect(
+      EnvSchema.safeParse({ ...NOVU, NOTIFICATION_PROVIDER: "smtp" }).success,
+    ).toBe(false);
+  });
+
+  it("requires the address and the key for novu, and names the one that is missing", () => {
+    expect(EnvSchema.parse(NOVU).NOVU_WORKFLOW_ID).toBe(
+      "openwind-notification",
+    );
+    for (const key of ["NOVU_API_URL", "NOVU_API_KEY"]) {
+      const result = EnvSchema.safeParse({ ...NOVU, [key]: "" });
+      expect(result.success).toBe(false);
+      expect(JSON.stringify(result.error?.issues)).toContain(key);
+    }
+  });
+
+  it("requires https in production, except for a service on the same Docker network", () => {
+    const at = (NOVU_API_URL: string) =>
+      EnvSchema.safeParse({ ...PRODUCTION_ENV, ...NOVU_ONLY, NOVU_API_URL })
+        .success;
+    const NOVU_ONLY = {
+      NOTIFICATION_PROVIDER: "novu",
+      NOVU_API_KEY: "made-up",
+    };
+    expect(at("https://api.novu.co")).toBe(true);
+    expect(at("http://novu-api:3000")).toBe(true);
+    expect(at("HTTPS://api.novu.co")).toBe(true);
+    expect(at("http://novu.example.com")).toBe(false);
+    expect(at("http://[2001:db8::1]:3000")).toBe(false);
+    expect(at("ftp://novu-api")).toBe(false);
+  });
+});
+
 describe("SUPERSET_REDIS_URL (#728)", () => {
   it("is optional, so the cache flush is off unless configured", () => {
     expect(
