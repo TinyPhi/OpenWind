@@ -1,4 +1,4 @@
-import React from "react";
+import type React from "react";
 import { useTranslation } from "react-i18next";
 import { UserRefPicker } from "./user-ref-picker.js";
 import { EntityRefPicker } from "./entity-ref-picker.js";

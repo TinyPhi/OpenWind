@@ -1,4 +1,4 @@
-import React from "react";
+import type React from "react";
 import { OrgBrandMark } from "./org-brand-mark.js";
 import type { OrgBrandingState } from "../hooks/use-org-branding.js";
 
