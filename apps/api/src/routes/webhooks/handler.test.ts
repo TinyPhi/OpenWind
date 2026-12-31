@@ -286,6 +286,8 @@ describe("POST /webhooks/:connectorId/:tenantId — SECRETS_PROVIDER=none (#1764
 
     expect(knownRes.status).toBe(503);
     expect(unknownRes.status).toBe(503);
+    expect(knownRes.headers.get("Retry-After")).toBe("3600");
+    expect(unknownRes.headers.get("Retry-After")).toBe("3600");
     expect(await knownRes.json()).toEqual(await unknownRes.json());
     expect(mockSelect).not.toHaveBeenCalled();
     expect(mockQueueAdd).not.toHaveBeenCalled();

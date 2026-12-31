@@ -17,6 +17,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { UnrecoverableError } from "bullmq";
 import { z } from "zod";
 import type { ConnectorDefinition } from "@platform/connector-sdk";
 import type * as ConnectorSdk from "@platform/connector-sdk";
@@ -33,6 +34,7 @@ type ProcessorFn = (job: {
 let capturedProcessor: ProcessorFn | undefined;
 
 vi.mock("bullmq", () => ({
+  UnrecoverableError: class UnrecoverableError extends Error {},
   Queue: vi.fn(),
   Worker: vi.fn().mockImplementation(function (
     _queue: string,
@@ -153,6 +155,8 @@ vi.mock("@platform/workflow-engine", () => ({
 const mockDecryptCredential = vi.fn().mockResolvedValue("signing-secret");
 vi.mock("@platform/secrets", () => ({
   decryptCredential: (...args: unknown[]) => mockDecryptCredential(...args),
+  isEncryptionNotConfiguredError: (err: unknown) =>
+    err instanceof Error && err.name === "EncryptionNotConfiguredError",
 }));
 
 // ── @platform/logger ─────────────────────────────────────────────────────────
@@ -589,23 +593,40 @@ describe("connector-outbound-worker: retry vs exhaustion", () => {
     expect(call.payload.payload["amount"]).toBe(42);
   });
 
-  it("sends nothing and dead-letters the last attempt when the signing secret cannot be decrypted, as with SECRETS_PROVIDER=none (#1764)", async () => {
+  it("dead-letters on the first attempt, without a retry, with SECRETS_PROVIDER=none (#1796)", async () => {
     registerTestConnector();
-    mockDecryptCredential.mockRejectedValue(
-      new Error("Encryption is not configured"),
-    );
+    const err = new Error("Encryption is not configured");
+    err.name = "EncryptionNotConfiguredError";
+    mockDecryptCredential.mockRejectedValue(err);
     const job = baseJob();
-    job.attemptsMade = 11; // last attempt
+    job.attemptsMade = 0;
 
-    await expect(capturedProcessor!(job)).rejects.toThrow(
-      /Encryption is not configured/,
+    // UnrecoverableError is what stops BullMQ from retrying.
+    await expect(capturedProcessor!(job)).rejects.toBeInstanceOf(
+      UnrecoverableError,
     );
 
     expect(capturedRequestOptions).toBeUndefined();
     expect(mockUpdateSet).toHaveBeenCalledWith(
-      expect.objectContaining({ status: "exhausted" }),
+      expect.objectContaining({ status: "exhausted", nextRetryAt: null }),
     );
     expect(mockDeadLetterInsert).toHaveBeenCalledTimes(1);
+  });
+
+  it("still retries when OpenBao does not answer", async () => {
+    registerTestConnector();
+    mockDecryptCredential.mockRejectedValue(new Error("OpenBao timed out"));
+    const job = baseJob();
+    job.attemptsMade = 0;
+
+    const err: unknown = await capturedProcessor!(job).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(UnrecoverableError);
+    expect(mockUpdateSet).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "failed" }),
+    );
+    expect(mockDeadLetterInsert).not.toHaveBeenCalled();
   });
 
   it("dead-letters withTenantContext (RLS-scoped), not a bare superuser insert", async () => {

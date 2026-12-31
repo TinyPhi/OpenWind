@@ -20,13 +20,16 @@ There is also `local`, for tests and development only. Its key is public, so pro
 
 - **Connectors that need a credential do not work.** `pnpm credential:set` refuses to run. Incoming connector
   webhooks get a 503 answer, because their signature cannot be checked. Scheduled polls that need a credential fail.
-  Outgoing deliveries fail, are retried for about a day, and end in the dead-letter list.
-- **WhatsApp alerts are off.** OpenWind does not start with `NOTIFY_WHATSAPP_ENABLED=true`. Saving a provider key in
-  Settings shows a message that this server cannot encrypt credentials.
+  An outgoing delivery goes to the dead-letter list without a retry.
+- **WhatsApp alerts are off.** OpenWind does not start with `NOTIFY_WHATSAPP_ENABLED=true`. Settings does not show the
+  form for a provider key.
 
 Everything else works the same.
 
 ## Running with `none`
+
+The API and the worker refuse to start with `none` while any organisation has a connector or WhatsApp credential
+saved, because nothing could use it. A new installation has none.
 
 1. Set `SECRETS_PROVIDER=none` on the API and the worker.
 2. Leave out every `OPENBAO_*` setting. In production a static `OPENBAO_TOKEN` or an `http://` `OPENBAO_ADDR` is still
@@ -46,14 +49,20 @@ Nothing has to be converted, because nothing was saved while `none` was on.
 
 ## Moving from `openbao` to `none`
 
-Credentials saved earlier stay in the database, encrypted and unchanged, but nothing can use them. The API and the
-worker log a warning when they start with `none`; neither checks whether saved credentials exist. The credentials work
-again after you switch back, as long as the OpenBao server still has the same Transit key. Keep that key until you are
-sure.
+Remove every saved credential first, or the API and the worker will not start. While the server still runs with
+`openbao`:
 
-Before you switch:
+1. Let outgoing connector deliveries finish.
+2. WhatsApp: each organisation's admin removes the provider key in Settings → Notifications. After the switch OpenWind
+   cannot pass a person's opt-out on to the provider, so let open opt-outs finish first.
+3. Connectors: there is no command for this yet. Back up the database, then run this as the database owner. It deletes
+   the saved connector credentials of **every** organisation and cannot be undone:
 
-- Let outgoing connector deliveries finish. One that ends in the dead-letter list is not sent again after you switch
-  back.
-- WhatsApp must be turned off. OpenWind then sends nothing, but it also cannot pass a person's opt-out on to the
-  provider. It logs each one that it skips.
+   ```sql
+   UPDATE connector_credentials SET secrets = '{}'::jsonb WHERE secrets <> '{}'::jsonb;
+   ```
+
+4. Turn WhatsApp off (`NOTIFY_WHATSAPP_ENABLED`), set `SECRETS_PROVIDER=none` and restart both.
+
+If one refuses to start, credentials are still saved. Set `SECRETS_PROVIDER` back to start it again: the check changes
+nothing, so the credentials still work.

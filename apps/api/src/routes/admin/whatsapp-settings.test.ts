@@ -232,6 +232,7 @@ describe("GET /admin/whatsapp-settings", () => {
       data: {
         enabled: true,
         serverAvailable: true,
+        credentialsCanBeSaved: true,
         credentials: {
           provider: "nms",
           keySet: true,
@@ -249,7 +250,12 @@ describe("GET /admin/whatsapp-settings", () => {
   it("is off, with no credentials, until credentials are saved", async () => {
     const res = await makeApp().request("/admin/whatsapp-settings");
     expect(await res.json()).toEqual({
-      data: { enabled: false, serverAvailable: true, credentials: null },
+      data: {
+        enabled: false,
+        serverAvailable: true,
+        credentialsCanBeSaved: true,
+        credentials: null,
+      },
     });
   });
 
@@ -461,6 +467,7 @@ describe("PUT /admin/whatsapp-settings/credentials while users have WhatsApp on 
     // The settings are still answered as before, beside the count.
     expect(data).toMatchObject({
       serverAvailable: true,
+      credentialsCanBeSaved: true,
       credentials: { keySet: true, senderNumber: "+10000000001" },
     });
     return data["consentsBeforeKey"];
@@ -497,7 +504,12 @@ describe("DELETE /admin/whatsapp-settings/credentials", () => {
     const res = await removeCredentials();
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
-      data: { enabled: false, serverAvailable: true, credentials: null },
+      data: {
+        enabled: false,
+        serverAvailable: true,
+        credentialsCanBeSaved: true,
+        credentials: null,
+      },
     });
     expect(state.credentials).toBeNull();
     expect(state.orgEnabled).toBe(false);

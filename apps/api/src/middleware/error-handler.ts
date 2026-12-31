@@ -3,7 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import type { Context } from "hono";
 import type { WorkflowError } from "@platform/workflow-engine";
 import type { EntityError, ValidationError } from "@platform/entity-engine";
-import type { EncryptionNotConfiguredError } from "@platform/secrets";
+import { isEncryptionNotConfiguredError } from "@platform/secrets";
 import type { DataRegisterError } from "../services/outbound-data-register/service.js";
 import { isOpenSourceRefViolation } from "../lib/source-ref-violation.js";
 import { logger } from "@platform/logger";
@@ -38,12 +38,6 @@ function isValidationError(err: unknown): err is ValidationError {
 
 function isDataRegisterError(err: unknown): err is DataRegisterError {
   return err instanceof Error && err.name === "DataRegisterError";
-}
-
-function isEncryptionNotConfiguredError(
-  err: unknown,
-): err is EncryptionNotConfiguredError {
-  return err instanceof Error && err.name === "EncryptionNotConfiguredError";
 }
 
 const DATA_REGISTER_STATUS: Record<string, number> = {

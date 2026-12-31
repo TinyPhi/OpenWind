@@ -59,6 +59,8 @@ const TIMESTAMP_TOLERANCE_SECONDS = 5 * 60;
 // ciphertext map, per #363's ConnectorAuthConfig shape) — distinct from any
 // outbound-API-auth credentialKey the same installation might also carry.
 const WEBHOOK_SIGNING_SECRET_KEY = "webhookSigningSecret";
+// With SECRETS_PROVIDER=none only a configuration change helps, so ask senders to wait an hour.
+const NO_ENCRYPTION_RETRY_AFTER_SECONDS = 3600;
 // Not a real ciphertext — used only to give the "no installation found"
 // branch an OpenBao round-trip of the same shape as the real decrypt call,
 // for AC4 timing equalization (see the call site). OpenBao will reject it;
@@ -112,6 +114,7 @@ export const webhookGatewayHandler = factory.createHandlers(
         { tenantId, connectorId, deliveryId },
         "webhook gateway: refused — SECRETS_PROVIDER=none cannot verify signatures",
       );
+      c.header("Retry-After", String(NO_ENCRYPTION_RETRY_AFTER_SECONDS));
       return c.json(
         { error: "SERVICE_UNAVAILABLE", message: "Try again shortly" },
         503,

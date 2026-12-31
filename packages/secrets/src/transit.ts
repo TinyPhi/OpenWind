@@ -17,8 +17,41 @@ export class EncryptionNotConfiguredError extends Error {
   }
 }
 
+/** By name and code, not `instanceof`, which fails across two copies of this module. */
+export function isEncryptionNotConfiguredError(
+  err: unknown,
+): err is EncryptionNotConfiguredError {
+  return (
+    err instanceof Error &&
+    err.name === "EncryptionNotConfiguredError" &&
+    (err as { code?: unknown }).code === "ENCRYPTION_NOT_CONFIGURED"
+  );
+}
+
 export function isEncryptionConfigured(): boolean {
   return env.SECRETS_PROVIDER !== "none";
+}
+
+/** Thrown at startup when `SECRETS_PROVIDER=none` meets credentials saved earlier. */
+export class StoredCredentialsError extends Error {
+  constructor() {
+    super(
+      "SECRETS_PROVIDER=none, but connector or WhatsApp credentials are saved and nothing could use them. Set SECRETS_PROVIDER back to the provider that encrypted them, or remove them first: see docs/secrets-options.md, 'Moving from openbao to none'.",
+    );
+    this.name = "StoredCredentialsError";
+  }
+}
+
+/**
+ * Startup check for the API and worker (ADR-023 Amendment 1): with `SECRETS_PROVIDER=none`, throws
+ * when any credential is stored. Also throws when that cannot be read, so an unknown answer never
+ * counts as "none". Does nothing, and reads nothing, for the other providers.
+ */
+export async function assertNoStoredCredentials(
+  hasStoredCredentials: () => Promise<boolean>,
+): Promise<void> {
+  if (isEncryptionConfigured()) return;
+  if (await hasStoredCredentials()) throw new StoredCredentialsError();
 }
 
 /**

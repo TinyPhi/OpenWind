@@ -44,6 +44,7 @@ export {
   connectorInstallationFilter,
   connectorDefinitionExists,
 } from "./connector-credentials.js";
+export { hasStoredCredentials } from "./stored-credentials.js";
 export {
   MODULE_CATALOG,
   ModuleCatalogEntrySchema,

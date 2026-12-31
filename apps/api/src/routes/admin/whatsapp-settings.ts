@@ -36,6 +36,7 @@ import {
   setWhatsAppEnabledForTenant,
   type WhatsAppCredentialsMetadata,
 } from "@platform/notifications";
+import { isEncryptionConfigured } from "@platform/secrets";
 import { zValidator } from "../../lib/validator.js";
 import { factory } from "./factory.js";
 
@@ -51,6 +52,8 @@ interface WhatsAppSettingsResponse {
   enabled: boolean;
   /** Whether WhatsApp is switched on for this server (NOTIFY_WHATSAPP_ENABLED). */
   serverAvailable: boolean;
+  /** False with SECRETS_PROVIDER=none: a key could not be saved, so the form is hidden. */
+  credentialsCanBeSaved: boolean;
   /** The saved settings without the key; null = none saved (WhatsApp unavailable). */
   credentials: WhatsAppCredentialsMetadata | null;
 }
@@ -74,6 +77,7 @@ async function readSettings(
   return {
     enabled: orgSwitch && credentials !== null,
     serverAvailable: isWhatsAppServerEnabled(),
+    credentialsCanBeSaved: isEncryptionConfigured(),
     credentials,
   };
 }

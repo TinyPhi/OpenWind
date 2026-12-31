@@ -31,6 +31,8 @@ export interface OrgWhatsAppCredentials {
 export interface OrgWhatsAppSettings {
   enabled: boolean;
   serverAvailable: boolean;
+  /** False when the server cannot encrypt a key; missing from an older API means it can. */
+  credentialsCanBeSaved?: boolean;
   credentials: OrgWhatsAppCredentials | null;
 }
 
