@@ -239,4 +239,20 @@ describe("event-subscription-worker", () => {
       outcome: "blocked",
     });
   });
+
+  it("reads active outbound_data_register_entries row when present", async () => {
+    mockRegisterRow = {
+      id: "reg-1",
+      categories: ["work_contact_email"],
+      status: "active",
+    };
+    mockAssertEgressAllowed.mockRejectedValue(
+      new Error("Connector egress blocked"),
+    );
+
+    await expect(capturedProcessor!(makeJob())).rejects.toThrow(
+      /Connector egress blocked/,
+    );
+    expect(mockAssertEgressAllowed).toHaveBeenCalledTimes(1);
+  });
 });

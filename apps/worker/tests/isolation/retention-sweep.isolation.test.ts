@@ -460,15 +460,32 @@ describe("retention sweep as app_user", () => {
       const done = daysAgo(100);
       const row = (
         eventType: string,
-        marks: { deliveredAt?: Date; notifiedDeliveredAt?: Date },
+        marks: {
+          deliveredAt?: Date;
+          notifiedDeliveredAt?: Date;
+          subscriptionsFannedOutAt?: Date;
+        },
         createdAt = daysAgo(100),
       ) => ({ tenantId: fresh, eventType, payload: {}, createdAt, ...marks });
       await db.insert(outboxEvents).values([
         // Swept: nothing is waiting for these.
-        row("entity.created", { deliveredAt: done }),
-        row("comment.created", { notifiedDeliveredAt: done }),
-        row("entity.updated", { deliveredAt: done, notifiedDeliveredAt: done }),
-        row("notification.outbound_requested", { deliveredAt: done }),
+        row("entity.created", {
+          deliveredAt: done,
+          subscriptionsFannedOutAt: done,
+        }),
+        row("comment.created", {
+          notifiedDeliveredAt: done,
+          subscriptionsFannedOutAt: done,
+        }),
+        row("entity.updated", {
+          deliveredAt: done,
+          notifiedDeliveredAt: done,
+          subscriptionsFannedOutAt: done,
+        }),
+        row("notification.outbound_requested", {
+          deliveredAt: done,
+          subscriptionsFannedOutAt: done,
+        }),
         // Kept: a poller still has to claim it.
         row("entity.created", {}),
         row("comment.replied", {}),

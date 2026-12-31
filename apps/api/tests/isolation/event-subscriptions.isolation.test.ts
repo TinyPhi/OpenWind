@@ -169,8 +169,8 @@ describe("event subscriptions — real Postgres isolation & FK clearing (#1237)"
   });
 
   it("rejects cross-tenant composite FK to registered_services", async () => {
-    await withTenantContext(tenantAId, async (tx) => {
-      await expect(
+    await expect(
+      withTenantContext(tenantAId, (tx) =>
         tx.insert(eventSubscriptions).values({
           tenantId: tenantAId,
           registeredServiceId: serviceBId,
@@ -180,8 +180,8 @@ describe("event subscriptions — real Postgres isolation & FK clearing (#1237)"
           status: "pending_approval",
           createdBy: "admin-a",
         }),
-      ).rejects.toThrow();
-    });
+      ),
+    ).rejects.toThrow();
   });
 
   it("returns 404 (SUBSCRIPTION_NOT_FOUND) when tenant B accesses or deletes tenant A subscription", async () => {
@@ -237,7 +237,7 @@ describe("event subscriptions — real Postgres isolation & FK clearing (#1237)"
         flowId: subToDeleteId,
         actorId: "admin-a",
         actorKind: "user",
-        retireReason: "flow_deleted",
+        reason: "flow_deleted",
       });
 
       await tx
