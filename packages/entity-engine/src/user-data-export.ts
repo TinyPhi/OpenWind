@@ -54,6 +54,7 @@ import {
   tenantUsers,
   ticketAlerts,
   ticketLabels,
+  unmatchedPeople,
   workflowEvents,
   workflows,
 } from "@platform/db";
@@ -560,6 +561,23 @@ function buildSectionList(): readonly SectionSpec[] {
       keys: ["packId", "appliedVersion", "appliedAt", "appliedBy"],
       userColumns: [{ key: "appliedBy" }],
       orderBy: "packId",
+    },
+    {
+      // Integration contract T10 (#1606): unmatched-people resolution records.
+      name: "unmatchedPeople",
+      table: unmatchedPeople,
+      keys: [
+        "id",
+        "email",
+        "kind",
+        "workItemId",
+        "firstSeenAt",
+        "resolvedAt",
+        "resolvedUserId",
+        "resolvedBy",
+      ],
+      userColumns: [{ key: "resolvedUserId" }, { key: "resolvedBy" }],
+      orderBy: "id",
     },
   ];
 }

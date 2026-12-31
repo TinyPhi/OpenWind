@@ -5,6 +5,7 @@ import {
   withTenantContext,
   db,
   entityInstances,
+  registeredServices,
   unmatchedPeople,
 } from "@platform/db";
 import { findActivePersonByVerifiedEmail } from "@platform/org-directory";
@@ -531,14 +532,26 @@ export const createThirdPartyTicketHandler = factory.createHandlers(
                 : {}),
             });
             if (unmatchedAssigneeEmail) {
+              let sourceServiceId: string | null = null;
+              if (isService === true && actingPersonId.startsWith("service:")) {
+                const candidateId = actingPersonId.slice("service:".length);
+                const [svc] = await tx
+                  .select({ id: registeredServices.id })
+                  .from(registeredServices)
+                  .where(
+                    and(
+                      eq(registeredServices.tenantId, tenantId),
+                      eq(registeredServices.id, candidateId),
+                    ),
+                  )
+                  .limit(1);
+                sourceServiceId = svc?.id ?? null;
+              }
               await tx.insert(unmatchedPeople).values({
                 tenantId,
                 email: unmatchedAssigneeEmail,
                 kind: "assignee",
-                sourceServiceId:
-                  isService === true && actingPersonId.startsWith("service:")
-                    ? actingPersonId.slice("service:".length)
-                    : null,
+                sourceServiceId,
                 workItemId: created.id,
               });
             }

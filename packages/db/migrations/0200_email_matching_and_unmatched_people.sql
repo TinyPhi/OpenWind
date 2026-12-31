@@ -139,6 +139,8 @@ ALTER TABLE admin_audit_log ADD CONSTRAINT audit_log_action_check CHECK (
         'workflow.transition_removed', 'entity_field.added', 'entity_field.updated',
         'entity_field.removed', 'pack.applied',
         'workflow.transition_service_permitted_updated',
+        'workflow.copied_fields_updated', 'source.updated', 'source.revision_reset',
+        'workflow.transition_outcome_updated',
         'pack.owner_reassigned',
         'data_register.entry_written', 'data_register.entry_retired',
         'unmatched_person.resolved'
