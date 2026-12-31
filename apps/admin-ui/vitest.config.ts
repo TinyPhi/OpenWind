@@ -9,9 +9,29 @@ const NODE_MAJOR = Number(process.versions.node.split(".")[0]);
 export default defineConfig({
   plugins: [react()],
   test: {
-    environment: "jsdom",
     execArgv: NODE_MAJOR >= 25 ? ["--no-webstorage"] : [],
-    include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "unit",
+          environment: "jsdom",
+          include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
+        },
+      },
+      {
+        // Each file builds the app and drives a real browser, so they run one at a time after the unit tests:
+        // side by side they slow each other into timeouts.
+        extends: true,
+        test: {
+          name: "browser",
+          environment: "node",
+          include: ["tests/**/*.browser.test.ts"],
+          maxWorkers: 1,
+          sequence: { groupOrder: 1 },
+        },
+      },
+    ],
     // Vitest stubs every stylesheet as empty. index.css is read as text by the 44px touch-target test
     // (line-items-editor.test.tsx), so it alone is let through as `?inline`.
     css: { include: [/index\.css(\?inline)?$/] },

@@ -48,7 +48,7 @@
 
   --text-primary: hsl(0, 0%, 94%);
   --text-secondary: hsl(222, 10%, 74%);
-  --text-muted: hsl(222, 8%, 56%);
+  --text-muted: hsl(222, 8%, 64%);
 
   --border-color: hsla(222, 12%, 40%, 0.35);
   --border-focus: hsla(250, 84%, 66%, 0.4);
@@ -84,7 +84,7 @@
 
   --text-primary: hsl(225, 25%, 10%);
   --text-secondary: hsl(225, 12%, 38%);
-  --text-muted: hsl(225, 10%, 54%);
+  --text-muted: hsl(225, 10%, 43%);
 
   --border-color: hsla(225, 15%, 70%, 0.6);
   --border-focus: hsla(250, 84%, 60%, 0.35);
@@ -129,6 +129,24 @@ button, input, select, textarea {
   border: none;
   outline: none;
 }
+
+/* The rule above removes the browser's own focus ring, so keyboard users need this one (WCAG 2.4.7). The text colour
+   stands out in both themes with any accent colour. */
+button:focus-visible,
+[role="link"]:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
+}
+
+.ticket-table-open {
+  max-width: 100%;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ticket-table-open:focus-visible { outline-offset: -2px; }
 
 /* Utility Layouts */
 .flex { display: flex; }

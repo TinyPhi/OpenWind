@@ -1248,7 +1248,8 @@ function AccessUserRow({
   // Badge text + colors
   let badgeLabel = t("recordDetail.badgeAccess");
   let badgeBg = "#f3f4f6";
-  let badgeColor = "var(--text-muted, #6b7280)";
+  // Fixed like the background: a theme colour turns light in dark mode and becomes unreadable here.
+  let badgeColor = "#4b5563";
   let badgeBorder = "#e5e7eb";
   if (isCreator) {
     badgeLabel = t("recordDetail.badgeCreator");
@@ -1290,7 +1291,7 @@ function AccessUserRow({
           width: "32px",
           height: "32px",
           borderRadius: "50%",
-          background: isCreator ? "#7c3aed" : "var(--accent-color, #6366f1)",
+          background: isCreator ? "#7c3aed" : "var(--accent-color, #4f46e5)",
           color: "#fff",
           display: "flex",
           alignItems: "center",

@@ -11,6 +11,7 @@ import {
 import { filterTransitionsByRoles } from "../../lib/transition-roles.js";
 import { needsRecordPage } from "../../lib/next-steps.js";
 import { fetchWithAuth, API_URL } from "../../lib/api.js";
+import { cardLinkProps } from "../../lib/card-link-props.js";
 import { fetchUsersShared, type TenantUser } from "../../lib/use-users.js";
 import { useEntityTypes, toTypeSlug } from "../../entity-type-context.js";
 import { userManager } from "../../authProvider.js";
@@ -292,7 +293,9 @@ function ChildTicketCard({
   return (
     <div
       className="kb-card kb-card--child"
-      onClick={() => void navigate(`/records/${typeSlug}/${ticket.id}`)}
+      {...cardLinkProps(
+        () => void navigate(`/records/${typeSlug}/${ticket.id}`),
+      )}
       style={
         ticket.severity
           ? { borderLeft: `3px solid ${SEVERITY_COLOR[ticket.severity]}` }
@@ -393,7 +396,9 @@ function RecordCard({
         _activeDragId = null;
         divRef.current?.classList.remove("kb-card--ghost");
       }}
-      onClick={() => void navigate(`/records/${typeSlug}/${record.id}`)}
+      {...cardLinkProps(
+        () => void navigate(`/records/${typeSlug}/${record.id}`),
+      )}
       style={
         record.severity
           ? { borderLeft: `3px solid ${SEVERITY_COLOR[record.severity]}` }
@@ -2359,7 +2364,7 @@ export function WorkflowRecords(): React.ReactElement {
         }
         .kb-col-empty {
           font-size: 12px; color: var(--text-muted);
-          text-align: center; padding: 28px 0; opacity: .6;
+          text-align: center; padding: 28px 0;
         }
 
         .kb-drop-zone {
@@ -2508,11 +2513,11 @@ export function WorkflowRecords(): React.ReactElement {
           border-top: 1px solid var(--border-subtle);
           pointer-events: none;
         }
-        .kb-card-id   { font-size:10px; font-family:monospace; color:var(--text-muted); opacity:.7; }
-        .kb-card-time { font-size:10px; color:var(--text-muted); opacity:.7; }
+        .kb-card-id   { font-size:10px; font-family:monospace; color:var(--text-muted); }
+        .kb-card-time { font-size:10px; color:var(--text-muted); }
         .kb-card-assignee {
           display: flex; align-items: center; gap: 5px;
-          font-size: 10px; color: var(--text-muted); opacity: .8;
+          font-size: 10px; color: var(--text-muted);
           overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 120px;
         }
         .kb-card-avatar {

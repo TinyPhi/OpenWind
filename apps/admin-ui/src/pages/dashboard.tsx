@@ -506,7 +506,7 @@ export function KpiTile({
           style={{
             fontSize: "11px",
             fontWeight: 600,
-            color: active ? "rgba(255,255,255,.85)" : "var(--text-muted)",
+            color: active ? "#fff" : "var(--text-muted)",
             textTransform: "uppercase",
             letterSpacing: "0.06em",
             marginBottom: "2px",
@@ -638,7 +638,10 @@ function TicketRow({
           whiteSpace: "nowrap",
         }}
       >
-        {item.title}
+        {/* No handler: its click, also from Enter, reaches the row. */}
+        <button type="button" className="ticket-table-open">
+          {item.title}
+        </button>
       </td>
       <td
         style={{
