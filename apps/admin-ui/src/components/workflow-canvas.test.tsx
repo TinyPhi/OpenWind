@@ -16,6 +16,7 @@ describe("TransitionPanel accessibility", () => {
           label: "",
           allowedRoles: "",
           requiresComment: false,
+          outcome: "",
         }}
         onConfirm={vi.fn()}
         onCancel={vi.fn()}
@@ -29,5 +30,6 @@ describe("TransitionPanel accessibility", () => {
         name: "Allowed roles (comma-separated)",
       }),
     ).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "Outcome" })).toBeTruthy();
   });
 });

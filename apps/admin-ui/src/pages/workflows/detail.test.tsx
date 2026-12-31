@@ -24,6 +24,13 @@ vi.mock("../../authProvider.js", () => ({
 vi.mock("../../entity-type-context.js", () => ({ useEntityTypes: vi.fn() }));
 vi.mock("../../components/workflow-canvas.js", () => ({
   WorkflowCanvas: () => null,
+  TRANSITION_OUTCOMES: [
+    "approved",
+    "returned",
+    "rejected",
+    "cancelled",
+    "completed",
+  ],
 }));
 
 const { WorkflowDetail } = await import("./detail.js");
