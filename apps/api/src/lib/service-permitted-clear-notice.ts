@@ -42,17 +42,16 @@ function plain(value: string): string {
 
 /**
  * Resolves recipients for a service key:
+ * - Q-8: creator if verified as a current admin; otherwise current admins.
  * - Q-9: `createdBy === null` falls back to current admins.
- * - Q-8: creator if still an admin (or if admin list is unavailable/empty); else current admins.
+ * - Fail-closed on admin lookup failure (`admins.size === 0`): returns `[]` so a
+ *   departed or demoted creator is never notified when admin membership cannot be verified.
  */
 export function resolveClearedFlagRecipients(
   createdBy: string | null,
   admins: ReadonlySet<string>,
 ): string[] {
-  if (createdBy === null) {
-    return [...admins].sort().slice(0, MAX_FALLBACK_RECIPIENTS);
-  }
-  if (admins.size === 0 || admins.has(createdBy)) {
+  if (createdBy !== null && admins.has(createdBy)) {
     return [createdBy];
   }
   return [...admins].sort().slice(0, MAX_FALLBACK_RECIPIENTS);
@@ -126,11 +125,13 @@ export async function notifyServicePermittedCleared(params: {
   }
 
   // Resolve current admins once outside any DB transaction so network calls never hold DB locks.
+  // Fail closed when the admin list cannot be loaded: an empty set means no unverified creator
+  // receives sensitive workflow/key details.
   const admins = orgId
     ? await listUserIdsWithRole(orgId, "admin").catch((err: unknown) => {
         logger.warn(
           { err, tenantId, workflowId },
-          "service-permitted-clear-notice: could not list tenant admins; notifying key creators",
+          "service-permitted-clear-notice: could not list tenant admins; skipping notice to avoid notifying unverified creator",
         );
         return new Set<string>();
       })

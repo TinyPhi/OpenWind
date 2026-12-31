@@ -78,5 +78,9 @@ describe("POST /entities/bulk/state", () => {
       deciding: false,
       outcome: null,
     });
+    expect(classifier?.([], true)).toEqual({
+      deciding: false,
+      outcome: null,
+    });
   });
 });

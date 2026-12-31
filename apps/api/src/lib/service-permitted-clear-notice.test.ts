@@ -131,6 +131,11 @@ describe("resolveClearedFlagRecipients", () => {
       resolveClearedFlagRecipients(null, new Set(["admin-2", "admin-1"])),
     ).toEqual(["admin-1", "admin-2"]);
   });
+
+  it("fails closed with no recipients when the admin set is empty (G-1)", () => {
+    expect(resolveClearedFlagRecipients("user-creator", new Set())).toEqual([]);
+    expect(resolveClearedFlagRecipients(null, new Set())).toEqual([]);
+  });
 });
 
 describe("notifyServicePermittedCleared", () => {
@@ -200,5 +205,23 @@ describe("notifyServicePermittedCleared", () => {
       "admin-1",
       "admin-2",
     ]);
+  });
+
+  it("fails closed with no notice when listUserIdsWithRole rejects (G-1)", async () => {
+    mockApiKeysRows = [
+      {
+        id: "key-1",
+        name: "Key 1",
+        createdBy: "former-admin",
+        scopes: ["entity:ticket:transition"],
+      },
+    ];
+    mockListUserIdsWithRole.mockRejectedValueOnce(new Error("idp unreachable"));
+
+    const res = await notifyServicePermittedCleared(BASE_PARAMS);
+    expect(res).toEqual({ notifiedKeys: 0, notificationsSent: 0 });
+    expect(mockInsertedNotifications).toHaveLength(0);
+    expect(mockInsertedRecipients).toHaveLength(0);
+    expect(mockInsertedOutbox).toHaveLength(0);
   });
 });

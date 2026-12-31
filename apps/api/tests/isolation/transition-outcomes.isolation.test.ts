@@ -93,9 +93,11 @@ describe("transition outcomes & service-permitted isolation (#1592 / #1607)", ()
   afterAll(async () => {
     for (const tid of [tenantA, tenantB]) {
       if (!tid) continue;
+      // workflow_events is append-only for app_user (ADR-001 Amendment 1), so cleanup uses the
+      // owner connection directly rather than withTenantContext.
+      await db.delete(workflowEvents).where(eq(workflowEvents.tenantId, tid));
       await withTenantContext(tid, async (tx) => {
         await tx.delete(outboxEvents).where(eq(outboxEvents.tenantId, tid));
-        await tx.delete(workflowEvents).where(eq(workflowEvents.tenantId, tid));
         await tx
           .delete(entityInstances)
           .where(eq(entityInstances.tenantId, tid));
@@ -189,6 +191,7 @@ describe("transition outcomes & service-permitted isolation (#1592 / #1607)", ()
         .limit(1);
       return createEntity(tx, tenantA, {
         entityTypeId: et!.id,
+        workflowId: wfA,
         fields: {},
         createdBy: adminCaller.userId,
       });
@@ -241,6 +244,23 @@ describe("transition outcomes & service-permitted isolation (#1592 / #1607)", ()
       type: "direct-set",
       outcome: "approved",
       deciding: true,
+    });
+
+    const outboxA = await withTenantContext(tenantA, (tx) =>
+      tx
+        .select({
+          eventType: outboxEvents.eventType,
+          payload: outboxEvents.payload,
+        })
+        .from(outboxEvents)
+        .where(eq(outboxEvents.tenantId, tenantA)),
+    );
+    expect(outboxA).toContainEqual({
+      eventType: "workflow.transitioned",
+      payload: expect.objectContaining({
+        instanceId: instA.id,
+        outcome: "approved",
+      }),
     });
   });
 });
