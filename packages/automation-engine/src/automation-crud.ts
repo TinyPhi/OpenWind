@@ -11,6 +11,10 @@ import type {
 } from "./types.js";
 import { AutomationError } from "./types.js";
 import { validateNotifyLink } from "./actions/notify.js";
+import {
+  syncAutomationRuleRegisterEntry,
+  type AutomationRuleActor,
+} from "./free-text-register.js";
 import { env } from "@platform/config";
 
 async function validateRuleActions(
@@ -63,6 +67,7 @@ export async function createAutomationRule(
   db: DbOrTx,
   tenantId: string,
   input: CreateAutomationRuleInput,
+  actor?: AutomationRuleActor,
 ): Promise<AutomationRule> {
   await validateRuleActions(input.triggerType, input.actions);
   const [row] = await db
@@ -80,7 +85,17 @@ export async function createAutomationRule(
     .returning();
 
   if (!row) throw new AutomationError("RULE_CREATE_FAILED");
-  return rowToRule(row);
+  const rule = rowToRule(row);
+  if (actor) {
+    await syncAutomationRuleRegisterEntry(db, {
+      tenantId,
+      ruleId: rule.id,
+      ruleName: rule.name,
+      actions: rule.actions,
+      actor,
+    });
+  }
+  return rule;
 }
 
 export async function getAutomationRule(
@@ -138,6 +153,7 @@ export async function updateAutomationRule(
   tenantId: string,
   id: string,
   input: UpdateAutomationRuleInput,
+  actor?: AutomationRuleActor,
 ): Promise<AutomationRule> {
   const existing = await getAutomationRule(db, tenantId, id);
   const triggerType = input.triggerType ?? existing.triggerType;
@@ -166,14 +182,36 @@ export async function updateAutomationRule(
     .returning();
 
   if (!row) throw new AutomationError("RULE_NOT_FOUND", { id });
-  return rowToRule(row);
+  const rule = rowToRule(row);
+  if (actor) {
+    await syncAutomationRuleRegisterEntry(db, {
+      tenantId,
+      ruleId: rule.id,
+      ruleName: rule.name,
+      actions: rule.actions,
+      actor,
+    });
+  }
+  return rule;
 }
 
 export async function deleteAutomationRule(
   db: DbOrTx,
   tenantId: string,
   id: string,
+  actor?: AutomationRuleActor,
 ): Promise<void> {
+  if (actor) {
+    await syncAutomationRuleRegisterEntry(db, {
+      tenantId,
+      ruleId: id,
+      ruleName: "",
+      actions: [],
+      actor,
+      retireOnly: true,
+    });
+  }
+
   const result = await db
     .delete(automationRules)
     .where(

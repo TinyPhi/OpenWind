@@ -7,27 +7,37 @@ import {
   jsonb,
   timestamp,
   index,
+  unique,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
-export const automationRules = pgTable("automation_rules", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  tenantId: uuid("tenant_id").notNull(),
-  name: text("name").notNull(),
-  isEnabled: boolean("is_enabled").default(true).notNull(),
-  triggerType: text("trigger_type").notNull(),
-  triggerConfig: jsonb("trigger_config").notNull(),
-  conditions: jsonb("conditions"),
-  actions: jsonb("actions").notNull(),
-  priority: integer("priority").default(0).notNull(),
-  createdAt: timestamp("created_at", { withTimezone: true })
-    .defaultNow()
-    .notNull(),
-  updatedAt: timestamp("updated_at", { withTimezone: true })
-    .defaultNow()
-    .notNull(),
-});
+export const automationRules = pgTable(
+  "automation_rules",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id").notNull(),
+    name: text("name").notNull(),
+    isEnabled: boolean("is_enabled").default(true).notNull(),
+    triggerType: text("trigger_type").notNull(),
+    triggerConfig: jsonb("trigger_config").notNull(),
+    conditions: jsonb("conditions"),
+    actions: jsonb("actions").notNull(),
+    priority: integer("priority").default(0).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => ({
+    tenantIdIdUnique: unique("automation_rules_tenant_id_id_unique").on(
+      t.tenantId,
+      t.id,
+    ),
+  }),
+);
 
 export const automationExecutions = pgTable(
   "automation_executions",

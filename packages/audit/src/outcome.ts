@@ -149,6 +149,8 @@ const ALL_AUDIT_ACTIONS_EXHAUSTIVE: Record<AuditAction, true> = {
   // #1599: recording or retiring an outbound personal-data register entry; never a denial.
   "data_register.entry_written": true,
   "data_register.entry_retired": true,
+  // #1606: resolving an unmatched person entry; never a denial.
+  "unmatched_person.resolved": true,
   // #1592: editing a transition's outcome; never a caller denial.
   "workflow.transition_outcome_updated": true,
 };

@@ -35,6 +35,7 @@ import {
   orgEmployees,
   orgDirectorySyncRuns,
   outboundDataRegisterEntries,
+  unmatchedPeople,
   withTenantPurgeRoleSavepoint,
 } from "@platform/db";
 import type { EntityField } from "@platform/entity-engine";
@@ -96,6 +97,8 @@ export const USER_REFERENCE_COLUMNS_HANDLED: readonly string[] = [
   "outbound_data_register_entries.created_by",
   // retired_by does not match USER_REFERENCE_PATTERN; listed here by hand (spec R8).
   "outbound_data_register_entries.retired_by",
+  "unmatched_people.resolved_user_id",
+  "unmatched_people.resolved_by",
   "tenant_pack_versions.applied_by",
   "workflow_transitions.service_permitted_cleared_by",
 ];
@@ -854,6 +857,26 @@ export async function eraseUserFromTenant(
         eq(outboundDataRegisterEntries.tenantId, tenantId),
         eq(outboundDataRegisterEntries.retiredByKind, "user"),
         eq(outboundDataRegisterEntries.retiredBy, targetUserId),
+      ),
+    );
+
+  // Unmatched people (integration contract T10, #1606): redact resolved_user_id and resolved_by.
+  await tx
+    .update(unmatchedPeople)
+    .set({ resolvedUserId: REDACTED })
+    .where(
+      and(
+        eq(unmatchedPeople.tenantId, tenantId),
+        eq(unmatchedPeople.resolvedUserId, targetUserId),
+      ),
+    );
+  await tx
+    .update(unmatchedPeople)
+    .set({ resolvedBy: REDACTED })
+    .where(
+      and(
+        eq(unmatchedPeople.tenantId, tenantId),
+        eq(unmatchedPeople.resolvedBy, targetUserId),
       ),
     );
 

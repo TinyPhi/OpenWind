@@ -19,8 +19,10 @@
 
 import https from "node:https";
 import http from "node:http";
+import type { DbOrTx } from "@platform/db";
 import type { TriggerEvent } from "../event-schemas.js";
 import { validateWebhookUrl } from "../ssrf-guard.js";
+import { enforceWebhookFreeTextRegister } from "../free-text-register.js";
 import { AutomationError } from "../types.js";
 import type { WebhookActionConfig } from "../types.js";
 import { logger } from "@platform/logger";
@@ -31,6 +33,8 @@ export type WebhookActionOptions = {
   /** Extra CIDRs to block, sourced from SSRF_BLOCK_CIDRS env var.
    *  Always an array (env transform guarantees it); defaults to [] if omitted. */
   extraBlockCidrs?: string[] | undefined;
+  /** Tenant-scoped DB/tx for R10 outbound personal-data register enforcement. */
+  db?: DbOrTx | undefined;
 };
 
 const DEFAULT_TIMEOUT_MS = 10_000;
@@ -86,6 +90,28 @@ export async function executeWebhookAction(
       };
     } else {
       payload = event as unknown as Record<string, unknown>;
+    }
+  }
+  if (includePayload && options.db) {
+    const enforced = await enforceWebhookFreeTextRegister(
+      options.db,
+      tenantId,
+      ruleId,
+      event,
+      config,
+      payload,
+    );
+    payload = enforced.payload;
+    if (enforced.withheldCount > 0) {
+      logger.info(
+        {
+          tenantId,
+          ruleId,
+          withheldCount: enforced.withheldCount,
+          notified: enforced.notified,
+        },
+        "automation: withheld free_text_note from webhook payload (no active register entry)",
+      );
     }
   }
   const body = JSON.stringify(payload);

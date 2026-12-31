@@ -2,7 +2,14 @@ import { Hono } from "hono";
 import { createFactory } from "hono/factory";
 import { z } from "zod";
 import { requireAuth, requireRole, type AuthContext } from "@platform/auth";
-import { withTenantContext, LEGAL_BASIS_CODES } from "@platform/db";
+import { and, eq } from "drizzle-orm";
+import {
+  withTenantContext,
+  LEGAL_BASIS_CODES,
+  outboundDataRegisterNotices,
+  automationRules,
+  extractHostOnly,
+} from "@platform/db";
 import { writeAuditEntry } from "@platform/audit";
 import { zValidator } from "../../lib/validator.js";
 import {
@@ -44,13 +51,17 @@ const requireHumanAdmin = factory.createMiddleware(async (c, next) => {
 
 const ListQuerySchema = z.object({
   status: z.enum(["active", "retired", "all"]).default("active"),
-  flowKind: z.enum(["event_subscription", "connector"]).optional(),
+  flowKind: z
+    .enum(["event_subscription", "connector", "automation_rule"])
+    .optional(),
 });
 
 const ExportQuerySchema = z.object({
   format: z.enum(["csv", "json"]),
   status: z.enum(["active", "retired", "all"]).default("active"),
-  flowKind: z.enum(["event_subscription", "connector"]).optional(),
+  flowKind: z
+    .enum(["event_subscription", "connector", "automation_rule"])
+    .optional(),
 });
 
 const IdParamSchema = z.object({
@@ -70,7 +81,7 @@ const UpdateDetailsBodySchema = z.object({
 });
 
 function toOptionalFlowKind(
-  value: "event_subscription" | "connector" | undefined,
+  value: "event_subscription" | "connector" | "automation_rule" | undefined,
 ): RegisterFlowKind | undefined {
   return value;
 }
@@ -188,13 +199,76 @@ outboundDataRegisterRouter.post(
     const { tenantId, userId } = c.get("auth");
     const { noticeId } = c.req.valid("param");
 
-    const updated = await withTenantContext(tenantId, (tx) =>
-      includeNoticeCategory(tx, {
+    const updated = await withTenantContext(tenantId, async (tx) => {
+      const [notice] = await tx
+        .select({
+          flowKind: outboundDataRegisterNotices.flowKind,
+          flowId: outboundDataRegisterNotices.flowId,
+        })
+        .from(outboundDataRegisterNotices)
+        .where(
+          and(
+            eq(outboundDataRegisterNotices.tenantId, tenantId),
+            eq(outboundDataRegisterNotices.id, noticeId),
+          ),
+        )
+        .limit(1);
+
+      let flowSnapshot:
+        | {
+            recipientName: string;
+            recipientHosts: string[];
+            automationRuleId?: string | null;
+          }
+        | undefined;
+
+      if (notice?.flowKind === "automation_rule") {
+        const [rule] = await tx
+          .select({
+            id: automationRules.id,
+            name: automationRules.name,
+            actions: automationRules.actions,
+          })
+          .from(automationRules)
+          .where(
+            and(
+              eq(automationRules.tenantId, tenantId),
+              eq(automationRules.id, notice.flowId),
+            ),
+          )
+          .limit(1);
+        if (rule) {
+          const actions = Array.isArray(rule.actions)
+            ? (rule.actions as Array<{
+                type?: string;
+                config?: { url?: unknown };
+              }>)
+            : [];
+          const hosts: string[] = [];
+          for (const act of actions) {
+            if (act.type === "webhook" && typeof act.config?.url === "string") {
+              try {
+                hosts.push(extractHostOnly(act.config.url));
+              } catch {
+                // ignore malformed URL; fallback below
+              }
+            }
+          }
+          flowSnapshot = {
+            recipientName: rule.name,
+            recipientHosts: hosts.length > 0 ? hosts : ["unknown"],
+            automationRuleId: rule.id,
+          };
+        }
+      }
+
+      return includeNoticeCategory(tx, {
         tenantId,
         noticeId,
         actorUserId: userId,
-      }),
-    );
+        flowSnapshot,
+      });
+    });
 
     return c.json({ data: updated }, 200);
   },

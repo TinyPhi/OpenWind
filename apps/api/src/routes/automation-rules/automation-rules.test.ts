@@ -126,6 +126,7 @@ describe("POST /automation-rules", () => {
           }),
         ],
       }),
+      { actorId: "u-bbb", isAdmin: false },
     );
   });
 
@@ -371,7 +372,10 @@ describe("DELETE /automation-rules/:id", () => {
 
     const res = await makeApp().request(`/${RULE_ID}`, { method: "DELETE" });
     expect(res.status).toBe(204);
-    expect(mockDelete).toHaveBeenCalledWith({}, "t-aaa", RULE_ID);
+    expect(mockDelete).toHaveBeenCalledWith({}, "t-aaa", RULE_ID, {
+      actorId: "u-bbb",
+      isAdmin: false,
+    });
   });
 
   it("returns 404 when rule not found", async () => {

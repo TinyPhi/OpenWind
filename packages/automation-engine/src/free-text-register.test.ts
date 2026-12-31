@@ -1,0 +1,173 @@
+import { describe, it, expect } from "vitest";
+import {
+  detectWebhookFreeTextFields,
+  detectConnectorActionFreeTextFields,
+  enforceWebhookFreeTextRegister,
+} from "./free-text-register.js";
+import type { TriggerEvent } from "./event-schemas.js";
+
+describe("free-text-register (R10, Q-11 to Q-13)", () => {
+  const fieldTypes = new Map<string, string>([
+    ["summary", "text"],
+    ["details", "long_text"],
+    ["status_choice", "choice"],
+    ["amount", "number"],
+    ["due", "date"],
+    ["urgent", "boolean"],
+  ]);
+
+  it("Q-11: detects text, long_text, comment/note, and templates; ignores choice/number/date/boolean", () => {
+    expect(
+      detectWebhookFreeTextFields(
+        {
+          url: "https://example.com/hook",
+          includePayload: true,
+          sendFields: ["summary", "status_choice", "amount", "due", "urgent"],
+        },
+        fieldTypes,
+      ),
+    ).toEqual(["summary"]);
+
+    expect(
+      detectWebhookFreeTextFields(
+        {
+          url: "https://example.com/hook",
+          includePayload: true,
+          sendFields: ["status_choice", "amount"],
+        },
+        fieldTypes,
+      ),
+    ).toEqual([]);
+
+    expect(
+      detectConnectorActionFreeTextFields(
+        {
+          deliveryKind: "outbound",
+          template: "Note: {{details}} (amount: {{amount}})",
+        },
+        fieldTypes,
+      ),
+    ).toEqual(["details"]);
+
+    expect(
+      detectConnectorActionFreeTextFields(
+        {
+          deliveryKind: "write_back",
+          template: "{{details}}",
+        },
+        fieldTypes,
+      ),
+    ).toEqual([]);
+  });
+
+  it("Q-13 / R1: withholds free-text fields and inserts a notice when no active register entry exists", async () => {
+    const insertedNotices: unknown[] = [];
+    let selectIndex = 0;
+    const mockTx = {
+      select: () => ({
+        from: () => ({
+          where: () => {
+            selectIndex++;
+            if (selectIndex === 1) {
+              return Promise.resolve([
+                { name: "summary", fieldType: "text" },
+                { name: "amount", fieldType: "number" },
+              ]);
+            }
+            // No active register entry
+            return {
+              limit: () => Promise.resolve([]),
+            };
+          },
+        }),
+      }),
+      insert: () => ({
+        values: (val: unknown) => {
+          insertedNotices.push(val);
+          return {
+            onConflictDoNothing: () => ({
+              returning: () => Promise.resolve([{ id: "notice-1" }]),
+            }),
+          };
+        },
+      }),
+    };
+
+    const event: TriggerEvent = {
+      eventType: "entity.created",
+      tenantId: "t-1",
+      entityTypeId: "et-1",
+      instanceId: "inst-1",
+      fields: { summary: "Customer John Doe called", amount: 42 },
+    };
+
+    const result = await enforceWebhookFreeTextRegister(
+      mockTx as never,
+      "t-1",
+      "rule-1",
+      event,
+      {
+        url: "https://example.com/hook",
+        includePayload: true,
+        sendFields: ["summary", "amount"],
+      },
+      {
+        eventType: "entity.created",
+        fields: { summary: "Customer John Doe called", amount: 42 },
+      },
+    );
+
+    expect(result.withheldCount).toBe(1);
+    expect(result.notified).toBe(true);
+    expect(result.payload.fields).toEqual({ summary: null, amount: 42 });
+    expect(insertedNotices).toHaveLength(1);
+  });
+
+  it("Q-13 / R1: allows free-text fields through when an active register entry covers free_text_note", async () => {
+    let selectIndex = 0;
+    const mockTx = {
+      select: () => ({
+        from: () => ({
+          where: () => {
+            selectIndex++;
+            if (selectIndex === 1) {
+              return Promise.resolve([{ name: "summary", fieldType: "text" }]);
+            }
+            return {
+              limit: () =>
+                Promise.resolve([{ categories: ["free_text_note"] }]),
+            };
+          },
+        }),
+      }),
+    };
+
+    const event: TriggerEvent = {
+      eventType: "entity.created",
+      tenantId: "t-1",
+      entityTypeId: "et-1",
+      instanceId: "inst-1",
+      fields: { summary: "Allowed note" },
+    };
+
+    const result = await enforceWebhookFreeTextRegister(
+      mockTx as never,
+      "t-1",
+      "rule-1",
+      event,
+      {
+        url: "https://example.com/hook",
+        includePayload: true,
+        sendFields: ["summary"],
+      },
+      {
+        eventType: "entity.created",
+        fields: { summary: "Allowed note" },
+      },
+    );
+
+    expect(result.withheldCount).toBe(0);
+    expect(result.notified).toBe(false);
+    expect(result.payload.fields).toEqual({ summary: "Allowed note" });
+  });
+});

@@ -32,4 +32,6 @@ export {
   getSubtreeMembers,
   hasDirectReports,
   getSyncStatus,
+  findActivePersonByVerifiedEmail,
+  type VerifiedEmailMatchResult,
 } from "./query.js";

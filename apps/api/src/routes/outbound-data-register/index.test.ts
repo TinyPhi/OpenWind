@@ -61,7 +61,16 @@ vi.mock("@platform/db", async () => {
     withTenantContext: async <T>(
       _tenantId: string,
       fn: (tx: unknown) => Promise<T>,
-    ): Promise<T> => fn({}),
+    ): Promise<T> =>
+      fn({
+        select: () => ({
+          from: () => ({
+            where: () => ({
+              limit: () => Promise.resolve([]),
+            }),
+          }),
+        }),
+      }),
   };
 });
 
