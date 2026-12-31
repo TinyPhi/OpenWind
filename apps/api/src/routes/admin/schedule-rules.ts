@@ -172,7 +172,6 @@ function nullToUndefined<T>(value: T | null): T | undefined {
   // `null` itself, so it can't prove `value` is nullable at all) even
   // though the runtime behavior differs (null !== undefined downstream
   // for exactOptionalPropertyTypes callers). The explicit check is correct.
-  // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
   return value === null ? undefined : value;
 }
 

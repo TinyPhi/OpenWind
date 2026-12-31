@@ -1,4 +1,5 @@
-import React, { useState, useMemo } from "react";
+import type React from "react";
+import { useState, useMemo } from "react";
 import { WorkflowRolesPanel } from "../components/workflow-roles-panel.js";
 import { roleNoticeFromInstall } from "../lib/workflow-roles-client.js";
 import { useList } from "@refinedev/core";

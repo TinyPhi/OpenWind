@@ -1,9 +1,5 @@
-import React, {
-  useEffect,
-  useState,
-  useCallback,
-  useSyncExternalStore,
-} from "react";
+import type React from "react";
+import { useEffect, useState, useCallback, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { subscribe, getSnapshot } from "../lib/network-status.js";
 import {

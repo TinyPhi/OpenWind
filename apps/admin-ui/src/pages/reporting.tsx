@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   embedDashboard,
   type EmbeddedDashboard,

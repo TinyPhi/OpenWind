@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchWithAuth, API_URL } from "../lib/api.js";
 import { fetchAllPages } from "../lib/fetch-all-pages.js";
 import { showAlert } from "./global-alert-dialog.js";

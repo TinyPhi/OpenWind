@@ -1,4 +1,5 @@
-import React, { useEffect, useState, useCallback } from "react";
+import type React from "react";
+import { useEffect, useState, useCallback } from "react";
 import i18next from "i18next";
 import { useTranslation } from "react-i18next";
 import {

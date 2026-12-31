@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import {
   validateCronExpr,
   computeNextFireAt,
+  computePreviousFireAt,
   getNextFires,
   describeCronExpr,
   minimumFireGapMs,
@@ -82,6 +83,21 @@ describe("validateCronExpr", () => {
 
   it("tolerates whitespace around the expression, as the database constraint does (it trims first)", () => {
     expect(() => validateCronExpr("  0 9 25 * * ")).not.toThrow();
+  });
+
+  it("computes fires for a padded expression longer than cron-parser's 1024-character limit", () => {
+    const padded = " ".repeat(2_000) + "0 9 25 * *" + " ".repeat(2_000);
+    const from = new Date("2026-10-01T00:00:00Z");
+    expect(computeNextFireAt(padded, "UTC", from)).toEqual(
+      new Date("2026-10-25T09:00:00Z"),
+    );
+    expect(computePreviousFireAt(padded, "UTC", from)).toEqual(
+      new Date("2026-09-25T09:00:00Z"),
+    );
+    expect(minimumFireGapMs(padded, "UTC", from)).toBe(
+      minimumFireGapMs("0 9 25 * *", "UTC", from),
+    );
+    expect(getNextFires(padded, "UTC", 2)).toHaveLength(2);
   });
 
   it("throws for a six-field expression with an out-of-range field", () => {

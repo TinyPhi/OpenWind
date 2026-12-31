@@ -1,4 +1,4 @@
-import React from "react";
+import type React from "react";
 import { useTranslation } from "react-i18next";
 import i18next from "i18next";
 import { Button, IconButton } from "@platform/ui";

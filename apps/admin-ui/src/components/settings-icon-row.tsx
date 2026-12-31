@@ -1,4 +1,4 @@
-import React from "react";
+import type React from "react";
 
 /**
  * One row of a settings tab: a tinted icon tile, a title with a one-line hint
