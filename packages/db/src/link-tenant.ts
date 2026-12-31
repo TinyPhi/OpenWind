@@ -5,13 +5,15 @@ export class LinkTenantError extends Error {}
 
 export interface LinkTenantArgs {
   orgId: string;
+  /** Who runs the command: kept in the audit log. */
+  operator: string;
   name?: string;
   tenantId?: string;
   replace: boolean;
 }
 
 export const LINK_TENANT_USAGE =
-  'Usage: --org <Zitadel organisation id> [--name "<your organisation>"] [--tenant <tenant id>] [--replace]';
+  'Usage: --org <Zitadel organisation id> --operator <your e-mail or handle> [--name "<your organisation>"] [--tenant <tenant id> [--replace]]';
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
@@ -24,7 +26,7 @@ export function parseLinkTenantArgs(argv: string[]): LinkTenantArgs {
       replace = true;
       continue;
     }
-    if (!["--org", "--name", "--tenant"].includes(option)) {
+    if (!["--org", "--operator", "--name", "--tenant"].includes(option)) {
       throw new LinkTenantError(
         `Unknown option: ${option}\n${LINK_TENANT_USAGE}`,
       );
@@ -39,7 +41,8 @@ export function parseLinkTenantArgs(argv: string[]): LinkTenantArgs {
   }
 
   const orgId = values.get("--org");
-  if (!orgId) throw new LinkTenantError(LINK_TENANT_USAGE);
+  const operator = values.get("--operator");
+  if (!orgId || !operator) throw new LinkTenantError(LINK_TENANT_USAGE);
   if (!/^\d+$/.test(orgId)) {
     throw new LinkTenantError(
       "--org must be the organisation's id from the Zitadel console: digits only, not its name or domain",
@@ -49,9 +52,15 @@ export function parseLinkTenantArgs(argv: string[]): LinkTenantArgs {
   if (tenantId && !UUID.test(tenantId)) {
     throw new LinkTenantError("--tenant must be a tenant id (a UUID)");
   }
+  if (replace && !tenantId) {
+    throw new LinkTenantError(
+      "--replace needs --tenant: name the tenant whose people lose access",
+    );
+  }
   const name = values.get("--name");
   return {
     orgId,
+    operator,
     replace,
     ...(name ? { name } : {}),
     ...(tenantId ? { tenantId } : {}),
@@ -113,14 +122,27 @@ export async function linkTenant(
     if (current && current !== args.orgId && !args.replace) {
       throw new LinkTenantError(
         `Tenant ${tenant.id} (${tenant.name}) is linked to organisation ${current}. Nothing was changed.\n` +
-          "Its people could no longer sign in. Add --replace if you want that.",
+          `Its people could no longer sign in. If you want that, add --tenant ${tenant.id} --replace.`,
       );
     }
 
     const name = args.name ?? tenant.name;
+    const done = `Tenant ${tenant.id} (${name}) is linked to Zitadel organisation ${args.orgId}.`;
+    if (current === args.orgId && name === tenant.name) return done;
     await tx`
       UPDATE tenants SET zitadel_org_id = ${args.orgId}, name = ${name}, updated_at = now()
       WHERE id = ${tenant.id}`;
-    return `Tenant ${tenant.id} (${name}) is linked to Zitadel organisation ${args.orgId}.`;
+    // In the same transaction, so no link exists without its record. 'updated' with an event name, as the identity
+    // cleanup command does: a new action would need a rewrite of this large table's CHECK constraint.
+    await tx`
+      INSERT INTO admin_audit_log
+        (tenant_id, actor_id, actor_type, resource_type, resource_id, action, before_snapshot, after_snapshot, metadata)
+      VALUES (
+        ${tenant.id}, ${`operator:${args.operator}`}, 'system', 'tenant', ${tenant.id}, 'updated',
+        ${tx.json({ zitadelOrgId: current, name: tenant.name })},
+        ${tx.json({ zitadelOrgId: args.orgId, name })},
+        ${tx.json({ event: "identity_org_linked" })}
+      )`;
+    return done;
   });
 }

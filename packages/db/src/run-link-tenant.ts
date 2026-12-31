@@ -1,5 +1,5 @@
 // Links a tenant to its Zitadel organisation. In production nobody can sign in before that.
-//   tsx src/run-link-tenant.ts --org <organisation id> --name "<your organisation>"
+//   tsx src/run-link-tenant.ts --org <organisation id> --name "<your organisation>" --operator <your e-mail or handle>
 // Steps: docs/choose-your-services.md. The rules are in link-tenant.ts.
 // Standalone CLI: direct process.env access is intentional (@platform/config needs every app setting).
 /* eslint-disable no-restricted-syntax */

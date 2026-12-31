@@ -120,13 +120,17 @@ start both. You need Docker with Compose 2.24.4 or newer.
 
    ```bash
    $DC --profile bootstrap run --rm --no-deps -w /app/packages/db bootstrap \
-     pnpm exec tsx src/run-link-tenant.ts --org <organisation id> --name "<your organisation>"
+     pnpm exec tsx src/run-link-tenant.ts --org <organisation id> --name "<your organisation>" \
+     --operator <your e-mail or handle>
    ```
 
    Check the id twice: everyone with a role on the OpenWind project who signs in from that organisation gets into this
-   tenant. The command cannot tell a wrong id from a right one, but it refuses an organisation that another tenant has,
-   and it changes an existing link only with `--replace`. After a change, the API can keep the old answer for five
-   minutes.
+   tenant. The command cannot tell a wrong id from a right one, but it refuses an organisation that another tenant has.
+   It changes an existing link only with `--tenant <tenant id> --replace`. Every change is recorded in the audit log with
+   the old and new organisation and the operator. After a change, the API can keep the old answer for five minutes.
+
+   If you run several tenants, link the platform operators' tenant (`PLATFORM_ORG_ID`) first. Then no other tenant can be
+   linked to their organisation.
 
 6. **With Novu, create the e-mail template.**
 

@@ -11,7 +11,8 @@
 - **A "choose your services" page.** `docs/choose-your-services.md` lists the choices for login, e-mail and secrets, with
   the steps for a first run, updates and the reverse proxy.
 - **A command that links a tenant to its Zitadel organisation**, `packages/db/src/run-link-tenant.ts`. It refuses an
-  organisation that another tenant has, and changes an existing link only with `--replace`.
+  organisation that another tenant has, changes an existing link only with `--tenant` and `--replace`, and records every
+  change in the audit log.
 - **The built admin UI image reads the idle sign-out settings** (`VITE_IDLE_LOGOUT_ENABLED`,
   `VITE_IDLE_LOGOUT_TIMEOUT_MINUTES`) when it starts.
 
