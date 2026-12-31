@@ -185,6 +185,7 @@ vi.mock("@platform/db", () => {
     "tenantPackVersions",
     "outboundDataRegisterNotices",
     "outboundDataRegisterEntries",
+    "unmatchedPeople",
   ];
   return {
     ...Object.fromEntries(tableNames.map((name) => [name, { table: name }])),

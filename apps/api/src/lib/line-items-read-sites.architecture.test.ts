@@ -107,6 +107,8 @@ const WRITERS: Record<string, string> = {
   "apps/api/src/routes/entities/resolve-access-request.ts":
     "one key: __accessUsers",
   "apps/api/src/routes/entities/grant-access.ts": "one key: __accessUsers",
+  "apps/api/src/routes/unmatched-people/index.ts":
+    "sets assignedTo and updatedAt only; never fields",
   "apps/worker/src/mention-resolution-worker.ts": "one key: __accessUsers",
   "apps/api/src/services/user-erasure.ts":
     "scrubs a user id from named keys, never a table (a table has no user column)",
