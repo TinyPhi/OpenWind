@@ -1,0 +1,242 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import type { Job } from "bullmq";
+
+const mockEnv = {
+  EVENT_SUBSCRIPTIONS_ENABLED: true,
+  EVENT_SUBSCRIPTION_SEND_RATE_LIMIT_PER_MIN: 600,
+  SSRF_BLOCK_CIDRS: ["203.0.113.0/24"],
+};
+
+vi.mock("@platform/config", () => ({
+  env: mockEnv,
+}));
+
+vi.mock("@platform/logger", () => ({
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+}));
+
+const mockMetricAdd = vi.fn();
+let capturedProcessor: ((job: Job) => Promise<void>) | null = null;
+
+vi.mock("@platform/telemetry", () => ({
+  Worker: class {
+    constructor(_name: string, processor: (job: Job) => Promise<void>) {
+      capturedProcessor = processor;
+    }
+    on() {
+      return this;
+    }
+    close() {
+      return Promise.resolve();
+    }
+  },
+  Queue: class {
+    add() {
+      return Promise.resolve();
+    }
+  },
+  outboundDeliveryAttemptsTotal: { add: mockMetricAdd },
+}));
+
+vi.mock("./queues.js", () => ({
+  connection: {},
+  eventSubscriptionQueue: { add: vi.fn() },
+}));
+
+const mockValidateActiveTenant = vi.fn();
+vi.mock("./tenant-guard.js", () => ({
+  validateActiveTenant: (...args: unknown[]) =>
+    mockValidateActiveTenant(...args),
+}));
+
+const mockCheckRateLimit = vi.fn();
+vi.mock("@platform/redis", () => ({
+  checkRateLimit: (...args: unknown[]) => mockCheckRateLimit(...args),
+}));
+
+const mockAssertEgressAllowed = vi.fn();
+vi.mock("@platform/connector-sdk", async () => {
+  const actual = await vi.importActual<Record<string, unknown>>(
+    "@platform/connector-sdk",
+  );
+  return {
+    ...actual,
+    assertEgressAllowed: (...args: unknown[]) =>
+      mockAssertEgressAllowed(...args),
+  };
+});
+
+vi.mock("@platform/secrets", () => ({
+  decryptCredential: vi.fn().mockResolvedValue("plain-secret"),
+}));
+
+vi.mock("@platform/auth", () => ({
+  listUserIdsWithRole: vi.fn().mockResolvedValue(new Set(["admin-1"])),
+}));
+
+const updateSetCalls: Array<Record<string, unknown>> = [];
+let mockDeliveryRow: Record<string, unknown> | null = null;
+let mockSubRow: Record<string, unknown> | null = null;
+let mockServiceRow: Record<string, unknown> | null = null;
+let mockWorkItemRow: Record<string, unknown> | null = null;
+let mockRegisterRow: Record<string, unknown> | null = null;
+
+vi.mock("@platform/db", async () => {
+  const actual = await vi.importActual<Record<string, unknown>>("@platform/db");
+  const makeSelectChain = (table: unknown) => {
+    const chain = {
+      from: (t: unknown) => makeSelectChain(t),
+      where: () => makeSelectChain(table),
+      limit: () => {
+        if (table === actual["eventSubscriptionDeliveries"]) {
+          return Promise.resolve(mockDeliveryRow ? [mockDeliveryRow] : []);
+        }
+        if (table === actual["eventSubscriptions"]) {
+          return Promise.resolve(mockSubRow ? [mockSubRow] : []);
+        }
+        if (table === actual["registeredServices"]) {
+          return Promise.resolve(mockServiceRow ? [mockServiceRow] : []);
+        }
+        if (table === actual["entityInstances"]) {
+          return Promise.resolve(mockWorkItemRow ? [mockWorkItemRow] : []);
+        }
+        if (table === actual["outboundDataRegisterEntries"]) {
+          return Promise.resolve(mockRegisterRow ? [mockRegisterRow] : []);
+        }
+        return Promise.resolve([]);
+      },
+    };
+    return chain;
+  };
+
+  const tx = {
+    select: () => makeSelectChain(null),
+    insert: () => ({
+      values: () => ({
+        returning: () => Promise.resolve([{ id: "attempt-1" }]),
+        onConflictDoNothing: () => Promise.resolve(),
+      }),
+    }),
+    update: () => ({
+      set: (vals: Record<string, unknown>) => {
+        updateSetCalls.push(vals);
+        return {
+          where: () => ({
+            returning: () => Promise.resolve([{ id: "row-1" }]),
+          }),
+        };
+      },
+    }),
+  };
+
+  return {
+    ...actual,
+    withTenantContext: vi.fn(
+      (_tenantId: string, fn: (t: typeof tx) => Promise<unknown>) => fn(tx),
+    ),
+  };
+});
+
+await import("./event-subscription-worker.js");
+
+function makeJob(overrides: Partial<Job> = {}): Job {
+  return {
+    id: "job-1",
+    token: "tok-1",
+    attemptsMade: 0,
+    opts: { attempts: 12 },
+    data: {
+      tenantId: "tenant-1",
+      deliveryRowId: "del-row-1",
+      subscriptionId: "sub-1",
+      deliveryId: "del-1",
+    },
+    moveToDelayed: vi.fn(),
+    ...overrides,
+  } as unknown as Job;
+}
+
+describe("event-subscription-worker", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    updateSetCalls.length = 0;
+    mockEnv.EVENT_SUBSCRIPTIONS_ENABLED = true;
+    mockValidateActiveTenant.mockResolvedValue(true);
+    mockCheckRateLimit.mockResolvedValue({ allowed: true });
+    mockDeliveryRow = {
+      id: "del-row-1",
+      tenantId: "tenant-1",
+      subscriptionId: "sub-1",
+      deliveryId: "del-1",
+      eventType: "work_item.created",
+      workItemId: null,
+      sequence: 1,
+      occurredAt: new Date(),
+      data: { event: {} },
+      status: "queued",
+    };
+    mockSubRow = {
+      id: "sub-1",
+      tenantId: "tenant-1",
+      registeredServiceId: null,
+      url: "https://hooks.example.com/events",
+      secretCiphertext: "cipher-1",
+      previousSecretCiphertext: null,
+      previousSecretExpiresAt: null,
+      status: "active",
+    };
+    mockServiceRow = null;
+    mockWorkItemRow = null;
+    mockRegisterRow = null;
+  });
+
+  it("holds delivery when platform-wide switch EVENT_SUBSCRIPTIONS_ENABLED is false", async () => {
+    mockEnv.EVENT_SUBSCRIPTIONS_ENABLED = false;
+    await capturedProcessor!(makeJob());
+    expect(updateSetCalls).toContainEqual({ status: "held" });
+    expect(mockAssertEgressAllowed).not.toHaveBeenCalled();
+  });
+
+  it("holds delivery when subscription is disabled (kill switch)", async () => {
+    mockSubRow!["status"] = "disabled";
+    await capturedProcessor!(makeJob());
+    expect(updateSetCalls).toContainEqual({ status: "held" });
+    expect(mockAssertEgressAllowed).not.toHaveBeenCalled();
+  });
+
+  it("drops delivery and nulls data when service no longer reaches work item (C1)", async () => {
+    mockSubRow!["registeredServiceId"] = "svc-1";
+    mockDeliveryRow!["workItemId"] = "item-1";
+    mockServiceRow = {
+      id: "svc-1",
+      status: "active",
+      sourceSlug: "new-slug",
+    };
+    mockWorkItemRow = {
+      sourceSystem: "old-slug",
+      createdBy: "service:svc-1",
+    };
+
+    await capturedProcessor!(makeJob());
+    expect(updateSetCalls).toContainEqual({ status: "dropped", data: null });
+    expect(mockAssertEgressAllowed).not.toHaveBeenCalled();
+  });
+
+  it("records blocked outcome and fails attempt when assertEgressAllowed throws", async () => {
+    mockAssertEgressAllowed.mockRejectedValue(
+      new Error("Connector egress blocked"),
+    );
+
+    await expect(capturedProcessor!(makeJob())).rejects.toThrow(
+      /Connector egress blocked/,
+    );
+    expect(mockAssertEgressAllowed).toHaveBeenCalledWith(
+      "https://hooks.example.com/events",
+      { extraBlockedCidrs: ["203.0.113.0/24"] },
+    );
+    expect(mockMetricAdd).toHaveBeenCalledWith(1, {
+      path: "event_subscription",
+      outcome: "blocked",
+    });
+  });
+});

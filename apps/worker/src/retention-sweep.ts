@@ -22,6 +22,9 @@ export interface RetentionSweepResult {
   notificationRecipients: number;
   notifications: number;
   connectorDeliveryAttempts: number;
+  eventSubscriptionHeldExpired: number;
+  eventSubscriptionAttempts: number;
+  eventSubscriptionDeliveries: number;
   automationExecutions: number;
   deadLetterEvents: number;
   idempotencyKeys: number;
@@ -120,6 +123,9 @@ export async function sweepTenant(
     notificationRecipients: 0,
     notifications: 0,
     connectorDeliveryAttempts: 0,
+    eventSubscriptionHeldExpired: 0,
+    eventSubscriptionAttempts: 0,
+    eventSubscriptionDeliveries: 0,
     automationExecutions: 0,
     deadLetterEvents: 0,
     idempotencyKeys: 0,
@@ -162,6 +168,7 @@ export async function sweepTenant(
     (limit) => sql`DELETE FROM outbox_events WHERE id IN (
       SELECT id FROM outbox_events
       WHERE tenant_id = ${tenantId}
+        AND subscriptions_fanned_out_at IS NOT NULL
         AND (
           (delivered_at IS NOT NULL AND notified_delivered_at IS NOT NULL)
           OR (delivered_at IS NOT NULL
@@ -221,6 +228,47 @@ export async function sweepTenant(
       LIMIT ${limit}
     ) AND tenant_id = ${tenantId} RETURNING 1`,
     { table: "connector_delivery_attempts", class: "noise" },
+  );
+  // Event subscriptions (docs/specs/event-subscriptions.md R7, R9):
+  // 1) Expire held deliveries older than 7 days (mark dropped, null data);
+  //    also null data on any row older than 7 days.
+  // 2) Delete attempts & deliveries older than 30 days (policy.noiseDays).
+  result.eventSubscriptionHeldExpired = await drain(
+    tenantId,
+    withTenantContext,
+    (limit) => sql`UPDATE event_subscription_deliveries
+      SET status = CASE WHEN status = 'held' THEN 'dropped' ELSE status END,
+          data = NULL
+      WHERE id IN (
+        SELECT id FROM event_subscription_deliveries
+        WHERE tenant_id = ${tenantId}
+          AND (status = 'held' OR data IS NOT NULL)
+          AND occurred_at < now() - interval '7 days'
+        LIMIT ${limit}
+      ) AND tenant_id = ${tenantId} RETURNING 1`,
+    { table: "event_subscription_deliveries", class: "held_expired" },
+  );
+  result.eventSubscriptionAttempts = await drain(
+    tenantId,
+    withTenantContext,
+    (limit) => sql`DELETE FROM event_subscription_attempts WHERE id IN (
+      SELECT id FROM event_subscription_attempts
+      WHERE tenant_id = ${tenantId}
+        AND created_at < now() - make_interval(days => ${policy.noiseDays})
+      LIMIT ${limit}
+    ) AND tenant_id = ${tenantId} RETURNING 1`,
+    { table: "event_subscription_attempts", class: "noise" },
+  );
+  result.eventSubscriptionDeliveries = await drain(
+    tenantId,
+    withTenantContext,
+    (limit) => sql`DELETE FROM event_subscription_deliveries WHERE id IN (
+      SELECT id FROM event_subscription_deliveries
+      WHERE tenant_id = ${tenantId}
+        AND created_at < now() - make_interval(days => ${policy.noiseDays})
+      LIMIT ${limit}
+    ) AND tenant_id = ${tenantId} RETURNING 1`,
+    { table: "event_subscription_deliveries", class: "noise" },
   );
   // Each row keeps a copy of the triggering event, which mirrors record fields and can hold
   // personal data (ADR-001 MT-05, #1251). Nothing references these rows and a replay of an event

@@ -100,6 +100,13 @@ export const outboxEvents = pgTable(
     notifiedDeliveredAt: timestamp("notified_delivered_at", {
       withTimezone: true,
     }),
+    /**
+     * Independent fan-out marker for event subscriptions (docs/specs/event-subscriptions.md §I, R4).
+     * Kept separate from `deliveredAt` (automations) and `notifiedDeliveredAt` (notifications).
+     */
+    subscriptionsFannedOutAt: timestamp("subscriptions_fanned_out_at", {
+      withTimezone: true,
+    }),
   },
   (t) => ({
     undeliveredIdx: index("outbox_events_undelivered_idx").on(
@@ -110,6 +117,9 @@ export const outboxEvents = pgTable(
       t.notifiedDeliveredAt,
       t.createdAt,
     ),
+    subscriptionsUnfannedIdx: index("outbox_events_subscriptions_unfanned_idx")
+      .on(t.createdAt)
+      .where(sql`${t.subscriptionsFannedOutAt} IS NULL`),
     instanceIdx: index("outbox_events_instance_idx").on(
       t.tenantId,
       t.eventType,

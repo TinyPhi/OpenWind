@@ -167,3 +167,46 @@ describe("validateActionOutput", () => {
     }
   });
 });
+
+describe("signEventSubscriptionRequest & buildEventSubscriptionEnvelope", () => {
+  it("builds an envelope with subscriptionId and signs with one or two secrets (24h rotation)", async () => {
+    const {
+      buildEventSubscriptionEnvelope,
+      signEventSubscriptionRequest,
+      verifyOutboundSignature,
+      OUTBOUND_SIGNATURE_HEADER,
+      OUTBOUND_DELIVERY_ID_HEADER,
+    } = await import("./outbound-envelope.js");
+
+    const env = buildEventSubscriptionEnvelope({
+      deliveryId: "del-1",
+      eventType: "subscription.test",
+      tenantId: "ten-1",
+      subscriptionId: "sub-1",
+      data: { contractVersion: 1, sequence: 0 },
+      now: new Date("2026-12-31T00:00:00.000Z"),
+    });
+    expect(env.subscriptionId).toBe("sub-1");
+    expect(env.version).toBe(1);
+
+    const rawBody = JSON.stringify(env);
+    const headers = signEventSubscriptionRequest(
+      ["new-secret", "old-secret"],
+      rawBody,
+      "del-1",
+      1735603200,
+    );
+    expect(headers[OUTBOUND_DELIVERY_ID_HEADER]).toBe("del-1");
+    const sigHeader = headers[OUTBOUND_SIGNATURE_HEADER];
+    expect(sigHeader).toMatch(/^t=1735603200,v1=[0-9a-f]+,v1=[0-9a-f]+$/);
+    const parts = sigHeader!.split(",");
+    const sig1 = parts[1]!.slice(3);
+    const sig2 = parts[2]!.slice(3);
+    expect(
+      verifyOutboundSignature("new-secret", "del-1", rawBody, 1735603200, sig1),
+    ).toBe(true);
+    expect(
+      verifyOutboundSignature("old-secret", "del-1", rawBody, 1735603200, sig2),
+    ).toBe(true);
+  });
+});

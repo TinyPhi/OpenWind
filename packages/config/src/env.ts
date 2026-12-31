@@ -579,6 +579,18 @@ const EnvSchema = z
               .filter(Boolean)
           : [],
       ),
+    // Event subscriptions (#1237, docs/specs/event-subscriptions.md R7, R11):
+    // Platform-wide switch (off by default until launch — holds all deliveries).
+    EVENT_SUBSCRIPTIONS_ENABLED: z
+      .string()
+      .transform((v) => v === "true")
+      .prefault("false"),
+    // Per-subscription send rate limit (deliveries per minute).
+    EVENT_SUBSCRIPTION_SEND_RATE_LIMIT_PER_MIN: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .default(600),
     // ClamAV — virus scanning for uploaded files (2A platform services)
     CLAMAV_HOST: z.string().default("localhost"),
     CLAMAV_PORT: z.coerce.number().int().min(1).max(65535).default(3310),

@@ -122,6 +122,61 @@ export function signOutboundRequest(
   };
 }
 
+export const EVENT_SUBSCRIPTION_USER_AGENT = "OpenWind-Webhooks/1";
+export const MAX_EVENT_SUBSCRIPTION_ENVELOPE_BYTES = 65_536;
+
+export interface EventSubscriptionEnvelope {
+  version: number;
+  deliveryId: string;
+  eventType: string;
+  tenantId: string;
+  subscriptionId: string;
+  timestamp: string;
+  data: unknown;
+}
+
+export function buildEventSubscriptionEnvelope(params: {
+  deliveryId: string;
+  eventType: string;
+  tenantId: string;
+  subscriptionId: string;
+  data: unknown;
+  now?: Date;
+}): EventSubscriptionEnvelope {
+  return {
+    version: OUTBOUND_ENVELOPE_VERSION,
+    deliveryId: params.deliveryId,
+    eventType: params.eventType,
+    tenantId: params.tenantId,
+    subscriptionId: params.subscriptionId,
+    timestamp: (params.now ?? new Date()).toISOString(),
+    data: params.data,
+  };
+}
+
+/**
+ * Signs `rawBody` with one or two secrets (current + previous during 24 h rotation window)
+ * producing `X-OpenWind-Signature: t=<unix>,v1=<hex>[,v1=<hex>]` and `X-OpenWind-Delivery-Id`.
+ */
+export function signEventSubscriptionRequest(
+  secrets: readonly string[],
+  rawBody: string,
+  deliveryId: string,
+  timestampUnixSeconds: number = Math.floor(Date.now() / 1000),
+): Record<string, string> {
+  if (secrets.length === 0) {
+    throw new Error("At least one signing secret is required");
+  }
+  const v1Parts = secrets.map(
+    (s) =>
+      `v1=${signOutboundPayload(s, deliveryId, timestampUnixSeconds, rawBody)}`,
+  );
+  return {
+    [OUTBOUND_SIGNATURE_HEADER]: `t=${timestampUnixSeconds},${v1Parts.join(",")}`,
+    [OUTBOUND_DELIVERY_ID_HEADER]: deliveryId,
+  };
+}
+
 /**
  * Constant-time comparison helper — exported so any future consumer that
  * needs to verify one of these signatures (e.g. a test harness standing in

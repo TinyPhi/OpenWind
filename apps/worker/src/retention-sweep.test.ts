@@ -63,10 +63,22 @@ describe("sweepTenant extended tables", () => {
       "notification_recipients",
       "notifications",
       "connector_delivery_attempts",
+      "event_subscription_attempts",
+      "event_subscription_deliveries",
       "automation_executions",
       "dead_letter_events",
       "idempotency_keys",
     ]);
+  });
+
+  it("expires held event subscription deliveries older than 7 days", async () => {
+    await sweepTenant(TENANT, policy);
+    const expiryUpdate = executed.find((e) =>
+      e.text.startsWith("UPDATE event_subscription_deliveries"),
+    );
+    expect(expiryUpdate).toBeDefined();
+    expect(expiryUpdate?.text).toContain("status = CASE WHEN status = 'held'");
+    expect(expiryUpdate?.params).toContain(TENANT);
   });
 
   it("scopes every new delete to the tenant and the noise window", async () => {
