@@ -14,6 +14,7 @@ connectors that need to store credentials), #731 (its draft sets the Superset OA
 OpenBao"; with this ADR that is the per-deployment `superset` path — see OQ-5).
 **Supersedes:** —
 **Superseded by:** —
+**Amended by:** Amendment 1 (2026-12-31, Proposed), at the end of this document
 
 ---
 
@@ -470,3 +471,38 @@ The ADR was accepted after most of the plan had been built. State of each plan i
 **Still open, tracked:** the four deferred questions above (#1275, #1276, #1277, #1278); OQ-6 (unseal model and availability
 target) belongs to the operations repository; Decisions 5 and 5a (per-project network, address binding, secret
 ID lifetime) and the operations-repo changes listed under Consequences cannot be verified from this repository.
+
+---
+
+## Amendment 1 (2026-12-31): running production without OpenBao
+
+**Status:** Proposed. It records the owner decision of 2026-12-31
+([comment on #1797](https://github.com/TinyPhi/OpenWind/pull/1797#issuecomment-8234494671)).
+
+**Amends:** Decision 7. **Answers:** OQ-4 (tracked in #1275).
+
+### Context
+
+Users should be able to choose OpenBao or another secrets manager, such as Doppler, in config. Today they can use
+Doppler for settings, but Decision 7 still requires an OpenBao or Vault server in production, even if they save no
+connector or WhatsApp credentials.
+
+### Decision
+
+Someone who doesn't use connectors or WhatsApp can set `SECRETS_PROVIDER=none` and run production without OpenBao.
+OpenBao stays the default. With `none`, settings come from environment variables, which Doppler or a similar tool can
+fill.
+
+- Connector and WhatsApp credentials are never stored unencrypted. Saving or using one fails with an error.
+- OpenWind does not start with `none` if WhatsApp is turned on.
+- `local` and a static `OPENBAO_TOKEN` are still refused in production.
+
+### Consequences
+
+- There is one server less to run and back up.
+- Connectors that need a credential, all incoming connector webhooks and WhatsApp alerts don't work until OpenBao is set
+  up.
+- OpenWind does not check for credentials saved earlier. It starts and logs a warning. They stay encrypted, and work
+  again after switching back to OpenBao if its key was kept.
+
+Code: #1797, checked at `b6fe2565`.
