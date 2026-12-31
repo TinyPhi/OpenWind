@@ -392,8 +392,7 @@ export async function runSupersetErasureReconcile(): Promise<ReconcileSweepSumma
   const storedOff =
     mode === "cache-only" &&
     verified &&
-    selfcheck !== null &&
-    selfcheck.outcome === "ok" &&
+    selfcheck?.outcome === "ok" &&
     selfcheck.stage2 === false;
   // The stored check is unsigned Redis content, so it only says the close may be worth trying. The
   // close itself needs Superset's own answer, asked now (#1231): a planted value cannot make this

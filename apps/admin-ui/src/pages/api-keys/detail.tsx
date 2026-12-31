@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { createPortal } from "react-dom";
 import { useNavigate, useParams } from "react-router-dom";
@@ -411,7 +412,7 @@ export function ApiKeyApplicationDetail(): React.ReactElement {
             ? t(`${ACTION_COPY_KEY[confirmState.kind]}.busyLabel`)
             : t("apiKeys.working")
         }
-        busy={confirmState !== null && busyKeyId === confirmState.id}
+        busy={busyKeyId === confirmState?.id}
         onConfirm={() => void handleConfirm()}
         onCancel={() => setConfirmState(null)}
       />

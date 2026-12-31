@@ -1,4 +1,4 @@
-import React from "react";
+import type React from "react";
 import { describe, it, expect, vi, afterEach, type Mock } from "vitest";
 import {
   cleanup,

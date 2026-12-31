@@ -36,7 +36,7 @@ vi.mock("@platform/db", () => ({
       ...(args as Parameters<typeof mockWithTenantContext>),
     ),
   outboxEvents: "outbox_events_mock",
-  entityInstances: "entity_instances_mock",
+  entityInstances: { deletedAt: "deleted_at" },
   deadLetterEvents: "dead_letter_events_mock",
   isTenantActive: vi.fn().mockResolvedValue(true),
 }));
@@ -144,6 +144,42 @@ describe("slaBreacher processor", () => {
     await capturedProcessor!(BASE_JOB);
 
     expect(mockTxInsert).not.toHaveBeenCalled();
+  });
+
+  it("skips without writing when the ticket is archived", async () => {
+    mockTxSelectLimit.mockResolvedValueOnce([
+      {
+        currentState: "in_review",
+        entityTypeId: "etype-aaa",
+        deletedAt: new Date("2026-12-01T00:00:00Z"),
+      },
+    ]);
+    const { logger } = await import("@platform/logger");
+
+    await capturedProcessor!(BASE_JOB);
+
+    expect(mockTxSelect).toHaveBeenCalledWith(
+      expect.objectContaining({ deletedAt: "deleted_at" }),
+    );
+    expect(mockTxInsert).not.toHaveBeenCalled();
+    expect(logger.info).toHaveBeenCalledWith(
+      expect.objectContaining({ instanceId: "instance-222" }),
+      expect.stringContaining("archived"),
+    );
+  });
+
+  it("still writes the breach for a ticket that is not archived", async () => {
+    mockTxSelectLimit.mockResolvedValueOnce([
+      {
+        currentState: "in_review",
+        entityTypeId: "etype-aaa",
+        deletedAt: null,
+      },
+    ]);
+
+    await capturedProcessor!(BASE_JOB);
+
+    expect(mockTxInsert).toHaveBeenCalledOnce();
   });
 
   it("skips without writing when instance is not found", async () => {

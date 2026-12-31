@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
-import React, { lazy, Suspense } from "react";
+import type React from "react";
+import { lazy, Suspense } from "react";
 import { useSearchParams } from "react-router-dom";
 
 const TeamsPage = lazy(() =>

@@ -1,4 +1,4 @@
-import React from "react";
+import type React from "react";
 import { useTranslation } from "react-i18next";
 import { SENSITIVITY_LEVELS } from "@platform/line-items";
 import { LineItemsFieldBuilder } from "./line-items-field-builder.js";

@@ -3,6 +3,7 @@ import { db, outboxEvents, setOutboxSweeperRole } from "@platform/db";
 import { logger } from "@platform/logger";
 import { OUTBOUND_HANDOFF_EVENT } from "@platform/automation-engine";
 import { runWithTraceparent } from "@platform/telemetry";
+import { AUTOMATION_EVENT_TYPES } from "./outbox-event-types.js";
 import { automationQueue, notifyOutboundQueue } from "./queues.js";
 
 const BATCH_SIZE = 100;
@@ -18,9 +19,8 @@ async function tick(): Promise<void> {
       // app.tenant_id — see setOutboxSweeperRole's doc comment.
       await setOutboxSweeperRole(tx);
 
-      // Only claims outbox event types that are actually automation triggers —
-      // i.e. the exact literals in TriggerEventSchema's discriminated union
-      // (packages/automation-engine/src/event-schemas.ts). A positive allowlist,
+      // Only claims AUTOMATION_EVENT_TYPES (outbox-event-types.ts): the automation
+      // triggers and the outbound handoff. A positive allowlist,
       // not a negative denylist: a denylist means every *new* outbox event type
       // that isn't an automation trigger (workflow.sla_scheduled, system.error,
       // and any future Phase 3 connector/system event) is claimed by default and
@@ -55,7 +55,10 @@ async function tick(): Promise<void> {
         SELECT id, tenant_id, event_type, version, payload
         FROM outbox_events
         WHERE delivered_at IS NULL
-          AND event_type IN ('workflow.transitioned', 'workflow.sla_breached', 'entity.created', 'entity.assigned', 'entity.unassigned', 'entity.updated', 'entity.due_date_overdue', ${OUTBOUND_HANDOFF_EVENT})
+          AND event_type IN (${sql.join(
+            AUTOMATION_EVENT_TYPES.map((t) => sql`${t}`),
+            sql`, `,
+          )})
         ORDER BY created_at
         FOR UPDATE SKIP LOCKED
         LIMIT ${BATCH_SIZE}

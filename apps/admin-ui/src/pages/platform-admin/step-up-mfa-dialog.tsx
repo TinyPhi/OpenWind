@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import React from "react";
+import type React from "react";
 import { Dialog, DialogContent, DialogTitle, Button } from "@platform/ui";
 import { OtpVerification } from "./otp-verification.js";
 

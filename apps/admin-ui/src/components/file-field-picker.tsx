@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from "react";
+import type React from "react";
+import { useEffect, useState } from "react";
 import { fetchWithAuth, API_URL } from "../lib/api.js";
 import { useFileUpload } from "../hooks/use-file-upload.js";
 import {

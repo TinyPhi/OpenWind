@@ -31,8 +31,7 @@ export async function auditAccessChange(
   const { before, after } = input;
   if (
     before !== null &&
-    after !== null &&
-    before.level === after.level &&
+    before.level === after?.level &&
     before.tag === after.tag
   ) {
     return;
