@@ -5,7 +5,7 @@
  * Run in CI or WSL2: pnpm test:isolation
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import {
   db,
   withTenantContext,
@@ -236,15 +236,30 @@ describe("transition outcomes & service-permitted isolation (#1592 / #1607)", ()
 
     const eventsA = await withTenantContext(tenantA, (tx) =>
       tx
-        .select({ metadata: workflowEvents.metadata })
+        .select({
+          fromState: workflowEvents.fromState,
+          toState: workflowEvents.toState,
+          metadata: workflowEvents.metadata,
+        })
         .from(workflowEvents)
-        .where(eq(workflowEvents.instanceId, instA.id)),
+        .where(
+          and(
+            eq(workflowEvents.instanceId, instA.id),
+            eq(workflowEvents.tenantId, tenantA),
+          ),
+        ),
     );
-    expect(eventsA[0]?.metadata).toMatchObject({
-      type: "direct-set",
-      outcome: "approved",
-      deciding: true,
-    });
+    expect(eventsA).toContainEqual(
+      expect.objectContaining({
+        fromState: "open",
+        toState: "review",
+        metadata: expect.objectContaining({
+          type: "direct-set",
+          outcome: "approved",
+          deciding: true,
+        }),
+      }),
+    );
 
     const outboxA = await withTenantContext(tenantA, (tx) =>
       tx
