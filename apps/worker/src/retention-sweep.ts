@@ -6,6 +6,10 @@ import {
 import { env } from "@platform/config";
 import { retentionDeletedRowsTotal } from "@platform/telemetry";
 import type { RetentionPolicy } from "./retention-policy.js";
+import {
+  SWEPT_AUTOMATION_ONLY_TYPES,
+  SWEPT_NOTIFICATION_ONLY_TYPES,
+} from "./outbox-event-types.js";
 
 export type RetentionClass = "noise" | "comment" | "evidence";
 
@@ -36,6 +40,12 @@ const SAME_STATE_PREDICATES = {
   noise: sql`e.from_state = e.to_state AND e.metadata->>'type' IS NULL`,
   comment: sql`e.from_state = e.to_state AND e.metadata->>'type' = 'comment'`,
 };
+
+const typeList = (types: readonly string[]): ReturnType<typeof sql> =>
+  sql.join(
+    types.map((t) => sql`${t}`),
+    sql`, `,
+  );
 
 async function deleteBatch(
   tx: Tx,
@@ -143,13 +153,22 @@ export async function sweepTenant(
       ),
     { table: "workflow_events", class: "evidence" },
   );
+  // A row is done when every poller that claims its type has marked it. A type only one poller claims
+  // never gets the other marker, so that one marker is enough. Any other type (the schedulers' own
+  // rows, or one nobody claims) stays unless both markers are set: sla-breacher.ts still reads old `workflow.sla_scheduled` rows.
   result.outboxEvents = await drain(
     tenantId,
     withTenantContext,
     (limit) => sql`DELETE FROM outbox_events WHERE id IN (
       SELECT id FROM outbox_events
-      WHERE tenant_id = ${tenantId} AND delivered_at IS NOT NULL
-        AND notified_delivered_at IS NOT NULL
+      WHERE tenant_id = ${tenantId}
+        AND (
+          (delivered_at IS NOT NULL AND notified_delivered_at IS NOT NULL)
+          OR (delivered_at IS NOT NULL
+            AND event_type IN (${typeList(SWEPT_AUTOMATION_ONLY_TYPES)}))
+          OR (notified_delivered_at IS NOT NULL
+            AND event_type IN (${typeList(SWEPT_NOTIFICATION_ONLY_TYPES)}))
+        )
         AND created_at < now() - make_interval(days => ${policy.noiseDays})
       LIMIT ${limit}
     ) AND tenant_id = ${tenantId} RETURNING 1`,

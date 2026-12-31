@@ -20,6 +20,7 @@ import {
   workflowEvents,
   outboxEvents,
 } from "@platform/db";
+import { archiveEntity, restoreEntity } from "@platform/entity-engine";
 import { executeTransition } from "@platform/workflow-engine";
 
 type Processor = (job: { id: string; data: unknown }) => Promise<void>;
@@ -289,6 +290,44 @@ describe("an SLA job from an earlier stay (#1494)", () => {
 
     await captured.processor!(jobFrom(stay1!));
 
+    expect(await breaches(id)).toBe(1);
+  });
+});
+
+describe("an SLA job of an archived ticket (#1769)", () => {
+  const archive = (id: string) =>
+    withTenantContext(TENANT, (tx) => archiveEntity(tx, TENANT, id));
+  const restore = (id: string) =>
+    withTenantContext(TENANT, (tx) => restoreEntity(tx, TENANT, id));
+
+  it("raises a breach when the ticket was restored before the job fires", async () => {
+    const id = await newInstance();
+    await move(id, submitId);
+    const [stay] = await scheduledRows(id);
+
+    await archive(id);
+    await restore(id);
+    await captured.processor!(jobFrom(stay!));
+
+    expect(await breaches(id)).toBe(1);
+  });
+
+  it("raises none for that stay when the ticket is restored after the job fired, and one for the next stay", async () => {
+    const id = await newInstance();
+    await move(id, submitId);
+    const [stay] = await scheduledRows(id);
+
+    await archive(id);
+    await captured.processor!(jobFrom(stay!));
+    await restore(id);
+
+    expect(await breaches(id)).toBe(0);
+    // Restoring starts no new SLA clock; entering the state again does.
+    expect(await scheduledRows(id)).toHaveLength(1);
+    await move(id, backId);
+    await move(id, submitId);
+    const [, nextStay] = await scheduledRows(id);
+    await captured.processor!(jobFrom(nextStay!));
     expect(await breaches(id)).toBe(1);
   });
 });

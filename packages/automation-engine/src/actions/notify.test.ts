@@ -114,6 +114,67 @@ describe("executeNotifyAction", () => {
     );
   });
 
+  it("keeps the id of a rule's first notify action to a person what it was before repeats got their own", async () => {
+    await executeNotifyAction(
+      dbMock as never,
+      "t-1",
+      RULE_ID,
+      EXEC_ID,
+      EVENT,
+      { recipientId: "u-target" } as never,
+      "outbox-1",
+      0,
+    );
+    // sha256("t-1:rule-aaa:outbox-1:u-target"), shaped as a UUID. A retry that spans an upgrade must
+    // find the notification the first attempt saved.
+    expect((insertedRows[0]?.values as { id?: string })?.id).toBe(
+      "f90a3426-db53-4da5-87ea-ca7e2eb12088",
+    );
+  });
+
+  it("never gives a repeat the id of another recipient's first notification", async () => {
+    for (const [recipientId, repeatIndex] of [
+      ["x", 1],
+      ["x:1", 0],
+    ] as const) {
+      await executeNotifyAction(
+        dbMock as never,
+        "t-1",
+        RULE_ID,
+        EXEC_ID,
+        EVENT,
+        { recipientId } as never,
+        "outbox-1",
+        repeatIndex,
+      );
+    }
+    const ids = insertedRows
+      .filter((r) => r.table === "notifications_table")
+      .map((r) => (r.values as { id: string }).id);
+    expect(new Set(ids).size).toBe(2);
+  });
+
+  it("saves and hands out a second notify action to the same person on its own", async () => {
+    for (const repeatIndex of [0, 1]) {
+      await executeNotifyAction(
+        dbMock as never,
+        "t-1",
+        RULE_ID,
+        EXEC_ID,
+        EVENT,
+        { recipientId: "u-target" } as never,
+        "outbox-1",
+        repeatIndex,
+      );
+    }
+    const handedOut = handoffs().map(
+      (r) =>
+        (r.values as { payload: { notificationId: string } }).payload
+          .notificationId,
+    );
+    expect(new Set(handedOut).size).toBe(2);
+  });
+
   it("falls back to execId when no outboxEventId — same execId still stable", async () => {
     await executeNotifyAction(dbMock as never, "t-1", RULE_ID, EXEC_ID, EVENT, {
       recipientId: "u-target",

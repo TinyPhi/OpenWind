@@ -20,8 +20,8 @@ export async function requestOutboundHandoff(
     tenantId,
     eventType: OUTBOUND_HANDOFF_EVENT,
     payload: { notificationId, ...(traceparent && { traceparent }) },
-    // Not for the notification hub, the outbox's other consumer. Left unset, the
-    // row would never qualify for the retention sweep.
+    // Not for the notification hub, the outbox's other consumer, so its side is
+    // marked done from the start.
     notifiedDeliveredAt: new Date(),
   });
 }

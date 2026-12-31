@@ -53,6 +53,9 @@ const dbMock = {
 vi.mock("@platform/db", () => ({
   automationRules: {},
   automationExecutions: {},
+  notifications: "notifications_table",
+  notificationRecipients: "notification_recipients_table",
+  isOutboundNotificationsEnabled: () => Promise.resolve(false),
   workflows: {
     id: "id",
     tenantId: "tenant_id",
@@ -182,6 +185,92 @@ describe("executeAutomationRules", () => {
 
     // Each rule should trigger one db.transaction() call for its action loop
     expect(mockTransaction).toHaveBeenCalledOnce();
+  });
+
+  it("gives two notify actions to the same person their own notification, with the same ids on a retry", async () => {
+    mockSelect.mockResolvedValue([
+      {
+        ...NOTIFY_RULE,
+        actions: ["First", "Second"].map((title) => ({
+          type: "notify",
+          config: { recipientId: "u-1", payload: { title } },
+        })),
+      },
+    ]);
+    const saved: Array<{ id: string; title: string }> = [];
+    const insert = vi.spyOn(dbMock, "insert").mockImplementation(((
+      table: unknown,
+    ) => ({
+      values: (row: { id: string; title: string }) => {
+        if (table === "notifications_table") saved.push(row);
+        return {
+          returning: mockInsert,
+          onConflictDoNothing: () => Promise.resolve(),
+        };
+      },
+    })) as never);
+
+    const run = () =>
+      executeAutomationRules(
+        dbMock as never,
+        TENANT_ID,
+        BASE_EVENT,
+        0,
+        MOCK_REDIS as never,
+        "outbox-1",
+      );
+    await run();
+    await run();
+    insert.mockRestore();
+
+    expect(saved.map((n) => n.title)).toEqual([
+      "First",
+      "Second",
+      "First",
+      "Second",
+    ]);
+    const ids = saved.map((n) => n.id);
+    expect(ids[1]).not.toBe(ids[0]);
+    expect(ids.slice(2)).toEqual(ids.slice(0, 2));
+  });
+
+  it("does not change a notification's id because of the other actions in the rule", async () => {
+    const savedIds: string[] = [];
+    const insert = vi.spyOn(dbMock, "insert").mockImplementation(((
+      table: unknown,
+    ) => ({
+      values: (row: { id: string; title: string }) => {
+        if (table === "notifications_table" && row.title === "Same")
+          savedIds.push(row.id);
+        return {
+          returning: mockInsert,
+          onConflictDoNothing: () => Promise.resolve(),
+        };
+      },
+    })) as never);
+    const notify = (recipientId: string, title: string) => ({
+      type: "notify",
+      config: { recipientId, payload: { title } },
+    });
+
+    for (const actions of [
+      [notify("u-1", "Same")],
+      [notify("u-2", "Other"), notify("u-1", "Same")],
+    ]) {
+      mockSelect.mockResolvedValue([{ ...NOTIFY_RULE, actions }]);
+      await executeAutomationRules(
+        dbMock as never,
+        TENANT_ID,
+        BASE_EVENT,
+        0,
+        MOCK_REDIS as never,
+        "outbox-1",
+      );
+    }
+    insert.mockRestore();
+
+    expect(savedIds).toHaveLength(2);
+    expect(savedIds[1]).toBe(savedIds[0]);
   });
 
   it("skips rules whose conditions are not met", async () => {
