@@ -302,7 +302,7 @@ services:
       RUNNING_IN_DOCKER: "true"
       REDIS_URL: redis://redis:6379
       # Which Zitadel (local or external), its https:// URL when external, and whether to create
-      # demo users. Empty means the default: local, with demo users.
+      # demo users. Empty means the default: local, without demo users in production.
       ZITADEL_DEPLOYMENT: ${ZITADEL_DEPLOYMENT:-}
       ZITADEL_URL: ${ZITADEL_URL:-}
       BOOTSTRAP_DEMO_USERS: ${BOOTSTRAP_DEMO_USERS:-}

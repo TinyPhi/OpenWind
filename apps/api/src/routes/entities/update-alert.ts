@@ -12,6 +12,11 @@ import { factory } from "./factory.js";
 import { explicitAccessListUserIds } from "../../lib/entity-access.js";
 import { voidPendingAlertOutboxRows } from "../../lib/alert-outbox.js";
 import {
+  AlertJobRemovalTimeoutError,
+  awaitAlertJobRemoval,
+  rescheduleIfAlertJobRemoved,
+} from "../../lib/alert-job-removal.js";
+import {
   ticketAlertsQueue,
   ticketAlertJobId,
 } from "../../lib/ticket-alerts-queue.js";
@@ -39,7 +44,8 @@ export const updateAlertHandler = factory.createHandlers(
       );
     }
 
-    const result = await withTenantContext(tenantId, async (tx) => {
+    let removal: Promise<number> | undefined;
+    const edit = withTenantContext(tenantId, async (tx) => {
       const [existing] = await tx
         .select()
         .from(ticketAlerts)
@@ -122,8 +128,36 @@ export const updateAlertHandler = factory.createHandlers(
         payload: { alertId, fireAt: nextFireAt.toISOString() },
       });
 
+      // Cancel any already-enqueued job only now that ownership+status passed: doing this before
+      // the authorization check would let anyone who merely knows/guesses an alertId cancel its
+      // scheduled job via Redis. It has to happen before the commit. Once the new outbox row is
+      // visible the scheduler may poll it at any moment; its add() is ignored while the old job
+      // exists, and removing the job after that would leave the alert with no job at all.
+      // The price: Redis does not roll back. If the wait times out or the commit fails, the job can be
+      // gone while the row still says the old time; the catch below schedules it again.
+      removal = ticketAlertsQueue.remove(ticketAlertJobId(alertId));
+      await awaitAlertJobRemoval(removal);
+
       return { status: 200 as const, alert: updated };
     });
+
+    let result: Awaited<typeof edit>;
+    try {
+      result = await edit;
+    } catch (err) {
+      // Not awaited: with Redis down it settles only when Redis is back.
+      if (removal) void rescheduleIfAlertJobRemoved(removal, tenantId, alertId);
+      if (err instanceof AlertJobRemovalTimeoutError) {
+        return c.json(
+          {
+            error: "SERVICE_UNAVAILABLE",
+            message: "The reminder could not be changed. Try again shortly.",
+          },
+          503,
+        );
+      }
+      throw err;
+    }
 
     if (result.status === 404) {
       return c.json({ error: "NOT_FOUND", message: "Alert not found" }, 404);
@@ -143,15 +177,6 @@ export const updateAlertHandler = factory.createHandlers(
         409,
       );
     }
-
-    // Cancel any already-enqueued job only now that ownership+status passed
-    // — a no-op if the poller hasn't picked it up yet. Doing this before the
-    // authorization check would let anyone who merely knows/guesses an
-    // alertId cancel its scheduled job via Redis, without passing any of the
-    // above tenant/ownership checks. The fire-time worker's status='pending'
-    // guard (§R5) makes this best-effort, not load-bearing, but removing it
-    // keeps a stray job from sitting in Redis until it fires.
-    await ticketAlertsQueue.remove(ticketAlertJobId(alertId));
 
     return c.json({ data: result.alert });
   },

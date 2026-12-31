@@ -8,7 +8,11 @@
  * development), not assumed from older docs/training data.
  */
 
-import { CronExpressionParser } from "cron-parser";
+import {
+  CronExpressionParser,
+  type CronExpression,
+  type CronExpressionOptions,
+} from "cron-parser";
 import { toString as cronToHuman } from "cronstrue";
 
 export class InvalidCronExpressionError extends Error {
@@ -36,6 +40,17 @@ function trimSpaces(text: string): string {
   while (start < end && text[start] === " ") start++;
   while (end > start && text[end - 1] === " ") end--;
   return text.slice(start, end);
+}
+
+/**
+ * Every parse goes through here. cron-parser 5.12 refuses text over 1024 characters, padding included,
+ * so an expression the constraint accepts (it trims first) would otherwise fail on its spaces alone.
+ */
+function parseCron(
+  cronExpr: string,
+  options?: CronExpressionOptions,
+): CronExpression {
+  return CronExpressionParser.parse(trimSpaces(cronExpr), options);
 }
 
 /**
@@ -70,7 +85,7 @@ export function validateCronExpr(cronExpr: string): void {
     );
   }
   try {
-    CronExpressionParser.parse(cronExpr);
+    parseCron(cronExpr);
   } catch (err) {
     throw new InvalidCronExpressionError(cronExpr, err);
   }
@@ -120,7 +135,7 @@ export function minimumFireGapMs(
 ): number | null {
   let interval;
   try {
-    interval = CronExpressionParser.parse(cronExpr, {
+    interval = parseCron(cronExpr, {
       currentDate: from,
       tz: timezone,
     });
@@ -194,7 +209,7 @@ export function computeNextFireAt(
   from: Date = new Date(),
 ): Date {
   try {
-    const interval = CronExpressionParser.parse(cronExpr, {
+    const interval = parseCron(cronExpr, {
       currentDate: from,
       tz: timezone,
     });
@@ -215,7 +230,7 @@ export function computePreviousFireAt(
   from: Date = new Date(),
 ): Date {
   try {
-    const interval = CronExpressionParser.parse(cronExpr, {
+    const interval = parseCron(cronExpr, {
       // +1 s so a fire exactly at `from` counts as the previous one.
       currentDate: new Date(from.getTime() + 1000),
       tz: timezone,
@@ -294,7 +309,7 @@ export function getNextFires(
   // Parsed afresh for every entry because the start moves each step; one parsed
   // `.next()` loop would list every slot and quietly undo the thinning.
   for (; listed < count; listed++) {
-    const next = CronExpressionParser.parse(cronExpr, {
+    const next = parseCron(cronExpr, {
       currentDate: from,
       tz: timezone,
     }).next();

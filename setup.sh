@@ -4,7 +4,7 @@
 # PAT, then runs the OpenWind bootstrap — all in one shot.
 #
 # To use a Zitadel that already runs elsewhere (for example Zitadel Cloud), set these in the
-# environment or in the local env file (the environment wins). No Zitadel container is started then:
+# environment or in the env file of this checkout (the environment wins). No Zitadel container is started then:
 #   ZITADEL_DEPLOYMENT=external
 #   ZITADEL_URL=https://<your instance>
 #   ZITADEL_SETUP_PAT=<service user token>   first run only
@@ -30,13 +30,12 @@ fail()   { echo -e "\n  ${Y}[!] $1${R}\n"; exit 1; }
 
 # ── Which Zitadel: the local one (default) or an existing external one ────────
 # Checked before anything else, so a wrong value stops with nothing created or started.
-stop_setup() { echo -e "\n  [!] $1\n" >&2; exit 1; }
 
 # A setting from the environment, else from .env.local; empty counts as unset.
 read_setting() {
   local value="${!1:-}"
-  if [[ -z "$value" && -f "$OW_DIR/.env.local" ]]; then
-    value="$(sed -n "s/^$1=//p" "$OW_DIR/.env.local" | tail -n 1)"
+  if [[ -z "$value" && -f ".env.local" ]]; then
+    value="$(sed -n "s/^$1=//p" ".env.local" | tail -n 1)"
   fi
   value="$(printf '%s' "$value" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
   case "$value" in
@@ -52,11 +51,11 @@ ZITADEL_MODE="${DEPLOYMENT_SETTING:-local}"
 case "$ZITADEL_MODE" in
   local) DEMO_USERS="${DEMO_USERS_SETTING:-true}" ;;
   external) DEMO_USERS="${DEMO_USERS_SETTING:-false}" ;;
-  *) stop_setup "ZITADEL_DEPLOYMENT must be 'local' or 'external' (empty means local)." ;;
+  *) fail "ZITADEL_DEPLOYMENT must be 'local' or 'external' (empty means local)." ;;
 esac
 case "$DEMO_USERS" in
   true | false) ;;
-  *) stop_setup "BOOTSTRAP_DEMO_USERS must be 'true' or 'false'." ;;
+  *) fail "BOOTSTRAP_DEMO_USERS must be 'true' or 'false'." ;;
 esac
 
 # Passed to the bootstrap container only when set, so a value from the environment reaches it and
@@ -75,9 +74,9 @@ if [[ "$ZITADEL_MODE" == "external" ]]; then
   EXTERNAL_URL="$(read_setting ZITADEL_URL)"
   EXTERNAL_URL_PATTERN='^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?/?$'
   [[ -n "$EXTERNAL_URL" ]] \
-    || stop_setup "ZITADEL_DEPLOYMENT=external needs ZITADEL_URL, the https:// address of your Zitadel."
+    || fail "ZITADEL_DEPLOYMENT=external needs ZITADEL_URL, the https:// address of your Zitadel."
   [[ "$EXTERNAL_URL" =~ $EXTERNAL_URL_PATTERN ]] \
-    || stop_setup "ZITADEL_URL must be an https:// address with a host and no path, for example https://my-instance.zitadel.cloud"
+    || fail "ZITADEL_URL must be an https:// address with a host and no path, for example https://my-instance.zitadel.cloud"
   # Exported because docker-compose.yml builds the backend's Zitadel endpoints from it.
   export ZITADEL_URL="${EXTERNAL_URL%/}"
   BOOTSTRAP_ENV+=(-e ZITADEL_URL)
@@ -88,10 +87,52 @@ if [[ "$ZITADEL_MODE" == "external" ]]; then
     export ZITADEL_SETUP_PAT="$SETUP_PAT"
     BOOTSTRAP_ENV+=(-e ZITADEL_SETUP_PAT)
   elif [[ -z "$(ZITADEL_KEY_JSON='' read_setting ZITADEL_KEY_JSON)" ]]; then
-    stop_setup "The first run against an external Zitadel needs ZITADEL_SETUP_PAT, a service user's token."
+    fail "The first run against an external Zitadel needs ZITADEL_SETUP_PAT, a service user's token."
   fi
   SETUP_PAT=""
 fi
+
+# ── The Zitadel address for Compose ──────────────────────────────────────────
+# Compose fills ${ZITADEL_URL} in docker-compose.yml from the shell or .env, never from the env file the containers
+# read. Without this, a later `docker compose up` would point the backend at the local Zitadel.
+SAVED_LINE="# before external setup: "
+
+save_compose_url() {
+  local keep=""
+  grep -q "^${SAVED_LINE}ZITADEL_URL=" .env 2>/dev/null && keep="1"
+  [[ -f .env ]] || touch .env
+  awk -v url="$ZITADEL_URL" -v saved="$SAVED_LINE" -v keep="$keep" '
+    /^ZITADEL_URL=/ {
+      if (!keep) { print saved $0; found = 1 }
+      if (!done) { print "ZITADEL_URL=" url; done = 1 }
+      next
+    }
+    { print }
+    END {
+      if (!keep && !found) print saved "ZITADEL_URL="
+      if (!done) print "ZITADEL_URL=" url
+    }' .env > .env.setup-tmp
+  cat .env.setup-tmp > .env
+  rm -f .env.setup-tmp
+}
+
+restore_compose_url() {
+  grep -q "^${SAVED_LINE}ZITADEL_URL=" .env 2>/dev/null || return 0
+  local external
+  external="$(sed -n 's/^ZITADEL_URL=//p' .env | head -n 1 | tr -d '\r')"
+  awk -v saved="$SAVED_LINE" '
+    /^ZITADEL_URL=/ { next }
+    index($0, saved "ZITADEL_URL=") == 1 { print substr($0, length(saved) + 1); next }
+    { print }' .env > .env.setup-tmp
+  cat .env.setup-tmp > .env
+  rm -f .env.setup-tmp
+  info "ZITADEL_URL in .env is back to its value from before the external setup"
+  # Compose prefers the shell to .env, so a value left from the external setup would still win.
+  if [[ -n "$external" && "${ZITADEL_URL:-}" =~ ^"$external"/?$ ]]; then
+    unset ZITADEL_URL
+    echo "  [!] This terminal still has ZITADEL_URL set to $external. Run: unset ZITADEL_URL"
+  fi
+}
 
 # ── Compose project isolation ───────────────────────────────────────────────
 # Docker volumes/networks are named "{project}_{resource}" — a GLOBAL engine
@@ -173,6 +214,10 @@ echo "  ============================================="
 echo "   OpenWind Setup"
 echo "  ============================================="
 echo ""
+
+if [[ ! -f ".env.local" ]]; then
+  [[ -f ".env.example" ]] && cp ".env.example" ".env.local" || touch ".env.local"
+fi
 
 if [[ "$ZITADEL_MODE" == "external" ]]; then
   banner "Step 1/4  Using the existing Zitadel at $ZITADEL_URL"
@@ -314,10 +359,6 @@ banner "Step 2/4  Starting Zitadel and generating bootstrap PAT"
 info "(First boot takes 60-90s while Zitadel initialises)"
 echo ""
 
-if [[ ! -f ".env.local" ]]; then
-  [[ -f ".env.example" ]] && cp ".env.example" ".env.local" || touch ".env.local"
-fi
-
 # Saved before Zitadel starts, because its volume only works with these values: a run that fails
 # after this point can simply be repeated.
 if ! grep -q "^ZITADEL_MASTERKEY=" ".env.local" 2>/dev/null; then
@@ -369,15 +410,18 @@ else
 fi
 echo ""
 
-if [[ ! -f ".env.local" ]]; then
-  [[ -f ".env.example" ]] && cp ".env.example" ".env.local" || touch ".env.local"
-fi
-
 docker compose up -d postgres pgbouncer redis \
   || fail "Failed to start infrastructure containers"
 
 docker compose --profile bootstrap run --build "${BOOTSTRAP_ENV[@]}" --rm bootstrap \
   || fail "Bootstrap failed — check the output above"
+
+if [[ "$ZITADEL_MODE" == "external" ]]; then
+  save_compose_url
+  ok "Saved ZITADEL_URL in .env, where docker compose reads it"
+else
+  restore_compose_url
+fi
 
 # Clear PAT — bootstrap has converted it to key JSON in .env.local
 PAT=""
@@ -415,11 +459,11 @@ else
 fi
 echo ""
 if [[ "$ZITADEL_MODE" == "external" ]]; then
-  echo "   Before running 'docker compose ...' yourself, set ZITADEL_URL=$ZITADEL_URL"
-  echo "   in .env or in the shell: the backend's Zitadel address comes from there,"
-  echo "   not from .env.local."
+  echo "   ZITADEL_URL is saved in .env, so 'docker compose ...' keeps using your Zitadel."
+  echo "   Git tracks that file: do not commit this change."
   if grep -q "^ZITADEL_SETUP_PAT=." ".env.local" 2>/dev/null; then
-    echo "   Remove ZITADEL_SETUP_PAT from .env.local: it was only needed for this run."
+    echo "   ZITADEL_SETUP_PAT is still in .env.local, because setup could not save a key."
+    echo "   Remove it yourself: it can change everything its service user can."
   fi
   echo ""
 fi

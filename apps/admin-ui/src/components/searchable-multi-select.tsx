@@ -1,4 +1,5 @@
-import React, { useRef, useState } from "react";
+import type React from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useOutsideClick } from "../hooks/use-outside-click.js";
 

@@ -33,6 +33,12 @@ deleted case history by age alone.
    | comment                                                      | `RETENTION_COMMENT_DAYS` 365   | `retention_comment_days`  |
    | evidence                                                     | `RETENTION_EVIDENCE_DAYS` 2555 | `retention_evidence_days` |
 
+   An outbox row counts as delivered when every poller that claims its event type has marked it
+   (`delivered_at` for automations and outbound sends, `notified_delivered_at` for notifications; the lists are in
+   `apps/worker/src/outbox-event-types.ts`). A row with both markers always counts. Rows of
+   other types normally never get both, so they are kept: the schedulers' own rows, and the two due date events,
+   because a later job still looks for them.
+
    Bounds: noise 7–3650, comment 30–3650, evidence 365–7300. **The comment and evidence defaults are
    placeholders for the owner and counsel to confirm.**
 

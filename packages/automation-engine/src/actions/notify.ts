@@ -94,15 +94,22 @@ export async function validateNotifyLink(
 // job (the queue uses it as the jobId). execId is only used as a fallback
 // for direct callers (isolation tests, one-off engine calls) where no
 // stable outbox-backed ID exists and retries don't occur (#228).
+// repeatIndex keeps several notify actions of one rule to the same person
+// apart: 0 for the first, 1 for the second. It is left out for the first, so
+// those ids stay what they were before it was added.
 function deriveNotificationId(
   tenantId: string,
   ruleId: string,
   jobEventId: string,
   recipientId: string,
+  repeatIndex: number,
 ): string {
-  const hash = createHash("sha256")
-    .update([tenantId, ruleId, jobEventId, recipientId].join(":"))
-    .digest("hex");
+  const parts = [tenantId, ruleId, jobEventId, recipientId];
+  // A repeat is hashed as JSON: quoted parts cannot run into each other, and the leading "[" keeps it
+  // apart from every first notification, whatever characters a recipient id has.
+  const source =
+    repeatIndex > 0 ? JSON.stringify([...parts, repeatIndex]) : parts.join(":");
+  const hash = createHash("sha256").update(source).digest("hex");
   return [
     hash.slice(0, 8),
     hash.slice(8, 12),
@@ -121,6 +128,7 @@ export async function executeNotifyAction(
   _event: TriggerEvent,
   config: NotifyConfig,
   outboxEventId?: string,
+  repeatIndex = 0,
 ): Promise<void> {
   const recipientId = config.recipientId;
   if (!recipientId) {
@@ -149,6 +157,7 @@ export async function executeNotifyAction(
     ruleId,
     outboxEventId ?? execId,
     recipientId,
+    repeatIndex,
   );
 
   await db

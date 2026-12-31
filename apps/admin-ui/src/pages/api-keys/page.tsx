@@ -1,4 +1,5 @@
-import React, { useState, lazy, Suspense } from "react";
+import type React from "react";
+import { useState, lazy, Suspense } from "react";
 import { Button } from "@platform/ui";
 import { useTranslation } from "react-i18next";
 import { ApiKeys } from "./index.js";

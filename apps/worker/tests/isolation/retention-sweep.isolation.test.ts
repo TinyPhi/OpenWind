@@ -23,6 +23,7 @@ import {
   idempotencyKeys,
   automationRules,
   automationExecutions,
+  outboxEvents,
 } from "@platform/db";
 
 vi.mock("../../src/queues.js", () => ({ connection: {} }));
@@ -441,6 +442,69 @@ describe("retention sweep as app_user", () => {
       await db
         .delete(automationRules)
         .where(eq(automationRules.tenantId, fresh));
+      await db.delete(tenants).where(eq(tenants.id, fresh));
+    }
+  });
+
+  it("deletes an old outbox row once the pollers that claim its type are done with it, and keeps the rest", async () => {
+    const fresh = "eeeeeeee-0950-4000-e000-000000000006";
+    await db
+      .insert(tenants)
+      .values({
+        id: fresh,
+        name: "retention-outbox",
+        slug: `retention-outbox-${Date.now()}`,
+      })
+      .onConflictDoNothing();
+    try {
+      const done = daysAgo(100);
+      const row = (
+        eventType: string,
+        marks: { deliveredAt?: Date; notifiedDeliveredAt?: Date },
+        createdAt = daysAgo(100),
+      ) => ({ tenantId: fresh, eventType, payload: {}, createdAt, ...marks });
+      await db.insert(outboxEvents).values([
+        // Swept: nothing is waiting for these.
+        row("entity.created", { deliveredAt: done }),
+        row("comment.created", { notifiedDeliveredAt: done }),
+        row("entity.updated", { deliveredAt: done, notifiedDeliveredAt: done }),
+        row("notification.outbound_requested", { deliveredAt: done }),
+        // Kept: a poller still has to claim it.
+        row("entity.created", {}),
+        row("comment.replied", {}),
+        row("notification.outbound_requested", { notifiedDeliveredAt: done }),
+        row("entity.assigned", { deliveredAt: done }),
+        row("workflow.transitioned", { notifiedDeliveredAt: done }),
+        // Kept: a later job still reads it, or nobody here knows the type.
+        row("entity.due_date_overdue", { deliveredAt: done }),
+        row("entity.due_date_approaching", { notifiedDeliveredAt: done }),
+        row("workflow.sla_scheduled", { deliveredAt: done }),
+        row("some.future_event", { deliveredAt: done }),
+        // Kept: inside the window.
+        row("entity.created", { deliveredAt: done }, daysAgo(10)),
+      ]);
+
+      const result = await sweepTenant(fresh, resolveRetentionPolicy({}));
+
+      expect(result.outboxEvents).toBe(4);
+      const left = await db
+        .select({ eventType: outboxEvents.eventType })
+        .from(outboxEvents)
+        .where(eq(outboxEvents.tenantId, fresh));
+      expect(left.map((r) => r.eventType).sort()).toEqual([
+        "comment.replied",
+        "entity.assigned",
+        "entity.created",
+        "entity.created",
+        "entity.due_date_approaching",
+        "entity.due_date_overdue",
+        "notification.outbound_requested",
+        "some.future_event",
+        "workflow.sla_scheduled",
+        "workflow.transitioned",
+      ]);
+    } finally {
+      await db.delete(outboxEvents).where(eq(outboxEvents.tenantId, fresh));
       await db.delete(tenants).where(eq(tenants.id, fresh));
     }
   });

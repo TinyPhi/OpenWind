@@ -2,8 +2,8 @@
  * SLA Breacher — BullMQ worker that fires when a delayed SLA job becomes due.
  *
  * Guard: before writing the breach event it checks that the entity instance is
- * still in the expected state.  If the instance has already transitioned away,
- * the job is a no-op.  This handles the race where the transition and the job
+ * not archived and still in the expected state.  If it is archived or has already
+ * transitioned away, the job is a no-op.  This handles the race where the transition and the job
  * fire concurrently — the engine's cancelPendingSlaTimers only covers jobs that
  * haven't been enqueued yet.
  *
@@ -80,6 +80,7 @@ export const slaBreacher = new Worker<SlaJobData>(
         .select({
           currentState: entityInstances.currentState,
           entityTypeId: entityInstances.entityTypeId,
+          deletedAt: entityInstances.deletedAt,
         })
         .from(entityInstances)
         .where(
@@ -94,6 +95,17 @@ export const slaBreacher = new Worker<SlaJobData>(
         logger.info(
           { tenantId, instanceId, stateName, outboxEventId },
           "SLA breach: instance not found — skipping",
+        );
+        return;
+      }
+
+      // An archived ticket raises no breach, as with due dates. This job is then used up and restoring
+      // the ticket does not schedule a new one: its next SLA clock starts when it next enters a state
+      // with an SLA. A ticket restored before the job fires is not affected.
+      if (instance.deletedAt) {
+        logger.info(
+          { tenantId, instanceId, stateName, outboxEventId },
+          "SLA breach: ticket is archived — skipping; if it is restored, no breach is raised for this stay",
         );
         return;
       }

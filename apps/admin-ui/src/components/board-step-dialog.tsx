@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from "react";
+import type React from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { NextStepDialog } from "./next-step-dialog.js";
 import type { FieldInputField } from "./field-input.js";

@@ -26,10 +26,13 @@ vi.mock("@platform/db", () => ({
 }));
 
 vi.mock("drizzle-orm", () => ({
-  sql: (strings: TemplateStringsArray, ...values: unknown[]) => ({
-    _sql: strings,
-    _values: values,
-  }),
+  sql: Object.assign(
+    (strings: TemplateStringsArray, ...values: unknown[]) => ({
+      _sql: strings,
+      _values: values,
+    }),
+    { join: (parts: unknown[]) => parts },
+  ),
   inArray: vi.fn((col: unknown, vals: unknown) => ({ col, vals })),
 }));
 
@@ -111,6 +114,28 @@ describe("outbox poller tick", () => {
       { jobId: "n-1" },
     );
     expect(mockAdd).not.toHaveBeenCalled();
+  });
+
+  it("claims the automation triggers and the outbound handoff, and nothing else", async () => {
+    mockExecute.mockResolvedValue([]);
+
+    startOutboxPoller(50);
+    await new Promise((r) => setTimeout(r, 100));
+    await stopOutboxPoller();
+
+    const query = mockExecute.mock.calls[0]?.[0] as {
+      _values: [Array<{ _values: string[] }>, number];
+    };
+    expect(query._values[0].flatMap((part) => part._values)).toEqual([
+      "workflow.transitioned",
+      "workflow.sla_breached",
+      "entity.created",
+      "entity.assigned",
+      "entity.unassigned",
+      "entity.updated",
+      "entity.due_date_overdue",
+      "notification.outbound_requested",
+    ]);
   });
 
   it("enqueues undelivered rows and marks them delivered", async () => {

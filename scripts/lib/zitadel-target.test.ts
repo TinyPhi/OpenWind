@@ -137,6 +137,22 @@ describe("resolveZitadelTarget: switches", () => {
     );
   });
 
+  it("creates no demo users in production unless asked", () => {
+    const production = { NODE_ENV: "production" };
+    assert.equal(resolveZitadelTarget(production, true).demoUsers, false);
+    assert.equal(
+      resolveZitadelTarget(
+        { ...production, BOOTSTRAP_DEMO_USERS: "true" },
+        true,
+      ).demoUsers,
+      true,
+    );
+    assert.equal(
+      resolveZitadelTarget({ NODE_ENV: "development" }, true).demoUsers,
+      true,
+    );
+  });
+
   it("refuses unknown values", () => {
     assert.throws(
       () => resolveZitadelTarget({ ZITADEL_DEPLOYMENT: "cloud" }, false),

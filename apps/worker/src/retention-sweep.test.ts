@@ -30,6 +30,9 @@ vi.mock("@platform/config", () => ({
 vi.mock("@platform/telemetry", () => ({
   retentionDeletedRowsTotal: { add: vi.fn() },
 }));
+vi.mock("@platform/automation-engine", () => ({
+  OUTBOUND_HANDOFF_EVENT: "notification.outbound_requested",
+}));
 
 const { sweepTenant } = await import("./retention-sweep.js");
 
@@ -79,6 +82,52 @@ describe("sweepTenant extended tables", () => {
       expect(e.text).toMatch(/tenant_id = \$\d+/);
       expect(e.params).toContain(TENANT);
       expect(e.params).toContain(90);
+    }
+  });
+
+  it("deletes an outbox row on one marker only for the types a single poller claims", async () => {
+    await sweepTenant(TENANT, policy);
+    const outbox = executed.find((e) =>
+      e.text.startsWith("DELETE FROM outbox_events"),
+    );
+    // The query with its bound values written in, one space between words.
+    const text = (outbox?.text ?? "")
+      .replace(/\$(\d+)/g, (_m, n: string) =>
+        String(outbox?.params[Number(n) - 1]),
+      )
+      .replace(/\s+/g, " ");
+
+    expect(text).toContain(
+      "(delivered_at IS NOT NULL AND notified_delivered_at IS NOT NULL)",
+    );
+    expect(text).toContain(
+      "OR (delivered_at IS NOT NULL AND event_type IN (entity.created, notification.outbound_requested))",
+    );
+    expect(text).toContain(
+      "OR (notified_delivered_at IS NOT NULL AND event_type IN (" +
+        [
+          "comment.mentioned",
+          "comment.mention_access_granted",
+          "comment.replied",
+          "access.granted",
+          "access.revoked",
+          "access.updated",
+          "system.error",
+          "comment.created",
+          "access_request.created",
+          "access_request.updated",
+          "ticket.severity_changed",
+        ].join(", ") +
+        "))",
+    );
+    // Both pollers claim it, so one marker is not enough; the others are read again later.
+    for (const kept of [
+      "workflow.transitioned",
+      "entity.due_date_overdue",
+      "entity.due_date_approaching",
+      "workflow.sla_scheduled",
+    ]) {
+      expect(text).not.toContain(kept);
     }
   });
 
