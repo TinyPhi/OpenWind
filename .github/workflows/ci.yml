@@ -39,8 +39,8 @@ jobs:
       images: ${{ steps.filter.outputs.images }}
       observability: ${{ steps.filter.outputs.observability }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: dorny/paths-filter@v3
+      - uses: actions/checkout@v7
+      - uses: dorny/paths-filter@v4
         id: filter
         with:
           filters: |
@@ -82,13 +82,13 @@ jobs:
     timeout-minutes: 10
     if: github.event_name == 'pull_request'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # commitlint reads the PR's commits
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
@@ -109,13 +109,13 @@ jobs:
     timeout-minutes: 15
     if: github.event_name != 'schedule'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # the turbo affected-filter resolves origin/<base> and HEAD^1
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
@@ -126,7 +126,7 @@ jobs:
       # Lint, typecheck and build results from earlier runs. Not in the test job: a replayed test
       # result could hide a failure that its listed inputs do not cover.
       - name: Restore the Turborepo cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .turbo/cache
           key: turbo-${{ runner.os }}-${{ github.job }}-${{ github.sha }}
@@ -155,13 +155,13 @@ jobs:
     timeout-minutes: 15
     if: github.event_name != 'schedule'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # the turbo affected-filter resolves origin/<base> and HEAD^1
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
@@ -172,7 +172,7 @@ jobs:
       # Lint, typecheck and build results from earlier runs. Not in the test job: a replayed test
       # result could hide a failure that its listed inputs do not cover.
       - name: Restore the Turborepo cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .turbo/cache
           key: turbo-${{ runner.os }}-${{ github.job }}-${{ github.sha }}
@@ -225,7 +225,7 @@ jobs:
       github.event_name != 'schedule' &&
       (needs.changes.result == 'failure' || needs.changes.outputs.observability == 'true')
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Validate Prometheus Alert Rules
         run: docker run --rm -v "${{ github.workspace }}/docker/observability:/obs" --entrypoint promtool prom/prometheus:v2.53.0 check rules /obs/alert.rules.yml
@@ -296,13 +296,13 @@ jobs:
       APP_URL: https://platform.example.com
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # needed to resolve HEAD^1 / origin/<base> for the turbo affected-filter
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
@@ -342,7 +342,7 @@ jobs:
         run: pnpm exec turbo run test --filter="$TURBO_FILTER" -- --shard=${{ matrix.shard }}/3 --passWithNoTests
 
       - name: Upload coverage
-        uses: codecov/codecov-action@v4
+        uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
@@ -366,7 +366,7 @@ jobs:
        needs.changes.result == 'failure' || needs.changes.outputs.code == 'true')
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Run CodeQL analysis
         uses: github/codeql-action/init@v4
@@ -389,11 +389,11 @@ jobs:
     # stays red until a pin lands). `always()`: `changes` skips itself on schedule.
     if: always()
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
 
@@ -429,15 +429,15 @@ jobs:
         app: [api, worker, admin-ui]
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
         with:
           driver: docker # uses runner's local daemon — no Docker Hub pull needed
 
       - name: Build ${{ matrix.app }}
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: apps/${{ matrix.app }}/Dockerfile
@@ -455,7 +455,7 @@ jobs:
       github.event.pull_request.draft != true &&
       (github.event_name == 'push' || needs.changes.result == 'failure' || needs.changes.outputs.superset == 'true')
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build the Superset image
         run: docker build -f docker/superset/Dockerfile -t openwind-superset:ci .
       - name: Run the guard against real Superset
@@ -493,7 +493,7 @@ jobs:
           --health-cmd "redis-cli ping"
           --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build the Superset image
         run: docker build -f docker/superset/Dockerfile -t openwind-superset:ci .
       - name: Build Superset's schema, then run the erasure tests against it
@@ -530,7 +530,7 @@ jobs:
       github.event.pull_request.draft != true &&
       (github.event.schedule == '0 3 * * *' || needs.changes.result == 'failure' || needs.changes.outputs.images == 'true')
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Builds the default `runtime` target, the image servers run (#1016, #1033). A broken COPY,
       # a missing file or a wrong user fails here instead of at a production deploy.
       - name: Build the api and worker runtime images
