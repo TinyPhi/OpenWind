@@ -53,6 +53,7 @@ export interface ComposeService {
 export interface ComposeConfig {
   services?: Record<string, ComposeService>;
   networks?: Record<string, unknown> | null;
+  volumes?: Record<string, { name?: string } | null> | null;
 }
 
 const LOADER_ENV = [

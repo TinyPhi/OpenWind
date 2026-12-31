@@ -97,6 +97,47 @@ describe.skipIf(!hasCompose)("docker-compose.managed.yml", () => {
     ]);
   });
 
+  it("shares no project and no volume with the development stack", () => {
+    // Without -p, as an operator runs it.
+    const render = (files: string[]): ComposeConfig & { name?: string } => {
+      const res = spawnSync(
+        "docker",
+        [
+          "compose",
+          ...files,
+          "config",
+          "--format",
+          "json",
+          "--no-interpolate",
+          "--no-env-resolution",
+        ],
+        { cwd: repoRoot, encoding: "utf8", env: cleanEnv },
+      );
+      if (res.status !== 0) throw new Error(res.stderr);
+      return JSON.parse(res.stdout) as ComposeConfig & { name?: string };
+    };
+    const own = render(FILES);
+    const development = render(["-f", "docker-compose.yml"]);
+    expect(own.name).toBe("openwind-managed");
+    expect(development.name).not.toBe(own.name);
+    const names = (c: ComposeConfig): (string | undefined)[] =>
+      Object.values(c.volumes ?? {}).map((v) => v?.name);
+    expect(names(own).filter((n) => names(development).includes(n))).toEqual(
+      [],
+    );
+  });
+
+  it("refuses a data volume without a name of its own", () => {
+    const config = structuredClone(managed);
+    config.volumes = {
+      ...config.volumes,
+      postgres_data: { name: "openwind_postgres_data" },
+    };
+    expect(check(config)).toContain(
+      "volumes: postgres_data does not have its own name",
+    );
+  });
+
   it("refuses the services, network and passwords of the base file on its own", () => {
     const problems = check(raw(["-f", "docker-compose.yml"])).join("\n");
     for (const expected of [
@@ -390,7 +431,7 @@ describe.skipIf(!hasCompose)("docker-compose.managed.yml", () => {
     expect(http.stderr).toContain("APP_URL must start with https://");
   });
 
-  it.skipIf(!hasSh)("Postgres refuses a published password", () => {
+  it.skipIf(!hasSh)("Postgres refuses a published or unsafe password", () => {
     const entrypoint = managed.services?.["postgres"]?.entrypoint;
     const script = (Array.isArray(entrypoint) ? entrypoint : [])[2];
     if (!script) throw new Error("no guard script");
@@ -413,9 +454,21 @@ describe.skipIf(!hasCompose)("docker-compose.managed.yml", () => {
       );
     expect(run(own).stdout.trim()).toBe("started");
     for (const key of Object.keys(own)) {
-      const res = run({ ...own, [key]: "some_dev_password" });
-      expect(res.status, key).toBe(1);
-      expect(res.stdout).toBe("");
+      for (const [value, message] of [
+        ["some_dev_password", "published development password"],
+        ["", "only letters and digits"],
+        ["with space", "only letters and digits"],
+        ["a@b:c/d#e%f", "only letters and digits"],
+        ["$(echo x)", "only letters and digits"],
+        ["line\nbreak", "only letters and digits"],
+      ] as const) {
+        const res = run({ ...own, [key]: value });
+        expect(res.status, `${key} ${value}`).toBe(1);
+        expect(res.stdout).toBe("");
+        expect(res.stderr).toContain(key);
+        expect(res.stderr).toContain(message);
+        if (value) expect(res.stderr).not.toContain(value);
+      }
     }
   });
 });

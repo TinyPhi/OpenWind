@@ -14,7 +14,7 @@ Zitadel and no OpenBao.
 |                 | Your own delivery service  | `NOTIFICATION_PROVIDER=service` (default), `NOTIFICATION_SERVICE_URL` | [Outbound contract](notification-outbound-contract.md)             |
 |                 | Novu, Cloud or your own    | `NOTIFICATION_PROVIDER=novu`, `NOVU_API_URL`, `NOVU_API_KEY`          | [Use Novu](email-options.md#use-novu)                              |
 | Secrets         | OpenBao                    | `SECRETS_PROVIDER=openbao` (default), `OPENBAO_*`                     | [OpenBao runbook](runbooks/openbao-secrets.md)                     |
-|                 | From the environment       | `SECRETS_PROVIDER=none`                                               | Below                                                              |
+|                 | Doppler, or any other      | `SECRETS_PROVIDER=none`                                               | [Below](#use-doppler-or-another-secrets-manager)                   |
 | Database, Redis | In the compose file        | Passwords only                                                        | An outside database or Redis is not covered by these compose files |
 
 Two production setups come with a compose file:
@@ -22,13 +22,13 @@ Two production setups come with a compose file:
 |                    | `docker-compose.prod.yml`                                                              | `docker-compose.managed.yml`      |
 | ------------------ | -------------------------------------------------------------------------------------- | --------------------------------- |
 | Login              | Zitadel on the same server, or an outside one with an empty `openwind_zitadel` network | An outside Zitadel (`https`) only |
-| Secrets            | OpenBao                                                                                | From the environment              |
+| Secrets            | OpenBao                                                                                | From the environment or Doppler   |
 | E-mail             | Any choice above                                                                       | Any choice above                  |
 | Reports (Superset) | Yes                                                                                    | No                                |
 
 **What you give up without OpenBao.** OpenWind never stores a credential unencrypted, so connector credentials cannot
-be saved and WhatsApp alerts cannot be used. If your database already holds credentials that OpenBao encrypted, do not switch: they
-cannot be read without it.
+be saved and WhatsApp alerts cannot be used. If your database already holds such a credential, OpenWind does not start
+in this setup: remove them first. [Choosing where secrets live](secrets-options.md) has the details and the steps.
 
 The rest of this page is about `docker-compose.managed.yml`.
 
@@ -36,10 +36,8 @@ The rest of this page is about `docker-compose.managed.yml`.
 
 Copy `.env.managed.example` to `.env.managed.local` and fill it in. Git and the image builds ignore that name.
 
-Compose reads the file first, and a value that is already in the environment wins. So a secrets manager needs no special
-support: leave the secrets out of the file and start Compose through the manager's own "run a command with these secrets"
-tool. Always pass `--env-file`, even then: without it Compose reads the repository's `.env`, which holds development
-values.
+Compose reads the file first, and a value that is already in the environment wins. Always pass `--env-file`: without it
+Compose reads the repository's `.env`, which holds development values.
 
 If a required setting is missing, Compose stops and names it. The values that setup creates are checked when the
 containers start: see `docker compose logs`.
@@ -49,10 +47,34 @@ The API and the worker get only the settings listed in the file. To pass another
 
 A secret in the environment can be read by anyone who can use Docker on the server (`docker inspect`). Limit who can.
 
+### Use Doppler or another secrets manager
+
+OpenWind needs no plugin for this. The manager starts Compose with your secrets in the environment, and Compose gives
+each container only the ones it needs. With Doppler:
+
+1. Keep the addresses and folders in `.env.managed.local`, and leave the secrets out of it. Put the secrets in a Doppler
+   config, under the same names.
+2. On the server, install the Doppler CLI and give it a token that can only read that config.
+3. In the steps below, start every Compose command through Doppler. That is one change, in the short name:
+
+   ```bash
+   DC="doppler run -- docker compose --env-file .env.managed.local -f docker-compose.yml -f docker-compose.managed.yml"
+   ```
+
+Keep `--env-file` here too. Without it, a secret that is missing in Doppler is silently taken from the repository's
+`.env`; with it, Compose stops and names the secret.
+
+After you change a secret in Doppler, run `$DC up -d`: a running container keeps the old value. A database password needs
+[one more step](#change-a-database-password). Containers that restart by themselves, for example after a reboot, keep
+their values and do not need Doppler.
+
+Another manager works the same way if it has a "run a command with these secrets" tool.
+
 ## First run
 
-Use a server that runs no other OpenWind: the container names, the project name and the database volume are the same as
-in the development setup. You need Docker with Compose 2.24.4 or newer.
+Use a server that runs no other OpenWind. This setup has its own project (`openwind-managed`) and its own data volumes,
+so the development compose file cannot attach your database. The container names are the same, so Docker refuses to
+start both. You need Docker with Compose 2.24.4 or newer.
 
 1. **Prepare Zitadel.** Create a service user that is an owner of the organisation, and a personal access token for it
    with a short expiry. [Identity options](identity-options.md) says why and what setup changes.
@@ -67,7 +89,8 @@ in the development setup. You need Docker with Compose 2.24.4 or newer.
    cp .env.managed.example .env.managed.local && chmod 600 .env.managed.local
    ```
 
-   Fill in the addresses and the five secrets. Then set a short name for the long command, and check the settings:
+   Fill in the addresses and the five secrets. The three database passwords must have only letters and digits: they become
+   part of connection addresses, and Postgres does not start with any other character in them. Then set a short name for the long command, and check the settings:
 
    ```bash
    DC="docker compose --env-file .env.managed.local -f docker-compose.yml -f docker-compose.managed.yml"
@@ -92,18 +115,18 @@ in the development setup. You need Docker with Compose 2.24.4 or newer.
    and is given to the API and the worker. Protect it like a password and
    [rotate it](deployment-hardening.md#zitadel-machine-key-rotation).
 
-5. **Link the tenant to your Zitadel organisation.** In production, nobody can sign in until this is done. There is no
-   command or screen for it yet, so it is one SQL statement. Setup created one tenant, "Demo Company". Copy the
-   organisation's id from the Zitadel console and give the tenant your name:
+5. **Link the tenant to your Zitadel organisation.** In production, nobody can sign in until this is done. Setup created
+   one tenant, "Demo Company". Copy the organisation's id from the Zitadel console and give the tenant your name:
 
    ```bash
-   $DC exec -T postgres psql -v ON_ERROR_STOP=1 -U platform -d platform <<'SQL'
-   UPDATE tenants SET zitadel_org_id = '<organisation id>', name = '<your organisation>'
-   WHERE id = '00000000-0000-0000-0000-000000000001';
-   SQL
+   $DC --profile bootstrap run --rm --no-deps -w /app/packages/db bootstrap \
+     pnpm exec tsx src/run-link-tenant.ts --org <organisation id> --name "<your organisation>"
    ```
 
-   It must answer `UPDATE 1`. If you change the link later, the API can keep the old answer for five minutes.
+   Check the id twice: everyone with a role on the OpenWind project who signs in from that organisation gets into this
+   tenant. The command cannot tell a wrong id from a right one, but it refuses an organisation that another tenant has,
+   and it changes an existing link only with `--replace`. After a change, the API can keep the old answer for five
+   minutes.
 
 6. **With Novu, create the e-mail template.**
 
@@ -122,7 +145,7 @@ in the development setup. You need Docker with Compose 2.24.4 or newer.
    ```
 
 8. **Set up the reverse proxy** (next section), grant the `admin` role on the OpenWind project to a person in Zitadel,
-   and sign in. Add the modules you need on the Templates page. Then create and assign a ticket, receive the e-mail and open its link.
+   and sign in. People who should be given work need the `user` role too. Add the modules you need on the Templates page. Then create and assign a ticket, receive the e-mail and open its link.
 
 ## Reverse proxy and https
 
@@ -169,10 +192,17 @@ With a proxy like this one, which sets the forwarding headers itself, set `TRUST
 share one rate limit. Redirects, TLS versions and the rest of the checklist are in
 [Deployment hardening](deployment-hardening.md).
 
+## Keep Redis private
+
+Redis has no password here, as in `docker-compose.prod.yml`. Only the containers and programs on the server itself can
+reach it, on `127.0.0.1`. Never publish its port on another address, in a compose file of your own or through a
+firewall rule, tunnel or proxy: anyone who reaches it can read and change jobs and sessions.
+
 ## Update
 
 ```bash
-sudo env FILES_STORAGE_PATH_HOST=/srv/openwind/files BACKUP_DIR=/srv/openwind/backups ./scripts/backup.sh
+sudo env COMPOSE_PROJECT_NAME=openwind-managed FILES_STORAGE_PATH_HOST=/srv/openwind/files \
+  BACKUP_DIR=/srv/openwind/backups ./scripts/backup.sh
 git pull
 $DC --profile bootstrap run --rm --build -w /app/packages/db bootstrap pnpm exec tsx src/run-migrations.ts
 $DC up -d --build
@@ -185,11 +215,14 @@ changelog says so. It signs in with `ZITADEL_KEY_JSON`.
 
 Back up every night, encrypted, to another machine: the database and the files
 ([Backup & Disaster Recovery](local-setup.md#backup--disaster-recovery)), and your settings. Zitadel and Novu hold their
-own data, so check what your plan there backs up. Try a restore before you need one.
+own data, so check what your plan there backs up. For the backup script and for the restore commands on that page, set
+`COMPOSE_PROJECT_NAME=openwind-managed`, or they look for the development database. Try a restore before you need one.
 
 ## Change a database password
 
-Setup uses your passwords only when it creates the database. To change one later, change the setting, then:
+The script that sets your passwords runs **only once, when the database is created**. Later, a changed
+`POSTGRES_PASSWORD`, `APP_USER_PASSWORD` or `MIGRATION_USER_PASSWORD` does nothing in the database until you run the
+script again. Change the setting, then:
 
 ```bash
 $DC up -d postgres

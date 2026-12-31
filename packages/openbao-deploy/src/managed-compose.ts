@@ -3,6 +3,7 @@ import type { ComposeConfig, ComposeService } from "./check-prod-compose.js";
 /*
  * The reviewed content of docker-compose.managed.yml. A render must match it exactly, so a new
  * setting, mount or option has to be added here as well, where a reviewer sees it.
+ * Reviewer of record: @PrabhuVijit (#1799). Ask before changing what is pinned here.
  *
  *   "<NAME>"   ${NAME:?...}: Compose stops when it is not set
  *   null       passed through by name: optional, or checked by the start guard
@@ -167,6 +168,8 @@ export const MANAGED_ENV: Record<string, readonly string[]> =
   );
 
 const ZITADEL_NETWORK = "openwind_zitadel";
+/** Volumes with names of their own, so the development stack cannot attach them. */
+const DATA_VOLUMES = ["postgres_data", "redis_data", "clamav_data"];
 // Anything else (env_file, network_mode, privileged, cap_add, secrets...) is refused by name.
 const SERVICE_KEYS = new Set([
   "build",
@@ -292,6 +295,11 @@ export function managedProblems(config: ComposeConfig): string[] {
   const problems: string[] = [];
   if (config.networks && ZITADEL_NETWORK in config.networks) {
     problems.push(`networks: ${ZITADEL_NETWORK} is declared`);
+  }
+  for (const volume of DATA_VOLUMES) {
+    if (config.volumes?.[volume]?.name !== `openwind-managed_${volume}`) {
+      problems.push(`volumes: ${volume} does not have its own name`);
+    }
   }
   for (const name of Object.keys(REVIEWED).filter((n) => !(n in services))) {
     problems.push(`${name}: missing`);

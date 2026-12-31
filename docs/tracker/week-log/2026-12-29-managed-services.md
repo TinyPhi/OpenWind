@@ -10,4 +10,6 @@
 - **Tried:** only Postgres and PgBouncer were started, as a throwaway project: the new passwords work, the published ones
   are refused.
 - **Not verified:** a full start, the image builds, the nginx example, and any run against Zitadel Cloud or Novu Cloud.
-- **Open:** a tenant is linked to its Zitadel organisation with SQL; there is no command for it.
+- **After review (2026-12-31):** its own Compose project and data volumes; Postgres refuses a password that is not letters
+  and digits; a command links a tenant to its Zitadel organisation; the admin UI settings are written as JSON; tests for
+  the password script on a real Postgres and for bootstrap in a production container; a Doppler section in the guide.

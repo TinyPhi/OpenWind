@@ -8,6 +8,7 @@ import { generateKeyPairSync } from "node:crypto";
 import {
   chmodSync,
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -171,6 +172,16 @@ before(async () => {
     writeFileSync(join(dir, "bin", `${name}.cmd`), "@exit /b 0\r\n");
   }
 
+  // Docker also notes its arguments, so a test can tell whether it was called.
+  writeFileSync(
+    join(dir, "bin", "docker"),
+    '#!/bin/sh\necho "$@" >> "$TMPDIR/docker-calls"\nexit 0\n',
+  );
+  writeFileSync(
+    join(dir, "bin", "docker.cmd"),
+    '@echo %* >> "%TMP%\\docker-calls"\r\n@exit /b 0\r\n',
+  );
+
   const { key, cert } = throwawayCert({ dns: "localhost" });
   writeFileSync(join(dir, "cert.pem"), cert);
   server = createServer({ key, cert }, (req, res) => {
@@ -210,6 +221,7 @@ beforeEach(() => {
   projectExists = false;
   roleCheck = { projectRoleCheck: true };
   keyRefused = false;
+  rmSync(join(dir, "docker-calls"), { force: true });
 });
 
 describe("bootstrap with an external Zitadel", () => {
@@ -359,6 +371,29 @@ describe("bootstrap with an external Zitadel", () => {
     );
     assert.equal(run.code, 0, run.out);
     assert.ok(changes().length > 0);
+  });
+
+  it("in a production container writes the secrets file and leaves Docker alone", async () => {
+    const out = join(dir, "new-secrets.env");
+    const dockerCalls = join(dir, "docker-calls");
+    const run = await runBootstrap(
+      external({
+        NODE_ENV: "production",
+        BOOTSTRAP_SECRETS_OUT: out,
+        MIGRATION_DATABASE_URL: "postgres://unused.example.com/platform",
+      }),
+    );
+    assert.equal(run.code, 0, run.out);
+    assert.equal(existsSync(dockerCalls), false);
+    assert.doesNotMatch(run.out, /docker compose|Recreating|setup\.sh/);
+    assert.match(run.out, /start OpenWind with the same compose files/);
+    assert.match(run.out, /Load them into your secrets store/);
+    assert.equal(run.envLocal, "");
+    assert.match(readFileSync(out, "utf8"), /ZITADEL_OIDC_CLIENT_ID/);
+
+    // The same fake does see the call of a development run.
+    await runBootstrap(external());
+    assert.match(readFileSync(dockerCalls, "utf8"), /force-recreate/);
   });
 
   it("sends no credential to a server that names another issuer", async () => {

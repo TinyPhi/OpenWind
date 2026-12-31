@@ -4,6 +4,7 @@
 #   docker compose --env-file .env.managed.local -f docker-compose.yml -f docker-compose.managed.yml up -d --build
 #
 # Steps and settings: docs/choose-your-services.md. Example settings: .env.managed.example.
+# Never publish the Redis port on another address: Redis has no password.
 # Always pass --env-file: without it Compose reads the committed .env, which holds development values.
 # Values already in the environment win over the file, so any secrets manager that fills the environment works.
 #
@@ -13,6 +14,9 @@
 # SECRETS_PROVIDER=none: nothing that needs encrypting (connector and WhatsApp credentials) can be saved.
 # Check a change to this file with: pnpm --filter @platform/openbao-deploy check:prod-compose --managed
 # `!override` and `!reset` need Docker Compose 2.24.4 or newer.
+
+# Its own project, so the development file cannot take over these containers or their data.
+name: openwind-managed
 
 # Every Zitadel address comes from ZITADEL_URL, in every service.
 x-app-env: &app-env
@@ -94,14 +98,19 @@ services:
     profiles: !reset []
 
   postgres:
-    # Refuses the passwords published in this repository, before the database is created with them.
+    # Refuses the passwords published in this repository, and those that would break a connection address,
+    # before the database is created with them.
     entrypoint:
       - /bin/sh
       - -c
       - |
-        case "$$POSTGRES_PASSWORD $$APP_USER_PASSWORD $$MIGRATION_USER_PASSWORD" in
-          *_dev_password*) echo "a database password is the published development one: choose your own" >&2; exit 1 ;;
-        esac
+        for name in POSTGRES_PASSWORD APP_USER_PASSWORD MIGRATION_USER_PASSWORD; do
+          eval "value=\$$$$name"
+          case "$$value" in
+            *_dev_password*) echo "$$name is the published development password: choose your own" >&2; exit 1 ;;
+            "" | *[!A-Za-z0-9]*) echo "$$name must have only letters and digits, see docs/choose-your-services.md" >&2; exit 1 ;;
+          esac
+        done
         exec docker-entrypoint.sh "$$@"
       - password-guard
     # Healthy only when your own password works, so nothing starts on a database that still has the published ones.
@@ -226,6 +235,15 @@ services:
       - ${OPENWIND_BOOTSTRAP_OUT_DIR:?set OPENWIND_BOOTSTRAP_OUT_DIR (a folder outside the repository, mode 0700)}:/run/bootstrap-out
     networks: !override
       - default
+
+# Fixed names, so the data stays apart from the development stack's even if COMPOSE_PROJECT_NAME is set.
+volumes:
+  postgres_data:
+    name: openwind-managed_postgres_data
+  redis_data:
+    name: openwind-managed_redis_data
+  clamav_data:
+    name: openwind-managed_clamav_data
 
 networks:
   openwind_zitadel: !reset null
