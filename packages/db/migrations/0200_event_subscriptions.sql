@@ -338,7 +338,7 @@ BEGIN
     EXECUTE 'REVOKE ALL ON event_subscription_attempts FROM app_user';
     EXECUTE 'GRANT SELECT, INSERT, UPDATE, DELETE ON event_subscription_attempts TO app_user';
     EXECUTE 'REVOKE ALL ON work_item_event_sequences FROM app_user';
-    EXECUTE 'GRANT SELECT, INSERT, UPDATE ON work_item_event_sequences TO app_user';
+    EXECUTE 'GRANT SELECT, INSERT, UPDATE, DELETE ON work_item_event_sequences TO app_user';
   END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'tenant_purge_role') THEN
     EXECUTE 'REVOKE ALL ON event_subscriptions FROM tenant_purge_role';
