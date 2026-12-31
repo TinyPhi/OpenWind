@@ -489,20 +489,22 @@ connector or WhatsApp credentials.
 
 ### Decision
 
-Someone who doesn't use connectors or WhatsApp can set `SECRETS_PROVIDER=none` and run production without OpenBao.
-OpenBao stays the default. With `none`, settings come from environment variables, which Doppler or a similar tool can
-fill.
+When no connector or WhatsApp credentials are stored, production may run without OpenBao, with
+`SECRETS_PROVIDER=none`. OpenBao stays the default. With `none`, settings come from environment variables, which Doppler
+or a similar tool can fill.
 
+- OpenWind refuses to start with `none` while any connector or WhatsApp credential is stored, for any organisation. It
+  also refuses if it cannot check.
 - Connector and WhatsApp credentials are never stored unencrypted. Saving or using one fails with an error.
-- OpenWind does not start with `none` if WhatsApp is turned on.
-- `local` and a static `OPENBAO_TOKEN` are still refused in production.
+- In production, `none` still refuses to start with WhatsApp turned on, with a static `OPENBAO_TOKEN`, or with an
+  `http://` `OPENBAO_ADDR`. `SECRETS_PROVIDER=local` stays refused too.
 
 ### Consequences
 
 - There is one server less to run and back up.
-- Connectors that need a credential, all incoming connector webhooks and WhatsApp alerts don't work until OpenBao is set
-  up.
-- OpenWind does not check for credentials saved earlier. It starts and logs a warning. They stay encrypted, and work
-  again after switching back to OpenBao if its key was kept.
+- Connectors that need a credential and WhatsApp alerts don't work until OpenBao is set up. Every incoming connector
+  webhook is refused with 503, and is lost once its sender stops retrying.
+- An existing installation must remove its saved credentials before it can switch to `none`. They have to be entered
+  again after a switch back to OpenBao.
 
-Code: #1797, checked at `b6fe2565`.
+Code: #1797.
