@@ -31,7 +31,7 @@ export async function enqueueEventSubscriptionDelivery(
 ): Promise<void> {
   await eventSubscriptionQueue.add("event-subscription", data, {
     jobId: opts?.requeue
-      ? `${data.deliveryRowId}:${randomUUID()}`
+      ? `${data.deliveryRowId}-${randomUUID()}`
       : data.deliveryRowId,
     removeOnComplete: true,
   });
