@@ -16,6 +16,12 @@ import {
   updateSourceByIdHandler,
   updateSourceByKeyHandler,
 } from "./source-updates.js";
+import {
+  upsertServiceEventSubscriptionHandler,
+  getServiceEventSubscriptionHandler,
+  deleteServiceEventSubscriptionHandler,
+  rotateServiceEventSubscriptionSecretHandler,
+} from "./event-subscription.js";
 
 const router = new Hono<{
   Variables: { auth: AuthContext; actingPerson: ActingPersonContext };
@@ -39,5 +45,12 @@ router.post(
   ...updateSourceByKeyHandler,
 );
 router.get("/attachments/:id/download", ...downloadAttachmentHandler);
+router.put("/event-subscription", ...upsertServiceEventSubscriptionHandler);
+router.get("/event-subscription", ...getServiceEventSubscriptionHandler);
+router.delete("/event-subscription", ...deleteServiceEventSubscriptionHandler);
+router.post(
+  "/event-subscription/rotate-secret",
+  ...rotateServiceEventSubscriptionSecretHandler,
+);
 
 export { router as thirdPartyRouter };

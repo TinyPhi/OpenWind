@@ -134,6 +134,26 @@ source_system, external_ref)`.
 | `POST /attachments/presign`                  | [phase-d-attachments](specs/third-party-api-phase-d-attachments.md)                                                                                        | Presigned upload URL — see `packages/files`.                                                                                                                                                                                                                                                                                                           |
 | `PUT /attachments/:id/upload`                | [phase-d-attachments](specs/third-party-api-phase-d-attachments.md)                                                                                        | Upload the file bytes to the presigned URL from `POST /attachments/presign`.                                                                                                                                                                                                                                                                           |
 | `GET /attachments/:id/download`              | [phase-d-attachments](specs/third-party-api-phase-d-attachments.md)                                                                                        | Presigned download URL, tenant-ownership validated before signing.                                                                                                                                                                                                                                                                                     |
+| `PUT /event-subscription`                    | [event-subscriptions](specs/event-subscriptions.md)                                                                                                        | Service-key only (`entity:ticket:read`). Create or replace the service's single subscription; URL or personal-data event changes enter `pending_approval` until a tenant admin approves.                                                                                                                                                               |
+| `GET /event-subscription`                    | [event-subscriptions](specs/event-subscriptions.md)                                                                                                        | Service-key only (`entity:ticket:read`). Read the service's subscription and status (never the signing secret).                                                                                                                                                                                                                                        |
+| `DELETE /event-subscription`                 | [event-subscriptions](specs/event-subscriptions.md)                                                                                                        | Service-key only (`entity:ticket:read`). Delete the service's subscription; returns `403 SUBSCRIPTION_DISABLED_BY_ADMIN` if disabled by an admin.                                                                                                                                                                                                      |
+| `POST /event-subscription/rotate-secret`     | [event-subscriptions](specs/event-subscriptions.md)                                                                                                        | Service-key only (`entity:ticket:read`). Rotate signing secret; returns the new secret once and keeps the previous secret valid for 24 h (`t=<unix>,v1=<new>,v1=<old>`).                                                                                                                                                                               |
+
+### Event subscriptions (webhooks, #1237)
+
+- **Catalogue (v1)**: `work_item.created`, `work_item.assigned`, `work_item.transitioned`,
+  `work_item.sla_breached` (`subscription.test` for admin `/test` only).
+- **Envelope & headers**: `X-OpenWind-Delivery-Id: <uuid>`, `X-OpenWind-Signature: t=<unix>,v1=<hex>[,v1=<hex>]`
+  (HMAC-SHA256 over `` `${deliveryId}.${t}.${rawBody}` ``; second `v1` during 24 h rotation),
+  `User-Agent: OpenWind-Webhooks/1`. Envelope `<= 64 KB` with `version: 1`, `deliveryId`,
+  `eventType`, `tenantId`, `subscriptionId`, `timestamp`, and `data` (`contractVersion: 1`,
+  `sequence`, `occurredAt`, `workItem`, `source`, `event`).
+- **Receiver rules**: verify `t` within `+-5 min`, verify `v1` with `verifyOutboundSignature`,
+  deduplicate on `X-OpenWind-Delivery-Id`, and apply events per work item only when
+  `sequence > lastApplied`.
+- **Note on partner reference**: `work docs/OW/API exposur/third-party-api-reference.md` lives
+  outside this repository; update it with the `/event-subscription` endpoints and envelope/signature
+  rules above in sync with this file.
 
 Key management (`api_keys` lifecycle — creation, rotation, soft-revoke, scopes) is covered by
 [phase-a-key-management](specs/third-party-api-phase-a-key-management.md) and ADR-008; access

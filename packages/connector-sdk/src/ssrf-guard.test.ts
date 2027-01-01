@@ -28,7 +28,8 @@ vi.mock("@platform/logger", () => ({
   logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn() },
 }));
 
-const { assertEgressAllowed } = await import("./ssrf-guard.js");
+const { assertEgressAllowed, validateSubscriptionUrlSyntax } =
+  await import("./ssrf-guard.js");
 const { logger } = await import("@platform/logger");
 
 function dnsResult(ips: string[]) {
@@ -216,5 +217,56 @@ describe("assertEgressAllowed — invalid input (blocked before any DNS lookup)"
       assertEgressAllowed("http://api.example.com:6379/"),
     ).rejects.toThrow(/port.*not allowed/);
     expect(mockLookup).not.toHaveBeenCalled();
+  });
+});
+
+describe("assertEgressAllowed — extraBlockedCidrs (SSRF_BLOCK_CIDRS)", () => {
+  it("blocks an IP matching extraBlockedCidrs", async () => {
+    mockLookup.mockReturnValue(dnsResult(["203.0.113.42"]));
+    await expect(
+      assertEgressAllowed("https://partner.example.com/hook", {
+        extraBlockedCidrs: ["203.0.113.0/24"],
+      }),
+    ).rejects.toThrow(/private\/reserved address/);
+  });
+
+  it("allows an IP outside extraBlockedCidrs", async () => {
+    mockLookup.mockReturnValue(dnsResult(["1.2.3.4"]));
+    const ip = await assertEgressAllowed("https://partner.example.com/hook", {
+      extraBlockedCidrs: ["203.0.113.0/24"],
+    });
+    expect(ip).toBe("1.2.3.4");
+  });
+});
+
+describe("validateSubscriptionUrlSyntax", () => {
+  it("accepts a valid https URL within 2048 chars", () => {
+    const res = validateSubscriptionUrlSyntax("https://hooks.example.com/v1");
+    expect(res).toEqual({
+      ok: true,
+      url: "https://hooks.example.com/v1",
+      hostname: "hooks.example.com",
+    });
+  });
+
+  it("rejects non-https URLs", () => {
+    expect(
+      validateSubscriptionUrlSyntax("http://hooks.example.com/v1").ok,
+    ).toBe(false);
+  });
+
+  it("rejects URLs with user-info", () => {
+    expect(
+      validateSubscriptionUrlSyntax("https://user:pass@hooks.example.com/v1")
+        .ok,
+    ).toBe(false);
+    expect(
+      validateSubscriptionUrlSyntax("https://token@hooks.example.com/v1").ok,
+    ).toBe(false);
+  });
+
+  it("rejects URLs exceeding 2048 characters", () => {
+    const longUrl = `https://hooks.example.com/${"a".repeat(2030)}`;
+    expect(validateSubscriptionUrlSyntax(longUrl).ok).toBe(false);
   });
 });

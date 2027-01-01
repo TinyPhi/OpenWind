@@ -7,7 +7,13 @@ export type {
 } from "./types.js";
 export { DEFAULT_MAX_OUTPUT_BYTES } from "./types.js";
 export { createConnectorContext } from "./runtime.js";
-export { assertEgressAllowed } from "./ssrf-guard.js";
+export {
+  assertEgressAllowed,
+  validateSubscriptionUrlSyntax,
+  MAX_SUBSCRIPTION_URL_LENGTH,
+  type AssertEgressAllowedOptions,
+  type SubscriptionUrlCheck,
+} from "./ssrf-guard.js";
 export {
   registerConnector,
   getConnectorDefinition,
@@ -15,16 +21,21 @@ export {
 } from "./registry.js";
 export type {
   OutboundEnvelope,
+  EventSubscriptionEnvelope,
   PayloadValidationResult,
 } from "./outbound-envelope.js";
 export {
   OUTBOUND_ENVELOPE_VERSION,
   OUTBOUND_SIGNATURE_HEADER,
   OUTBOUND_DELIVERY_ID_HEADER,
+  EVENT_SUBSCRIPTION_USER_AGENT,
+  MAX_EVENT_SUBSCRIPTION_ENVELOPE_BYTES,
   buildOutboundEnvelope,
+  buildEventSubscriptionEnvelope,
   signOutboundPayload,
   buildSignatureHeaderValue,
   signOutboundRequest,
+  signEventSubscriptionRequest,
   verifyOutboundSignature,
   validateActionOutput,
 } from "./outbound-envelope.js";

@@ -24,8 +24,13 @@ vi.mock("@platform/db", () => ({
   withTenantContext: makeRunner("tenant"),
   withEventLogMaintenanceContext: makeRunner("eventlog"),
 }));
+const mockEnv = {
+  RETENTION_BATCH_SIZE: 100,
+  RETENTION_BATCH_PAUSE_MS: 0,
+  EVENT_SUBSCRIPTIONS_ENABLED: false,
+};
 vi.mock("@platform/config", () => ({
-  env: { RETENTION_BATCH_SIZE: 100, RETENTION_BATCH_PAUSE_MS: 0 },
+  env: mockEnv,
 }));
 vi.mock("@platform/telemetry", () => ({
   retentionDeletedRowsTotal: { add: vi.fn() },
@@ -63,10 +68,22 @@ describe("sweepTenant extended tables", () => {
       "notification_recipients",
       "notifications",
       "connector_delivery_attempts",
+      "event_subscription_attempts",
+      "event_subscription_deliveries",
       "automation_executions",
       "dead_letter_events",
       "idempotency_keys",
     ]);
+  });
+
+  it("expires held event subscription deliveries older than 7 days", async () => {
+    await sweepTenant(TENANT, policy);
+    const expiryUpdate = executed.find((e) =>
+      e.text.startsWith("UPDATE event_subscription_deliveries"),
+    );
+    expect(expiryUpdate).toBeDefined();
+    expect(expiryUpdate?.text).toContain("status = CASE WHEN status = 'held'");
+    expect(expiryUpdate?.params).toContain(TENANT);
   });
 
   it("scopes every new delete to the tenant and the noise window", async () => {
@@ -135,5 +152,27 @@ describe("sweepTenant extended tables", () => {
     const result = await sweepTenant(TENANT, { ...policy, hold: true });
     expect(executed).toHaveLength(0);
     expect(Object.values(result).every((n) => n === 0)).toBe(true);
+  });
+
+  it("does not require subscriptions_fanned_out_at when EVENT_SUBSCRIPTIONS_ENABLED is false (M-1)", async () => {
+    mockEnv.EVENT_SUBSCRIPTIONS_ENABLED = false;
+    await sweepTenant(TENANT, policy);
+    const outbox = executed.find((e) =>
+      e.text.startsWith("DELETE FROM outbox_events"),
+    );
+    expect(outbox?.text).not.toContain("subscriptions_fanned_out_at");
+  });
+
+  it("requires subscriptions_fanned_out_at IS NOT NULL when EVENT_SUBSCRIPTIONS_ENABLED is true (M-1)", async () => {
+    mockEnv.EVENT_SUBSCRIPTIONS_ENABLED = true;
+    try {
+      await sweepTenant(TENANT, policy);
+      const outbox = executed.find((e) =>
+        e.text.startsWith("DELETE FROM outbox_events"),
+      );
+      expect(outbox?.text).toContain("subscriptions_fanned_out_at IS NOT NULL");
+    } finally {
+      mockEnv.EVENT_SUBSCRIPTIONS_ENABLED = false;
+    }
   });
 });

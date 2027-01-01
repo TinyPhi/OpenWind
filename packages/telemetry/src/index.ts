@@ -2,6 +2,7 @@ export { prometheusExporter } from "./instrumentation.js";
 export {
   httpRequestDuration,
   httpRequestsTotal,
+  outboundDeliveryAttemptsTotal,
   scheduleTickTotal,
   scheduleExecutionTotal,
   scheduleCatchUpTotal,

@@ -621,6 +621,14 @@ export const USER_DATA_EXPORT_EXCLUDED_COLUMNS: Readonly<
     "workflow-definition config actor column recording which admin cleared service_permitted on a transition when switching its outcome to deciding; redacted on erasure and not personal data about the subject",
   "sandbox_provisioning_jobs.requested_by":
     "platform_admin who requested provisioning, not a tenant member; the table is platform-level and holds no tenant data",
+  "event_subscriptions.created_by":
+    "admin config actor column recording who created an event subscription; redacted on erasure and not personal data about the subject",
+  "event_subscriptions.approved_by":
+    "admin config actor column recording who approved an event subscription; redacted on erasure and not personal data about the subject",
+  "event_subscriptions.status_changed_by":
+    "admin config actor column recording who paused, resumed, or killed an event subscription; redacted on erasure and not personal data about the subject",
+  "event_subscription_deliveries.subject_user_ids":
+    "internal erasure-tracking index of user IDs referenced in held or queued outbound payloads; used only to scrub personal data on erasure",
 };
 
 /** Columns named in each section's allow-list; used by tests to check redaction. */

@@ -76,7 +76,8 @@
 import { randomUUID } from "node:crypto";
 import * as http from "node:http";
 import * as https from "node:https";
-import { Worker } from "@platform/telemetry";
+import { Worker, outboundDeliveryAttemptsTotal } from "@platform/telemetry";
+import { env } from "@platform/config";
 import type { Job } from "bullmq";
 import { eq, and, or, isNull } from "drizzle-orm";
 import {
@@ -478,7 +479,9 @@ async function processJob(job: Job<ConnectorOutboundJobData>): Promise<void> {
     // Step 5 (AC4) — mandatory per-attempt SSRF re-validation. Never cached
     // across attempts: targetUrl could have been reconfigured to point at an
     // internal target since the last attempt.
-    const validatedIp = await assertEgressAllowed(targetUrl);
+    const validatedIp = await assertEgressAllowed(targetUrl, {
+      extraBlockedCidrs: env.SSRF_BLOCK_CIDRS,
+    });
 
     // Step 6 (AC3) — envelope, signing, delivery-id, pinned delivery.
     const envelope = buildOutboundEnvelope({
@@ -503,6 +506,10 @@ async function processJob(job: Job<ConnectorOutboundJobData>): Promise<void> {
       status: "success",
       latencyMs: Date.now() - startedAt,
     });
+    outboundDeliveryAttemptsTotal.add(1, {
+      path: "connector_outbound",
+      outcome: "success",
+    });
     logger.info(
       { tenantId, connectorId, deliveryId, attemptNumber },
       "connector-outbound: delivery succeeded",
@@ -512,6 +519,10 @@ async function processJob(job: Job<ConnectorOutboundJobData>): Promise<void> {
     const message = err instanceof Error ? err.message : String(err);
 
     if (isLastAttempt) {
+      outboundDeliveryAttemptsTotal.add(1, {
+        path: "connector_outbound",
+        outcome: "exhausted",
+      });
       await finalizeAttempt(tenantId, attemptRowId, {
         status: "exhausted",
         latencyMs,
@@ -548,6 +559,10 @@ async function processJob(job: Job<ConnectorOutboundJobData>): Promise<void> {
         "connector-outbound: delivery exhausted — dead-lettered",
       );
     } else {
+      outboundDeliveryAttemptsTotal.add(1, {
+        path: "connector_outbound",
+        outcome: "failed",
+      });
       // BullMQ's own exponential backoff computes the actual retry delay;
       // this column is an operator-facing approximation of the same
       // schedule (connectorOutboundQueue's documented delay * 2^i formula),

@@ -16,6 +16,7 @@ import {
   connectorCredentials,
   registeredServices,
 } from "./platform.js";
+import { eventSubscriptions } from "./event-subscriptions.js";
 
 /**
  * outboundDataRegisterEntries — per-tenant register of flows that send personal data
@@ -38,6 +39,7 @@ export const outboundDataRegisterEntries = pgTable(
       enum: ["event_subscription", "connector"],
     }).notNull(),
     flowId: uuid("flow_id").notNull(),
+    eventSubscriptionId: uuid("event_subscription_id"),
     connectorInstallationId: uuid("connector_installation_id"),
     registeredServiceId: uuid("registered_service_id"),
     recipientName: text("recipient_name").notNull(),
@@ -89,6 +91,11 @@ export const outboundDataRegisterEntries = pgTable(
     supersedesIdx: index("outbound_data_register_supersedes_idx")
       .on(t.tenantId, t.supersedesId)
       .where(sql`${t.supersedesId} IS NOT NULL`),
+    eventSubscriptionFk: foreignKey({
+      name: "outbound_data_register_subscription_fk",
+      columns: [t.tenantId, t.eventSubscriptionId],
+      foreignColumns: [eventSubscriptions.tenantId, eventSubscriptions.id],
+    }).onDelete("set null"),
     connectorFk: foreignKey({
       name: "outbound_data_register_connector_fk",
       columns: [t.tenantId, t.connectorInstallationId],

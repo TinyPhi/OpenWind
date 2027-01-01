@@ -1,5 +1,6 @@
 import { sql, inArray } from "drizzle-orm";
 import { db, outboxEvents, setOutboxSweeperRole } from "@platform/db";
+import { env } from "@platform/config";
 import { logger } from "@platform/logger";
 import { OUTBOUND_HANDOFF_EVENT } from "@platform/automation-engine";
 import { runWithTraceparent } from "@platform/telemetry";
@@ -116,10 +117,39 @@ async function tick(): Promise<void> {
   }
 }
 
+export async function fanOutSubscriptions(): Promise<void> {
+  if (!env.EVENT_SUBSCRIPTIONS_ENABLED) return;
+  try {
+    await db.transaction(async (tx) => {
+      await setOutboxSweeperRole(tx);
+      const rows = await tx.execute<{ id: string }>(sql`
+        SELECT id
+        FROM outbox_events
+        WHERE subscriptions_fanned_out_at IS NULL
+        ORDER BY created_at
+        FOR UPDATE SKIP LOCKED
+        LIMIT ${BATCH_SIZE}
+      `);
+      if (rows.length === 0) return;
+      await tx
+        .update(outboxEvents)
+        .set({ subscriptionsFannedOutAt: new Date() })
+        .where(
+          inArray(
+            outboxEvents.id,
+            rows.map((r) => r.id),
+          ),
+        );
+    });
+  } catch (err) {
+    logger.error({ err }, "Outbox subscription fan-out tick failed");
+  }
+}
+
 export function startOutboxPoller(intervalMs = DEFAULT_POLL_INTERVAL_MS): void {
   if (pollTimer) return;
   pollTimer = setInterval(() => {
-    activeTick = tick();
+    activeTick = Promise.all([tick(), fanOutSubscriptions()]).then(() => {});
   }, intervalMs);
   logger.info({ intervalMs }, "Outbox poller started");
 }

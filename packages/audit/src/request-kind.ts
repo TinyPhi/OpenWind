@@ -112,6 +112,14 @@ const ALL_AUDIT_ACTIONS_EXHAUSTIVE: Record<AuditAction, true> = {
   "data_register.entry_written": true,
   "data_register.entry_retired": true,
   "workflow.transition_outcome_updated": true,
+  "event_subscription.created": true,
+  "event_subscription.updated": true,
+  "event_subscription.approved": true,
+  "event_subscription.disabled": true,
+  "event_subscription.enabled": true,
+  "event_subscription.secret_rotated": true,
+  "event_subscription.deleted": true,
+  "event_subscription.tested": true,
 };
 
 export const ALL_AUDIT_ACTIONS_FOR_REQUEST_KIND: readonly AuditAction[] =
@@ -207,6 +215,14 @@ const WRITE_ACTIONS: ReadonlySet<AuditAction> = new Set<AuditAction>([
   "data_register.entry_written",
   "data_register.entry_retired",
   "workflow.transition_outcome_updated",
+  "event_subscription.created",
+  "event_subscription.updated",
+  "event_subscription.approved",
+  "event_subscription.disabled",
+  "event_subscription.enabled",
+  "event_subscription.secret_rotated",
+  "event_subscription.deleted",
+  "event_subscription.tested",
   // Erasing personal data from Superset deletes rows; a breach marker records that it did not finish.
   "superset_erasure.completed",
   "superset_erasure.failed",

@@ -52,6 +52,7 @@ import {
   stopWhatsAppSummaryWorker,
 } from "./whatsapp-summary.js";
 import { stopConnectorOutboundWorker } from "./connector-outbound-worker.js";
+import { stopEventSubscriptionWorker } from "./event-subscription-worker.js";
 import {
   startConnectorPollScheduler,
   stopConnectorPollScheduler,
@@ -190,6 +191,7 @@ async function shutdown(): Promise<void> {
     stopWhatsAppFlushWorker(),
     stopWhatsAppSummaryWorker(),
     stopConnectorOutboundWorker(),
+    stopEventSubscriptionWorker(),
     stopConnectorPollScheduler(),
     stopConnectorPollWorker(),
     stopMentionResolutionWorker(),

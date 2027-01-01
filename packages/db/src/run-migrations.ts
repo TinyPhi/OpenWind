@@ -107,6 +107,13 @@ async function main(): Promise<void> {
       async () => {
         await migrate(db, { migrationsFolder });
         console.error("All migrations applied successfully.");
+        // Build outbox_events partial index outside Drizzle's transaction so
+        // concurrent writes to outbox_events are never blocked (M-1, #1237).
+        await client`
+          CREATE INDEX CONCURRENTLY IF NOT EXISTS "outbox_events_subscriptions_unfanned_idx"
+          ON "outbox_events" ("created_at")
+          WHERE "subscriptions_fanned_out_at" IS NULL
+        `;
         await syncReportingBindingKey(client);
         // ADR-005 Amendment 1: the catalog is written by this migration-role
         // connection on every run, never by the API (app_user is SELECT-only).
