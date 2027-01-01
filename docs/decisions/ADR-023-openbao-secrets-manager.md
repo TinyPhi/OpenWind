@@ -476,35 +476,117 @@ ID lifetime) and the operations-repo changes listed under Consequences cannot be
 
 ## Amendment 1 (2026-12-31): running production without OpenBao
 
-**Status:** Proposed. It records the owner decision of 2026-12-31
-([comment on #1797](https://github.com/TinyPhi/OpenWind/pull/1797#issuecomment-8234494671)).
+**Status:** Proposed. @PrabhuVijit and @abmish confirmed the scope on 2027-01-01
+([#1800](https://github.com/TinyPhi/OpenWind/pull/1800)), which replaces the narrower owner decision of 2026-12-31. The
+text still needs acceptance by both.
 
-**Amends:** Decision 7. **Answers:** OQ-4 (tracked in #1275).
+**Amends:** Decision 7. **Answers:** OQ-4 (tracked in #1277, now folded into #1275).
 
 ### Context
 
-Users should be able to choose OpenBao or another secrets manager, such as Doppler, in config. Today they can use
-Doppler for settings, but Decision 7 still requires an OpenBao or Vault server in production, even if they save no
-connector or WhatsApp credentials.
+Users should be able to choose OpenBao or another secrets manager, such as Doppler, in config. Settings can already come
+from any of them. Stored credentials can't: Decision 7 requires an OpenBao or Vault server to encrypt them. Doppler and
+similar tools store secrets and hand them out, but they don't encrypt data for an application.
+
+In this amendment, a **stored credential** is any value the application encrypts through `@platform/secrets` and keeps in
+the database. Today these are connector credentials, WhatsApp credentials and the signing secrets of event subscriptions
+(outgoing webhooks). The rules below also apply to any kind added later.
 
 ### Decision
 
-When no connector or WhatsApp credentials are stored, production may run without OpenBao, with
-`SECRETS_PROVIDER=none`. OpenBao stays the default. With `none`, settings come from environment variables, which Doppler
-or a similar tool can fill.
+`SECRETS_PROVIDER` chooses how stored credentials are protected. The choice is per installation, not per tenant.
 
-- OpenWind refuses to start with `none` while any connector or WhatsApp credential is stored, for any organisation. It
-  also refuses if it cannot check.
-- Connector and WhatsApp credentials are never stored unencrypted. Saving or using one fails with an error.
-- In production, `none` still refuses to start with WhatsApp turned on, with a static `OPENBAO_TOKEN`, or with an
-  `http://` `OPENBAO_ADDR`. `SECRETS_PROVIDER=local` stays refused too.
+| Value               | Protection                                                              | Features that store credentials |
+| ------------------- | ----------------------------------------------------------------------- | ------------------------------- |
+| `openbao` (default) | Transit on an OpenBao or Vault server, as in Decisions 7 and 8          | Work                            |
+| `env-key` (new)     | AES-256-GCM in the application, with a private key from the environment | Work                            |
+| `none` (new)        | Nothing can be stored; only for installations that use no such features | Don't work                      |
+
+With `env-key`, any secrets manager that can fill environment variables can supply the key.
+
+### Trade-offs
+
+| Question                   | `openbao`                                                            | `env-key`                                                                       |
+| -------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Where is the key?          | In the OpenBao server; the application never receives it             | In the environment of the API and the worker                                    |
+| Who can decrypt?           | Whoever holds a service's OpenBao login, until that login is revoked | Whoever has the key and a copy of the data, also offline; this can't be revoked |
+| How are tenants separated? | Key derived per tenant                                               | One key; each value is bound to its tenant and fails to decrypt for another     |
+| Is decryption audited?     | By OpenBao, where its audit log is turned on                         | No                                                                              |
+| How is the key rotated?    | New key version in Transit, then rewrap (Decision 8)                 | New key in the environment, then a re-encrypt command                           |
+| Provider unreachable?      | Credentials can't be saved or used until the server is back          | No key server is needed; if the secrets manager is down, a restart may fail     |
+| Key lost?                  | Credentials must be entered or created again                         | Credentials must be entered or created again                                    |
+
+`env-key` is the weaker option: a leaked environment plus a copy of the database exposes every stored credential. Anyone who
+controls the environment of the API or the worker can decrypt them. The owner accepted this on 2027-01-01.
+
+### Rules
+
+- Credentials are never stored unencrypted.
+- In production, `local` stays refused, and so are a static `OPENBAO_TOKEN` and an `http://` `OPENBAO_ADDR`, whichever
+  provider is chosen.
+- OpenWind never falls back to another provider, or to storing a credential unencrypted, when the chosen one can't be used.
+- OpenWind refuses to start while a stored credential, for any organisation, was encrypted by a provider or key that isn't
+  configured. With `none`, any stored credential is refused. It also refuses if it cannot check.
+- Every kind of stored credential must be part of that check. A change that adds a new kind adds it to the check, with a
+  test.
+- `none` also refuses to start with WhatsApp turned on. Saving or using a credential fails with an error.
+
+### Starting with `env-key`
+
+The API and the worker read the key once, when they start, and each makes these checks.
+
+**The key itself.** They refuse to start if a key:
+
+- is missing, or isn't exactly 32 bytes in base64;
+- is published in this repository;
+- is plainly not random, such as one repeated byte or readable text. No check can prove that a key is random, so the setup
+  guide gives the command that generates one.
+
+**The key against the stored values.** The id of a key is a fingerprint calculated from the key, not a name someone
+chooses, and each stored value carries the id of its key. A wrong key, or a previous key removed too early, therefore shows
+up as an id that isn't configured. OpenWind then refuses to start. The error gives the missing key id and, for each kind of
+credential, how many values and which organisations are affected, never a secret. A value damaged in the database under the
+right key is not found this way; it fails when it is used, with an error that names the credential.
+
+**The secrets manager can't be reached.** Without the key, OpenWind can't start. Processes already running are not affected.
+A cached copy kept by the secrets manager's own tool, such as Doppler's fallback file, is allowed in production if:
+
+- it is encrypted, and only the account that runs OpenWind can read it;
+- it is treated like the key itself: not in the image, and not in the same backup as the database;
+- it is refreshed after every rotation. Doppler's file doesn't expire. An outdated copy lacks the new key, so once a value
+  uses that key the check above refuses to start.
+
+### Rotating the `env-key` key
+
+The environment holds the current key and, during a rotation, the previous one. New values use the current key; values under
+either key can be decrypted. A running process keeps the keys it started with, so every key change needs a restart of the
+API and the worker. The order is:
+
+1. Stop the API and the worker, all copies of them. One that still has only the old key can't decrypt a value written with
+   the new one.
+2. Set the new key as current and the old key as previous, then start both again.
+3. Run the re-encrypt command. It moves every value to the current key while OpenWind runs, and can be run again if it is
+   interrupted.
+4. When the command reports that no value uses the previous key, remove that key and restart both. If a value was missed, the
+   startup check refuses and names it; put the previous key back and repeat step 3.
+
+The interval between rotations is up to the installation. After a leak, rotate at once and also replace the credentials
+themselves, because rotation doesn't protect copies already taken. Backups made before a rotation still need the old key.
+
+### Moving between providers
+
+- **Between `openbao` and `env-key`:** stop the API and the worker, then run a command that decrypts each value with the old
+  provider and encrypts it with the new one. Both must be available during the move. Nothing is entered again.
+- **To `none`:** every stored credential must be removed first, and entered or created again if they are needed later.
 
 ### Consequences
 
-- There is one server less to run and back up.
-- Connectors that need a credential and WhatsApp alerts don't work until OpenBao is set up. Every incoming connector
-  webhook is refused with 503, and is lost once its sender stops retrying.
-- An existing installation must remove its saved credentials before it can switch to `none`. They have to be entered
-  again after a switch back to OpenBao.
+- An installation can run without OpenBao and keep its connectors, WhatsApp alerts and event subscriptions.
+- There is one more encryption path to test and maintain, and its key must be backed up apart from the database.
+- With `none`, every incoming connector webhook is refused with 503, and is lost once its sender stops retrying. Event
+  subscriptions can't be created.
 
-Code: #1797.
+### Implementation
+
+`none` is in #1797, whose startup check must still cover event subscriptions. `env-key`, its startup checks, and the
+re-encrypt and move commands are not built yet and will be added there.
