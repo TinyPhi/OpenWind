@@ -2071,6 +2071,15 @@ export function WorkflowDetail(): React.ReactElement {
     setSavingTrans(true);
     setTransError(null);
     try {
+      const priorServicePermitted = editingTransition.servicePermitted ?? false;
+      const effectiveServicePermitted =
+        transForm.servicePermitted &&
+        transForm.outcome !== "approved" &&
+        transForm.outcome !== "rejected" &&
+        workflow?.states.find((st) => st.name === transForm.toState)
+          ?.isTerminal !== true;
+      const servicePermittedChanged =
+        transForm.servicePermitted !== priorServicePermitted;
       await fetchWithAuth(
         `${API_URL}/workflows/${id}/transitions/${editingTransition.id}`,
         {
@@ -2080,13 +2089,11 @@ export function WorkflowDetail(): React.ReactElement {
             allowedRoles: transForm.allowedRoles,
             requiresComment: transForm.requiresComment,
             outcome: transForm.outcome || null,
-            // A switch disabled for a final step or deciding outcome shows off; send what it shows.
-            servicePermitted:
-              transForm.servicePermitted &&
-              transForm.outcome !== "approved" &&
-              transForm.outcome !== "rejected" &&
-              workflow?.states.find((st) => st.name === transForm.toState)
-                ?.isTerminal !== true,
+            // Omit servicePermitted unless the admin changed the checkbox, so setting a deciding
+            // outcome on an already-flagged transition triggers R6 auto-clear and notice.
+            ...(servicePermittedChanged
+              ? { servicePermitted: effectiveServicePermitted }
+              : {}),
           }),
         },
       );

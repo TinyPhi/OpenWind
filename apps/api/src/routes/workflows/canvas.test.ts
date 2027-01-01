@@ -1660,4 +1660,75 @@ describe("PUT /workflows/:id/canvas — deciding transitions (#1592 / #1607)", (
       }),
     );
   });
+
+  it("returns 422 SERVICE_PERMITTED_TERMINAL instead of auto-clearing when target becomes terminal with outcome: null", async () => {
+    mockGetWorkflow.mockResolvedValue({
+      ...BASE_WORKFLOW,
+      states: [
+        ...BASE_WORKFLOW.states,
+        {
+          id: "s-review",
+          name: "review",
+          label: "Review",
+          color: null,
+          isTerminal: false,
+          slaHours: null,
+          sortOrder: 2,
+        },
+      ],
+      transitions: [
+        {
+          id: "t-flagged",
+          fromState: "open",
+          toState: "review",
+          label: "Send to review",
+          allowedRoles: [],
+          requiresComment: false,
+          requiresFields: [],
+          conditions: null,
+          workflowId: WF_ID,
+          servicePermitted: true,
+          outcome: null,
+          deciding: false,
+        },
+      ],
+    });
+
+    const res = await makeApp().request(`/${WF_ID}/canvas`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        states: [
+          ...BASE_WORKFLOW.states,
+          {
+            id: "s-review",
+            name: "review",
+            label: "Review",
+            color: null,
+            isTerminal: true,
+            slaHours: null,
+            sortOrder: 2,
+          },
+        ],
+        transitions: [
+          {
+            id: "t-flagged",
+            fromState: "open",
+            toState: "review",
+            label: "Send to review",
+            allowedRoles: [],
+            requiresComment: false,
+            requiresFields: [],
+            outcome: null,
+          },
+        ],
+      }),
+    });
+
+    expect(res.status).toBe(422);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toBe("SERVICE_PERMITTED_TERMINAL");
+    expect(mockUpdateTransitions).not.toHaveBeenCalled();
+    expect(mockNotifyServicePermittedCleared).not.toHaveBeenCalled();
+  });
 });

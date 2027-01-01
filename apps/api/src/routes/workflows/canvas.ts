@@ -341,10 +341,10 @@ export const canvasSaveHandler = factory.createHandlers(
               t.servicePermitted === undefined &&
               t.outcome !== undefined &&
               prior?.servicePermitted === true &&
-              isTransitionDeciding(
-                nextOutcomeOf(t),
-                terminalAfterSave.has(t.toState),
-              )
+              // R6 auto-clear only applies when a deciding outcome (approved/rejected) is set;
+              // a transition with outcome=null whose target step becomes terminal must still
+              // return 422 SERVICE_PERMITTED_TERMINAL.
+              isTransitionDeciding(nextOutcomeOf(t), false)
             );
           };
           const servicePermittedOf = (t: {

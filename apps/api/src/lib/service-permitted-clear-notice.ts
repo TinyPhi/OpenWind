@@ -23,6 +23,7 @@ import { listUserIdsWithRole } from "@platform/auth";
 import { OUTBOUND_HANDOFF_EVENT } from "@platform/automation-engine";
 import { logger } from "@platform/logger";
 import { getRedis, NOTIFICATION_PUSH_CHANNEL } from "@platform/redis";
+import { notificationDispatchTotal } from "@platform/telemetry";
 
 const NOTICE_TYPE = "service_permitted.cleared";
 const SERVICE_TRANSITION_SCOPE = "entity:ticket:transition";
@@ -125,17 +126,29 @@ export async function notifyServicePermittedCleared(params: {
   }
 
   // Resolve current admins once outside any DB transaction so network calls never hold DB locks.
-  // Fail closed when the admin list cannot be loaded: an empty set means no unverified creator
-  // receives sensitive workflow/key details.
-  const admins = orgId
-    ? await listUserIdsWithRole(orgId, "admin").catch((err: unknown) => {
-        logger.warn(
-          { err, tenantId, workflowId },
-          "service-permitted-clear-notice: could not list tenant admins; skipping notice to avoid notifying unverified creator",
+  // Retry once on transient IdP failure; fail closed if still unavailable so an unverified/departed
+  // creator never receives sensitive workflow/key details, and record the drop in metrics + error logs.
+  let admins = new Set<string>();
+  let adminLookupFailed = false;
+  if (orgId) {
+    try {
+      admins = await listUserIdsWithRole(orgId, "admin");
+    } catch (firstErr) {
+      try {
+        admins = await listUserIdsWithRole(orgId, "admin");
+      } catch (err) {
+        adminLookupFailed = true;
+        notificationDispatchTotal.add(1, {
+          channel: "in_app",
+          outcome: "dropped_admin_lookup_failed",
+        });
+        logger.error(
+          { err, firstErr, tenantId, workflowId },
+          "service-permitted-clear-notice: could not list tenant admins after retry; notice dropped (fail-closed)",
         );
-        return new Set<string>();
-      })
-    : new Set<string>();
+      }
+    }
+  }
 
   const title = "Service transition permission cleared";
   const link = `/workflows/${workflowId}`;
@@ -145,10 +158,16 @@ export async function notifyServicePermittedCleared(params: {
   for (const key of keys) {
     const recipients = resolveClearedFlagRecipients(key.createdBy, admins);
     if (recipients.length === 0) {
-      logger.warn(
-        { tenantId, workflowId, keyRowId: key.id },
-        "service-permitted-clear-notice: no recipients resolved for key with no recorded creator",
-      );
+      if (!adminLookupFailed) {
+        notificationDispatchTotal.add(1, {
+          channel: "in_app",
+          outcome: "dropped_no_recipients",
+        });
+        logger.warn(
+          { tenantId, workflowId, keyRowId: key.id },
+          "service-permitted-clear-notice: no recipients resolved for key",
+        );
+      }
       continue;
     }
 

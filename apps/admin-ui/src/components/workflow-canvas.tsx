@@ -827,6 +827,25 @@ const btnSecondaryStyle: React.CSSProperties = {
 
 // ── Main canvas component ────────────────────────────────────────────────────
 
+export function toCanvasSaveDraft(
+  states: WorkflowState[],
+  transitions: WorkflowTransition[],
+): CanvasDraft {
+  return {
+    states,
+    transitions: transitions.map((t) => ({
+      id: t.id,
+      fromState: t.fromState,
+      toState: t.toState,
+      label: t.label,
+      allowedRoles: t.allowedRoles,
+      requiresComment: t.requiresComment,
+      requiresFields: t.requiresFields,
+      outcome: t.outcome ?? null,
+    })),
+  };
+}
+
 export function WorkflowCanvas({
   states,
   transitions,
@@ -859,7 +878,7 @@ export function WorkflowCanvas({
   } = useAsyncAction(
     async () => {
       if (!onSave) return;
-      await onSave({ states: draftStates, transitions: draftTransitions });
+      await onSave(toCanvasSaveDraft(draftStates, draftTransitions));
       setDirty(false);
       onDirtyChange?.(false);
     },

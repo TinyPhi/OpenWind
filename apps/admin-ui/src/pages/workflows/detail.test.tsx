@@ -131,3 +131,107 @@ describe("WorkflowDetail settings — a refused save", () => {
     expect(screen.queryByText(/You may not change this workflow/)).toBeNull();
   });
 });
+
+describe("WorkflowDetail transitions — R6 outcome edit", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("omits servicePermitted when editing a flagged transition's outcome to deciding so R6 auto-clears", async () => {
+    const wfWithTransition = {
+      ...WORKFLOW,
+      states: [
+        {
+          id: "st-1",
+          name: "open",
+          label: "Open",
+          color: null,
+          isTerminal: false,
+          slaHours: null,
+          sortOrder: 0,
+        },
+        {
+          id: "st-2",
+          name: "review",
+          label: "Review",
+          color: null,
+          isTerminal: false,
+          slaHours: null,
+          sortOrder: 1,
+        },
+      ],
+      transitions: [
+        {
+          id: "tr-1",
+          fromState: "open",
+          toState: "review",
+          label: "Send to review",
+          allowedRoles: ["agent"],
+          requiresComment: false,
+          requiresFields: [],
+          servicePermitted: true,
+          outcome: null,
+          deciding: false,
+          sortOrder: 0,
+        },
+      ],
+    };
+
+    mockFetchWithAuth.mockReset();
+    mockFetchWithAuth.mockImplementation((url, init) => {
+      if (init?.method === "PATCH") {
+        return Promise.resolve({ data: wfWithTransition.transitions[0] });
+      }
+      if (url === "/api/workflows/slugs") {
+        return Promise.resolve({ data: [{ id: "wf-1", name: "Support" }] });
+      }
+      if (url === "/api/workflows/wf-1") {
+        return Promise.resolve({ data: wfWithTransition });
+      }
+      return Promise.resolve({ data: [] });
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/workflows/support"]}>
+        <Routes>
+          <Route path="/workflows/:workflowSlug" element={<WorkflowDetail />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const transitionsTab = await screen.findByRole("button", {
+      name: /Transitions|Actions/i,
+    });
+    fireEvent.click(transitionsTab);
+
+    const editBtn = await screen.findByTitle("Edit action");
+    fireEvent.click(editBtn);
+
+    const outcomeSelect = screen
+      .getAllByRole("combobox")
+      .find((el) =>
+        Array.from(el.querySelectorAll("option")).some(
+          (o) => o.getAttribute("value") === "approved",
+        ),
+      );
+    expect(outcomeSelect).toBeTruthy();
+    if (!outcomeSelect) throw new Error("expected outcome select");
+    fireEvent.change(outcomeSelect, { target: { value: "approved" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    await vi.waitFor(() => {
+      const patchCall = mockFetchWithAuth.mock.calls.find(
+        ([url, init]) =>
+          String(url).includes("/transitions/tr-1") && init?.method === "PATCH",
+      );
+      expect(patchCall).toBeTruthy();
+      const body = JSON.parse(String(patchCall?.[1]?.body)) as Record<
+        string,
+        unknown
+      >;
+      expect(body.outcome).toBe("approved");
+      expect("servicePermitted" in body).toBe(false);
+    });
+  });
+});

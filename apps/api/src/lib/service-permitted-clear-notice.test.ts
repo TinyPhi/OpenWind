@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mockListUserIdsWithRole = vi.fn();
 const mockRedisPublish = vi.fn().mockResolvedValue(1);
+const mockMetricAdd = vi.fn();
 const mockInsertedNotifications: Array<Record<string, unknown>> = [];
 const mockInsertedRecipients: Array<Record<string, unknown>> = [];
 const mockInsertedOutbox: Array<Record<string, unknown>> = [];
@@ -32,6 +33,12 @@ vi.mock("@platform/logger", () => ({
     info: vi.fn(),
     warn: vi.fn(),
     error: vi.fn(),
+  },
+}));
+
+vi.mock("@platform/telemetry", () => ({
+  notificationDispatchTotal: {
+    add: (...args: unknown[]) => mockMetricAdd(...args),
   },
 }));
 
@@ -207,7 +214,26 @@ describe("notifyServicePermittedCleared", () => {
     ]);
   });
 
-  it("fails closed with no notice when listUserIdsWithRole rejects (G-1)", async () => {
+  it("retries once on transient admin lookup failure and succeeds", async () => {
+    mockApiKeysRows = [
+      {
+        id: "key-1",
+        name: "Key 1",
+        createdBy: "admin-1",
+        scopes: ["entity:ticket:transition"],
+      },
+    ];
+    mockListUserIdsWithRole
+      .mockRejectedValueOnce(new Error("transient idp error"))
+      .mockResolvedValueOnce(new Set(["admin-1"]));
+
+    const res = await notifyServicePermittedCleared(BASE_PARAMS);
+    expect(res).toEqual({ notifiedKeys: 1, notificationsSent: 1 });
+    expect(mockListUserIdsWithRole).toHaveBeenCalledTimes(2);
+    expect(mockMetricAdd).not.toHaveBeenCalled();
+  });
+
+  it("fails closed with metric and no notice when listUserIdsWithRole rejects after retry (G-1)", async () => {
     mockApiKeysRows = [
       {
         id: "key-1",
@@ -216,10 +242,17 @@ describe("notifyServicePermittedCleared", () => {
         scopes: ["entity:ticket:transition"],
       },
     ];
-    mockListUserIdsWithRole.mockRejectedValueOnce(new Error("idp unreachable"));
+    mockListUserIdsWithRole
+      .mockRejectedValueOnce(new Error("idp unreachable 1"))
+      .mockRejectedValueOnce(new Error("idp unreachable 2"));
 
     const res = await notifyServicePermittedCleared(BASE_PARAMS);
     expect(res).toEqual({ notifiedKeys: 0, notificationsSent: 0 });
+    expect(mockListUserIdsWithRole).toHaveBeenCalledTimes(2);
+    expect(mockMetricAdd).toHaveBeenCalledWith(1, {
+      channel: "in_app",
+      outcome: "dropped_admin_lookup_failed",
+    });
     expect(mockInsertedNotifications).toHaveLength(0);
     expect(mockInsertedRecipients).toHaveLength(0);
     expect(mockInsertedOutbox).toHaveLength(0);
