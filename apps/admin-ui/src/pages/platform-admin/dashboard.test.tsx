@@ -83,6 +83,11 @@ function mockSessionThenSandboxes(sandboxes: unknown[]): void {
         data: { userId: "pa-1", displayName: "Ops", email: "ops@openwind.io" },
       });
     }
+    if (url.endsWith("/version")) {
+      return Promise.resolve({
+        data: { version: "v0.1.0", commit: "abc1234567890" },
+      });
+    }
     return Promise.resolve({ data: sandboxes });
   });
 }
@@ -107,6 +112,25 @@ describe("PlatformAdminDashboard", () => {
     await waitFor(() => {
       expect(screen.getByText(/Signed in as Ops/)).toBeTruthy();
     });
+  });
+
+  it("shows which version is running", async () => {
+    mockSessionThenSandboxes([]);
+    render(<PlatformAdminDashboard />);
+
+    expect(await screen.findByText("Version v0.1.0 (abc12345)")).toBeTruthy();
+  });
+
+  it("still works when the version cannot be read", async () => {
+    mockFetchWithAuth.mockImplementation((url: string) =>
+      url.endsWith("/version")
+        ? Promise.reject(new Error("404"))
+        : Promise.resolve({ data: url.endsWith("/session") ? {} : [ACTIVE] }),
+    );
+    render(<PlatformAdminDashboard />);
+
+    expect(await screen.findByText("Acme Sandbox")).toBeTruthy();
+    expect(screen.queryByText(/^Version/)).toBeNull();
   });
 
   it("ignores a session response from an effect that was cleaned up (StrictMode)", async () => {

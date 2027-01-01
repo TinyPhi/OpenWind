@@ -324,6 +324,7 @@ For production, follow the [OpenBao production runbook](runbooks/openbao-secrets
 `.env.production.example` and always starts OpenWind with both Compose files:
 
 ```bash
+source scripts/release-env.sh   # names the images by version
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 ```
 
