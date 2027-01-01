@@ -2,9 +2,10 @@
  * Real-Postgres tenant isolation, RLS, and FK clearing tests for event
  * subscriptions (#1237, docs/specs/event-subscriptions.md R1, R13).
  */
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { eq } from "drizzle-orm";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+import { eq, inArray } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
+import type * as ConnectorSdk from "@platform/connector-sdk";
 import {
   db,
   tenants,
@@ -21,18 +22,27 @@ import {
   getAdminSubscription,
   deleteSubscription,
   approveSubscription,
+  disableSubscription,
   enableSubscription,
+  upsertServiceSubscription,
 } from "../../src/services/event-subscriptions/service.js";
 import {
   writeRegisterEntry,
   retireRegisterEntry,
 } from "../../src/services/outbound-data-register/service.js";
 
+// The test hosts do not resolve; the egress guard has its own tests.
+vi.mock("@platform/connector-sdk", async (importOriginal) => ({
+  ...(await importOriginal<typeof ConnectorSdk>()),
+  assertEgressAllowed: vi.fn().mockResolvedValue(undefined),
+}));
+
 const SUFFIX = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
 
 let tenantAId: string;
 let tenantBId: string;
 let serviceBId: string;
+let serviceAId: string;
 let subAId: string;
 let delAId: string;
 let attAId: string;
@@ -61,6 +71,17 @@ describe("event subscriptions — real Postgres isolation & FK clearing (#1237)"
       })
       .returning({ id: registeredServices.id });
     serviceBId = sB!.id;
+
+    const [sA] = await db
+      .insert(registeredServices)
+      .values({
+        tenantId: tenantAId,
+        name: "Service A",
+        contactEmail: "ops@a.example.invalid",
+        status: "active",
+      })
+      .returning({ id: registeredServices.id });
+    serviceAId = sA!.id;
 
     workItemAId = randomUUID();
 
@@ -137,7 +158,7 @@ describe("event subscriptions — real Postgres isolation & FK clearing (#1237)"
     });
     await db
       .delete(registeredServices)
-      .where(eq(registeredServices.tenantId, tenantBId));
+      .where(inArray(registeredServices.tenantId, [tenantAId, tenantBId]));
     await db.delete(tenants).where(eq(tenants.id, tenantAId));
     await db.delete(tenants).where(eq(tenants.id, tenantBId));
   });
@@ -301,16 +322,20 @@ describe("event subscriptions — real Postgres isolation & FK clearing (#1237)"
       enableSubscription(tenantAId, pendingSubId, "admin-a"),
     ).rejects.toMatchObject({ code: "SUBSCRIPTION_PENDING_APPROVAL" });
 
+    const pending = await getAdminSubscription(tenantAId, pendingSubId);
+
     // G-3: approveSubscription rejects stale expectedUrl.
     await expect(
       approveSubscription(tenantAId, pendingSubId, "admin-a", {
         expectedUrl: "https://hooks.a.example.invalid/wrong-url",
+        expectedUpdatedAt: pending.updatedAt,
       }),
     ).rejects.toMatchObject({ code: "SUBSCRIPTION_APPROVAL_STALE" });
 
     // Approve with matching URL transitions held delivery to queued.
     await approveSubscription(tenantAId, pendingSubId, "admin-a", {
       expectedUrl: "https://hooks.a.example.invalid/requeue-check",
+      expectedUpdatedAt: pending.updatedAt,
     });
 
     await withTenantContext(tenantAId, async (tx) => {
@@ -319,6 +344,189 @@ describe("event subscriptions — real Postgres isolation & FK clearing (#1237)"
         .from(eventSubscriptionDeliveries)
         .where(eq(eventSubscriptionDeliveries.id, heldDeliveryRowId));
       expect(del?.status).toBe("queued");
+    });
+  });
+
+  describe("approval of a service's subscription (#1817)", () => {
+    const APPROVED_URL = "https://hooks.a.example.invalid/approved";
+    const NEW_URL = "https://hooks.a.example.invalid/changed";
+    const LONG_AGO = new Date("2026-12-01T00:00:00.000Z");
+
+    async function insertServiceSubscription(
+      status: "active" | "pending_approval",
+    ): Promise<string> {
+      return withTenantContext(tenantAId, async (tx) => {
+        await tx
+          .delete(eventSubscriptions)
+          .where(eq(eventSubscriptions.registeredServiceId, serviceAId));
+        const [row] = await tx
+          .insert(eventSubscriptions)
+          .values({
+            tenantId: tenantAId,
+            registeredServiceId: serviceAId,
+            url: APPROVED_URL,
+            eventTypes: ["work_item.created"],
+            secretCiphertext: "ciphertext-service",
+            status,
+            approvedBy: status === "active" ? "admin-a" : null,
+            approvedAt: status === "active" ? LONG_AGO : null,
+            createdBy: `service:${serviceAId}`,
+            updatedAt: LONG_AGO,
+          })
+          .returning({ id: eventSubscriptions.id });
+        return row!.id;
+      });
+    }
+
+    function servicePut(
+      url: string,
+      eventTypes: string[],
+    ): ReturnType<typeof upsertServiceSubscription> {
+      return upsertServiceSubscription({
+        tenantId: tenantAId,
+        serviceId: serviceAId,
+        url,
+        eventTypes,
+      });
+    }
+
+    // Commits `change` while `action` is already waiting on, or about to read, the same row.
+    async function whileChanging<T>(
+      id: string,
+      change: Partial<typeof eventSubscriptions.$inferInsert>,
+      action: () => Promise<T>,
+    ): Promise<PromiseSettledResult<T>> {
+      let pending: Promise<PromiseSettledResult<T>[]> | undefined;
+      await withTenantContext(tenantAId, async (tx) => {
+        await tx
+          .update(eventSubscriptions)
+          .set({ ...change, updatedAt: new Date() })
+          .where(eq(eventSubscriptions.id, id));
+        pending = Promise.allSettled([action()]);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      });
+      const [result] = await pending!;
+      return result!;
+    }
+
+    it.each([
+      ["URL", NEW_URL, ["work_item.created"]],
+      [
+        "personal-data event type",
+        APPROVED_URL,
+        ["work_item.created", "work_item.assigned"],
+      ],
+    ])(
+      "refuses to enable after a new %s until an admin approves it",
+      async (_what, url, eventTypes) => {
+        const id = await insertServiceSubscription("active");
+
+        const { subscription } = await servicePut(url, eventTypes);
+        expect(subscription).toMatchObject({
+          status: "pending_approval",
+          approvedAt: null,
+          approvedBy: null,
+        });
+
+        const disabled = await disableSubscription(tenantAId, id, "admin-a");
+        await expect(
+          enableSubscription(tenantAId, id, "admin-a"),
+        ).rejects.toMatchObject({ code: "SUBSCRIPTION_PENDING_APPROVAL" });
+
+        const approved = await approveSubscription(tenantAId, id, "admin-a", {
+          expectedUpdatedAt: disabled.updatedAt,
+        });
+        expect(approved).toMatchObject({
+          status: "active",
+          url,
+          approvedBy: "admin-a",
+        });
+      },
+    );
+
+    it("keeps the approval when a change needs no new one", async () => {
+      await insertServiceSubscription("active");
+      const { subscription } = await servicePut(APPROVED_URL, [
+        "work_item.created",
+        "work_item.sla_breached",
+      ]);
+      expect(subscription).toMatchObject({
+        status: "active",
+        approvedAt: LONG_AGO.toISOString(),
+        approvedBy: "admin-a",
+      });
+    });
+
+    it("does not approve a change the admin has not seen", async () => {
+      const id = await insertServiceSubscription("pending_approval");
+      const seen = await getAdminSubscription(tenantAId, id);
+      await servicePut(APPROVED_URL, [
+        "work_item.created",
+        "work_item.assigned",
+      ]);
+
+      await expect(
+        approveSubscription(tenantAId, id, "admin-a", {
+          expectedUrl: APPROVED_URL,
+          expectedUpdatedAt: seen.updatedAt,
+        }),
+      ).rejects.toMatchObject({ code: "SUBSCRIPTION_APPROVAL_STALE" });
+    });
+
+    it("does not approve a URL that changes during the approval", async () => {
+      const id = await insertServiceSubscription("pending_approval");
+      const seen = await getAdminSubscription(tenantAId, id);
+
+      const result = await whileChanging(id, { url: NEW_URL }, () =>
+        approveSubscription(tenantAId, id, "admin-a", {
+          expectedUrl: APPROVED_URL,
+          expectedUpdatedAt: seen.updatedAt,
+        }),
+      );
+
+      expect(result).toMatchObject({
+        status: "rejected",
+        reason: { code: "SUBSCRIPTION_APPROVAL_STALE" },
+      });
+    });
+
+    it("does not enable a URL that loses its approval at the same moment", async () => {
+      const id = await insertServiceSubscription("active");
+
+      const result = await whileChanging(
+        id,
+        {
+          url: NEW_URL,
+          status: "pending_approval",
+          approvedAt: null,
+          approvedBy: null,
+        },
+        () => enableSubscription(tenantAId, id, "admin-a"),
+      );
+
+      expect(result).toMatchObject({
+        status: "rejected",
+        reason: { code: "SUBSCRIPTION_PENDING_APPROVAL" },
+      });
+    });
+
+    it("does not let a service update undo an admin's disable made at the same moment", async () => {
+      const id = await insertServiceSubscription("active");
+
+      const result = await whileChanging(id, { status: "disabled" }, () =>
+        servicePut(APPROVED_URL, [
+          "work_item.created",
+          "work_item.sla_breached",
+        ]),
+      );
+
+      expect(result).toMatchObject({
+        status: "rejected",
+        reason: { code: "SUBSCRIPTION_DISABLED_BY_ADMIN" },
+      });
+      expect((await getAdminSubscription(tenantAId, id)).status).toBe(
+        "disabled",
+      );
     });
   });
 });
