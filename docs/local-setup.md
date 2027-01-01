@@ -1033,13 +1033,11 @@ cd ../zitadel && env -u COMPOSE_PROJECT_NAME docker compose logs zitadel --tail=
 
 Common causes: a stale Zitadel database volume left over from a previous run
 with _different_ generated credentials, or Postgres inside that project not yet
-healthy. `setup.sh` stops when it finds such a volume and `.env.local` has no key
-for it, and never deletes it, because it holds every Zitadel user. Restore
-`.env.local` to keep those users, or remove Zitadel's containers and volume as in
-[Resetting everything](#resetting-everything), then re-run setup. **On Windows,
-`setup.bat` does not stop: it tries to delete that volume without asking**, so
-restore `.env.local` before you run it if you need those users. The volume is
-called `<project>_zitadel_db_data`, where `<project>` is the `name:` on the
+healthy. Setup (`setup.sh`, and `setup.bat` on Windows) stops when it finds such a
+volume and `.env.local` has no key for it, and never deletes it, because it holds
+every Zitadel user. Restore `.env.local` to keep those users, or remove Zitadel's
+containers and volume as in [Resetting everything](#resetting-everything), then
+re-run setup. The volume is called `<project>_zitadel_db_data`, where `<project>` is the `name:` on the
 first line of `../zitadel/docker-compose.yml`; other checkouts have their own.
 
 ### Setup fails at "Running OpenWind bootstrap"
