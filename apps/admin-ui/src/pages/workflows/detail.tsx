@@ -7,8 +7,10 @@ import React, {
   useState,
 } from "react";
 import {
+  TRANSITION_OUTCOMES,
   WorkflowCanvas,
   type CanvasDraft,
+  type TransitionOutcome,
 } from "../../components/workflow-canvas.js";
 import {
   DndContext,
@@ -144,6 +146,8 @@ type WorkflowTransition = {
   requiresComment: boolean;
   requiresFields: string[];
   servicePermitted?: boolean;
+  outcome?: TransitionOutcome | null;
+  deciding?: boolean;
   sortOrder: number;
 };
 
@@ -234,6 +238,7 @@ type AddTransitionForm = {
   allowedRoles: string[];
   requiresComment: boolean;
   servicePermitted: boolean;
+  outcome: TransitionOutcome | "";
 };
 
 interface FieldModalState {
@@ -285,6 +290,7 @@ const EMPTY_TRANSITION: AddTransitionForm = {
   allowedRoles: [],
   requiresComment: false,
   servicePermitted: false,
+  outcome: "",
 };
 
 /**
@@ -294,19 +300,22 @@ const EMPTY_TRANSITION: AddTransitionForm = {
 export function ServicePermittedCheckbox({
   checked,
   targetIsTerminal,
+  outcomeDeciding = false,
   onChange,
 }: {
   checked: boolean;
   targetIsTerminal: boolean;
+  outcomeDeciding?: boolean;
   onChange: (checked: boolean) => void;
 }): React.ReactElement {
   const { t } = useTranslation();
+  const disabled = targetIsTerminal || outcomeDeciding;
   return (
     <label className="form-checkbox">
       <input
         type="checkbox"
-        checked={checked && !targetIsTerminal}
-        disabled={targetIsTerminal}
+        checked={checked && !disabled}
+        disabled={disabled}
         onChange={(e) => onChange(e.target.checked)}
       />
       <span>
@@ -314,7 +323,9 @@ export function ServicePermittedCheckbox({
         <span className="form-hint">
           {targetIsTerminal
             ? t("workflows.servicePermittedFinalStep")
-            : t("workflows.servicePermittedHint")}
+            : outcomeDeciding
+              ? t("workflows.servicePermittedDeciding")
+              : t("workflows.servicePermittedHint")}
         </span>
       </span>
     </label>
@@ -1446,6 +1457,7 @@ export function WorkflowDetail(): React.ReactElement {
             allowedRoles: editing.allowedRoles,
             requiresComment: editing.requiresComment,
             servicePermitted: editing.servicePermitted ?? false,
+            outcome: editing.outcome ?? "",
           }
         : EMPTY_TRANSITION,
     }));
@@ -2012,9 +2024,12 @@ export function WorkflowDetail(): React.ReactElement {
               ? transForm.allowedRoles
               : undefined,
           requiresComment: transForm.requiresComment,
-          // A switch disabled for a final step shows off; send what it shows.
+          outcome: transForm.outcome || null,
+          // A switch disabled for a final step or deciding outcome shows off; send what it shows.
           servicePermitted:
             transForm.servicePermitted &&
+            transForm.outcome !== "approved" &&
+            transForm.outcome !== "rejected" &&
             workflow?.states.find((st) => st.name === transForm.toState)
               ?.isTerminal !== true,
         }),
@@ -2056,6 +2071,15 @@ export function WorkflowDetail(): React.ReactElement {
     setSavingTrans(true);
     setTransError(null);
     try {
+      const priorServicePermitted = editingTransition.servicePermitted ?? false;
+      const effectiveServicePermitted =
+        transForm.servicePermitted &&
+        transForm.outcome !== "approved" &&
+        transForm.outcome !== "rejected" &&
+        workflow?.states.find((st) => st.name === transForm.toState)
+          ?.isTerminal !== true;
+      const servicePermittedChanged =
+        transForm.servicePermitted !== priorServicePermitted;
       await fetchWithAuth(
         `${API_URL}/workflows/${id}/transitions/${editingTransition.id}`,
         {
@@ -2064,11 +2088,12 @@ export function WorkflowDetail(): React.ReactElement {
             label: transForm.label.trim() || null,
             allowedRoles: transForm.allowedRoles,
             requiresComment: transForm.requiresComment,
-            // A switch disabled for a final step shows off; send what it shows.
-            servicePermitted:
-              transForm.servicePermitted &&
-              workflow?.states.find((st) => st.name === transForm.toState)
-                ?.isTerminal !== true,
+            outcome: transForm.outcome || null,
+            // Omit servicePermitted unless the admin changed the checkbox, so setting a deciding
+            // outcome on an already-flagged transition triggers R6 auto-clear and notice.
+            ...(servicePermittedChanged
+              ? { servicePermitted: effectiveServicePermitted }
+              : {}),
           }),
         },
       );
@@ -3055,7 +3080,8 @@ export function WorkflowDetail(): React.ReactElement {
                     </TableCell>
                     <TableCell className="wfd-table-hide-xs">
                       {!trans.requiresComment &&
-                      trans.requiresFields.length === 0 ? (
+                      trans.requiresFields.length === 0 &&
+                      !trans.outcome ? (
                         <span className="text-muted-sm">—</span>
                       ) : (
                         <div
@@ -3065,6 +3091,11 @@ export function WorkflowDetail(): React.ReactElement {
                             flexWrap: "wrap",
                           }}
                         >
+                          {trans.outcome && (
+                            <span className="badge badge-neutral">
+                              {t(`workflows.outcome_${trans.outcome}`)}
+                            </span>
+                          )}
                           {trans.requiresComment && (
                             <span className="badge badge-warning">
                               {t("workflows.comment")}
@@ -3105,6 +3136,7 @@ export function WorkflowDetail(): React.ReactElement {
                               allowedRoles: [...trans.allowedRoles],
                               requiresComment: trans.requiresComment,
                               servicePermitted: trans.servicePermitted ?? false,
+                              outcome: trans.outcome ?? "",
                             });
                             setTransError(null);
                           }}
@@ -4341,6 +4373,26 @@ export function WorkflowDetail(): React.ReactElement {
                   </div>
                 )}
               </div>
+              <div className="form-group">
+                <label className="form-label">{t("workflows.outcome")}</label>
+                <select
+                  className="form-select"
+                  value={transForm.outcome}
+                  onChange={(e) =>
+                    setTransForm((f) => ({
+                      ...f,
+                      outcome: e.target.value as TransitionOutcome | "",
+                    }))
+                  }
+                >
+                  <option value="">{t("workflows.outcomeNone")}</option>
+                  {TRANSITION_OUTCOMES.map((o) => (
+                    <option key={o} value={o}>
+                      {t(`workflows.outcome_${o}`)}
+                    </option>
+                  ))}
+                </select>
+              </div>
               <label className="form-checkbox">
                 <input
                   type="checkbox"
@@ -4359,6 +4411,10 @@ export function WorkflowDetail(): React.ReactElement {
                 targetIsTerminal={
                   workflow.states.find((st) => st.name === transForm.toState)
                     ?.isTerminal === true
+                }
+                outcomeDeciding={
+                  transForm.outcome === "approved" ||
+                  transForm.outcome === "rejected"
                 }
                 onChange={(checked) =>
                   setTransForm((f) => ({ ...f, servicePermitted: checked }))
@@ -4810,6 +4866,26 @@ export function WorkflowDetail(): React.ReactElement {
                   </div>
                 )}
               </div>
+              <div className="form-group">
+                <label className="form-label">{t("workflows.outcome")}</label>
+                <select
+                  className="form-select"
+                  value={transForm.outcome}
+                  onChange={(e) =>
+                    setTransForm((f) => ({
+                      ...f,
+                      outcome: e.target.value as TransitionOutcome | "",
+                    }))
+                  }
+                >
+                  <option value="">{t("workflows.outcomeNone")}</option>
+                  {TRANSITION_OUTCOMES.map((o) => (
+                    <option key={o} value={o}>
+                      {t(`workflows.outcome_${o}`)}
+                    </option>
+                  ))}
+                </select>
+              </div>
               <label className="form-checkbox">
                 <input
                   type="checkbox"
@@ -4828,6 +4904,10 @@ export function WorkflowDetail(): React.ReactElement {
                 targetIsTerminal={
                   workflow.states.find((st) => st.name === transForm.toState)
                     ?.isTerminal === true
+                }
+                outcomeDeciding={
+                  transForm.outcome === "approved" ||
+                  transForm.outcome === "rejected"
                 }
                 onChange={(checked) =>
                   setTransForm((f) => ({ ...f, servicePermitted: checked }))

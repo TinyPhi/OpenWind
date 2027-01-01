@@ -28,3 +28,11 @@ export {
 export { Queue, Worker } from "./bullmq.js";
 export { currentTraceparent, runWithTraceparent } from "./trace-context.js";
 export { startErrorTracking, captureException } from "./errors.js";
+export {
+  getTracer,
+  withSpan,
+  sanitizeSpanErrorMessage,
+  SpanKind,
+  SpanStatusCode,
+} from "./tracing.js";
+export type { Span, Tracer, WithSpanOptions } from "./tracing.js";

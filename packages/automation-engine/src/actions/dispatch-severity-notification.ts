@@ -12,9 +12,13 @@ import {
 import { getActiveScheduleForTeam } from "@platform/teams";
 import { writeAuditEntry } from "@platform/audit";
 import {
+  getTracer,
   notificationDispatchTotal,
   notificationDispatchDurationSeconds,
   notificationPolicyMatchTotal,
+  sanitizeSpanErrorMessage,
+  SpanStatusCode,
+  withSpan,
 } from "@platform/telemetry";
 import { logger } from "@platform/logger";
 import type { TriggerEvent } from "../event-schemas.js";
@@ -172,267 +176,335 @@ export async function executeDispatchSeverityNotificationAction(
   config: DispatchSeverityNotificationConfig,
   redis?: Redis,
 ): Promise<void> {
-  const instanceId =
-    config.instanceId ?? ("instanceId" in event ? event.instanceId : undefined);
-  if (!instanceId) return;
-
-  let changedSeverity: string | undefined;
-
-  if (event.eventType === "entity.updated") {
-    // event.changed is optional (PR #597 review, B1) -- a pre-existing
-    // outbox row written before entity.updated carried this field never has
-    // it, same as severity genuinely not changing.
-    if (!event.changed) return;
-    const severityChange = event.changed["severity"];
-    if (
-      !severityChange ||
-      typeof severityChange.new !== "string" ||
-      !severityChange.new
-    ) {
-      return; // severity didn't change in this event
-    }
-    changedSeverity = severityChange.new;
-  } else if (event.eventType !== "entity.created") {
-    return;
-  }
-  // entity.created: severity is its own entity_instances column, never in the
-  // event's `fields`, so it is read from the stored row below.
-
-  const [instance] = await db
-    .select({
-      assignedTo: entityInstances.assignedTo,
-      workflowId: entityInstances.workflowId,
-      fields: entityInstances.fields,
-      severity: entityInstances.severity,
-    })
-    .from(entityInstances)
-    .where(
-      and(
-        eq(entityInstances.id, instanceId),
-        eq(entityInstances.tenantId, tenantId),
-        isNull(entityInstances.deletedAt),
-      ),
-    )
-    .limit(1);
-  if (!instance) return;
-
-  const severity =
-    event.eventType === "entity.created" ? instance.severity : changedSeverity;
-  if (!severity) return;
-
-  const fields = instance.fields as Record<string, unknown>;
-  const teamId =
-    typeof fields["team_id"] === "string"
-      ? (fields["team_id"] as string)
-      : undefined;
-  const workflowTypeId = instance.workflowId ?? undefined;
-
-  const policy = await resolvePolicy(
-    db,
-    tenantId,
-    severity,
-    teamId,
-    workflowTypeId,
-  );
-
-  // R17 — assignee is always in the recipient list regardless of policy;
-  // backup/escalation manager are resolved from the CURRENT active schedule,
-  // not whatever schedule was active when the ticket was created.
-  const recipientIds = new Set<string>();
-  if (instance.assignedTo) recipientIds.add(instance.assignedTo);
-
-  if (teamId) {
-    const schedule = await getActiveScheduleForTeam(
-      db,
-      tenantId,
-      teamId,
-      new Date(),
-    );
-    if (schedule) {
-      if (policy.notifyBackup && schedule.backupUserId) {
-        recipientIds.add(schedule.backupUserId);
+  const tracer = getTracer("openwind-automation");
+  return withSpan(
+    tracer,
+    "notification.dispatch_severity",
+    { attributes: { "tenant.id": tenantId } },
+    async (span) => {
+      const instanceId =
+        config.instanceId ??
+        ("instanceId" in event ? event.instanceId : undefined);
+      if (!instanceId) {
+        span.setAttribute("outcome", "skipped_no_ticket");
+        return;
       }
-      if (
-        (policy.notifyEscalationManager || severity === "critical") &&
-        schedule.escalationManagerUserId
-      ) {
-        recipientIds.add(schedule.escalationManagerUserId);
+      span.setAttribute("ticket.id", instanceId);
+
+      let changedSeverity: string | undefined;
+
+      if (event.eventType === "entity.updated") {
+        // event.changed is optional (PR #597 review, B1) -- a pre-existing
+        // outbox row written before entity.updated carried this field never has
+        // it, same as severity genuinely not changing.
+        if (!event.changed) {
+          span.setAttribute("outcome", "skipped_no_severity");
+          return;
+        }
+        const severityChange = event.changed["severity"];
+        if (
+          !severityChange ||
+          typeof severityChange.new !== "string" ||
+          !severityChange.new
+        ) {
+          span.setAttribute("outcome", "skipped_no_severity");
+          return; // severity didn't change in this event
+        }
+        changedSeverity = severityChange.new;
+      } else if (event.eventType !== "entity.created") {
+        span.setAttribute("outcome", "skipped_no_severity");
+        return;
       }
-    }
-  }
+      // entity.created: severity is its own entity_instances column, never in the
+      // event's `fields`, so it is read from the stored row below.
 
-  const recipients = [...recipientIds];
-  if (recipients.length === 0) {
-    logger.info(
-      { tenantId, instanceId, severity },
-      "Automation: dispatch_severity_notification has no recipients — nothing to send",
-    );
-    return;
-  }
+      const [instance] = await db
+        .select({
+          assignedTo: entityInstances.assignedTo,
+          workflowId: entityInstances.workflowId,
+          fields: entityInstances.fields,
+          severity: entityInstances.severity,
+        })
+        .from(entityInstances)
+        .where(
+          and(
+            eq(entityInstances.id, instanceId),
+            eq(entityInstances.tenantId, tenantId),
+            isNull(entityInstances.deletedAt),
+          ),
+        )
+        .limit(1);
+      if (!instance) {
+        span.setAttribute("outcome", "skipped_no_ticket");
+        return;
+      }
 
-  const link = await buildRecordLink(db, tenantId, instanceId);
+      const severity =
+        event.eventType === "entity.created"
+          ? instance.severity
+          : changedSeverity;
+      if (!severity) {
+        span.setAttribute("outcome", "skipped_no_severity");
+        return;
+      }
+      span.setAttribute("severity", severity);
 
-  // R16/design §3.2 idempotency — claimed as late as possible, right before
-  // the first actual side effect (the dispatch loop below), rather than up
-  // front. Everything above this point is a read with no side effect, so
-  // claiming earlier would risk permanently swallowing a legitimate retry if
-  // the instance lookup transiently found nothing (replication lag) or
-  // resolved zero recipients on a since-corrected state — the retry would
-  // never get a fresh look at that same (instanceId, severity) key. A
-  // SUBSEQUENT severity change still produces a new key and legitimately
-  // re-dispatches, same as before.
-  const idempotencyKey = `severity_notify:${instanceId}:${severity}`;
-  if (redis) {
-    const claimed = await redis.set(idempotencyKey, "1", "EX", 86400, "NX");
-    if (claimed !== "OK") {
-      logger.info(
-        { tenantId, instanceId, severity },
-        "Automation: dispatch_severity_notification skipped — already processed for this (ticket, severity) pair",
+      const fields = instance.fields as Record<string, unknown>;
+      const teamId =
+        typeof fields["team_id"] === "string"
+          ? (fields["team_id"] as string)
+          : undefined;
+      const workflowTypeId = instance.workflowId ?? undefined;
+
+      const policy = await resolvePolicy(
+        db,
+        tenantId,
+        severity,
+        teamId,
+        workflowTypeId,
       );
-      return;
-    }
-  } else {
-    logger.warn(
-      { tenantId, instanceId },
-      "Automation: dispatch_severity_notification running without redis — idempotency guard disabled",
-    );
-  }
+      const policyIdAttr = policy.policyId ?? "hardcoded_default";
+      span.setAttribute("policy.id", policyIdAttr);
 
-  // Counted once per dispatch actually performed (after the idempotency claim,
-  // so a re-delivered event is not counted twice). The label uses underscores
-  // (team_workflow, hardcoded_default) as the design names them.
-  notificationPolicyMatchTotal.add(1, {
-    matched_at: policy.matchedAt.replace(/[+-]/g, "_"),
-  });
+      // R17 — assignee is always in the recipient list regardless of policy;
+      // backup/escalation manager are resolved from the CURRENT active schedule,
+      // not whatever schedule was active when the ticket was created.
+      const recipientIds = new Set<string>();
+      if (instance.assignedTo) recipientIds.add(instance.assignedTo);
 
-  const outboundEnabled = await isOutboundNotificationsEnabled();
-
-  // PR #600 review (Vijit, M1) -- per-channel outcome, so the
-  // notification.dispatched audit entry below can distinguish a fully
-  // successful dispatch from one where every channel failed, instead of
-  // writing the same "dispatched" entry either way.
-  const channelResults: Record<string, "ok" | "failed"> = {};
-
-  // Channel dispatch is independent per channel (R18) — one channel's
-  // insert/enqueue failure never suppresses the others, and this action
-  // never touches the ticket row itself, so a notification failure can
-  // never roll back the mutation that triggered it. Recipients within a
-  // channel are likewise independent of each other: one recipient's
-  // insert failing doesn't skip the rest of that channel's recipients.
-  for (const channel of policy.channels as readonly Channel[]) {
-    const channelStartedAt = performance.now();
-    let channelFailure: string | undefined;
-
-    for (const recipientId of recipients) {
-      try {
-        const notificationId = deriveNotificationId(
+      if (teamId) {
+        const schedule = await getActiveScheduleForTeam(
+          db,
           tenantId,
-          instanceId,
-          severity,
-          channel,
-          recipientId,
+          teamId,
+          new Date(),
         );
-
-        // A savepoint: without it a failed statement aborts the rule's transaction, and every
-        // later recipient, channel and audit write fails with it (#1725).
-        await db.transaction(async (tx) => {
-          await tx
-            .insert(notifications)
-            .values({
-              id: notificationId,
-              tenantId,
-              type: "ticket.severity_notification",
-              channel,
-              title: `Ticket severity: ${severity}`,
-              body: `A ticket was set to ${severity} severity and requires attention.`,
-              link,
-            })
-            .onConflictDoNothing();
-
-          await tx
-            .insert(notificationRecipients)
-            .values({
-              notificationId,
-              tenantId,
-              userId: recipientId,
-            })
-            .onConflictDoNothing();
-
-          if (outboundEnabled) {
-            await requestOutboundHandoff(tx, tenantId, notificationId);
+        if (schedule) {
+          if (policy.notifyBackup && schedule.backupUserId) {
+            recipientIds.add(schedule.backupUserId);
           }
-        });
-      } catch (err: unknown) {
-        // The driver's own message, not the query wrapper's: that one carries SQL and parameters,
-        // and this summary is shown to tenant admins in the audit log.
-        const cause = err instanceof Error && err.cause ? err.cause : err;
-        const message = cause instanceof Error ? cause.message : String(cause);
-        channelFailure ??= message.slice(0, 200);
-        logger.warn(
-          { err, tenantId, instanceId, channel, recipientId },
-          "Automation: dispatch_severity_notification recipient insert failed",
-        );
-        // continue — do not abort remaining recipients on this channel
+          if (
+            (policy.notifyEscalationManager || severity === "critical") &&
+            schedule.escalationManagerUserId
+          ) {
+            recipientIds.add(schedule.escalationManagerUserId);
+          }
+        }
       }
-    }
 
-    // Measured before the failure audit write, so an ok and a failed channel
-    // are timed over the same work.
-    const channelSeconds = (performance.now() - channelStartedAt) / 1000;
+      const recipients = [...recipientIds];
+      if (recipients.length === 0) {
+        span.setAttribute("outcome", "skipped_no_recipients");
+        logger.info(
+          { tenantId, instanceId, severity },
+          "Automation: dispatch_severity_notification has no recipients — nothing to send",
+        );
+        return;
+      }
 
-    if (channelFailure) {
-      channelResults[channel] = "failed";
+      const link = await buildRecordLink(db, tenantId, instanceId);
+
+      // R16/design §3.2 idempotency — claimed as late as possible, right before
+      // the first actual side effect (the dispatch loop below), rather than up
+      // front. Everything above this point is a read with no side effect, so
+      // claiming earlier would risk permanently swallowing a legitimate retry if
+      // the instance lookup transiently found nothing (replication lag) or
+      // resolved zero recipients on a since-corrected state — the retry would
+      // never get a fresh look at that same (instanceId, severity) key. A
+      // SUBSEQUENT severity change still produces a new key and legitimately
+      // re-dispatches, same as before.
+      const idempotencyKey = `severity_notify:${instanceId}:${severity}`;
+      if (redis) {
+        const claimed = await redis.set(idempotencyKey, "1", "EX", 86400, "NX");
+        if (claimed !== "OK") {
+          span.setAttribute("outcome", "skipped_idempotent");
+          logger.info(
+            { tenantId, instanceId, severity },
+            "Automation: dispatch_severity_notification skipped — already processed for this (ticket, severity) pair",
+          );
+          return;
+        }
+      } else {
+        logger.warn(
+          { tenantId, instanceId },
+          "Automation: dispatch_severity_notification running without redis — idempotency guard disabled",
+        );
+      }
+
+      // Counted once per dispatch actually performed (after the idempotency claim,
+      // so a re-delivered event is not counted twice). The label uses underscores
+      // (team_workflow, hardcoded_default) as the design names them.
+      notificationPolicyMatchTotal.add(1, {
+        matched_at: policy.matchedAt.replace(/[+-]/g, "_"),
+      });
+
+      const outboundEnabled = await isOutboundNotificationsEnabled();
+
+      // PR #600 review (Vijit, M1) -- per-channel outcome, so the
+      // notification.dispatched audit entry below can distinguish a fully
+      // successful dispatch from one where every channel failed, instead of
+      // writing the same "dispatched" entry either way.
+      const channelResults: Record<string, "ok" | "failed"> = {};
+
+      // Channel dispatch is independent per channel (R18) — one channel's
+      // insert/enqueue failure never suppresses the others, and this action
+      // never touches the ticket row itself, so a notification failure can
+      // never roll back the mutation that triggered it. Recipients within a
+      // channel are likewise independent of each other: one recipient's
+      // insert failing doesn't skip the rest of that channel's recipients.
+      for (const channel of policy.channels as readonly Channel[]) {
+        await withSpan(
+          tracer,
+          "notification.send_channel",
+          {
+            attributes: {
+              "tenant.id": tenantId,
+              "ticket.id": instanceId,
+              severity,
+              channel,
+              "policy.id": policyIdAttr,
+            },
+          },
+          async (channelSpan) => {
+            const channelStartedAt = performance.now();
+            let channelFailure: string | undefined;
+
+            for (const recipientId of recipients) {
+              try {
+                const notificationId = deriveNotificationId(
+                  tenantId,
+                  instanceId,
+                  severity,
+                  channel,
+                  recipientId,
+                );
+
+                // A savepoint: without it a failed statement aborts the rule's transaction, and every
+                // later recipient, channel and audit write fails with it (#1725).
+                await db.transaction(async (tx) => {
+                  await tx
+                    .insert(notifications)
+                    .values({
+                      id: notificationId,
+                      tenantId,
+                      type: "ticket.severity_notification",
+                      channel,
+                      title: `Ticket severity: ${severity}`,
+                      body: `A ticket was set to ${severity} severity and requires attention.`,
+                      link,
+                    })
+                    .onConflictDoNothing();
+
+                  await tx
+                    .insert(notificationRecipients)
+                    .values({
+                      notificationId,
+                      tenantId,
+                      userId: recipientId,
+                    })
+                    .onConflictDoNothing();
+
+                  if (outboundEnabled) {
+                    await requestOutboundHandoff(tx, tenantId, notificationId);
+                  }
+                });
+              } catch (err: unknown) {
+                // The driver's own message, not the query wrapper's: that one carries SQL and parameters,
+                // and this summary is shown to tenant admins in the audit log.
+                const cause =
+                  err instanceof Error && err.cause ? err.cause : err;
+                const message =
+                  cause instanceof Error ? cause.message : String(cause);
+                channelFailure ??= message.slice(0, 200);
+                logger.warn(
+                  { err, tenantId, instanceId, channel, recipientId },
+                  "Automation: dispatch_severity_notification recipient insert failed",
+                );
+                // continue — do not abort remaining recipients on this channel
+              }
+            }
+
+            // Measured before the failure audit write, so an ok and a failed channel
+            // are timed over the same work.
+            const channelSeconds =
+              (performance.now() - channelStartedAt) / 1000;
+
+            if (channelFailure) {
+              channelResults[channel] = "failed";
+              channelSpan.setAttribute("outcome", "channel_failed");
+              channelSpan.setStatus({
+                code: SpanStatusCode.ERROR,
+                message: sanitizeSpanErrorMessage(channelFailure),
+              });
+              await writeAuditEntry(db, {
+                tenantId,
+                actorId: "system",
+                actorType: "system",
+                resourceType: "ticket",
+                resourceId: instanceId,
+                action: "notification.channel_failed",
+                metadata: { channel, errorSummary: channelFailure },
+              });
+              notificationDispatchTotal.add(1, {
+                channel,
+                outcome: "channel_failed",
+              });
+              notificationDispatchDurationSeconds.record(channelSeconds, {
+                channel,
+              });
+            } else {
+              channelResults[channel] = "ok";
+              channelSpan.setAttribute("outcome", "ok");
+              channelSpan.setStatus({ code: SpanStatusCode.OK });
+              notificationDispatchTotal.add(1, { channel, outcome: "ok" });
+              notificationDispatchDurationSeconds.record(channelSeconds, {
+                channel,
+              });
+            }
+          },
+        );
+      }
+
+      // PR #600 review (Vijit, M1) -- record channel outcomes so an operator
+      // reading notification.dispatched entries can tell a fully successful
+      // dispatch apart from a partial or total failure (previously written
+      // unconditionally with no distinguishing signal).
+      const results = Object.values(channelResults);
+      const allChannelsFailed =
+        results.length > 0 && results.every((r) => r === "failed");
+      const partialFailure =
+        results.some((r) => r === "failed") && !allChannelsFailed;
+      span.setAttribute(
+        "outcome",
+        allChannelsFailed
+          ? "all_failed"
+          : partialFailure
+            ? "partial_failure"
+            : "dispatched",
+      );
       await writeAuditEntry(db, {
         tenantId,
         actorId: "system",
         actorType: "system",
         resourceType: "ticket",
         resourceId: instanceId,
-        action: "notification.channel_failed",
-        metadata: { channel, errorSummary: channelFailure },
+        action: "notification.dispatched",
+        metadata: {
+          severity,
+          policyId: policy.policyId,
+          matchedAt: policy.matchedAt,
+          channels: policy.channels,
+          recipientCount: recipients.length,
+          channelResults,
+          partialFailure,
+          allChannelsFailed,
+        },
       });
-      notificationDispatchTotal.add(1, {
-        channel,
-        outcome: "channel_failed",
-      });
-      notificationDispatchDurationSeconds.record(channelSeconds, { channel });
-    } else {
-      channelResults[channel] = "ok";
-      notificationDispatchTotal.add(1, { channel, outcome: "ok" });
-      notificationDispatchDurationSeconds.record(channelSeconds, { channel });
-    }
-  }
 
-  // PR #600 review (Vijit, M1) -- record channel outcomes so an operator
-  // reading notification.dispatched entries can tell a fully successful
-  // dispatch apart from a partial or total failure (previously written
-  // unconditionally with no distinguishing signal).
-  const results = Object.values(channelResults);
-  const allChannelsFailed =
-    results.length > 0 && results.every((r) => r === "failed");
-  const partialFailure =
-    results.some((r) => r === "failed") && !allChannelsFailed;
-  await writeAuditEntry(db, {
-    tenantId,
-    actorId: "system",
-    actorType: "system",
-    resourceType: "ticket",
-    resourceId: instanceId,
-    action: "notification.dispatched",
-    metadata: {
-      severity,
-      policyId: policy.policyId,
-      matchedAt: policy.matchedAt,
-      channels: policy.channels,
-      recipientCount: recipients.length,
-      channelResults,
-      partialFailure,
-      allChannelsFailed,
+      logger.info(
+        { tenantId, instanceId, severity, recipientCount: recipients.length },
+        "Automation: dispatch_severity_notification dispatched",
+      );
     },
-  });
-
-  logger.info(
-    { tenantId, instanceId, severity, recipientCount: recipients.length },
-    "Automation: dispatch_severity_notification dispatched",
   );
 }

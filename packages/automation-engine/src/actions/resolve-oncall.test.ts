@@ -81,6 +81,16 @@ const mockCounterAdd = vi.fn();
 const mockDurationRecord = vi.fn();
 vi.mock("@platform/telemetry", () => ({
   currentTraceparent: () => undefined,
+  getTracer: () => ({}),
+  withSpan: async (
+    _tracer: unknown,
+    _name: string,
+    _opts: unknown,
+    fn: (span: {
+      setAttribute: () => void;
+      addEvent: () => void;
+    }) => Promise<unknown>,
+  ) => fn({ setAttribute: () => {}, addEvent: () => {} }),
   oncallResolutionsTotal: {
     add: (...args: unknown[]) => mockCounterAdd(...args),
   },

@@ -10,6 +10,7 @@ import { ValidationError } from "./errors.js";
 // ── Mock @platform/db ─────────────────────────────────────────────────────────
 
 const mockInsertReturning = vi.fn();
+const mockInsertValues = vi.fn(() => ({ returning: mockInsertReturning }));
 const mockUpdateReturning = vi.fn();
 const mockUpdateSet = vi.fn(() => ({
   where: vi.fn(() => ({ returning: mockUpdateReturning })),
@@ -31,7 +32,7 @@ function makeSelectBuilder(result: () => unknown[]) {
 const dbMock = {
   select: vi.fn(() => makeSelectBuilder(mockSelectResult)),
   insert: vi.fn(() => ({
-    values: vi.fn(() => ({ returning: mockInsertReturning })),
+    values: mockInsertValues,
   })),
   update: vi.fn(() => ({
     set: mockUpdateSet,
@@ -59,6 +60,21 @@ vi.mock("@platform/db", () => ({
   },
   entityRelations: {},
   outboxEvents: {},
+  workflowEvents: {},
+  workflowStates: {
+    id: "id",
+    workflowId: "workflow_id",
+    tenantId: "tenant_id",
+    name: "name",
+    isTerminal: "is_terminal",
+  },
+  workflowTransitions: {
+    workflowId: "workflow_id",
+    tenantId: "tenant_id",
+    fromState: "from_state",
+    toState: "to_state",
+    outcome: "outcome",
+  },
   workflows: {
     id: "id",
     tenantId: "tenant_id",
@@ -627,5 +643,117 @@ describe("bulkSetState", () => {
     expect(result.updatedIds).toHaveLength(0);
     expect(result.errors).toHaveLength(0);
     expect(dbMock.select).not.toHaveBeenCalled();
+  });
+
+  it("classifies state changes via classifyStateChange and records outcome/deciding (R5)", async () => {
+    const wfRow = {
+      id: "inst-1",
+      entityTypeId: "et-1",
+      currentState: "open",
+      workflowId: "wf-1",
+    };
+    mockSelectResult
+      .mockReturnValueOnce([wfRow]) // existing instances
+      .mockReturnValueOnce([]) // childIds
+      .mockReturnValueOnce([
+        { workflowId: "wf-1", name: "open", isTerminal: false },
+        { workflowId: "wf-1", name: "review", isTerminal: false },
+      ]) // workflowStates
+      .mockReturnValueOnce([]) // lockedWorkflowIds
+      .mockReturnValueOnce([{ id: "state-review" }]) // lockStateForEntry
+      .mockReturnValueOnce([
+        {
+          workflowId: "wf-1",
+          fromState: "open",
+          toState: "review",
+          outcome: "approved",
+        },
+      ]); // workflowTransitions
+    mockUpdateReturning.mockResolvedValue([{ id: "inst-1" }]);
+
+    const classifier = vi.fn().mockReturnValue({
+      deciding: true,
+      outcome: "approved",
+    });
+
+    const result = await bulkSetState(
+      dbMock as never,
+      TENANT,
+      [{ id: "inst-1", state: "review" }],
+      "user-1",
+      classifier,
+    );
+
+    expect(result.updatedIds).toEqual(["inst-1"]);
+    expect(classifier).toHaveBeenCalledWith([{ outcome: "approved" }], false);
+    expect(mockInsertValues).toHaveBeenCalledWith([
+      expect.objectContaining({
+        metadata: {
+          type: "direct-set",
+          deciding: true,
+          outcome: "approved",
+        },
+      }),
+    ]);
+    expect(mockInsertValues).toHaveBeenCalledWith([
+      expect.objectContaining({
+        eventType: "workflow.transitioned",
+        payload: expect.objectContaining({
+          outcome: "approved",
+        }),
+      }),
+    ]);
+  });
+
+  it("records deciding: false and no outcome when no transition joins fromState to a terminal state (G-3)", async () => {
+    const wfRow = {
+      id: "inst-1",
+      entityTypeId: "et-1",
+      currentState: "open",
+      workflowId: "wf-1",
+    };
+    mockSelectResult
+      .mockReturnValueOnce([wfRow]) // existing instances
+      .mockReturnValueOnce([]) // childIds
+      .mockReturnValueOnce([
+        { workflowId: "wf-1", name: "open", isTerminal: false },
+        { workflowId: "wf-1", name: "closed", isTerminal: true },
+      ]) // workflowStates
+      .mockReturnValueOnce([]) // lockedWorkflowIds
+      .mockReturnValueOnce([{ id: "state-closed" }]) // lockStateForEntry
+      .mockReturnValueOnce([]); // workflowTransitions (no edge open -> closed)
+    mockUpdateReturning.mockResolvedValue([{ id: "inst-1" }]);
+
+    const classifier = vi.fn().mockReturnValue({
+      deciding: false,
+      outcome: null,
+    });
+
+    const result = await bulkSetState(
+      dbMock as never,
+      TENANT,
+      [{ id: "inst-1", state: "closed" }],
+      "user-1",
+      classifier,
+    );
+
+    expect(result.updatedIds).toEqual(["inst-1"]);
+    expect(classifier).toHaveBeenCalledWith([], true);
+    expect(mockInsertValues).toHaveBeenCalledWith([
+      expect.objectContaining({
+        metadata: {
+          type: "direct-set",
+          deciding: false,
+        },
+      }),
+    ]);
+    const outboxPayload = mockInsertValues.mock.calls.find(
+      ([rows]) =>
+        Array.isArray(rows) &&
+        (rows[0] as { eventType?: string })?.eventType ===
+          "workflow.transitioned",
+    )?.[0]?.[0]?.payload as Record<string, unknown> | undefined;
+    expect(outboxPayload).toBeDefined();
+    expect("outcome" in (outboxPayload ?? {})).toBe(false);
   });
 });

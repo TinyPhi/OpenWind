@@ -5,7 +5,7 @@
  * Run in CI or WSL2: pnpm test:isolation
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import {
   db,
   withTenantContext,
@@ -14,12 +14,18 @@ import {
   workflows,
   workflowStates,
   workflowTransitions,
+  workflowEvents,
+  entityInstances,
+  outboxEvents,
 } from "@platform/db";
 import {
   addWorkflowTransition,
   updateWorkflowTransition,
   listServicePermittedTransitions,
+  classifyStateChangeByTransitions,
+  isTransitionOutcome,
 } from "@platform/workflow-engine";
+import { createEntity, bulkSetState } from "@platform/entity-engine";
 
 describe("transition outcomes & service-permitted isolation (#1592 / #1607)", () => {
   let tenantA = "";
@@ -87,7 +93,14 @@ describe("transition outcomes & service-permitted isolation (#1592 / #1607)", ()
   afterAll(async () => {
     for (const tid of [tenantA, tenantB]) {
       if (!tid) continue;
+      // workflow_events is append-only for app_user (ADR-001 Amendment 1), so cleanup uses the
+      // owner connection directly rather than withTenantContext.
+      await db.delete(workflowEvents).where(eq(workflowEvents.tenantId, tid));
       await withTenantContext(tid, async (tx) => {
+        await tx.delete(outboxEvents).where(eq(outboxEvents.tenantId, tid));
+        await tx
+          .delete(entityInstances)
+          .where(eq(entityInstances.tenantId, tid));
         await tx
           .delete(workflowTransitions)
           .where(eq(workflowTransitions.tenantId, tid));
@@ -167,5 +180,102 @@ describe("transition outcomes & service-permitted isolation (#1592 / #1607)", ()
     );
     expect(listA.map((x) => x.id)).toEqual([trA.id]);
     expect(listA.some((x) => x.id === trB.id)).toBe(false);
+  });
+
+  it("classes bulk state changes by workflow transitions (R5) and isolates tenant events", async () => {
+    const instA = await withTenantContext(tenantA, async (tx) => {
+      const [et] = await tx
+        .select({ id: entityTypes.id })
+        .from(entityTypes)
+        .where(eq(entityTypes.tenantId, tenantA))
+        .limit(1);
+      return createEntity(tx, tenantA, {
+        entityTypeId: et!.id,
+        workflowId: wfA,
+        fields: {},
+        createdBy: adminCaller.userId,
+      });
+    });
+
+    const classifier = (
+      transitions: ReadonlyArray<{ outcome: string | null | undefined }>,
+      targetIsTerminal: boolean,
+    ) =>
+      classifyStateChangeByTransitions(
+        transitions.map((t) => ({
+          outcome:
+            t.outcome && isTransitionOutcome(t.outcome) ? t.outcome : null,
+        })),
+        targetIsTerminal,
+      );
+
+    // Tenant B cannot bulk-set tenant A's entity
+    const crossTenantRes = await withTenantContext(tenantB, (tx) =>
+      bulkSetState(
+        tx,
+        tenantB,
+        [{ id: instA.id, state: "review" }],
+        adminCallerB.userId,
+        classifier,
+      ),
+    );
+    expect(crossTenantRes.updatedIds).toEqual([]);
+    expect(crossTenantRes.errors[0]?.code).toBe("ENTITY_NOT_FOUND");
+
+    // Tenant A bulk-sets open -> review where trA (outcome: approved) joins them
+    const resA = await withTenantContext(tenantA, (tx) =>
+      bulkSetState(
+        tx,
+        tenantA,
+        [{ id: instA.id, state: "review" }],
+        adminCaller.userId,
+        classifier,
+      ),
+    );
+    expect(resA.updatedIds).toEqual([instA.id]);
+
+    const eventsA = await withTenantContext(tenantA, (tx) =>
+      tx
+        .select({
+          fromState: workflowEvents.fromState,
+          toState: workflowEvents.toState,
+          metadata: workflowEvents.metadata,
+        })
+        .from(workflowEvents)
+        .where(
+          and(
+            eq(workflowEvents.instanceId, instA.id),
+            eq(workflowEvents.tenantId, tenantA),
+          ),
+        ),
+    );
+    expect(eventsA).toContainEqual(
+      expect.objectContaining({
+        fromState: "open",
+        toState: "review",
+        metadata: expect.objectContaining({
+          type: "direct-set",
+          outcome: "approved",
+          deciding: true,
+        }),
+      }),
+    );
+
+    const outboxA = await withTenantContext(tenantA, (tx) =>
+      tx
+        .select({
+          eventType: outboxEvents.eventType,
+          payload: outboxEvents.payload,
+        })
+        .from(outboxEvents)
+        .where(eq(outboxEvents.tenantId, tenantA)),
+    );
+    expect(outboxA).toContainEqual({
+      eventType: "workflow.transitioned",
+      payload: expect.objectContaining({
+        instanceId: instA.id,
+        outcome: "approved",
+      }),
+    });
   });
 });
