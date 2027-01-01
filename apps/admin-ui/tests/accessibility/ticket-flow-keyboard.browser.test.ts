@@ -135,6 +135,75 @@ describe.skipIf(browser === null)(
     );
 
     it.concurrent(
+      "closes a list on Escape and when Tab moves past it",
+      async () => {
+        const { page } = await app.open("/records/ticket/new", {
+          theme: "light",
+          signedIn: true,
+        });
+        await page.getByLabel("Title").waitFor();
+        const people = page.getByPlaceholder("Search by name or username");
+        const critical = page.getByRole("button", { name: "Critical" });
+
+        await tabTo(page, "Unassigned");
+        await page.keyboard.press("Enter");
+        await people.waitFor();
+        await page.waitForFunction(
+          () => document.activeElement?.tagName === "INPUT",
+        );
+        await page.keyboard.press("Escape");
+        await people.waitFor({ state: "hidden" });
+        expect(await focusedName(page)).toContain("Unassigned");
+
+        await page.keyboard.press("Enter");
+        await people.waitFor();
+        await tabTo(page, "Due Date");
+        await people.waitFor({ state: "hidden" });
+
+        await tabTo(page, "Medium");
+        await page.keyboard.press("Enter");
+        await critical.waitFor();
+        await page.keyboard.press("Escape");
+        await critical.waitFor({ state: "hidden" });
+        expect(await focusedName(page)).toContain("Medium");
+
+        await page.keyboard.press("Enter");
+        await critical.waitFor();
+        await tabTo(page, "Remark");
+        await critical.waitFor({ state: "hidden" });
+        await page.context().close();
+      },
+      60_000,
+    );
+
+    it.concurrent(
+      "closes the assignee list of a ticket on Escape and when Tab moves past it",
+      async () => {
+        const { page } = await app.open(`/records/ticket/${TICKET_ID}`, {
+          theme: "light",
+          signedIn: true,
+        });
+        await page.getByText("I will look at it today.").waitFor();
+        const list = page.locator(".asgn-menu");
+
+        await tabTo(page, "High");
+        await tabTo(page, "Asha Rao");
+        await page.keyboard.press("Enter");
+        await list.waitFor();
+        await page.keyboard.press("Escape");
+        await list.waitFor({ state: "hidden" });
+        expect(await focusedName(page)).toContain("Asha Rao");
+
+        await page.keyboard.press("Enter");
+        await list.waitFor();
+        await tabTo(page, "Add tag");
+        await list.waitFor({ state: "hidden" });
+        await page.context().close();
+      },
+      60_000,
+    );
+
+    it.concurrent(
       "moves a ticket to its next step and comments on it",
       async () => {
         const { page } = await app.open(`/records/ticket/${TICKET_ID}`, {

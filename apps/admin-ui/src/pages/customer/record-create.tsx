@@ -8,6 +8,7 @@ import { FieldInput } from "../../components/field-input.js";
 import { useEntityTypes } from "../../entity-type-context.js";
 import { useFileUpload } from "../../hooks/use-file-upload.js";
 import { useOutsideClick } from "../../hooks/use-outside-click.js";
+import { closeListProps } from "../../lib/close-list-props.js";
 import { initials, singularize } from "../../lib/format.js";
 import {
   AttachmentUploadZone,
@@ -178,13 +179,11 @@ function UserPicker({
       })
     : users;
 
-  useOutsideClick(
-    ref,
-    useCallback(() => {
-      setOpen(false);
-      setQuery("");
-    }, []),
-  );
+  const close = useCallback(() => {
+    setOpen(false);
+    setQuery("");
+  }, []);
+  useOutsideClick(ref, close);
 
   function handleOpen(): void {
     setOpen(true);
@@ -193,14 +192,17 @@ function UserPicker({
 
   function handleSelect(userId: string): void {
     onChange(userId);
-    setOpen(false);
-    setQuery("");
+    close();
     // The chosen row disappears; without this the keyboard position is lost with it.
     triggerRef.current?.focus();
   }
 
   return (
-    <div ref={ref} style={{ position: "relative" }}>
+    <div
+      ref={ref}
+      style={{ position: "relative" }}
+      {...closeListProps(open, close, triggerRef)}
+    >
       <button
         ref={triggerRef}
         type="button"
@@ -387,13 +389,15 @@ function TeamPicker({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const selected = teams.find((team) => team.id === value) ?? null;
 
-  useOutsideClick(
-    ref,
-    useCallback(() => setOpen(false), []),
-  );
+  const close = useCallback(() => setOpen(false), []);
+  useOutsideClick(ref, close);
 
   return (
-    <div ref={ref} style={{ position: "relative" }}>
+    <div
+      ref={ref}
+      style={{ position: "relative" }}
+      {...closeListProps(open, close, triggerRef)}
+    >
       <button
         ref={triggerRef}
         type="button"

@@ -10,6 +10,7 @@ import {
   type NextStep,
   type NextStepsAnswer,
 } from "../../lib/next-steps.js";
+import { closeListProps } from "../../lib/close-list-props.js";
 import { fetchUsersShared } from "../../lib/use-users.js";
 import { CoverageGapBadge } from "../../components/coverage-gap-badge.js";
 import { NotificationFailureBadge } from "../../components/notification-failure-badge.js";
@@ -820,6 +821,7 @@ function AssignDropdown({
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
   const selectedUser = users.find((u) => u.userId === value);
@@ -849,15 +851,25 @@ function AssignDropdown({
     return () => document.removeEventListener("mousedown", onClickOutside);
   }, [open]);
 
-  function select(userId: string): void {
-    onChange(userId);
+  function close(): void {
     setOpen(false);
     setSearch("");
   }
 
+  function select(userId: string): void {
+    onChange(userId);
+    close();
+    triggerRef.current?.focus();
+  }
+
   return (
-    <div ref={containerRef} className={`asgn-drop ${className ?? ""}`}>
+    <div
+      ref={containerRef}
+      className={`asgn-drop ${className ?? ""}`}
+      {...closeListProps(open, close, triggerRef)}
+    >
       <button
+        ref={triggerRef}
         type="button"
         className={`asgn-trigger ${open ? "asgn-trigger-open" : ""}`}
         disabled={disabled}
@@ -1011,6 +1023,7 @@ function StateDropdown({
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   const stateObj = allStates.find((s) => s.name === current);
   const color = stateObj?.color ?? null;
@@ -1033,8 +1046,13 @@ function StateDropdown({
   if (!current) return <span className="rcd-muted">—</span>;
 
   return (
-    <div ref={containerRef} className="asgn-drop">
+    <div
+      ref={containerRef}
+      className="asgn-drop"
+      {...closeListProps(open, () => setOpen(false), triggerRef)}
+    >
       <button
+        ref={triggerRef}
         type="button"
         className={`asgn-trigger asgn-trigger-state ${open ? "asgn-trigger-open" : ""}`}
         disabled={disabled === true || available.length === 0}

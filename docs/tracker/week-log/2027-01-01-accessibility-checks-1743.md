@@ -9,6 +9,7 @@
 - axe cannot decide some colour contrast, mostly text on gradients and in charts. Those results are not failures and still
   need a person to look at them.
 - Still open on the issue: a person going through the ticket flow once with the keyboard only.
+- Seen, not changed: after "Start work" the focused button loses the focus, so the next Tab starts at the top of the ticket.
 - Not covered: screens other than the nine listed in the test, dialogs and menus that are closed when a screen opens, phone
   sizes, and screen readers. axe finds only part of all problems, so a pass is not a statement of WCAG conformance.
 - Seen, not changed: the sign-in page saves its theme as `ow-theme`, the rest of the app as `ow_theme`, so a theme chosen in
