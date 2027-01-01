@@ -83,7 +83,8 @@ vi.mock("@platform/telemetry", () => ({
   currentTraceparent: () => undefined,
   getTracer: () => ({}),
   SpanStatusCode: { UNSET: 0, OK: 1, ERROR: 2 },
-  sanitizeSpanErrorMessage: (m: string) => m,
+  spanErrorMessage: (err: unknown) =>
+    err instanceof Error ? err.message : String(err),
   withSpan: async (
     _tracer: unknown,
     _name: string,
