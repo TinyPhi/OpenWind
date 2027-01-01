@@ -11,24 +11,32 @@ import { scrubString } from "@platform/logger";
 export { SpanKind, SpanStatusCode };
 export type { Span, Tracer };
 
-const E164_PHONE_RE = /\+\d{7,15}/g;
+const PHONE_CANDIDATE_RE =
+  /(?<!\w)(?:\+[\d\s().-]{6,18}\d|\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}|\b\d{10,15}\b)(?!\w)/g;
 const MAX_ERROR_LEN = 200;
 
-function maskE164(phone: string): string {
-  return `${phone.slice(0, 3)}${"*".repeat(Math.max(0, phone.length - 7))}${phone.slice(-4)}`;
+function maskPhoneCandidate(match: string): string {
+  const hasPlus = match.startsWith("+");
+  const digits = match.replace(/\D/g, "");
+  const minDigits = hasPlus ? 7 : 10;
+  if (digits.length < minDigits || digits.length > 15) {
+    return match;
+  }
+  return `${hasPlus ? "+" : ""}${"*".repeat(digits.length - 2)}${digits.slice(-2)}`;
 }
 
 /**
- * Scrubs emails, bearer/JWT tokens, key=value secrets, and E.164 phone numbers
- * before any error text is placed on a span status.
+ * Scrubs emails, bearer/JWT tokens, key=value secrets, and phone numbers
+ * (E.164, unprefixed 10–15 digit numbers, and separated formats) before any
+ * error text is placed on a span status.
  */
 export function sanitizeSpanErrorMessage(message: string): string {
-  const masked = message.replace(E164_PHONE_RE, maskE164);
+  const masked = message.replace(PHONE_CANDIDATE_RE, maskPhoneCandidate);
   return scrubString(masked).slice(0, MAX_ERROR_LEN);
 }
 
 /** Returns a tracer from the active OpenTelemetry provider. */
-export function getTracer(name = "openwind-automation"): Tracer {
+export function getTracer(name: string): Tracer {
   return trace.getTracer(name);
 }
 

@@ -355,7 +355,7 @@ describe("OTel spans for dispatch_severity_notification", () => {
     expect(parent?.attributes["outcome"]).toBe("partial_failure");
     expect(smsSpan?.status.code).toBe(SpanStatusCode.ERROR);
     expect(smsSpan?.attributes["outcome"]).toBe("channel_failed");
-    expect(smsSpan?.status.message).toContain("+91******3210");
+    expect(smsSpan?.status.message).toContain("+**********10");
     expect(smsSpan?.status.message).not.toContain("+919876543210");
     expect(smsSpan?.status.message).not.toContain("bob@example.com");
     expect(smsSpan?.status.message).not.toContain("secret-tok");
