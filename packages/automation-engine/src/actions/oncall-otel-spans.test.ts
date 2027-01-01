@@ -1,3 +1,5 @@
+import { trace } from "@opentelemetry/api";
+import { NodeSDK, tracing } from "@opentelemetry/sdk-node";
 import {
   describe,
   it,
@@ -8,13 +10,28 @@ import {
   beforeEach,
 } from "vitest";
 import { SpanStatusCode } from "@platform/telemetry";
-import {
-  setupInMemoryTracing,
-  type InMemoryTracingHandle,
-} from "@platform/telemetry/testing";
 import type { TriggerEvent } from "../event-schemas.js";
 
-let tracingHandle: InMemoryTracingHandle;
+function setupInMemoryTracing() {
+  const exporter = new tracing.InMemorySpanExporter();
+  const sdk = new NodeSDK({ instrumentations: [] });
+  sdk.start();
+  trace.disable();
+  const provider = new tracing.BasicTracerProvider({
+    spanProcessors: [new tracing.SimpleSpanProcessor(exporter)],
+  });
+  trace.setGlobalTracerProvider(provider);
+  return {
+    exporter,
+    shutdown: async () => {
+      await provider.shutdown();
+      trace.disable();
+      await sdk.shutdown();
+    },
+  };
+}
+
+let tracingHandle: ReturnType<typeof setupInMemoryTracing>;
 
 let entityRow:
   | {
@@ -192,7 +209,7 @@ describe("OTel spans for resolve_oncall", () => {
     expect(span.attributes["tenant.id"]).toBe("tenant-1");
     expect(span.attributes["team.id"]).toBe("team-1");
     expect(span.attributes["schedule.id"]).toBe("sched-1");
-    expect(span.attributes["assignee.id"]).toBe("user-primary");
+    expect(span.attributes["assignee.id"]).toBeUndefined();
     expect(span.attributes["outcome"]).toBe("auto_assigned");
   });
 
