@@ -4,10 +4,12 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 const mockFetchWithAuth =
-  vi.fn<(url: string, init?: { method?: string }) => Promise<unknown>>();
+  vi.fn<
+    (url: string, init?: { method?: string; body?: string }) => Promise<unknown>
+  >();
 vi.mock("../../lib/api.js", () => ({
   API_URL: "/api",
-  fetchWithAuth: (url: string, init?: { method?: string }) =>
+  fetchWithAuth: (url: string, init?: { method?: string; body?: string }) =>
     mockFetchWithAuth(url, init),
 }));
 vi.mock("../../authProvider.js", () => ({
