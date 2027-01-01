@@ -11,6 +11,7 @@ import {
   tenantUsers,
 } from "@platform/db";
 import { writeAuditEntry } from "@platform/audit";
+import { updateEntity } from "@platform/entity-engine";
 import { zValidator } from "../../lib/validator.js";
 
 type Vars = { Variables: { auth: AuthContext; requestId: string } };
@@ -94,6 +95,10 @@ unmatchedPeopleRouter.get(
 );
 
 // ── POST /unmatched-people/:id/resolve ───────────────────────────────────────
+// Resolves this entry and every other unresolved row in the tenant with the
+// same normalized email (both `assignee` and `performed_by` rows), and assigns
+// any waiting open unassigned work items through the entity engine so audit
+// entries, `entity.assigned` outbox events, and notifications all fire (G-1).
 unmatchedPeopleRouter.post(
   "/:id/resolve",
   requireAuth(),
@@ -169,9 +174,9 @@ unmatchedPeopleRouter.post(
       let assignedWorkItemCount = 0;
 
       if (assigneeWorkItemIds.length > 0) {
-        const updated = await tx
-          .update(entityInstances)
-          .set({ assignedTo: targetUserId, updatedAt: now })
+        const waitingItems = await tx
+          .select({ id: entityInstances.id })
+          .from(entityInstances)
           .where(
             and(
               eq(entityInstances.tenantId, tenantId),
@@ -180,9 +185,15 @@ unmatchedPeopleRouter.post(
               isNull(entityInstances.closedAt),
               isNull(entityInstances.deletedAt),
             ),
-          )
-          .returning({ id: entityInstances.id });
-        assignedWorkItemCount = updated.length;
+          );
+        for (const item of waitingItems) {
+          await updateEntity(tx, tenantId, item.id, {
+            assignedTo: targetUserId,
+            actorId: adminUserId,
+            actorType: "user",
+          });
+          assignedWorkItemCount++;
+        }
       }
 
       const rowIds = matchingRows.map((r) => r.id);

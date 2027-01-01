@@ -145,6 +145,7 @@ beforeEach(() => {
 async function startAction(
   url = "https://webhook.example.com/hook",
   extra: Partial<Parameters<typeof executeWebhookAction>[3]> = {},
+  options?: Parameters<typeof executeWebhookAction>[4],
 ): Promise<{ promise: Promise<void> }> {
   const req = buildFakeReq();
 
@@ -161,15 +162,20 @@ async function startAction(
     );
   }
 
-  const promise = executeWebhookAction("tenant-abc", "rule-1", TRIGGER_EVENT, {
-    url,
-    ...extra,
-  });
+  const promise = executeWebhookAction(
+    "tenant-abc",
+    "rule-1",
+    TRIGGER_EVENT,
+    {
+      url,
+      ...extra,
+    },
+    options,
+  );
 
-  // Drain the single microtask: validateWebhookUrl (mockResolvedValue) resolves,
-  // then the Agent is constructed and https.request is called synchronously
-  // inside the new Promise executor.  After this tick, all captured vars are set.
-  await Promise.resolve();
+  // Drain microtasks: validateWebhookUrl and optional register check resolve,
+  // then the Agent is constructed and https.request is called.
+  await new Promise((r) => setTimeout(r, 0));
 
   return { promise };
 }
@@ -338,14 +344,32 @@ describe("executeWebhookAction — payload customization & filtering", () => {
   });
 
   it("sends full payload when includePayload: true", async () => {
-    const { promise } = await startAction("https://webhook.example.com/hook", {
-      includePayload: true,
-    });
+    const mockDb = {
+      select: () => ({
+        from: () => ({
+          where: () => Promise.resolve([]),
+        }),
+      }),
+    };
+    const { promise } = await startAction(
+      "https://webhook.example.com/hook",
+      { includePayload: true },
+      { db: mockDb as never },
+    );
     fakeOnResponse!({ statusCode: 200, resume: vi.fn() });
     await promise;
 
     const mockReq = vi.mocked(mockHttpsRequest).mock.results[0]?.value;
     expect(mockReq.write).toHaveBeenCalledWith(JSON.stringify(TRIGGER_EVENT));
+  });
+
+  it("fails closed when includePayload: true and no db context is provided (G-3)", async () => {
+    await expect(
+      executeWebhookAction("tenant-abc", "rule-1", TRIGGER_EVENT, {
+        url: "https://webhook.example.com/hook",
+        includePayload: true,
+      }),
+    ).rejects.toMatchObject({ code: "INVALID_EVENT_PAYLOAD" });
   });
 
   it("filters entity.created fields using sendFields allowlist", async () => {
@@ -373,6 +397,13 @@ describe("executeWebhookAction — payload customization & filtering", () => {
       },
     );
 
+    const mockDb = {
+      select: () => ({
+        from: () => ({
+          where: () => Promise.resolve([]),
+        }),
+      }),
+    };
     const promise = executeWebhookAction(
       "tenant-abc",
       "rule-1",
@@ -382,8 +413,9 @@ describe("executeWebhookAction — payload customization & filtering", () => {
         includePayload: true,
         sendFields: ["public_name"],
       },
+      { db: mockDb as never },
     );
-    await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 0));
 
     fakeOnResponse!({ statusCode: 200, resume: vi.fn() });
     await promise;

@@ -66,6 +66,7 @@ describe("sweepTenant extended tables", () => {
       "automation_executions",
       "dead_letter_events",
       "idempotency_keys",
+      "unmatched_people",
     ]);
   });
 

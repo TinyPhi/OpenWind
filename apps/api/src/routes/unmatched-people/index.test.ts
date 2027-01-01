@@ -2,10 +2,10 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Hono } from "hono";
 import type { AuthContext } from "@platform/auth";
 
-const { mockSelectRows, mockUpdateReturning, mockAuditEntries } = vi.hoisted(
+const { mockSelectRows, mockUpdateEntity, mockAuditEntries } = vi.hoisted(
   () => ({
     mockSelectRows: [] as unknown[],
-    mockUpdateReturning: [] as Array<{ id: string }>,
+    mockUpdateEntity: vi.fn(async () => ({})),
     mockAuditEntries: [] as unknown[],
   }),
 );
@@ -53,6 +53,10 @@ vi.mock("@platform/audit", () => ({
   },
 }));
 
+vi.mock("@platform/entity-engine", () => ({
+  updateEntity: (...args: unknown[]) => mockUpdateEntity(...args),
+}));
+
 vi.mock("@platform/db", () => {
   const selectChain = () => {
     const result = mockSelectRows.shift() ?? [];
@@ -73,12 +77,7 @@ vi.mock("@platform/db", () => {
     select: () => selectChain(),
     update: () => ({
       set: () => ({
-        where: () => {
-          const p = Promise.resolve([]);
-          return Object.assign(p, {
-            returning: () => Promise.resolve(mockUpdateReturning),
-          });
-        },
+        where: () => Promise.resolve([]),
       }),
     }),
   };
@@ -127,7 +126,7 @@ function createTestApp() {
 describe("unmatched-people routes (T10)", () => {
   beforeEach(() => {
     mockSelectRows.length = 0;
-    mockUpdateReturning.length = 0;
+    mockUpdateEntity.mockClear();
     mockAuditEntries.length = 0;
     authContext = {
       userId: "admin-1",
@@ -190,8 +189,8 @@ describe("unmatched-people routes (T10)", () => {
       [{ id: rowId, email: "missing@example.com" }],
       [{ userId: "user-1" }],
       [{ id: rowId, kind: "assignee", workItemId }],
+      [{ id: workItemId }],
     );
-    mockUpdateReturning.push({ id: workItemId });
 
     const res = await app.request(`/unmatched-people/${rowId}/resolve`, {
       method: "POST",
@@ -203,6 +202,16 @@ describe("unmatched-people routes (T10)", () => {
       data: { resolvedCount: number; assignedWorkItemCount: number };
     };
     expect(body.data).toEqual({ resolvedCount: 1, assignedWorkItemCount: 1 });
+    expect(mockUpdateEntity).toHaveBeenCalledWith(
+      expect.anything(),
+      "00000000-0000-4000-8000-000000000001",
+      workItemId,
+      {
+        assignedTo: "user-1",
+        actorId: "admin-1",
+        actorType: "user",
+      },
+    );
     expect(mockAuditEntries).toHaveLength(1);
   });
 });

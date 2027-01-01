@@ -13,6 +13,9 @@ vi.mock("@platform/db", () => {
   const makeTx = () => ({
     select: () => ({
       from: () => ({
+        innerJoin: () => ({
+          where: () => Promise.resolve(mockRows),
+        }),
         where: () => Promise.resolve(mockRows),
       }),
     }),
@@ -29,6 +32,10 @@ vi.mock("@platform/db", () => {
       email: "email",
       emailVerified: "emailVerified",
       isRoot: "isRoot",
+    },
+    tenantUsers: {
+      tenantId: "tenantId",
+      userId: "userId",
     },
     orgDirectorySyncRuns: {},
   };

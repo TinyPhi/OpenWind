@@ -3,6 +3,7 @@ import {
   withTenantContext,
   orgEmployees,
   orgDirectorySyncRuns,
+  tenantUsers,
   type DbOrTx,
 } from "@platform/db";
 import type { OrgNode, OrgTree, SyncStatus } from "./types.js";
@@ -307,6 +308,13 @@ export async function findActivePersonByVerifiedEmail(
         emailVerified: orgEmployees.emailVerified,
       })
       .from(orgEmployees)
+      .innerJoin(
+        tenantUsers,
+        and(
+          eq(tenantUsers.tenantId, orgEmployees.tenantId),
+          eq(tenantUsers.userId, orgEmployees.userId),
+        ),
+      )
       .where(
         and(
           eq(orgEmployees.tenantId, tenantId),

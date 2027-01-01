@@ -92,7 +92,13 @@ export async function executeWebhookAction(
       payload = event as unknown as Record<string, unknown>;
     }
   }
-  if (includePayload && options.db) {
+  if (includePayload) {
+    if (!options.db) {
+      throw new AutomationError("INVALID_EVENT_PAYLOAD", {
+        reason:
+          "Database context is required to enforce the outbound personal-data register for webhook payloads",
+      });
+    }
     const enforced = await enforceWebhookFreeTextRegister(
       options.db,
       tenantId,

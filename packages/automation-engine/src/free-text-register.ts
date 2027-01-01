@@ -165,6 +165,7 @@ export async function enforceWebhookFreeTextRegister(
 
   const fieldTypesByName = await loadTenantFieldTypes(tx, tenantId);
   const freeTextKeys = new Set<string>();
+  const changedFreeTextKeys = new Set<string>();
 
   if (event.eventType === "entity.created") {
     const fieldsObj = payload.fields as Record<string, unknown> | undefined;
@@ -180,6 +181,22 @@ export async function enforceWebhookFreeTextRegister(
       }
     }
   } else {
+    if (event.eventType === "entity.updated") {
+      const changedObj = payload.changed as
+        | Record<string, { old?: unknown; new?: unknown } | undefined>
+        | undefined;
+      if (changedObj && typeof changedObj === "object") {
+        for (const [key, diff] of Object.entries(changedObj)) {
+          if (!diff) continue;
+          const hasValue =
+            (diff.old !== null && diff.old !== undefined) ||
+            (diff.new !== null && diff.new !== undefined);
+          if (hasValue && isFreeTextField(key, fieldTypesByName)) {
+            changedFreeTextKeys.add(key);
+          }
+        }
+      }
+    }
     for (const key of BUILTIN_FREE_TEXT_FIELDS) {
       if (
         key in payload &&
@@ -191,7 +208,7 @@ export async function enforceWebhookFreeTextRegister(
     }
   }
 
-  if (freeTextKeys.size === 0) {
+  if (freeTextKeys.size === 0 && changedFreeTextKeys.size === 0) {
     return { payload, withheldCount: 0, notified: false };
   }
 
@@ -227,6 +244,24 @@ export async function enforceWebhookFreeTextRegister(
     }
     sanitized.fields = fieldsObj;
   } else {
+    if (event.eventType === "entity.updated" && changedFreeTextKeys.size > 0) {
+      const changedObj = {
+        ...((sanitized.changed as
+          | Record<string, { old?: unknown; new?: unknown }>
+          | undefined) ?? {}),
+      };
+      for (const key of changedFreeTextKeys) {
+        const diff = changedObj[key];
+        if (!diff) continue;
+        changedObj[key] = {
+          ...diff,
+          ...(diff.old !== undefined ? { old: null } : {}),
+          ...(diff.new !== undefined ? { new: null } : {}),
+        };
+        withheldCount++;
+      }
+      sanitized.changed = changedObj;
+    }
     for (const key of freeTextKeys) {
       if (key in sanitized && sanitized[key] !== null) {
         sanitized[key] = null;

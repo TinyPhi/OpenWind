@@ -170,4 +170,66 @@ describe("free-text-register (R10, Q-11 to Q-13)", () => {
     expect(result.notified).toBe(false);
     expect(result.payload.fields).toEqual({ summary: "Allowed note" });
   });
+
+  it("M-1: withholds both old and new values of changed long_text fields on entity.updated when uncovered", async () => {
+    const insertedNotices: unknown[] = [];
+    let selectIndex = 0;
+    const mockTx = {
+      select: () => ({
+        from: () => ({
+          where: () => {
+            selectIndex++;
+            if (selectIndex === 1) {
+              return Promise.resolve([
+                { name: "description", fieldType: "long_text" },
+                { name: "amount", fieldType: "number" },
+              ]);
+            }
+            return { limit: () => Promise.resolve([]) };
+          },
+        }),
+      }),
+      insert: () => ({
+        values: (val: unknown) => {
+          insertedNotices.push(val);
+          return {
+            onConflictDoNothing: () => ({
+              returning: () => Promise.resolve([{ id: "notice-upd" }]),
+            }),
+          };
+        },
+      }),
+    };
+
+    const event: TriggerEvent = {
+      eventType: "entity.updated",
+      version: 1,
+      tenantId: "t-1",
+      entityTypeId: "et-1",
+      instanceId: "inst-1",
+      changed: {
+        description: { old: "Old secret note", new: "New secret note" },
+        amount: { old: 10, new: 20 },
+      },
+      actorId: "u-1",
+      occurredAt: "2026-01-01T00:00:00.000Z",
+    };
+
+    const result = await enforceWebhookFreeTextRegister(
+      mockTx as never,
+      "t-1",
+      "rule-1",
+      event,
+      { url: "https://example.com/hook", includePayload: true },
+      event as unknown as Record<string, unknown>,
+    );
+
+    expect(result.withheldCount).toBe(1);
+    expect(result.notified).toBe(true);
+    expect(result.payload.changed).toEqual({
+      description: { old: null, new: null },
+      amount: { old: 10, new: 20 },
+    });
+    expect(insertedNotices).toHaveLength(1);
+  });
 });
