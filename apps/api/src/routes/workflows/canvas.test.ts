@@ -43,6 +43,15 @@ vi.mock("@platform/audit", () => ({
   writeAuditEntry: (...args: unknown[]) => mockWriteAuditEntry(...args),
 }));
 
+const mockNotifyServicePermittedCleared = vi.fn().mockResolvedValue({
+  notifiedKeys: 0,
+  notificationsSent: 0,
+});
+vi.mock("../../lib/service-permitted-clear-notice.js", () => ({
+  notifyServicePermittedCleared: (...args: unknown[]) =>
+    mockNotifyServicePermittedCleared(...args),
+}));
+
 let mockAuthCtx: AuthContext = {
   tenantId: "t-aaa",
   userId: "u-bbb",
@@ -1477,5 +1486,249 @@ describe("PUT /workflows/:id/canvas — deciding transitions (#1592 / #1607)", (
     expect(body.error).toBe("SERVICE_PERMITTED_DECIDING");
     expect(mockUpdateTransitions).not.toHaveBeenCalled();
     expect(mockInsertTransitions).not.toHaveBeenCalled();
+  });
+
+  it("returns 422 when canvas save sets an unknown outcome value", async () => {
+    mockGetWorkflow.mockResolvedValue(BASE_WORKFLOW);
+
+    const res = await makeApp().request(`/${WF_ID}/canvas`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        states: BASE_WORKFLOW.states,
+        transitions: [
+          {
+            id: "__new_t1",
+            fromState: "open",
+            toState: "closed",
+            label: "Bogus",
+            allowedRoles: [],
+            requiresComment: false,
+            requiresFields: [],
+            outcome: "not_a_valid_outcome",
+          },
+        ],
+      }),
+    });
+
+    expect(res.status).toBe(400);
+    expect(mockInsertTransitions).not.toHaveBeenCalled();
+  });
+
+  it("refuses a combined canvas save with deciding outcome and servicePermitted: true (R6)", async () => {
+    mockGetWorkflow.mockResolvedValue({
+      ...BASE_WORKFLOW,
+      states: [
+        ...BASE_WORKFLOW.states,
+        {
+          id: "s-review",
+          name: "review",
+          label: "Review",
+          color: null,
+          isTerminal: false,
+          slaHours: null,
+          sortOrder: 2,
+        },
+      ],
+    });
+
+    const res = await makeApp().request(`/${WF_ID}/canvas`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        states: [
+          ...BASE_WORKFLOW.states,
+          {
+            id: "s-review",
+            name: "review",
+            label: "Review",
+            color: null,
+            isTerminal: false,
+            slaHours: null,
+            sortOrder: 2,
+          },
+        ],
+        transitions: [
+          {
+            id: "__new_t1",
+            fromState: "open",
+            toState: "review",
+            label: "Approve stage",
+            allowedRoles: [],
+            requiresComment: false,
+            requiresFields: [],
+            servicePermitted: true,
+            outcome: "approved",
+          },
+        ],
+      }),
+    });
+
+    expect(res.status).toBe(422);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toBe("SERVICE_PERMITTED_DECIDING");
+    expect(mockInsertTransitions).not.toHaveBeenCalled();
+    expect(mockNotifyServicePermittedCleared).not.toHaveBeenCalled();
+  });
+
+  it("auto-clears servicePermitted and dispatches notice when canvas save sets a deciding outcome (R6)", async () => {
+    mockGetWorkflow.mockResolvedValue({
+      ...BASE_WORKFLOW,
+      states: [
+        ...BASE_WORKFLOW.states,
+        {
+          id: "s-review",
+          name: "review",
+          label: "Review",
+          color: null,
+          isTerminal: false,
+          slaHours: null,
+          sortOrder: 2,
+        },
+      ],
+      transitions: [
+        {
+          id: "t-flagged",
+          fromState: "open",
+          toState: "review",
+          label: "Send to review",
+          allowedRoles: [],
+          requiresComment: false,
+          requiresFields: [],
+          conditions: null,
+          workflowId: WF_ID,
+          servicePermitted: true,
+          outcome: null,
+          deciding: false,
+        },
+      ],
+    });
+
+    const res = await makeApp().request(`/${WF_ID}/canvas`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        states: [
+          ...BASE_WORKFLOW.states,
+          {
+            id: "s-review",
+            name: "review",
+            label: "Review",
+            color: null,
+            isTerminal: false,
+            slaHours: null,
+            sortOrder: 2,
+          },
+        ],
+        transitions: [
+          {
+            id: "t-flagged",
+            fromState: "open",
+            toState: "review",
+            label: "Approve stage",
+            allowedRoles: [],
+            requiresComment: false,
+            requiresFields: [],
+            outcome: "approved",
+          },
+        ],
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      meta: { servicePermittedCleared?: boolean };
+    };
+    expect(body.meta.servicePermittedCleared).toBe(true);
+    expect(mockUpdateSetValues).toHaveBeenCalledWith(
+      expect.objectContaining({
+        servicePermitted: false,
+        outcome: "approved",
+        servicePermittedClearedBy: "u-bbb",
+      }),
+    );
+    expect(mockNotifyServicePermittedCleared).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tenantId: "t-aaa",
+        workflowId: WF_ID,
+        clearedTransitions: [
+          expect.objectContaining({
+            id: "t-flagged",
+            outcome: "approved",
+          }),
+        ],
+      }),
+    );
+  });
+
+  it("returns 422 SERVICE_PERMITTED_TERMINAL instead of auto-clearing when target becomes terminal with outcome: null", async () => {
+    mockGetWorkflow.mockResolvedValue({
+      ...BASE_WORKFLOW,
+      states: [
+        ...BASE_WORKFLOW.states,
+        {
+          id: "s-review",
+          name: "review",
+          label: "Review",
+          color: null,
+          isTerminal: false,
+          slaHours: null,
+          sortOrder: 2,
+        },
+      ],
+      transitions: [
+        {
+          id: "t-flagged",
+          fromState: "open",
+          toState: "review",
+          label: "Send to review",
+          allowedRoles: [],
+          requiresComment: false,
+          requiresFields: [],
+          conditions: null,
+          workflowId: WF_ID,
+          servicePermitted: true,
+          outcome: null,
+          deciding: false,
+        },
+      ],
+    });
+
+    const res = await makeApp().request(`/${WF_ID}/canvas`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        states: [
+          ...BASE_WORKFLOW.states,
+          {
+            id: "s-review",
+            name: "review",
+            label: "Review",
+            color: null,
+            isTerminal: true,
+            slaHours: null,
+            sortOrder: 2,
+          },
+        ],
+        transitions: [
+          {
+            id: "t-flagged",
+            fromState: "open",
+            toState: "review",
+            label: "Send to review",
+            allowedRoles: [],
+            requiresComment: false,
+            requiresFields: [],
+            outcome: null,
+          },
+        ],
+      }),
+    });
+
+    expect(res.status).toBe(422);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toBe("SERVICE_PERMITTED_TERMINAL");
+    expect(mockUpdateTransitions).not.toHaveBeenCalled();
+    expect(mockNotifyServicePermittedCleared).not.toHaveBeenCalled();
   });
 });

@@ -23,6 +23,7 @@ export {
   bulkCreateEntities,
   bulkUpdateEntities,
   bulkSetState,
+  type StateChangeClassifier,
   setEntityInstanceSeverity,
   addEntityInstanceTag,
   removeEntityInstanceTag,

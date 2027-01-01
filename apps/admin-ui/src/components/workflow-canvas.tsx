@@ -47,6 +47,21 @@ export type WorkflowState = {
   sortOrder: number;
 };
 
+export type TransitionOutcome =
+  | "approved"
+  | "returned"
+  | "rejected"
+  | "cancelled"
+  | "completed";
+
+export const TRANSITION_OUTCOMES: readonly TransitionOutcome[] = [
+  "approved",
+  "returned",
+  "rejected",
+  "cancelled",
+  "completed",
+];
+
 export type WorkflowTransition = {
   id: string;
   fromState: string;
@@ -55,6 +70,8 @@ export type WorkflowTransition = {
   allowedRoles: string[];
   requiresComment: boolean;
   requiresFields: string[];
+  outcome?: TransitionOutcome | null;
+  deciding?: boolean;
 };
 
 export type CanvasDraft = {
@@ -594,6 +611,7 @@ type TransPanelData = {
   label: string;
   allowedRoles: string;
   requiresComment: boolean;
+  outcome: TransitionOutcome | "";
 };
 
 export function TransitionPanel({
@@ -612,6 +630,7 @@ export function TransitionPanel({
   const titleId = useId();
   const labelInputId = useId();
   const rolesInputId = useId();
+  const outcomeSelectId = useId();
 
   function submit(e: React.FormEvent): void {
     e.preventDefault();
@@ -677,6 +696,29 @@ export function TransitionPanel({
             placeholder={t("workflowCanvas.allowedRolesPlaceholder")}
             style={inputStyle}
           />
+        </div>
+        <div>
+          <label htmlFor={outcomeSelectId} style={labelStyle}>
+            {t("workflowCanvas.outcome")}
+          </label>
+          <select
+            id={outcomeSelectId}
+            value={form.outcome}
+            onChange={(e) =>
+              setForm((f) => ({
+                ...f,
+                outcome: e.target.value as TransitionOutcome | "",
+              }))
+            }
+            style={inputStyle}
+          >
+            <option value="">{t("workflowCanvas.outcomeNone")}</option>
+            {TRANSITION_OUTCOMES.map((o) => (
+              <option key={o} value={o}>
+                {t(`workflows.outcome_${o}`)}
+              </option>
+            ))}
+          </select>
         </div>
         <label
           style={{
@@ -785,6 +827,25 @@ const btnSecondaryStyle: React.CSSProperties = {
 
 // ── Main canvas component ────────────────────────────────────────────────────
 
+export function toCanvasSaveDraft(
+  states: WorkflowState[],
+  transitions: WorkflowTransition[],
+): CanvasDraft {
+  return {
+    states,
+    transitions: transitions.map((t) => ({
+      id: t.id,
+      fromState: t.fromState,
+      toState: t.toState,
+      label: t.label,
+      allowedRoles: t.allowedRoles,
+      requiresComment: t.requiresComment,
+      requiresFields: t.requiresFields,
+      outcome: t.outcome ?? null,
+    })),
+  };
+}
+
 export function WorkflowCanvas({
   states,
   transitions,
@@ -817,7 +878,7 @@ export function WorkflowCanvas({
   } = useAsyncAction(
     async () => {
       if (!onSave) return;
-      await onSave({ states: draftStates, transitions: draftTransitions });
+      await onSave(toCanvasSaveDraft(draftStates, draftTransitions));
       setDirty(false);
       onDirtyChange?.(false);
     },
@@ -1108,6 +1169,7 @@ export function WorkflowCanvas({
         .filter(Boolean),
       requiresComment: data.requiresComment,
       requiresFields: [],
+      outcome: data.outcome || null,
     };
     setDraftTransitions((ts) => [...ts, t]);
     markDirty();
@@ -1126,6 +1188,7 @@ export function WorkflowCanvas({
                 .map((r) => r.trim())
                 .filter(Boolean),
               requiresComment: data.requiresComment,
+              outcome: data.outcome || null,
             }
           : t,
       ),
@@ -1152,6 +1215,7 @@ export function WorkflowCanvas({
         label: "",
         allowedRoles: "",
         requiresComment: false,
+        outcome: "",
       });
     },
     [draftStates, openTransPanelModal],
@@ -1171,6 +1235,7 @@ export function WorkflowCanvas({
         label: t.label,
         allowedRoles: t.allowedRoles.join(", "),
         requiresComment: t.requiresComment,
+        outcome: t.outcome ?? "",
       });
     },
     [isAdmin, draftTransitions, openTransPanelModal],
