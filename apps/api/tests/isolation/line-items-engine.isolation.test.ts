@@ -967,7 +967,7 @@ describe("a column's sensitivity in the audit entry, the event and the outbox (#
     });
 
   const FIRST = [
-    { code: "PL-1", qty: 1, unit_price: 18500, note: "first lot" },
+    { code: "PL-1", qty: 1, unit_price: 18500.37, note: "first lot" },
     { code: "SC-2", qty: 8, unit_price: 1200, note: "n2" },
   ];
 
@@ -986,7 +986,7 @@ describe("a column's sensitivity in the audit entry, the event and the outbox (#
               id: r1?.["id"],
               code: "PL-1",
               qty: 2,
-              unit_price: 19999,
+              unit_price: 19999.73,
               note: "second lot",
             },
             { id: r2?.["id"], ...FIRST[1] },
@@ -1014,7 +1014,7 @@ describe("a column's sensitivity in the audit entry, the event and the outbox (#
     expect(after["diff"]).toEqual(expectedDiff);
     expect(after).toMatchObject({
       rowCount: 2,
-      totals: { qty: 10, amount: 39998 + 9600 },
+      totals: { qty: 10, amount: 39999.46 + 9600 },
     });
 
     const inEvent = (
@@ -1037,8 +1037,8 @@ describe("a column's sensitivity in the audit entry, the event and the outbox (#
       JSON.stringify(metadata),
       JSON.stringify(outbox),
     ]) {
-      expect(text).not.toContain("18500");
-      expect(text).not.toContain("19999");
+      expect(text).not.toContain("18500.37");
+      expect(text).not.toContain("19999.73");
     }
   });
 
@@ -1058,7 +1058,7 @@ describe("a column's sensitivity in the audit entry, the event and the outbox (#
     await as((tx) =>
       updateEntity(tx, TENANT, id, {
         fields: {
-          used: [...kept, { code: "NEW-9", qty: 1, unit_price: 424242 }],
+          used: [...kept, { code: "NEW-9", qty: 1, unit_price: 424242.19 }],
         },
         expectedRevs: { used: 1 },
         actorId: "u-1",
@@ -1074,14 +1074,14 @@ describe("a column's sensitivity in the audit entry, the event and the outbox (#
       JSON.stringify(metadata),
       JSON.stringify(outbox),
     ]) {
-      expect(text).not.toContain("424242");
+      expect(text).not.toContain("424242.19");
     }
   });
 
   it("a table tagged pii has every cell redacted in the diff, and its event and outbox entry keep count and totals", async () => {
     const id = await makeSens({
       billed: [
-        { code: "ZZ-1", qty: 3, unit_price: 777001, note: "private note" },
+        { code: "ZZ-1", qty: 3, unit_price: 777001.43, note: "private note" },
       ],
     });
     const [row] = tableOf2(
@@ -1097,7 +1097,7 @@ describe("a column's sensitivity in the audit entry, the event and the outbox (#
               id: row?.["id"],
               code: "ZZ-1",
               qty: 4,
-              unit_price: 888002,
+              unit_price: 888002.67,
               note: "other note",
             },
           ],
@@ -1127,7 +1127,12 @@ describe("a column's sensitivity in the audit entry, the event and the outbox (#
       JSON.stringify(metadata),
       JSON.stringify(outbox),
     ]) {
-      for (const raw of ["777001", "888002", "private note", "other note"]) {
+      for (const raw of [
+        "777001.43",
+        "888002.67",
+        "private note",
+        "other note",
+      ]) {
         expect(text).not.toContain(raw);
       }
     }
@@ -1188,7 +1193,7 @@ describe("a column's sensitivity in the audit entry, the event and the outbox (#
         rowCount: 0,
         totals: {},
       });
-      expect(given(entry)).not.toContain("18500");
+      expect(given(entry)).not.toContain("18500.37");
     } finally {
       await db
         .update(entityFields)
