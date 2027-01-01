@@ -1,5 +1,5 @@
 import type { Page } from "playwright-core";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import {
   launchInstalledBrowser,
   startBrowserApp,
@@ -61,8 +61,8 @@ describe.skipIf(browser === null)(
     let app: BrowserApp;
 
     beforeAll(async () => {
-      if (browser) app = await startBrowserApp(browser);
-    }, 180_000);
+      if (browser) app = await startBrowserApp(browser, inject("builtApp"));
+    }, 60_000);
 
     afterAll(async () => {
       // The browser first: the server waits for its open connections.
@@ -210,7 +210,9 @@ describe.skipIf(browser === null)(
           theme: "light",
           signedIn: true,
         });
-        await page.getByText("I will look at it today.").waitFor();
+        const comment = page.getByText("I will look at it today.");
+        await comment.waitFor();
+        const shownBefore = await comment.elementHandle();
 
         await tabTo(page, "Start work");
         await expectVisibleFocus(page);
@@ -223,6 +225,9 @@ describe.skipIf(browser === null)(
         expect((await moved).postDataJSON()).toMatchObject({
           transitionId: "t1",
         });
+        // The page loads again after a step, which moves the focus back to the top.
+        await page.waitForFunction((el) => !el?.isConnected, shownBefore);
+        await comment.waitFor();
 
         await tabTo(page, "Reply");
         await page.keyboard.press("Tab");

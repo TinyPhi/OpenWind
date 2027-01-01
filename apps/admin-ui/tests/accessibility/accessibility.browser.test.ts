@@ -1,22 +1,19 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "playwright-core";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import {
   launchInstalledBrowser,
   startBrowserApp,
   type BrowserApp,
   type Theme,
 } from "./browser-app.js";
-import {
-  KNOWN_CONTRAST_FINDINGS,
-  type ContrastFinding,
-} from "./known-findings.js";
+import { findKnownPair, KNOWN_PAIRS } from "./known-findings.js";
 import { TICKET_ID } from "./mock-api.js";
 
 /**
  * Runs axe-core on the main screens in a real browser (#1743), because jsdom has no layout or colours. The rules are
- * WCAG 2.0 to 2.2, levels A and AA. axe finds only part of all accessibility problems: a clean run is not a
- * statement of conformance.
+ * WCAG 2.0 to 2.2, levels A and AA, and a finding of any severity fails. axe finds only part of all accessibility
+ * problems: a clean run is not a statement of conformance.
  */
 const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 const THEMES: Theme[] = ["light", "dark"];
@@ -89,14 +86,14 @@ it.runIf(process.env["CI"])("finds a browser on the CI machine", () => {
 });
 
 describe.skipIf(browser === null)(
-  "main screens have no serious accessibility problem",
+  "main screens have no accessibility problem axe can find",
   () => {
     let app: BrowserApp;
     const matchedKnown = new Set<string>();
 
     beforeAll(async () => {
-      if (browser) app = await startBrowserApp(browser);
-    }, 180_000);
+      if (browser) app = await startBrowserApp(browser, inject("builtApp"));
+    }, 60_000);
 
     afterAll(async () => {
       // The browser first: the server waits for its open connections.
@@ -125,25 +122,17 @@ describe.skipIf(browser === null)(
           .analyze();
         const unexpected: string[] = [];
         for (const { id, impact, nodes } of violations) {
-          if (impact !== "serious" && impact !== "critical") continue;
           for (const node of nodes) {
             const target = node.target.join(" ");
             const data = node.any[0]?.data as
               | { fgColor?: string; bgColor?: string }
               | null
               | undefined;
-            const finding: ContrastFinding = {
-              target,
-              foreground: data?.fgColor ?? "",
-              background: data?.bgColor ?? "",
-            };
             const known =
               id === "color-contrast"
-                ? KNOWN_CONTRAST_FINDINGS.find((entry) =>
-                    entry.matches(finding),
-                  )
+                ? findKnownPair(data?.fgColor ?? "", data?.bgColor ?? "")
                 : undefined;
-            if (known) matchedKnown.add(known.name);
+            if (known) matchedKnown.add(known);
             else
               unexpected.push(
                 `${impact} ${id}: ${target} (${node.any[0]?.message ?? node.html})`,
@@ -159,9 +148,7 @@ describe.skipIf(browser === null)(
     );
 
     it("lists no known finding that is already fixed", () => {
-      expect([...matchedKnown].sort()).toEqual(
-        KNOWN_CONTRAST_FINDINGS.map(({ name }) => name).sort(),
-      );
+      expect([...matchedKnown].sort()).toEqual([...KNOWN_PAIRS].sort());
     });
   },
 );

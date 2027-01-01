@@ -1,11 +1,9 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
-import { build, preview } from "vite";
+import { preview } from "vite";
 import { mockApiResponse, USER_ID } from "./mock-api.js";
 
-const ROOT = join(import.meta.dirname, "../..");
+export const ROOT = join(import.meta.dirname, "../..");
 const ISSUER = "http://identity.invalid";
 const CLIENT_ID = "a11y-check";
 
@@ -31,14 +29,11 @@ export async function launchInstalledBrowser(): Promise<Browser | null> {
   return null;
 }
 
-/** Builds the admin UI, serves it, and opens its pages with a signed-in admin and mocked API answers. */
-export async function startBrowserApp(browser: Browser): Promise<BrowserApp> {
-  const outDir = await mkdtemp(join(tmpdir(), "openwind-a11y-"));
-  await build({
-    root: ROOT,
-    logLevel: "error",
-    build: { outDir, emptyOutDir: true },
-  });
+/** Serves the admin UI built by build-app.ts, and opens its pages with a signed-in admin and mocked API answers. */
+export async function startBrowserApp(
+  browser: Browser,
+  outDir: string,
+): Promise<BrowserApp> {
   const server = await preview({
     root: ROOT,
     logLevel: "error",
@@ -106,9 +101,6 @@ export async function startBrowserApp(browser: Browser): Promise<BrowserApp> {
       await page.goto(origin + path);
       return { page, pageErrors };
     },
-    close: async () => {
-      await server.close();
-      await rm(outDir, { recursive: true, force: true });
-    },
+    close: () => server.close(),
   };
 }

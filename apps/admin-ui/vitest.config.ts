@@ -20,13 +20,14 @@ export default defineConfig({
         },
       },
       {
-        // Each file builds the app and drives a real browser, so they run one at a time after the unit tests:
+        // Each file drives a real browser, so they run one at a time after the unit tests:
         // side by side they slow each other into timeouts.
         extends: true,
         test: {
           name: "browser",
           environment: "node",
           include: ["tests/**/*.browser.test.ts"],
+          globalSetup: ["tests/accessibility/build-app.ts"],
           maxWorkers: 1,
           sequence: { groupOrder: 1 },
         },

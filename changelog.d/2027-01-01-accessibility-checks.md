@@ -3,7 +3,7 @@
 ### Added
 
 - **Accessibility checks run with the tests.** `axe-core` checks nine main screens in a real browser, in the light and the
-  dark theme, against the WCAG 2.2 A and AA rules it can test. A new serious finding fails the build. A second test goes
+  dark theme, against the WCAG 2.2 A and AA rules it can test. Any new finding fails the build. A second test goes
   through the main ticket flow with the keyboard only.
 
 ### Fixed
