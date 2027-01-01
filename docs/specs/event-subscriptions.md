@@ -101,7 +101,7 @@ All four carry `-- analytics: excluded (...)` in their migration and get no `ana
 | column                                                  | notes                                                                                                                                                                                                                     |
 | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `id`, `tenant_id`, `subscription_id`                    | FK to the subscription, on delete cascade                                                                                                                                                                                 |
-| `delivery_id`                                           | uuid, unique; the `X-OpenWind-Delivery-Id`, stable across retries                                                                                                                                                         |
+| `delivery_id`                                           | uuid, unique; the `webhook-id`, stable across retries                                                                                                                                                                     |
 | `event_type`, `work_item_id`, `sequence`, `occurred_at` | as sent                                                                                                                                                                                                                   |
 | `data`                                                  | jsonb, the envelope's `data`; set to null once delivered, or 7 days after `occurred_at`                                                                                                                                   |
 | `subject_user_ids`                                      | text[] (user ids are text, as `entity_instances.assigned_to`), users whose personal data is in `data` (the assignee; evidence authors once evidence-on-close lands). Never sent. Lets erasure find the row (contract R14) |
@@ -173,9 +173,11 @@ The ADR-009 envelope with `subscriptionId` where the connector envelope has `con
 per type by the contract's §I. Envelope ≤ 64 KB serialised.
 
 Headers: `Content-Type: application/json`, `User-Agent: OpenWind-Webhooks/1`,
-`X-OpenWind-Delivery-Id`, `X-OpenWind-Signature: t=<unix>,v1=<hex>[,v1=<hex>]` (a second `v1` during
-the 24 h after a secret rotation, signed with the previous secret). The signed text is
-`` `${deliveryId}.${t}.${rawBody}` ``, as `signOutboundPayload` computes it.
+and the three [Standard Webhooks](https://www.standardwebhooks.com/) headers (#1740): `webhook-id` (the
+delivery id), `webhook-timestamp` (unix seconds) and `webhook-signature: v1,<base64>`, with a second
+` v1,<base64>` during the 24 h after a secret rotation, signed with the previous secret. The signed text is
+`` `${webhook-id}.${webhook-timestamp}.${rawBody}` ``, as `signWebhookRequest` computes it. Secrets are
+`whsec_` plus base64 of 32 random bytes.
 
 ### Routes
 
@@ -292,12 +294,10 @@ sees gaps), repeats and decreases never are.
 a subscription registered later continues an item's numbering and never restarts it.
 
 R6: Deliveries are signed and verifiable.
-✓ A receiver holding the secret verifies `X-OpenWind-Signature` over
-`` `${deliveryId}.${t}.${rawBody}` `` with the existing `verifyOutboundSignature`; a body, delivery id or
-timestamp changed by one byte fails verification.
-✓ `t` is the send time of each attempt, so a retry carries a fresh `t` and a fresh signature over the
-same body.
-✓ For 24 h after a rotation, each delivery carries two `v1` values, one per secret; after that, only
+✓ A receiver holding the secret verifies each delivery with a published Standard Webhooks library; a body,
+delivery id or timestamp changed by one byte fails verification (#1740).
+✓ `webhook-timestamp` is the send time of each attempt, so a retry carries a fresh timestamp and signature.
+✓ For 24 h after a rotation, each delivery carries two signatures, one per secret; after that, only
 the new one. The rotate response is the only place the new secret appears.
 ✓ The secret is stored only as Transit ciphertext; no log line, audit entry, error or delivery row
 contains it.

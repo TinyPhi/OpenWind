@@ -8,29 +8,33 @@
  * queue consumer) can unit-test the signing/validation math without a real
  * Postgres or Redis connection.
  *
- * Header scheme (documented here for future reconciliation with issue #364's
- * inbound webhook gateway, which was not yet implemented as of this issue —
- * see PROGRESS.md): mirrors ADR-009 Decision #3's inbound scheme so the
- * platform has one signing convention, not two:
- *   - X-OpenWind-Signature: "t=<unix_seconds>,v1=<hex hmac-sha256>"
- *       signature = HMAC-SHA256(secret, `${timestamp}.${rawBody}`)
- *       (Stripe/Svix precedent, matching ADR-009 Decision #3's inbound spec)
- *   - X-OpenWind-Delivery-Id: "<uuid>" — stable across every retry attempt of
- *     the same logical delivery (mirrors svix-id), lets the receiver dedupe.
- * `timestamp` is regenerated fresh on every delivery ATTEMPT (it is the send
- * time, not the original-event time — the receiver's tolerance-window check
- * needs to compare against when the request was actually sent); `deliveryId`
- * is generated once per logical delivery and reused across retries.
+ * Two header schemes, both HMAC-SHA256 over `${deliveryId}.${timestamp}.${rawBody}`:
+ *   - Deliveries we send follow Standard Webhooks (#1740, https://www.standardwebhooks.com/), so
+ *     receivers can use a published library: `webhook-id`, `webhook-timestamp` and
+ *     `webhook-signature: v1,<base64>`, with a `whsec_<base64>` secret. See signWebhookRequest.
+ *   - The inbound gateway (ADR-009 Decision #3) still expects `X-OpenWind-Signature:
+ *     t=<unix>,v1=<hex>` and `X-OpenWind-Delivery-Id` from a sender, with the secret used as text.
+ * `timestamp` is the send time of each ATTEMPT (receivers check it against a tolerance window);
+ * `deliveryId` is generated once per logical delivery and reused across retries, for deduplication.
  */
 
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { ActionDefinition } from "./types.js";
 import { DEFAULT_MAX_OUTPUT_BYTES } from "./types.js";
 import { WriteBackPayloadSchema } from "./write-back.js";
 
 export const OUTBOUND_ENVELOPE_VERSION = 1;
+/** Inbound gateway headers (ADR-009 Decision #3). Deliveries we send use the WEBHOOK_* ones. */
 export const OUTBOUND_SIGNATURE_HEADER = "X-OpenWind-Signature";
 export const OUTBOUND_DELIVERY_ID_HEADER = "X-OpenWind-Delivery-Id";
+
+export const WEBHOOK_ID_HEADER = "webhook-id";
+export const WEBHOOK_TIMESTAMP_HEADER = "webhook-timestamp";
+export const WEBHOOK_SIGNATURE_HEADER = "webhook-signature";
+const WEBHOOK_SECRET_PREFIX = "whsec_";
+// Key sizes the Standard Webhooks specification allows.
+const MIN_WEBHOOK_KEY_BYTES = 24;
+const MAX_WEBHOOK_KEY_BYTES = 64;
 
 export interface OutboundEnvelope {
   /** Restores architecture-brief.md §6.2's event-schema-versioning commitment (ADR-009 Decision #9). */
@@ -96,29 +100,55 @@ export function buildSignatureHeaderValue(
   return `t=${timestampUnixSeconds},v1=${signatureHex}`;
 }
 
+export function generateWebhookSecret(): string {
+  return `${WEBHOOK_SECRET_PREFIX}${randomBytes(32).toString("base64")}`;
+}
+
 /**
- * Signs `rawBody` and returns the two headers a delivery attempt must send.
- * `timestampUnixSeconds` defaults to "now" but is accepted as a parameter so
- * tests can pin it.
+ * Buffer.from(x, "base64") skips characters it does not know, so a mistyped secret would become
+ * a short or empty key. Refuse it instead. The message must not contain the secret.
  */
-export function signOutboundRequest(
-  secret: string,
+function decodeWebhookSecret(secret: string): Buffer {
+  const encoded = secret.startsWith(WEBHOOK_SECRET_PREFIX)
+    ? secret.slice(WEBHOOK_SECRET_PREFIX.length)
+    : secret;
+  const key = Buffer.from(encoded, "base64");
+  if (
+    key.toString("base64") !== encoded ||
+    key.length < MIN_WEBHOOK_KEY_BYTES ||
+    key.length > MAX_WEBHOOK_KEY_BYTES
+  ) {
+    throw new Error(
+      `Webhook signing secret must be base64 of ${MIN_WEBHOOK_KEY_BYTES} to ${MAX_WEBHOOK_KEY_BYTES} bytes, optionally prefixed with ${WEBHOOK_SECRET_PREFIX}`,
+    );
+  }
+  return key;
+}
+
+/**
+ * Signs `rawBody` the Standard Webhooks way and returns the headers a delivery attempt must send.
+ * Pass the previous secret as well while a rotation is in its grace period: the header then
+ * carries one signature per secret, separated by a space.
+ */
+export function signWebhookRequest(
+  secrets: readonly string[],
   rawBody: string,
   deliveryId: string,
   timestampUnixSeconds: number = Math.floor(Date.now() / 1000),
 ): Record<string, string> {
-  const signature = signOutboundPayload(
-    secret,
-    deliveryId,
-    timestampUnixSeconds,
-    rawBody,
-  );
+  if (secrets.length === 0) {
+    throw new Error("At least one signing secret is required");
+  }
+  const signatures = secrets.map((secret) => {
+    const signature = createHmac("sha256", decodeWebhookSecret(secret))
+      .update(`${deliveryId}.${timestampUnixSeconds}.${rawBody}`)
+      .digest("base64");
+    return `v1,${signature}`;
+  });
   return {
-    [OUTBOUND_SIGNATURE_HEADER]: buildSignatureHeaderValue(
-      timestampUnixSeconds,
-      signature,
-    ),
-    [OUTBOUND_DELIVERY_ID_HEADER]: deliveryId,
+    [WEBHOOK_ID_HEADER]: deliveryId,
+    [WEBHOOK_TIMESTAMP_HEADER]: String(timestampUnixSeconds),
+    [WEBHOOK_SIGNATURE_HEADER]: signatures.join(" "),
   };
 }
 
@@ -151,29 +181,6 @@ export function buildEventSubscriptionEnvelope(params: {
     subscriptionId: params.subscriptionId,
     timestamp: (params.now ?? new Date()).toISOString(),
     data: params.data,
-  };
-}
-
-/**
- * Signs `rawBody` with one or two secrets (current + previous during 24 h rotation window)
- * producing `X-OpenWind-Signature: t=<unix>,v1=<hex>[,v1=<hex>]` and `X-OpenWind-Delivery-Id`.
- */
-export function signEventSubscriptionRequest(
-  secrets: readonly string[],
-  rawBody: string,
-  deliveryId: string,
-  timestampUnixSeconds: number = Math.floor(Date.now() / 1000),
-): Record<string, string> {
-  if (secrets.length === 0) {
-    throw new Error("At least one signing secret is required");
-  }
-  const v1Parts = secrets.map(
-    (s) =>
-      `v1=${signOutboundPayload(s, deliveryId, timestampUnixSeconds, rawBody)}`,
-  );
-  return {
-    [OUTBOUND_SIGNATURE_HEADER]: `t=${timestampUnixSeconds},${v1Parts.join(",")}`,
-    [OUTBOUND_DELIVERY_ID_HEADER]: deliveryId,
   };
 }
 
