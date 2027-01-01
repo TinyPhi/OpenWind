@@ -201,7 +201,7 @@ async function deliverPinnedHttps(
       },
       (res) => {
         const status = res.statusCode ?? 0;
-        res.resume();
+        res.destroy();
         if (status < 200 || status >= 300) {
           finish(() => reject(new DeliveryHttpError(status)));
           return;
@@ -665,7 +665,7 @@ async function processJob(job: Job<EventSubscriptionJobData>): Promise<void> {
     const isPermanent = err instanceof DeliveryPermanentError;
 
     if (isPermanent || isLastAttempt) {
-      await withTenantContext(tenantId, async (tx) => {
+      const didAutoPause = await withTenantContext(tenantId, async (tx) => {
         await tx
           .update(eventSubscriptionAttempts)
           .set({
@@ -706,7 +706,7 @@ async function processJob(job: Job<EventSubscriptionJobData>): Promise<void> {
           .limit(1);
 
         if (!recentSuccess) {
-          await tx
+          const pausedRows = await tx
             .update(eventSubscriptions)
             .set({
               status: "paused",
@@ -721,18 +721,23 @@ async function processJob(job: Job<EventSubscriptionJobData>): Promise<void> {
                 eq(eventSubscriptions.id, subscriptionId),
                 eq(eventSubscriptions.status, "active"),
               ),
-            );
+            )
+            .returning({ id: eventSubscriptions.id });
+          return pausedRows.length > 0;
         }
+        return false;
       });
 
-      const host = (() => {
-        try {
-          return new URL(sub.url).hostname;
-        } catch {
-          return "unknown";
-        }
-      })();
-      await notifyTenantAdminsPaused(tenantId, subscriptionId, host);
+      if (didAutoPause) {
+        const host = (() => {
+          try {
+            return new URL(sub.url).hostname;
+          } catch {
+            return "unknown";
+          }
+        })();
+        await notifyTenantAdminsPaused(tenantId, subscriptionId, host);
+      }
 
       outboundDeliveryAttemptsTotal.add(1, {
         path: "event_subscription",
@@ -795,7 +800,7 @@ async function processJob(job: Job<EventSubscriptionJobData>): Promise<void> {
 export const eventSubscriptionWorker = new Worker<EventSubscriptionJobData>(
   QUEUE_NAME,
   processJob,
-  { connection },
+  { connection, concurrency: 10 },
 );
 
 eventSubscriptionWorker.on("failed", (job, err) => {

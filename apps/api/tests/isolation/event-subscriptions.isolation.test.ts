@@ -20,6 +20,8 @@ import {
 import {
   getAdminSubscription,
   deleteSubscription,
+  approveSubscription,
+  enableSubscription,
 } from "../../src/services/event-subscriptions/service.js";
 import {
   writeRegisterEntry,
@@ -254,6 +256,69 @@ describe("event subscriptions — real Postgres isolation & FK clearing (#1237)"
 
       expect(after?.status).toBe("retired");
       expect(after?.eventSubscriptionId).toBeNull();
+    });
+  });
+
+  it("re-queues held deliveries when re-enabled (M-2) and enforces approval guards (G-3, G-4)", async () => {
+    let pendingSubId = "";
+    let heldDeliveryRowId = "";
+
+    await withTenantContext(tenantAId, async (tx) => {
+      const [pendingSub] = await tx
+        .insert(eventSubscriptions)
+        .values({
+          tenantId: tenantAId,
+          registeredServiceId: null,
+          url: "https://hooks.a.example.invalid/requeue-check",
+          eventTypes: ["work_item.created"],
+          secretCiphertext: "ciphertext-requeue",
+          status: "pending_approval",
+          createdBy: "admin-a",
+        })
+        .returning({ id: eventSubscriptions.id });
+      pendingSubId = pendingSub!.id;
+
+      const [held] = await tx
+        .insert(eventSubscriptionDeliveries)
+        .values({
+          tenantId: tenantAId,
+          subscriptionId: pendingSubId,
+          deliveryId: randomUUID(),
+          eventType: "work_item.created",
+          workItemId: randomUUID(),
+          sequence: 1,
+          occurredAt: new Date(),
+          data: { event: {} },
+          subjectUserIds: [],
+          status: "held",
+        })
+        .returning({ id: eventSubscriptionDeliveries.id });
+      heldDeliveryRowId = held!.id;
+    });
+
+    // G-4: enableSubscription refuses pending_approval subscriptions.
+    await expect(
+      enableSubscription(tenantAId, pendingSubId, "admin-a"),
+    ).rejects.toMatchObject({ code: "SUBSCRIPTION_PENDING_APPROVAL" });
+
+    // G-3: approveSubscription rejects stale expectedUrl.
+    await expect(
+      approveSubscription(tenantAId, pendingSubId, "admin-a", {
+        expectedUrl: "https://hooks.a.example.invalid/wrong-url",
+      }),
+    ).rejects.toMatchObject({ code: "SUBSCRIPTION_APPROVAL_STALE" });
+
+    // Approve with matching URL transitions held delivery to queued.
+    await approveSubscription(tenantAId, pendingSubId, "admin-a", {
+      expectedUrl: "https://hooks.a.example.invalid/requeue-check",
+    });
+
+    await withTenantContext(tenantAId, async (tx) => {
+      const [del] = await tx
+        .select({ status: eventSubscriptionDeliveries.status })
+        .from(eventSubscriptionDeliveries)
+        .where(eq(eventSubscriptionDeliveries.id, heldDeliveryRowId));
+      expect(del?.status).toBe("queued");
     });
   });
 });

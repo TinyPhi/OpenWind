@@ -283,4 +283,23 @@ describe("event-subscription-worker", () => {
     );
     expect(updateSetCalls).toContainEqual({ status: "exhausted" });
   });
+
+  it("does not pause or notify admins on exhaustion when a recent delivery succeeded (M-3)", async () => {
+    mockAssertEgressAllowed.mockResolvedValue({
+      ip: "93.184.216.34",
+      hostname: "hooks.example.com",
+    });
+    // makeSelectChain returns mockDeliveryRow for eventSubscriptionDeliveries,
+    // so recentSuccess query finds a row and should NOT pause or notify.
+    mockDeliveryRow!["data"] = {
+      event: { blob: "x".repeat(300 * 1024) },
+    };
+
+    await expect(capturedProcessor!(makeJob())).rejects.toThrow(
+      UnrecoverableError,
+    );
+    expect(updateSetCalls).not.toContainEqual(
+      expect.objectContaining({ status: "paused" }),
+    );
+  });
 });

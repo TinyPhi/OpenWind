@@ -49,6 +49,8 @@ export type EventSubscriptionErrorCode =
   | "CONTRACT_VERSION_UNSUPPORTED"
   | "SUBSCRIPTION_LIMIT_REACHED"
   | "SUBSCRIPTION_DISABLED_BY_ADMIN"
+  | "SUBSCRIPTION_APPROVAL_STALE"
+  | "SUBSCRIPTION_PENDING_APPROVAL"
   | "SUBSCRIPTION_NOT_FOUND"
   | "WORKFLOW_NOT_FOUND"
   | "REGISTERED_SERVICE_NOT_FOUND"
@@ -698,6 +700,10 @@ export async function approveSubscription(
   tenantId: string,
   id: string,
   actorId: string,
+  expected?: {
+    expectedUrl?: string | undefined;
+    expectedUpdatedAt?: string | undefined;
+  },
 ): Promise<EventSubscriptionView> {
   const { view, toQueue } = await withTenantContext(tenantId, async (tx) => {
     const [existing] = await tx
@@ -714,6 +720,25 @@ export async function approveSubscription(
       throw new EventSubscriptionError(
         "SUBSCRIPTION_NOT_FOUND",
         "Event subscription not found",
+      );
+    }
+    if (
+      expected?.expectedUrl !== undefined &&
+      existing.url !== expected.expectedUrl
+    ) {
+      throw new EventSubscriptionError(
+        "SUBSCRIPTION_APPROVAL_STALE",
+        "Subscription URL changed before approval; reload and confirm the new URL",
+      );
+    }
+    if (
+      expected?.expectedUpdatedAt !== undefined &&
+      existing.updatedAt.toISOString() !==
+        new Date(expected.expectedUpdatedAt).toISOString()
+    ) {
+      throw new EventSubscriptionError(
+        "SUBSCRIPTION_APPROVAL_STALE",
+        "Subscription was modified before approval; reload and confirm the current configuration",
       );
     }
 
@@ -821,12 +846,15 @@ export async function approveSubscription(
 
   await Promise.all(
     toQueue.map((item) =>
-      enqueueEventSubscriptionDelivery({
-        tenantId,
-        deliveryRowId: item.deliveryRowId,
-        subscriptionId: id,
-        deliveryId: item.deliveryId,
-      }),
+      enqueueEventSubscriptionDelivery(
+        {
+          tenantId,
+          deliveryRowId: item.deliveryRowId,
+          subscriptionId: id,
+          deliveryId: item.deliveryId,
+        },
+        { requeue: true },
+      ),
     ),
   );
 
@@ -884,6 +912,32 @@ export async function enableSubscription(
   actorId: string,
 ): Promise<EventSubscriptionView> {
   const { view, toQueue } = await withTenantContext(tenantId, async (tx) => {
+    const [existing] = await tx
+      .select()
+      .from(eventSubscriptions)
+      .where(
+        and(
+          eq(eventSubscriptions.tenantId, tenantId),
+          eq(eventSubscriptions.id, id),
+        ),
+      )
+      .limit(1);
+    if (!existing) {
+      throw new EventSubscriptionError(
+        "SUBSCRIPTION_NOT_FOUND",
+        "Event subscription not found",
+      );
+    }
+    if (
+      existing.status === "pending_approval" ||
+      existing.approvedAt === null
+    ) {
+      throw new EventSubscriptionError(
+        "SUBSCRIPTION_PENDING_APPROVAL",
+        "Pending subscriptions must be approved before enabling",
+      );
+    }
+
     const now = new Date();
     const [updated] = await tx
       .update(eventSubscriptions)
@@ -929,12 +983,15 @@ export async function enableSubscription(
 
   await Promise.all(
     toQueue.map((item) =>
-      enqueueEventSubscriptionDelivery({
-        tenantId,
-        deliveryRowId: item.deliveryRowId,
-        subscriptionId: id,
-        deliveryId: item.deliveryId,
-      }),
+      enqueueEventSubscriptionDelivery(
+        {
+          tenantId,
+          deliveryRowId: item.deliveryRowId,
+          subscriptionId: id,
+          deliveryId: item.deliveryId,
+        },
+        { requeue: true },
+      ),
     ),
   );
 

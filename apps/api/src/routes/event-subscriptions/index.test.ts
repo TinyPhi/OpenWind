@@ -196,4 +196,49 @@ describe("event-subscriptions admin routes", () => {
     };
     expect(body.data[0]).not.toHaveProperty("data");
   });
+
+  it("passes expectedUrl/expectedUpdatedAt on /approve and maps SUBSCRIPTION_APPROVAL_STALE to 409 (G-3)", async () => {
+    mockService.approveSubscription.mockRejectedValue(
+      new EventSubscriptionError(
+        "SUBSCRIPTION_APPROVAL_STALE",
+        "Subscription URL changed before approval",
+      ),
+    );
+    const app = createTestApp();
+    const res = await app.request(
+      "/event-subscriptions/11111111-1111-4111-8111-111111111111/approve",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          expectedUrl: "https://hooks.example.com/old",
+        }),
+      },
+    );
+    expect(res.status).toBe(409);
+    expect(mockService.approveSubscription).toHaveBeenCalledWith(
+      mockAuth.tenantId,
+      "11111111-1111-4111-8111-111111111111",
+      mockAuth.userId,
+      {
+        expectedUrl: "https://hooks.example.com/old",
+        expectedUpdatedAt: undefined,
+      },
+    );
+  });
+
+  it("maps SUBSCRIPTION_PENDING_APPROVAL to 409 on /enable (G-4)", async () => {
+    mockService.enableSubscription.mockRejectedValue(
+      new EventSubscriptionError(
+        "SUBSCRIPTION_PENDING_APPROVAL",
+        "Pending subscriptions must be approved before enabling",
+      ),
+    );
+    const app = createTestApp();
+    const res = await app.request(
+      "/event-subscriptions/11111111-1111-4111-8111-111111111111/enable",
+      { method: "POST" },
+    );
+    expect(res.status).toBe(409);
+  });
 });

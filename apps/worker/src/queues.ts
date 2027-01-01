@@ -214,6 +214,8 @@ export const eventSubscriptionQueue = new Queue("event-subscription", {
   defaultJobOptions: {
     attempts: 12,
     backoff: { type: "exponential", delay: 45_000 },
+    removeOnComplete: true,
+    removeOnFail: { age: 604_800 },
   },
 });
 

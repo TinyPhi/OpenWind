@@ -39,6 +39,13 @@ const UpdateSubscriptionSchema = z.object({
   contractVersion: z.number().int().min(1).optional(),
 });
 
+const ApproveSubscriptionSchema = z
+  .object({
+    expectedUrl: z.string().url().max(2048).optional(),
+    expectedUpdatedAt: z.string().datetime().optional(),
+  })
+  .optional();
+
 const DisableSubscriptionSchema = z
   .object({
     reason: z.string().max(200).optional(),
@@ -133,10 +140,15 @@ export const approveEventSubscriptionHandler = factory.createHandlers(
   requireAuth(),
   requireRole("admin"),
   zValidator("param", IdParamSchema),
+  zValidator("json", ApproveSubscriptionSchema),
   async (c) => {
     const { id } = c.req.valid("param");
+    const input = c.req.valid("json");
     const { tenantId, userId } = c.get("auth");
-    const updated = await approveSubscription(tenantId, id, userId);
+    const updated = await approveSubscription(tenantId, id, userId, {
+      expectedUrl: input?.expectedUrl,
+      expectedUpdatedAt: input?.expectedUpdatedAt,
+    });
     return c.json({ data: updated }, 200);
   },
 );
