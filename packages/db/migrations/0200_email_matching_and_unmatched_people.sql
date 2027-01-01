@@ -149,4 +149,95 @@ ALTER TABLE admin_audit_log ADD CONSTRAINT audit_log_action_check CHECK (
 
 ALTER TABLE admin_audit_log VALIDATE CONSTRAINT audit_log_action_check;
 
+-- ── 5. Allow per-user erasure to redact workflow_events.comment & performedBy metadata ──
+-- 0147 restricted app_user UPDATE on workflow_events to (metadata, actor_id, origin_performer_user_id),
+-- and 0148 limited editable metadata keys. Source-updates record performedByUserId /
+-- performedByName / performedByEmail in metadata and the performer name in comment, so
+-- per-user erasure needs redaction-only permission on those fields.
+GRANT UPDATE (comment) ON workflow_events TO app_user;
+
+CREATE OR REPLACE FUNCTION workflow_events_comment_guard() RETURNS trigger AS $$
+BEGIN
+  IF NEW.comment IS DISTINCT FROM OLD.comment
+     AND (NEW.comment IS DISTINCT FROM '[REDACTED]' OR OLD.comment IS NULL) THEN
+    RAISE EXCEPTION 'workflow_events.comment may only be redacted' USING ERRCODE = '42501';
+  END IF;
+  RETURN NEW;
+END
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS workflow_events_comment_guard ON workflow_events;
+CREATE TRIGGER workflow_events_comment_guard
+  BEFORE UPDATE OF comment ON workflow_events
+  FOR EACH ROW EXECUTE FUNCTION workflow_events_comment_guard();
+
+CREATE OR REPLACE FUNCTION workflow_events_metadata_guard() RETURNS trigger AS $$
+DECLARE
+  editable text[] := ARRAY['fileIds', 'mentions', 'mentionIdentifiers', 'text',
+                           'actorName', 'actingPersonId', 'changed',
+                           'performedByUserId', 'performedByName', 'performedByEmail'];
+  redacted jsonb := to_jsonb('[REDACTED]'::text);
+BEGIN
+  IF NEW.metadata IS NOT DISTINCT FROM OLD.metadata THEN
+    RETURN NEW;
+  END IF;
+  IF jsonb_typeof(OLD.metadata) IS DISTINCT FROM 'object'
+     OR jsonb_typeof(NEW.metadata) IS DISTINCT FROM 'object' THEN
+    RAISE EXCEPTION 'workflow_events.metadata must stay an object' USING ERRCODE = '42501';
+  END IF;
+  IF (OLD.metadata - editable) IS DISTINCT FROM (NEW.metadata - editable) THEN
+    RAISE EXCEPTION 'workflow_events.metadata: only fileIds, mentions, mentionIdentifiers, text, actorName, actingPersonId, changed, performedByUserId, performedByName and performedByEmail may be edited'
+      USING ERRCODE = '42501';
+  END IF;
+  IF NEW.metadata -> 'actingPersonId' IS DISTINCT FROM OLD.metadata -> 'actingPersonId'
+     AND (NEW.metadata -> 'actingPersonId' IS DISTINCT FROM redacted
+          OR OLD.metadata -> 'actingPersonId' IS NULL) THEN
+    RAISE EXCEPTION 'workflow_events.metadata.actingPersonId may only be redacted' USING ERRCODE = '42501';
+  END IF;
+  IF NEW.metadata -> 'actorName' IS DISTINCT FROM OLD.metadata -> 'actorName'
+     AND (NEW.metadata -> 'actorName' IS DISTINCT FROM redacted
+          OR OLD.metadata -> 'actorName' IS NULL) THEN
+    RAISE EXCEPTION 'workflow_events.metadata.actorName may only be redacted' USING ERRCODE = '42501';
+  END IF;
+  IF NEW.metadata -> 'performedByUserId' IS DISTINCT FROM OLD.metadata -> 'performedByUserId'
+     AND (NEW.metadata -> 'performedByUserId' IS DISTINCT FROM redacted
+          OR OLD.metadata -> 'performedByUserId' IS NULL) THEN
+    RAISE EXCEPTION 'workflow_events.metadata.performedByUserId may only be redacted' USING ERRCODE = '42501';
+  END IF;
+  IF NEW.metadata -> 'performedByName' IS DISTINCT FROM OLD.metadata -> 'performedByName'
+     AND (NEW.metadata -> 'performedByName' IS DISTINCT FROM redacted
+          OR OLD.metadata -> 'performedByName' IS NULL) THEN
+    RAISE EXCEPTION 'workflow_events.metadata.performedByName may only be redacted' USING ERRCODE = '42501';
+  END IF;
+  IF NEW.metadata -> 'performedByEmail' IS DISTINCT FROM OLD.metadata -> 'performedByEmail'
+     AND (NEW.metadata -> 'performedByEmail' IS DISTINCT FROM redacted
+          OR OLD.metadata -> 'performedByEmail' IS NULL) THEN
+    RAISE EXCEPTION 'workflow_events.metadata.performedByEmail may only be redacted' USING ERRCODE = '42501';
+  END IF;
+  IF NEW.metadata -> 'changed' IS DISTINCT FROM OLD.metadata -> 'changed' THEN
+    IF jsonb_typeof(OLD.metadata -> 'changed') IS DISTINCT FROM 'object'
+       OR jsonb_typeof(NEW.metadata -> 'changed') IS DISTINCT FROM 'object'
+       OR (SELECT array_agg(k ORDER BY k) FROM jsonb_object_keys(OLD.metadata -> 'changed') AS k)
+          IS DISTINCT FROM
+          (SELECT array_agg(k ORDER BY k) FROM jsonb_object_keys(NEW.metadata -> 'changed') AS k)
+       OR EXISTS (
+         SELECT 1
+         FROM jsonb_each(OLD.metadata -> 'changed') AS o
+         JOIN jsonb_each(NEW.metadata -> 'changed') AS n USING (key)
+         WHERE o.value IS DISTINCT FROM n.value
+           AND NOT (
+             jsonb_typeof(o.value) = 'object' AND jsonb_typeof(n.value) = 'object'
+             AND (o.value - 'old' - 'new') = (n.value - 'old' - 'new')
+             AND (n.value -> 'old' IS NOT DISTINCT FROM o.value -> 'old' OR n.value -> 'old' = redacted)
+             AND (n.value -> 'new' IS NOT DISTINCT FROM o.value -> 'new' OR n.value -> 'new' = redacted)
+           )
+       ) THEN
+      RAISE EXCEPTION 'workflow_events.metadata.changed may only have its old/new values redacted'
+        USING ERRCODE = '42501';
+    END IF;
+  END IF;
+  RETURN NEW;
+END
+$$ LANGUAGE plpgsql;
+
 SET LOCAL lock_timeout = DEFAULT;
