@@ -15,3 +15,6 @@
 - **The focused button is visible.** Most buttons showed nothing when reached with the Tab key.
 - **Form fields have names for screen readers**, on the new ticket form and wherever record fields are edited.
 - **Muted text is easier to read** in both themes, and the "Access" badge on a ticket is readable in the dark theme.
+- **Coloured text and buttons are readable in both themes.** The accent colour, also a custom one, gets a readable shade for
+  each theme, and so do the red and amber. In the light theme the default teal is darker. Workflow state labels use the
+  normal text colour next to their coloured dot.

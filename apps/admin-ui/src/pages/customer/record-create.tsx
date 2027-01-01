@@ -92,7 +92,7 @@ function UserOptionRow({
           height: "30px",
           borderRadius: "50%",
           background: "var(--accent-primary)",
-          color: "#fff",
+          color: "var(--on-accent)",
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
@@ -239,7 +239,7 @@ function UserPicker({
                 height: "28px",
                 borderRadius: "50%",
                 background: "var(--accent-primary)",
-                color: "#fff",
+                color: "var(--on-accent)",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
@@ -938,7 +938,9 @@ export function CustomerRecordCreate(): React.ReactElement {
                         ? "var(--accent-primary)"
                         : "var(--bg-primary)",
                     color:
-                      assignMode === "user" ? "#fff" : "var(--text-primary)",
+                      assignMode === "user"
+                        ? "var(--on-accent)"
+                        : "var(--text-primary)",
                   }}
                 >
                   {t("recordCreate.assignUser")}
@@ -958,7 +960,9 @@ export function CustomerRecordCreate(): React.ReactElement {
                         ? "var(--accent-primary)"
                         : "var(--bg-primary)",
                     color:
-                      assignMode === "team" ? "#fff" : "var(--text-primary)",
+                      assignMode === "team"
+                        ? "var(--on-accent)"
+                        : "var(--text-primary)",
                   }}
                 >
                   {t("recordCreate.assignTeam")}

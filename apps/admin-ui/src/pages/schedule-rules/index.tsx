@@ -998,7 +998,7 @@ function RuleFormModal({
                           : "var(--bg-primary)",
                       color:
                         formData.frequency === f
-                          ? "#fff"
+                          ? "var(--on-accent)"
                           : "var(--text-primary)",
                     }}
                     onClick={() => updateField("frequency", f)}
@@ -1188,7 +1188,7 @@ function RuleFormModal({
                         : "var(--bg-primary)",
                     color:
                       formData.assignMode === "user"
-                        ? "#fff"
+                        ? "var(--on-accent)"
                         : "var(--text-primary)",
                   }}
                   onClick={() => updateField("assignMode", "user")}
@@ -1207,7 +1207,7 @@ function RuleFormModal({
                         : "var(--bg-primary)",
                     color:
                       formData.assignMode === "team"
-                        ? "#fff"
+                        ? "var(--on-accent)"
                         : "var(--text-primary)",
                   }}
                   onClick={() => updateField("assignMode", "team")}
@@ -1374,7 +1374,7 @@ function StepIndicator({ step }: { step: 1 | 2 }): React.ReactElement {
                 fontSize: 11,
                 background:
                   step >= s.n ? "var(--accent-primary)" : "var(--bg-secondary)",
-                color: step >= s.n ? "#fff" : "var(--text-muted)",
+                color: step >= s.n ? "var(--on-accent)" : "var(--text-muted)",
               }}
             >
               {s.n}

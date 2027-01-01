@@ -424,7 +424,7 @@ function InitialsAvatar({
         height: `${size}px`,
         borderRadius: "50%",
         background: "var(--accent-primary, #00aa55)",
-        color: "#ffffff",
+        color: "var(--on-accent)",
         display: "inline-flex",
         alignItems: "center",
         justifyContent: "center",

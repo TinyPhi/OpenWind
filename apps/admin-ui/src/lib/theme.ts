@@ -147,21 +147,79 @@ export function applyTheme(mode: ThemeMode): void {
   safeSetItem(STORAGE_THEME, mode);
 }
 
+/** WCAG AA contrast for normal text. */
+const MIN_CONTRAST = 4.5;
+
+/**
+ * --bg-elevated of each theme (index.css): the background closest to the accent, so a shade that can be read on it
+ * can be read on the theme's other backgrounds too.
+ */
+const HARDEST_BACKGROUND: Record<ThemeMode, string> = {
+  light: hslToHex(220, 18, 88),
+  dark: hslToHex(222, 15, 27),
+};
+
+export function contrastRatio(hexA: string, hexB: string): number {
+  const luminance = (hex: string): number => {
+    const [r = 0, g = 0, b = 0] = [1, 3, 5].map((at) => {
+      const value = parseInt(hex.slice(at, at + 2), 16) / 255;
+      return value <= 0.04045
+        ? value / 12.92
+        : Math.pow((value + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const a = luminance(hexA);
+  const b = luminance(hexB);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+/** The lightness closest to `l` at which this colour can be read as text in the given theme. */
+export function readableLightness(
+  h: number,
+  s: number,
+  l: number,
+  mode: ThemeMode,
+): number {
+  const step = mode === "light" ? -1 : 1;
+  let lightness = l;
+  while (
+    lightness > 0 &&
+    lightness < 100 &&
+    contrastRatio(hslToHex(h, s, lightness), HARDEST_BACKGROUND[mode]) <
+      MIN_CONTRAST
+  ) {
+    lightness += step;
+  }
+  return lightness;
+}
+
 export function applyAccent(color: AccentColor): void {
   const root = document.documentElement;
   const { h, s, l } = color;
   root.style.setProperty("--accent-h", String(h));
   root.style.setProperty("--accent-s", `${s}%`);
   root.style.setProperty("--accent-l", `${l}%`);
-  root.style.setProperty("--accent-primary", `hsl(${h}, ${s}%, ${l}%)`);
-  root.style.setProperty(
-    "--accent-secondary",
-    `hsl(${h + 22}, ${s}%, ${l - 6}%)`,
-  );
-  root.style.setProperty(
-    "--accent-hover",
-    `hsl(${h}, ${Math.min(s + 10, 100)}%, ${Math.min(l + 8, 90)}%)`,
-  );
+  // index.css picks the shades of the theme that is on.
+  for (const mode of ["light", "dark"] as const) {
+    const primary = readableLightness(h, s, l, mode);
+    const secondaryHue = (h + 22) % 360;
+    const secondary = readableLightness(secondaryHue, s, l - 6, mode);
+    const hover =
+      mode === "light" ? Math.max(primary - 6, 0) : Math.min(primary + 8, 95);
+    root.style.setProperty(
+      `--accent-primary-${mode}`,
+      `hsl(${h}, ${s}%, ${primary}%)`,
+    );
+    root.style.setProperty(
+      `--accent-secondary-${mode}`,
+      `hsl(${secondaryHue}, ${s}%, ${secondary}%)`,
+    );
+    root.style.setProperty(
+      `--accent-hover-${mode}`,
+      `hsl(${h}, ${Math.min(s + 10, 100)}%, ${hover}%)`,
+    );
+  }
   root.style.setProperty("--border-focus", `hsla(${h}, ${s}%, ${l}%, 0.4)`);
   safeSetItem(STORAGE_ACCENT, color.id);
   if (color.id === CUSTOM_ACCENT_ID) {

@@ -4,10 +4,13 @@
   Edge already on the machine (`playwright-core`, no browser download). It runs with `pnpm test`. Without a browser it is
   skipped locally and fails in CI.
 - The tests are outside `src` on purpose: they need Node's types, which would change how the app code is type-checked.
-- Accepted colour findings, each with its reason, are in `known-findings.ts`: the default accent colour, the danger red, the
-  due-soon amber and the workflow state colours. They need a design decision.
-- The list names exact pairs of text and background colour, so a listed colour in a new combination still fails. A finding
-  of any severity fails the test, not only a serious one.
+- A finding of any severity fails the test. There is no list of accepted findings: everything axe found is fixed.
+- The accent colour now has a readable shade for each theme, calculated in `src/lib/theme.ts` from the colour the user picked,
+  custom colours included. The default teal is almost the same in the dark theme and darker in the light theme.
+- `--on-accent` is the text colour for the accent and the danger colour: dark in the dark theme, white in the light theme. Use
+  it instead of white.
+- `--danger` and `--warning` have a shade for each theme. Labels in a colour an admin picked (workflow states) use the normal
+  text colour; the dot and the tint show the colour.
 - The app is built once for all browser test files (`build-app.ts`).
 - axe cannot decide some colour contrast, mostly text on gradients and in charts. Those results are not failures and still
   need a person to look at them.

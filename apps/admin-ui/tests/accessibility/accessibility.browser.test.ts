@@ -7,7 +7,6 @@ import {
   type BrowserApp,
   type Theme,
 } from "./browser-app.js";
-import { findKnownPair, KNOWN_PAIRS } from "./known-findings.js";
 import { TICKET_ID } from "./mock-api.js";
 
 /**
@@ -89,7 +88,6 @@ describe.skipIf(browser === null)(
   "main screens have no accessibility problem axe can find",
   () => {
     let app: BrowserApp;
-    const matchedKnown = new Set<string>();
 
     beforeAll(async () => {
       if (browser) app = await startBrowserApp(browser, inject("builtApp"));
@@ -120,35 +118,18 @@ describe.skipIf(browser === null)(
         const { violations } = await new AxeBuilder({ page })
           .withTags(WCAG_TAGS)
           .analyze();
-        const unexpected: string[] = [];
-        for (const { id, impact, nodes } of violations) {
-          for (const node of nodes) {
-            const target = node.target.join(" ");
-            const data = node.any[0]?.data as
-              | { fgColor?: string; bgColor?: string }
-              | null
-              | undefined;
-            const known =
-              id === "color-contrast"
-                ? findKnownPair(data?.fgColor ?? "", data?.bgColor ?? "")
-                : undefined;
-            if (known) matchedKnown.add(known);
-            else
-              unexpected.push(
-                `${impact} ${id}: ${target} (${node.any[0]?.message ?? node.html})`,
-              );
-          }
-        }
+        const findings = violations.flatMap(({ id, impact, nodes }) =>
+          nodes.map(
+            (node) =>
+              `${impact} ${id}: ${node.target.join(" ")} (${node.any[0]?.message ?? node.html})`,
+          ),
+        );
         await page.context().close();
 
-        expect(unexpected).toEqual([]);
+        expect(findings).toEqual([]);
         expect(pageErrors).toEqual([]);
       },
       60_000,
     );
-
-    it("lists no known finding that is already fixed", () => {
-      expect([...matchedKnown].sort()).toEqual([...KNOWN_PAIRS].sort());
-    });
   },
 );

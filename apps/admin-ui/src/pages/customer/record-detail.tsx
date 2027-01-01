@@ -344,7 +344,8 @@ function StateBadge({
         color
           ? {
               background: `${color}20`,
-              color,
+              // An admin picks the colour, so it may be too light to read: the dot and the tint carry it.
+              color: "var(--text-primary)",
               borderColor: `${color}55`,
             }
           : undefined
