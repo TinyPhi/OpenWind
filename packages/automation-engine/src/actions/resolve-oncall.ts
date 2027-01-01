@@ -160,7 +160,6 @@ async function handleCascadeMiss(
       assigned_tier: "workflow_admin",
       cascade_exhausted: String(cascadeExhausted),
     });
-    span.setAttribute("assignee.id", adminUserId);
     span.setAttribute("outcome", "auto_assigned");
     if (redis) await redis.srem(`oncall:coverage_gap:${tenantId}`, teamId);
     if (instanceCtx) {
@@ -461,7 +460,6 @@ export async function executeResolveOncallAction(
         assigned_tier: resolved.tier,
         cascade_exhausted: "false",
       });
-      span.setAttribute("assignee.id", resolved.userId);
       span.setAttribute("outcome", "auto_assigned");
       if (redis) await redis.srem(`oncall:coverage_gap:${tenantId}`, teamId);
 

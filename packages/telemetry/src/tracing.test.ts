@@ -1,5 +1,6 @@
+import { trace } from "@opentelemetry/api";
+import { NodeSDK, tracing } from "@opentelemetry/sdk-node";
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
-import { setupInMemoryTracing, type InMemoryTracingHandle } from "./testing.js";
 import {
   getTracer,
   withSpan,
@@ -7,7 +8,26 @@ import {
   SpanStatusCode,
 } from "./tracing.js";
 
-let tracingHandle: InMemoryTracingHandle;
+function setupInMemoryTracing() {
+  const exporter = new tracing.InMemorySpanExporter();
+  const sdk = new NodeSDK({ instrumentations: [] });
+  sdk.start();
+  trace.disable();
+  const provider = new tracing.BasicTracerProvider({
+    spanProcessors: [new tracing.SimpleSpanProcessor(exporter)],
+  });
+  trace.setGlobalTracerProvider(provider);
+  return {
+    exporter,
+    shutdown: async () => {
+      await provider.shutdown();
+      trace.disable();
+      await sdk.shutdown();
+    },
+  };
+}
+
+let tracingHandle: ReturnType<typeof setupInMemoryTracing>;
 
 beforeAll(() => {
   tracingHandle = setupInMemoryTracing();
