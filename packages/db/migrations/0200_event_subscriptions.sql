@@ -236,16 +236,16 @@ CREATE POLICY "tenant_write" ON "work_item_event_sequences"
   WITH CHECK (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
 
 -- ── 5. outbox_events.subscriptions_fanned_out_at + backfill ───────────────────
+-- Locking: ADD COLUMN ... DEFAULT now() + DROP DEFAULT is metadata-only in
+-- Postgres 11+ (no table rewrite, no row locks). The partial index
+-- outbox_events_subscriptions_unfanned_idx is built outside Drizzle's
+-- migration transaction via CREATE INDEX CONCURRENTLY IF NOT EXISTS in
+-- run-migrations.ts so writes to outbox_events are never blocked.
 ALTER TABLE "outbox_events"
-  ADD COLUMN IF NOT EXISTS "subscriptions_fanned_out_at" timestamptz;
+  ADD COLUMN IF NOT EXISTS "subscriptions_fanned_out_at" timestamptz DEFAULT now();
 
-UPDATE "outbox_events"
-  SET "subscriptions_fanned_out_at" = now()
-  WHERE "subscriptions_fanned_out_at" IS NULL;
-
-CREATE INDEX IF NOT EXISTS "outbox_events_subscriptions_unfanned_idx"
-  ON "outbox_events" ("created_at")
-  WHERE "subscriptions_fanned_out_at" IS NULL;
+ALTER TABLE "outbox_events"
+  ALTER COLUMN "subscriptions_fanned_out_at" DROP DEFAULT;
 
 -- ── 6. outbound_data_register_entries.event_subscription_id FK + guard ────────
 ALTER TABLE "outbound_data_register_entries"

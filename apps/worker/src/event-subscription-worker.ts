@@ -24,7 +24,7 @@
  */
 
 import * as https from "node:https";
-import { DelayedError, type Job } from "bullmq";
+import { DelayedError, UnrecoverableError, type Job } from "bullmq";
 import { and, eq, gte, isNull } from "drizzle-orm";
 import {
   withTenantContext,
@@ -147,6 +147,7 @@ class DeliveryTimeoutError extends Error {
 
 class DeliveryEgressError extends Error {}
 class DeliveryTlsError extends Error {}
+class DeliveryPermanentError extends Error {}
 
 async function deliverPinnedHttps(
   targetUrl: string,
@@ -173,6 +174,14 @@ async function deliverPinnedHttps(
   const agent = new https.Agent({ lookup: lookupFn as never });
 
   return new Promise<number>((resolve, reject) => {
+    let settled = false;
+    const finish = (fn: () => void): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadlineTimer);
+      fn();
+    };
+
     const parsedUrl = new URL(targetUrl);
     const req = https.request(
       {
@@ -194,15 +203,21 @@ async function deliverPinnedHttps(
         const status = res.statusCode ?? 0;
         res.resume();
         if (status < 200 || status >= 300) {
-          reject(new DeliveryHttpError(status));
+          finish(() => reject(new DeliveryHttpError(status)));
           return;
         }
-        resolve(status);
+        finish(() => resolve(status));
       },
     );
+
+    const deadlineTimer = setTimeout(() => {
+      req.destroy();
+      finish(() => reject(new DeliveryTimeoutError()));
+    }, DELIVERY_TIMEOUT_MS);
+
     req.on("timeout", () => {
       req.destroy();
-      reject(new DeliveryTimeoutError());
+      finish(() => reject(new DeliveryTimeoutError()));
     });
     req.on("error", (err) => {
       const code = (err as { code?: string }).code ?? "";
@@ -211,10 +226,10 @@ async function deliverPinnedHttps(
         code.includes("CERT") ||
         code.includes("SSL")
       ) {
-        reject(new DeliveryTlsError(err.message));
+        finish(() => reject(new DeliveryTlsError(err.message)));
         return;
       }
-      reject(new Error(`Network error: ${err.message}`));
+      finish(() => reject(new Error(`Network error: ${err.message}`)));
     });
     req.write(rawBody);
     req.end();
@@ -228,7 +243,9 @@ function scrubUncoveredPersonalData(
 ): { payload: Record<string, unknown>; withheldCategories: string[] } {
   const fieldCategories = OUTBOUND_PAYLOAD_FIELD_CATEGORIES[eventType];
   if (!fieldCategories) {
-    return { payload: data, withheldCategories: [] };
+    throw new DeliveryPermanentError(
+      `Event type "${eventType}" has no outbound personal-data field mapping`,
+    );
   }
 
   const withheld = new Set<string>();
@@ -579,7 +596,7 @@ async function processJob(job: Job<EventSubscriptionJobData>): Promise<void> {
     if (
       Buffer.byteLength(rawBody, "utf8") > MAX_EVENT_SUBSCRIPTION_ENVELOPE_BYTES
     ) {
-      throw new Error(
+      throw new DeliveryPermanentError(
         `Envelope exceeds max size of ${MAX_EVENT_SUBSCRIPTION_ENVELOPE_BYTES} bytes`,
       );
     }
@@ -645,8 +662,9 @@ async function processJob(job: Job<EventSubscriptionJobData>): Promise<void> {
   } catch (err) {
     const latencyMs = Date.now() - startedAt;
     const { category, httpStatus, message } = classifyError(err);
+    const isPermanent = err instanceof DeliveryPermanentError;
 
-    if (isLastAttempt) {
+    if (isPermanent || isLastAttempt) {
       await withTenantContext(tenantId, async (tx) => {
         await tx
           .update(eventSubscriptionAttempts)
@@ -770,7 +788,7 @@ async function processJob(job: Job<EventSubscriptionJobData>): Promise<void> {
       );
     }
 
-    throw err;
+    throw isPermanent ? new UnrecoverableError(message) : err;
   }
 }
 

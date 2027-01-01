@@ -1,5 +1,6 @@
 import { sql, inArray } from "drizzle-orm";
 import { db, outboxEvents, setOutboxSweeperRole } from "@platform/db";
+import { env } from "@platform/config";
 import { logger } from "@platform/logger";
 import { OUTBOUND_HANDOFF_EVENT } from "@platform/automation-engine";
 import { runWithTraceparent } from "@platform/telemetry";
@@ -117,6 +118,7 @@ async function tick(): Promise<void> {
 }
 
 export async function fanOutSubscriptions(): Promise<void> {
+  if (!env.EVENT_SUBSCRIPTIONS_ENABLED) return;
   try {
     await db.transaction(async (tx) => {
       await setOutboxSweeperRole(tx);

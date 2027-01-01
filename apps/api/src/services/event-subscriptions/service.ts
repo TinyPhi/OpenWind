@@ -412,6 +412,9 @@ export async function createAdminSubscription(params: {
         );
       }
     } else {
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtext('event_subscriptions:' || ${params.tenantId}))`,
+      );
       const countRows = await tx
         .select({ count: sql<number>`count(*)::int` })
         .from(eventSubscriptions)

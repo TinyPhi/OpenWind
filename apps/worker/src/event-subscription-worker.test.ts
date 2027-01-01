@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import type { Job } from "bullmq";
+import { UnrecoverableError, type Job } from "bullmq";
 
 const mockEnv = {
   EVENT_SUBSCRIPTIONS_ENABLED: true,
@@ -254,5 +254,33 @@ describe("event-subscription-worker", () => {
       /Connector egress blocked/,
     );
     expect(mockAssertEgressAllowed).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails closed with UnrecoverableError when eventType has no personal-data mapping (G-1)", async () => {
+    mockAssertEgressAllowed.mockResolvedValue({
+      ip: "93.184.216.34",
+      hostname: "hooks.example.com",
+    });
+    mockDeliveryRow!["eventType"] = "unmapped.future_event";
+
+    await expect(capturedProcessor!(makeJob())).rejects.toThrow(
+      UnrecoverableError,
+    );
+    expect(updateSetCalls).toContainEqual({ status: "exhausted" });
+  });
+
+  it("fails permanently with UnrecoverableError when envelope exceeds max size (G-6)", async () => {
+    mockAssertEgressAllowed.mockResolvedValue({
+      ip: "93.184.216.34",
+      hostname: "hooks.example.com",
+    });
+    mockDeliveryRow!["data"] = {
+      event: { blob: "x".repeat(300 * 1024) },
+    };
+
+    await expect(capturedProcessor!(makeJob())).rejects.toThrow(
+      UnrecoverableError,
+    );
+    expect(updateSetCalls).toContainEqual({ status: "exhausted" });
   });
 });
