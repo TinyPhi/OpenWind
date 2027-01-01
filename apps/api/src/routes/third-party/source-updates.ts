@@ -315,13 +315,29 @@ async function applySourceUpdateInTx(
         performedByMatched: false,
         performedByEmail: performedBy.email,
       };
-      await tx.insert(unmatchedPeople).values({
-        tenantId,
-        email: performedBy.email,
-        kind: "performed_by",
-        sourceServiceId: serviceId,
-        workItemId: instance.id,
-      });
+      const normalizedUnmatchedEmail = performedBy.email.trim().toLowerCase();
+      const [existingUnmatched] = await tx
+        .select({ id: unmatchedPeople.id })
+        .from(unmatchedPeople)
+        .where(
+          and(
+            eq(unmatchedPeople.tenantId, tenantId),
+            sql`lower(${unmatchedPeople.email}) = ${normalizedUnmatchedEmail}`,
+            eq(unmatchedPeople.kind, "performed_by"),
+            eq(unmatchedPeople.workItemId, instance.id),
+            isNull(unmatchedPeople.resolvedAt),
+          ),
+        )
+        .limit(1);
+      if (!existingUnmatched) {
+        await tx.insert(unmatchedPeople).values({
+          tenantId,
+          email: performedBy.email,
+          kind: "performed_by",
+          sourceServiceId: serviceId,
+          workItemId: instance.id,
+        });
+      }
     }
   }
 

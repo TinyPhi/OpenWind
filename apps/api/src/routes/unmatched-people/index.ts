@@ -34,6 +34,8 @@ const requireHumanAdmin = factory.createMiddleware(async (c, next) => {
 
 const ListQuerySchema = z.object({
   status: z.enum(["unresolved", "resolved", "all"]).default("unresolved"),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  offset: z.coerce.number().int().min(0).default(0),
 });
 
 const IdParamSchema = z.object({
@@ -55,7 +57,7 @@ unmatchedPeopleRouter.get(
   zValidator("query", ListQuerySchema),
   async (c) => {
     const { tenantId } = c.get("auth");
-    const { status } = c.req.valid("query");
+    const { status, limit, offset } = c.req.valid("query");
 
     const rows = await withTenantContext(tenantId, async (tx) => {
       const conditions = [eq(unmatchedPeople.tenantId, tenantId)];
@@ -87,10 +89,12 @@ unmatchedPeopleRouter.get(
           ),
         )
         .where(and(...conditions))
-        .orderBy(desc(unmatchedPeople.firstSeenAt));
+        .orderBy(desc(unmatchedPeople.firstSeenAt))
+        .limit(limit)
+        .offset(offset);
     });
 
-    return c.json({ data: rows }, 200);
+    return c.json({ data: rows, pagination: { limit, offset } }, 200);
   },
 );
 

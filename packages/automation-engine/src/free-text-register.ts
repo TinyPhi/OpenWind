@@ -123,18 +123,30 @@ export function detectConnectorActionFreeTextFields(
 export async function loadTenantFieldTypes(
   tx: DbOrTx,
   tenantId: string,
+  entityTypeId?: string,
 ): Promise<Map<string, string>> {
+  const whereClause = entityTypeId
+    ? and(
+        eq(entityFields.tenantId, tenantId),
+        eq(entityFields.entityTypeId, entityTypeId),
+      )
+    : eq(entityFields.tenantId, tenantId);
   const rows = await tx
     .select({
       name: entityFields.name,
       fieldType: entityFields.fieldType,
     })
     .from(entityFields)
-    .where(eq(entityFields.tenantId, tenantId));
+    .where(whereClause);
 
   const map = new Map<string, string>();
   for (const r of rows) {
-    map.set(r.name, r.fieldType);
+    const existing = map.get(r.name);
+    // When scanning across all entity types, never let a non-free-text field
+    // overwrite a free-text definition sharing the same name on another type.
+    if (!existing || FREE_TEXT_FIELD_TYPES.has(r.fieldType)) {
+      map.set(r.name, r.fieldType);
+    }
   }
   return map;
 }
@@ -163,7 +175,15 @@ export async function enforceWebhookFreeTextRegister(
     return { payload, withheldCount: 0, notified: false };
   }
 
-  const fieldTypesByName = await loadTenantFieldTypes(tx, tenantId);
+  const eventEntityTypeId =
+    "entityTypeId" in event && typeof event.entityTypeId === "string"
+      ? event.entityTypeId
+      : undefined;
+  const fieldTypesByName = await loadTenantFieldTypes(
+    tx,
+    tenantId,
+    eventEntityTypeId,
+  );
   const freeTextKeys = new Set<string>();
   const changedFreeTextKeys = new Set<string>();
 
@@ -212,8 +232,18 @@ export async function enforceWebhookFreeTextRegister(
     return { payload, withheldCount: 0, notified: false };
   }
 
+  let targetHost: string | null = null;
+  try {
+    targetHost = extractHostOnly(config.url);
+  } catch {
+    targetHost = null;
+  }
+
   const [activeEntry] = await tx
-    .select({ categories: outboundDataRegisterEntries.categories })
+    .select({
+      categories: outboundDataRegisterEntries.categories,
+      recipientHosts: outboundDataRegisterEntries.recipientHosts,
+    })
     .from(outboundDataRegisterEntries)
     .where(
       and(
@@ -225,7 +255,11 @@ export async function enforceWebhookFreeTextRegister(
     )
     .limit(1);
 
-  if (activeEntry?.categories.includes("free_text_note")) {
+  if (
+    targetHost !== null &&
+    activeEntry?.categories.includes("free_text_note") &&
+    activeEntry.recipientHosts.includes(targetHost)
+  ) {
     return { payload, withheldCount: 0, notified: false };
   }
 

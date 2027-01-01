@@ -3,6 +3,7 @@ import {
   detectWebhookFreeTextFields,
   detectConnectorActionFreeTextFields,
   enforceWebhookFreeTextRegister,
+  loadTenantFieldTypes,
 } from "./free-text-register.js";
 import type { TriggerEvent } from "./event-schemas.js";
 
@@ -135,7 +136,12 @@ describe("free-text-register (R10, Q-11 to Q-13)", () => {
             }
             return {
               limit: () =>
-                Promise.resolve([{ categories: ["free_text_note"] }]),
+                Promise.resolve([
+                  {
+                    categories: ["free_text_note"],
+                    recipientHosts: ["example.com"],
+                  },
+                ]),
             };
           },
         }),
@@ -231,5 +237,87 @@ describe("free-text-register (R10, Q-11 to Q-13)", () => {
       amount: { old: 10, new: 20 },
     });
     expect(insertedNotices).toHaveLength(1);
+  });
+
+  it("M-2: withholds free text and notifies when active entry recipientHosts does not include the target webhook host", async () => {
+    const insertedNotices: unknown[] = [];
+    let selectIndex = 0;
+    const mockTx = {
+      select: () => ({
+        from: () => ({
+          where: () => {
+            selectIndex++;
+            if (selectIndex === 1) {
+              return Promise.resolve([{ name: "summary", fieldType: "text" }]);
+            }
+            return {
+              limit: () =>
+                Promise.resolve([
+                  {
+                    categories: ["free_text_note"],
+                    recipientHosts: ["approved.example.com"],
+                  },
+                ]),
+            };
+          },
+        }),
+      }),
+      insert: () => ({
+        values: (val: unknown) => {
+          insertedNotices.push(val);
+          return {
+            onConflictDoNothing: () => ({
+              returning: () => Promise.resolve([{ id: "notice-host-1" }]),
+            }),
+          };
+        },
+      }),
+    };
+
+    const event: TriggerEvent = {
+      eventType: "entity.created",
+      tenantId: "t-1",
+      entityTypeId: "et-1",
+      instanceId: "inst-1",
+      fields: { summary: "Secret note" },
+    };
+
+    const result = await enforceWebhookFreeTextRegister(
+      mockTx as never,
+      "t-1",
+      "rule-1",
+      event,
+      {
+        url: "https://unlisted.example.net/hook",
+        includePayload: true,
+        sendFields: ["summary"],
+      },
+      {
+        eventType: "entity.created",
+        fields: { summary: "Secret note" },
+      },
+    );
+
+    expect(result.withheldCount).toBe(1);
+    expect(result.notified).toBe(true);
+    expect(result.payload.fields).toEqual({ summary: null });
+    expect(insertedNotices).toHaveLength(1);
+  });
+
+  it("M-3: loadTenantFieldTypes never lets a non-free-text field overwrite a free-text field of the same name across entity types", async () => {
+    const mockTx = {
+      select: () => ({
+        from: () => ({
+          where: () =>
+            Promise.resolve([
+              { name: "details", fieldType: "long_text" },
+              { name: "details", fieldType: "number" },
+            ]),
+        }),
+      }),
+    };
+
+    const map = await loadTenantFieldTypes(mockTx as never, "t-1");
+    expect(map.get("details")).toBe("long_text");
   });
 });

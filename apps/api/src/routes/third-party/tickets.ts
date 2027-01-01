@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { requireAuth, requireActingPerson } from "@platform/auth";
 import {
   withTenantContext,
@@ -547,13 +547,31 @@ export const createThirdPartyTicketHandler = factory.createHandlers(
                   .limit(1);
                 sourceServiceId = svc?.id ?? null;
               }
-              await tx.insert(unmatchedPeople).values({
-                tenantId,
-                email: unmatchedAssigneeEmail,
-                kind: "assignee",
-                sourceServiceId,
-                workItemId: created.id,
-              });
+              const normalizedUnmatchedEmail = unmatchedAssigneeEmail
+                .trim()
+                .toLowerCase();
+              const [existingUnmatched] = await tx
+                .select({ id: unmatchedPeople.id })
+                .from(unmatchedPeople)
+                .where(
+                  and(
+                    eq(unmatchedPeople.tenantId, tenantId),
+                    sql`lower(${unmatchedPeople.email}) = ${normalizedUnmatchedEmail}`,
+                    eq(unmatchedPeople.kind, "assignee"),
+                    eq(unmatchedPeople.workItemId, created.id),
+                    isNull(unmatchedPeople.resolvedAt),
+                  ),
+                )
+                .limit(1);
+              if (!existingUnmatched) {
+                await tx.insert(unmatchedPeople).values({
+                  tenantId,
+                  email: unmatchedAssigneeEmail,
+                  kind: "assignee",
+                  sourceServiceId,
+                  workItemId: created.id,
+                });
+              }
             }
             // Same transaction as the create above -- a rejected attachment
             // reference rolls back the whole ticket creation, never leaving a

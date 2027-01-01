@@ -64,8 +64,9 @@ vi.mock("@platform/db", () => {
       from: () => chain,
       leftJoin: () => chain,
       where: () => chain,
-      orderBy: () => Promise.resolve(result),
-      limit: () => Promise.resolve(result),
+      orderBy: () => chain,
+      limit: () => chain,
+      offset: () => Promise.resolve(result),
       then: (
         onFulfilled: (v: unknown) => unknown,
         onRejected?: (e: unknown) => unknown,

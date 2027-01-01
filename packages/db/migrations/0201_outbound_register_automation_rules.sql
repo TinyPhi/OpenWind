@@ -157,18 +157,18 @@ INSERT INTO "outbound_data_register_entries" (
   "created_by",
   "created_by_kind"
 )
-SELECT DISTINCT ON (r."tenant_id", r."id")
+SELECT
   r."tenant_id",
   'automation_rule',
   r."id",
   r."id",
   left(btrim(r."name"), 200),
-  ARRAY[
+  array_agg(DISTINCT
     COALESCE(
       NULLIF(lower(substring(act->'config'->>'url' FROM '^[a-zA-Z]+://([^/:?#]+)')), ''),
       'unknown'
     )
-  ],
+  ),
   ARRAY['free_text_note'],
   ARRAY['The tenant''s users; may include anyone the text names (customers, vendors, other third parties)'],
   'Syncing work-item notes back to the source system',
@@ -188,6 +188,7 @@ WHERE act->>'type' = 'webhook'
       AND e."flow_kind" = 'automation_rule'
       AND e."flow_id" = r."id"
       AND e."status" = 'active'
-  );
+  )
+GROUP BY r."tenant_id", r."id", r."name";
 
 SET LOCAL lock_timeout = DEFAULT;

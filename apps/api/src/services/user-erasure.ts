@@ -490,6 +490,28 @@ export async function eraseUserFromTenant(
         sql`${workflowEvents.metadata} ->> 'actingPersonId' = ${targetUserId}`,
       ),
     );
+  // Third-party source-updates record performedByUserId / performedByName /
+  // performedByEmail in metadata and the performer's name in comment.
+  await tx
+    .update(workflowEvents)
+    .set({
+      comment: sql`CASE WHEN ${workflowEvents.comment} IS NOT NULL THEN ${REDACTED} ELSE NULL END`,
+      metadata: sql`${workflowEvents.metadata}
+        || jsonb_build_object('performedByUserId', to_jsonb(${REDACTED}::text))
+        || CASE WHEN ${workflowEvents.metadata} ? 'performedByName'
+          THEN jsonb_build_object('performedByName', to_jsonb(${REDACTED}::text))
+          ELSE '{}'::jsonb END
+        || CASE WHEN ${workflowEvents.metadata} ? 'performedByEmail'
+          THEN jsonb_build_object('performedByEmail', to_jsonb(${REDACTED}::text))
+          ELSE '{}'::jsonb END`,
+    })
+    .where(
+      and(
+        eq(workflowEvents.tenantId, tenantId),
+        sql`jsonb_typeof(${workflowEvents.metadata}) = 'object'`,
+        sql`${workflowEvents.metadata} ->> 'performedByUserId' = ${targetUserId}`,
+      ),
+    );
   // Field-change history: metadata.changed.<field> = {old, new}
   await tx
     .update(workflowEvents)
@@ -860,10 +882,11 @@ export async function eraseUserFromTenant(
       ),
     );
 
-  // Unmatched people (integration contract T10, #1606): redact resolved_user_id and resolved_by.
+  // Unmatched people (integration contract T10, #1606): redact email alongside
+  // resolved_user_id when the entry was resolved to this user, and redact resolved_by.
   await tx
     .update(unmatchedPeople)
-    .set({ resolvedUserId: REDACTED })
+    .set({ email: REDACTED, resolvedUserId: REDACTED })
     .where(
       and(
         eq(unmatchedPeople.tenantId, tenantId),

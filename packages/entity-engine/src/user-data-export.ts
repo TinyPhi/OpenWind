@@ -304,7 +304,11 @@ function buildSectionList(): readonly SectionSpec[] {
         "originPerformerUserId",
         "createdAt",
       ],
-      userColumns: [{ key: "actorId" }, { key: "originPerformerUserId" }],
+      userColumns: [
+        { key: "actorId" },
+        { key: "originPerformerUserId" },
+        { key: "metadata", jsonValue: true },
+      ],
       orderBy: "id",
     },
     {
