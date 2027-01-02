@@ -13,4 +13,5 @@ export * from "./org-directory.js";
 export * from "./superset-erasure-requests.js";
 export * from "./outbound-data-register.js";
 export * from "./outbound-data-catalog.js";
+export * from "./unmatched-people.js";
 export * from "./event-subscriptions.js";

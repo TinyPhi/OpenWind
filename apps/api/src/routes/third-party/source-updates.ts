@@ -6,9 +6,11 @@ import {
   db,
   entityInstances,
   registeredServices,
+  unmatchedPeople,
   workflowEvents,
   workflows,
 } from "@platform/db";
+import { findActivePersonByVerifiedEmail } from "@platform/org-directory";
 import { writeAuditEntry } from "@platform/audit";
 import {
   getValidationSchema,
@@ -49,6 +51,11 @@ const SourceUpdateBodySchema = z.object({
   sourceRevision: z.number().int().min(1),
   sourceUpdatedAt: z.string().datetime({ offset: true }).optional(),
   summary: z.record(z.string(), z.unknown()).default({}),
+  performedBy: z
+    .object({
+      email: z.string().trim().email().max(320),
+    })
+    .optional(),
 });
 
 const SourceUpdateByKeyBodySchema = SourceUpdateBodySchema.extend({
@@ -83,6 +90,7 @@ async function applySourceUpdateInTx(
     sourceRevision: number;
     sourceUpdatedAt?: string | undefined;
     summary: Record<string, unknown>;
+    performedBy?: { email: string } | undefined;
   },
 ): Promise<SourceUpdateOutcome> {
   const {
@@ -97,6 +105,7 @@ async function applySourceUpdateInTx(
     sourceRevision,
     sourceUpdatedAt,
     summary,
+    performedBy,
   } = params;
 
   const [instance] = await tx
@@ -274,6 +283,63 @@ async function applySourceUpdateInTx(
       ),
     );
 
+  let timelineComment = "Source record updated";
+  let performedByMetadata: Record<string, unknown> = {};
+  if (performedBy) {
+    const [svc] = await tx
+      .select({ name: registeredServices.name })
+      .from(registeredServices)
+      .where(
+        and(
+          eq(registeredServices.id, serviceId),
+          eq(registeredServices.tenantId, tenantId),
+        ),
+      )
+      .limit(1);
+    const serviceName = svc?.name ?? serviceSourceSlug;
+    timelineComment = `reported by ${serviceName}`;
+    const match = await findActivePersonByVerifiedEmail(
+      tenantId,
+      performedBy.email,
+      tx,
+    );
+    if (match.matched) {
+      performedByMetadata = {
+        performedByMatched: true,
+        performedByUserId: match.userId,
+        performedByName: match.name,
+      };
+    } else {
+      performedByMetadata = {
+        performedByMatched: false,
+        performedByEmail: performedBy.email,
+      };
+      const normalizedUnmatchedEmail = performedBy.email.trim().toLowerCase();
+      const [existingUnmatched] = await tx
+        .select({ id: unmatchedPeople.id })
+        .from(unmatchedPeople)
+        .where(
+          and(
+            eq(unmatchedPeople.tenantId, tenantId),
+            sql`lower(${unmatchedPeople.email}) = ${normalizedUnmatchedEmail}`,
+            eq(unmatchedPeople.kind, "performed_by"),
+            eq(unmatchedPeople.workItemId, instance.id),
+            isNull(unmatchedPeople.resolvedAt),
+          ),
+        )
+        .limit(1);
+      if (!existingUnmatched) {
+        await tx.insert(unmatchedPeople).values({
+          tenantId,
+          email: performedBy.email,
+          kind: "performed_by",
+          sourceServiceId: serviceId,
+          workItemId: instance.id,
+        });
+      }
+    }
+  }
+
   await tx.insert(workflowEvents).values({
     tenantId,
     instanceId: instance.id,
@@ -282,7 +348,7 @@ async function applySourceUpdateInTx(
     toState: instance.currentState,
     triggeredBy: "api",
     actorId: serviceActorId,
-    comment: "Source record updated",
+    comment: timelineComment,
     metadata: {
       type: "source_update",
       actorType: "service",
@@ -292,6 +358,7 @@ async function applySourceUpdateInTx(
       previousSourceRevision: storedRevision,
       sourceRevision,
       updatedKeys: Object.keys(summaryCheck.sanitized),
+      ...performedByMetadata,
     },
     originMechanism: "api",
     originOidcClientId: serviceActorId,
@@ -424,6 +491,7 @@ export const updateSourceByIdHandler = factory.createHandlers(
             sourceRevision: input.sourceRevision,
             sourceUpdatedAt: input.sourceUpdatedAt,
             summary: input.summary,
+            performedBy: input.performedBy,
           }),
         );
         const mapped = outcomeToResponse(outcome);
@@ -534,6 +602,7 @@ export const updateSourceByKeyHandler = factory.createHandlers(
             sourceRevision: input.sourceRevision,
             sourceUpdatedAt: input.sourceUpdatedAt,
             summary: input.summary,
+            performedBy: input.performedBy,
           });
         });
 

@@ -28,6 +28,7 @@ export interface RetentionSweepResult {
   automationExecutions: number;
   deadLetterEvents: number;
   idempotencyKeys: number;
+  unmatchedPeople: number;
 }
 
 type Tx = Parameters<Parameters<typeof withTenantContext>[1]>[0];
@@ -129,6 +130,7 @@ export async function sweepTenant(
     automationExecutions: 0,
     deadLetterEvents: 0,
     idempotencyKeys: 0,
+    unmatchedPeople: 0,
   };
   if (policy.hold) return result;
 
@@ -314,6 +316,20 @@ export async function sweepTenant(
       LIMIT ${limit}
     ) AND tenant_id = ${tenantId} RETURNING 1`,
     { table: "idempotency_keys", class: "noise" },
+  );
+  // Resolved unmatched_people rows hold external email addresses (G-4); sweep after
+  // the noise retention window once resolved, while keeping unresolved rows for admins.
+  result.unmatchedPeople = await drain(
+    tenantId,
+    withTenantContext,
+    (limit) => sql`DELETE FROM unmatched_people WHERE id IN (
+      SELECT id FROM unmatched_people
+      WHERE tenant_id = ${tenantId}
+        AND resolved_at IS NOT NULL
+        AND resolved_at < now() - make_interval(days => ${policy.noiseDays})
+      LIMIT ${limit}
+    ) AND tenant_id = ${tenantId} RETURNING 1`,
+    { table: "unmatched_people", class: "noise" },
   );
   return result;
 }

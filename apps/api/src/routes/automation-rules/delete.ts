@@ -9,10 +9,13 @@ export const deleteAutomationRuleHandler = factory.createHandlers(
   requireRole("admin"),
   async (c) => {
     const id = c.req.param("id") ?? "";
-    const { tenantId } = c.get("auth");
+    const { tenantId, userId, roles, authMethod } = c.get("auth");
     try {
       await withTenantContext(tenantId, (tx) =>
-        deleteAutomationRule(tx, tenantId, id),
+        deleteAutomationRule(tx, tenantId, id, {
+          actorId: userId,
+          isAdmin: authMethod === "jwt" && roles.includes("admin"),
+        }),
       );
       return new Response(null, { status: 204 });
     } catch (err) {

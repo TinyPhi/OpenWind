@@ -146,6 +146,13 @@ Webhooks sent to OpenWind are not affected.
 - **`js-yaml` is now 4.3.3.** Closes GHSA-2xrw-5p2q-h55j (high), uncontrolled resource consumption when parsing
   YAML. The dependency audit in CI fails on it, so `main` could not pass `CI complete`.
 
+### verified-email matching (#1606) and outbound register for webhook free text (#1805)
+
+#### Added
+
+- **Verified-email matching and unmatched-people resolution (#1606).** External integrations creating work items or reporting `performedBy` match only against verified org-directory emails; unmatched addresses are listed for tenant admins under `/unmatched-people` so an admin can resolve them and assign waiting work items.
+- **Outbound personal-data register for automation webhooks (#1805).** Automation `webhook` actions and non-write-back connector actions carrying mapped free-text fields (`text`, `longtext`, comments, or notes) are recorded under `automation_rule` in the tenant's outbound personal-data register; rules saved by non-admins withhold free-text values until a tenant admin includes them.
+
 ### transition outcomes follow-ups (#1749)
 
 #### Added

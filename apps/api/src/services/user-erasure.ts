@@ -35,6 +35,7 @@ import {
   orgEmployees,
   orgDirectorySyncRuns,
   outboundDataRegisterEntries,
+  unmatchedPeople,
   eventSubscriptions,
   eventSubscriptionDeliveries,
   withTenantPurgeRoleSavepoint,
@@ -98,6 +99,8 @@ export const USER_REFERENCE_COLUMNS_HANDLED: readonly string[] = [
   "outbound_data_register_entries.created_by",
   // retired_by does not match USER_REFERENCE_PATTERN; listed here by hand (spec R8).
   "outbound_data_register_entries.retired_by",
+  "unmatched_people.resolved_user_id",
+  "unmatched_people.resolved_by",
   "tenant_pack_versions.applied_by",
   "workflow_transitions.service_permitted_cleared_by",
   "event_subscriptions.created_by",
@@ -491,6 +494,27 @@ export async function eraseUserFromTenant(
         eq(workflowEvents.tenantId, tenantId),
         sql`jsonb_typeof(${workflowEvents.metadata}) = 'object'`,
         sql`${workflowEvents.metadata} ->> 'actingPersonId' = ${targetUserId}`,
+      ),
+    );
+  // Third-party source-updates record performedByUserId / performedByName /
+  // performedByEmail in metadata (comment itself holds no personal data).
+  await tx
+    .update(workflowEvents)
+    .set({
+      metadata: sql`${workflowEvents.metadata}
+        || jsonb_build_object('performedByUserId', to_jsonb(${REDACTED}::text))
+        || CASE WHEN ${workflowEvents.metadata} ? 'performedByName'
+          THEN jsonb_build_object('performedByName', to_jsonb(${REDACTED}::text))
+          ELSE '{}'::jsonb END
+        || CASE WHEN ${workflowEvents.metadata} ? 'performedByEmail'
+          THEN jsonb_build_object('performedByEmail', to_jsonb(${REDACTED}::text))
+          ELSE '{}'::jsonb END`,
+    })
+    .where(
+      and(
+        eq(workflowEvents.tenantId, tenantId),
+        sql`jsonb_typeof(${workflowEvents.metadata}) = 'object'`,
+        sql`${workflowEvents.metadata} ->> 'performedByUserId' = ${targetUserId}`,
       ),
     );
   // Field-change history: metadata.changed.<field> = {old, new}
@@ -903,6 +927,69 @@ export async function eraseUserFromTenant(
         eq(outboundDataRegisterEntries.tenantId, tenantId),
         eq(outboundDataRegisterEntries.retiredByKind, "user"),
         eq(outboundDataRegisterEntries.retiredBy, targetUserId),
+      ),
+    );
+
+  // Unmatched people (integration contract T10, #1606): before redacting
+  // unmatched_people.email, collect emails resolved to this user so we can also
+  // redact any earlier workflow_events that recorded performedByEmail when the
+  // person was still unmatched.
+  const resolvedUnmatchedRows = await tx
+    .select({ email: unmatchedPeople.email })
+    .from(unmatchedPeople)
+    .where(
+      and(
+        eq(unmatchedPeople.tenantId, tenantId),
+        eq(unmatchedPeople.resolvedUserId, targetUserId),
+        sql`${unmatchedPeople.email} <> ${REDACTED}`,
+      ),
+    );
+  const resolvedUnmatchedEmails = [
+    ...new Set(
+      resolvedUnmatchedRows
+        .map((r) => r.email.trim().toLowerCase())
+        .filter((e) => e.length > 0),
+    ),
+  ];
+  if (resolvedUnmatchedEmails.length > 0) {
+    const emailListSql = sql.join(
+      resolvedUnmatchedEmails.map((e) => sql`${e}`),
+      sql`, `,
+    );
+    await tx
+      .update(workflowEvents)
+      .set({
+        metadata: sql`${workflowEvents.metadata}
+          || jsonb_build_object('performedByEmail', to_jsonb(${REDACTED}::text))
+          || CASE WHEN ${workflowEvents.metadata} ? 'performedByName'
+            THEN jsonb_build_object('performedByName', to_jsonb(${REDACTED}::text))
+            ELSE '{}'::jsonb END`,
+      })
+      .where(
+        and(
+          eq(workflowEvents.tenantId, tenantId),
+          sql`jsonb_typeof(${workflowEvents.metadata}) = 'object'`,
+          sql`lower(${workflowEvents.metadata} ->> 'performedByEmail') IN (${emailListSql})`,
+        ),
+      );
+  }
+
+  await tx
+    .update(unmatchedPeople)
+    .set({ email: REDACTED, resolvedUserId: REDACTED })
+    .where(
+      and(
+        eq(unmatchedPeople.tenantId, tenantId),
+        eq(unmatchedPeople.resolvedUserId, targetUserId),
+      ),
+    );
+  await tx
+    .update(unmatchedPeople)
+    .set({ resolvedBy: REDACTED })
+    .where(
+      and(
+        eq(unmatchedPeople.tenantId, tenantId),
+        eq(unmatchedPeople.resolvedBy, targetUserId),
       ),
     );
 
