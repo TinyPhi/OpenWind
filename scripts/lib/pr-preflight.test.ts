@@ -13,8 +13,8 @@ import { after, before, describe, it } from "node:test";
 
 const ROOT = resolve(import.meta.dirname, "..", "..");
 const GOOD = "chore(dx): add a thing";
-// A body paragraph that conventional-commits parses as a footer ("<words> #<n>:") and that is over 100 characters.
-const FOOTER_TRAP = `Review round 1 on #1399: ${"x".repeat(100)}`;
+// A body paragraph that conventional-commits parses as a footer ("<word> #<n>:") and that is over 100 characters.
+const FOOTER_TRAP = `Refs #1399: ${"x".repeat(100)}`;
 
 let repo = "";
 const env = {
