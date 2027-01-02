@@ -73,18 +73,60 @@ export async function maskMemberNames(
 }
 
 /**
- * Strips `performedByEmail` from `workflow_events.metadata` when the caller is
- * not staff (`admin` or `agent`), so unmatched third-party emails are never
- * exposed to customer viewers over the history/events API (#1833).
+ * Metadata keys on `workflow_events` that non-staff (`!admin && !agent`) viewers
+ * may receive from the history/events API (#1833, fail-closed allowlist).
+ * Any key omitted here — including `performedByEmail`, `performedByUserId`,
+ * `actingPersonId`, `apiKeyId`, `mentionIdentifiers`, and future fields — is
+ * stripped automatically for non-staff callers.
+ * (`performedByName` is only populated when `performedByMatched` is true for a
+ * matched org-directory member; unmatched requests set `performedByEmail` only.)
+ */
+export const NON_STAFF_EVENT_METADATA_KEYS: ReadonlySet<string> = new Set([
+  "type",
+  "text",
+  "fileIds",
+  "mentions",
+  "actorName",
+  "changed",
+  "targetUserId",
+  "level",
+  "severity",
+  "tag",
+  "fromSeverity",
+  "toSeverity",
+  "linkType",
+  "targetInstanceId",
+  "targetTitle",
+  "fileId",
+  "fileName",
+  "filename",
+  "performedByMatched",
+  "performedByName",
+  "override",
+  "reason",
+  "source",
+]);
+
+/**
+ * Filters `workflow_events.metadata` to `NON_STAFF_EVENT_METADATA_KEYS` when
+ * the caller is not staff (`admin` or `agent`), failing closed so unmatched
+ * third-party emails (`performedByEmail`) and any future internal/PII keys are
+ * never exposed to customer viewers over the history/events API (#1833).
  */
 export function stripPerformedByEmailForNonStaff(
   roles: readonly string[],
   metadata: Record<string, unknown>,
 ): Record<string, unknown> {
   if (roles.includes("admin") || roles.includes("agent")) return metadata;
-  if (!Object.prototype.hasOwnProperty.call(metadata, "performedByEmail")) {
+  const keys = Object.keys(metadata);
+  if (keys.every((k) => NON_STAFF_EVENT_METADATA_KEYS.has(k))) {
     return metadata;
   }
-  const { performedByEmail: _omit, ...rest } = metadata;
-  return rest;
+  const filtered: Record<string, unknown> = {};
+  for (const k of keys) {
+    if (NON_STAFF_EVENT_METADATA_KEYS.has(k)) {
+      filtered[k] = metadata[k];
+    }
+  }
+  return filtered;
 }

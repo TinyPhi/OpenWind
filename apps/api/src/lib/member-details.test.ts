@@ -113,11 +113,13 @@ describe("safeMemberName without a user id (#1701)", () => {
 });
 
 describe("stripPerformedByEmailForNonStaff (#1833)", () => {
-  it("strips performedByEmail for non-staff viewers while preserving other keys", () => {
+  it("strips performedByEmail and unlisted keys for non-staff viewers while preserving allowlisted keys", () => {
     const meta = {
       type: "source_update",
       performedByMatched: false,
       performedByEmail: "ext@example.com",
+      actingPersonId: "u-2",
+      futurePiiField: "secret@example.com",
     };
     const out = stripPerformedByEmailForNonStaff(["user"], meta);
     expect(out).toEqual({
@@ -125,6 +127,7 @@ describe("stripPerformedByEmailForNonStaff (#1833)", () => {
       performedByMatched: false,
     });
     expect(out).not.toHaveProperty("performedByEmail");
+    expect(out).not.toHaveProperty("futurePiiField");
   });
 
   it("retains performedByEmail for admin and agent viewers", () => {
@@ -137,7 +140,7 @@ describe("stripPerformedByEmailForNonStaff (#1833)", () => {
     expect(stripPerformedByEmailForNonStaff(["agent"], meta)).toBe(meta);
   });
 
-  it("returns the same reference when performedByEmail is absent", () => {
+  it("returns the same reference when all keys are allowlisted", () => {
     const meta = { type: "source_update", performedByMatched: true };
     expect(stripPerformedByEmailForNonStaff(["user"], meta)).toBe(meta);
   });

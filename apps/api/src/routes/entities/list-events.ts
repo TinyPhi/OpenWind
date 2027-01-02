@@ -57,8 +57,10 @@ export const listEventsHandler = factory.createHandlers(
       const safeName = await memberNameFilter(c.get("auth"), actorNames);
       const data = events.map((e, i) => {
         const name = actorNames[i];
-        const rawMeta = e.metadata as Record<string, unknown>;
-        const filteredMeta = stripPerformedByEmailForNonStaff(roles, rawMeta);
+        const filteredMeta = stripPerformedByEmailForNonStaff(
+          roles,
+          e.metadata,
+        );
         if (typeof name === "string") {
           return {
             ...e,
@@ -68,7 +70,9 @@ export const listEventsHandler = factory.createHandlers(
             },
           };
         }
-        return filteredMeta === rawMeta ? e : { ...e, metadata: filteredMeta };
+        return filteredMeta === e.metadata
+          ? e
+          : { ...e, metadata: filteredMeta };
       });
       return c.json({ data });
     } catch (err) {
