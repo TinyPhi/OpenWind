@@ -2647,9 +2647,13 @@ describe("CustomerRecordDetail — source_update performer attribution (R12)", (
   beforeEach(() => {
     capturedRoomHandler = null;
   });
-  afterEach(() => cleanup());
+  afterEach(() => {
+    mockProfileRoles = ["user"];
+    cleanup();
+  });
 
-  it("renders matched, unmatched, and [REDACTED] performer attribution from source_update metadata", async () => {
+  it("renders matched, unmatched, and [REDACTED] performer attribution for admins/agents", async () => {
+    mockProfileRoles = ["admin"];
     mockSourceUpdateHistory([
       {
         id: "ev-matched",
@@ -2705,5 +2709,26 @@ describe("CustomerRecordDetail — source_update performer attribution (R12)", (
     expect(
       screen.getAllByText('"reported by Jira, performed by [REDACTED]"'),
     ).toHaveLength(2);
+  });
+
+  it("hides unmatched performer email from customer viewers", async () => {
+    mockProfileRoles = ["user"];
+    mockSourceUpdateHistory([
+      {
+        id: "ev-unmatched-customer",
+        comment: "reported by Jira",
+        metadata: {
+          type: "source_update",
+          performedByMatched: false,
+          performedByEmail: "ext@example.com",
+        },
+      },
+    ]);
+
+    renderRecordDetail();
+    fireEvent.click(await screen.findByRole("button", { name: /history/i }));
+
+    expect(await screen.findByText('"reported by Jira"')).toBeTruthy();
+    expect(screen.queryByText(/ext@example\.com/)).toBeNull();
   });
 });

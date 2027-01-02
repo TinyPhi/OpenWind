@@ -4278,7 +4278,9 @@ function RecordDetailPage(): React.ReactElement {
                 }}
               />
               {(() => {
-                const displayComment = formatSourceUpdateComment(event);
+                const displayComment = formatSourceUpdateComment(event, {
+                  showUnmatchedEmail: isAdminOrAgent,
+                });
                 return (
                   displayComment && (
                     <div
@@ -7565,10 +7567,13 @@ function RecordDetailPage(): React.ReactElement {
  * (`performedByName` / `performedByEmail`) so `workflow_events.comment` stays
  * free of personal data and append-only.
  */
-export function formatSourceUpdateComment(event: {
-  comment: string | null;
-  metadata?: Record<string, unknown>;
-}): string | null {
+export function formatSourceUpdateComment(
+  event: {
+    comment: string | null;
+    metadata?: Record<string, unknown>;
+  },
+  options?: { showUnmatchedEmail?: boolean },
+): string | null {
   const base = event.comment;
   const meta = event.metadata;
   if (meta?.type !== "source_update") return base;
@@ -7586,10 +7591,11 @@ export function formatSourceUpdateComment(event: {
   } else if (performedByName) {
     suffix = `performed by ${performedByName}`;
   } else if (performedByEmail) {
-    suffix =
-      meta.performedByMatched === true
-        ? `performed by ${performedByEmail}`
-        : `performed by ${performedByEmail} (unmatched)`;
+    if (meta.performedByMatched === true) {
+      suffix = `performed by ${performedByEmail}`;
+    } else if (options?.showUnmatchedEmail !== false) {
+      suffix = `performed by ${performedByEmail} (unmatched)`;
+    }
   } else if (performedByUserId === "[REDACTED]") {
     suffix = "performed by [REDACTED]";
   }
