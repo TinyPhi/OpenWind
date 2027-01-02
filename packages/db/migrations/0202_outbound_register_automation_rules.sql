@@ -144,8 +144,10 @@ $$;
 
 -- ── 4. Q-14 upgrade backfill for existing webhook rules sending free text ────
 -- Records existing enabled/disabled rules whose webhook action has includePayload = true
--- so working rules keep sending without silent breakage (V5 exception, Q-14).
-INSERT INTO "outbound_data_register_entries" (
+-- so working rules keep sending without silent breakage (V5 exception, Q-14), and records
+-- an admin notice per rule so admins are notified.
+WITH inserted_entries AS (
+  INSERT INTO "outbound_data_register_entries" (
   "tenant_id",
   "flow_kind",
   "flow_id",
@@ -208,6 +210,21 @@ WHERE act->>'type' = 'webhook'
       AND e."flow_id" = r."id"
       AND e."status" = 'active'
   )
-GROUP BY r."tenant_id", r."id", r."name";
+  GROUP BY r."tenant_id", r."id", r."name"
+  RETURNING "tenant_id", "flow_kind", "flow_id"
+)
+INSERT INTO "outbound_data_register_notices" (
+  "tenant_id",
+  "flow_kind",
+  "flow_id",
+  "category"
+)
+SELECT
+  "tenant_id",
+  "flow_kind",
+  "flow_id",
+  'free_text_note'
+FROM inserted_entries
+ON CONFLICT ("tenant_id", "flow_kind", "flow_id", "category") DO NOTHING;
 
 SET LOCAL lock_timeout = DEFAULT;

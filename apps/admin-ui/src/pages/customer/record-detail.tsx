@@ -4277,11 +4277,19 @@ function RecordDetailPage(): React.ReactElement {
                   ),
                 }}
               />
-              {event.comment && (
-                <div className="rcd-tl-comment" style={{ marginTop: "6px" }}>
-                  "{event.comment}"
-                </div>
-              )}
+              {(() => {
+                const displayComment = formatSourceUpdateComment(event);
+                return (
+                  displayComment && (
+                    <div
+                      className="rcd-tl-comment"
+                      style={{ marginTop: "6px" }}
+                    >
+                      "{displayComment}"
+                    </div>
+                  )
+                );
+              })()}
             </div>
           )}
           <div className="rcd-feed-event-time">
@@ -7549,4 +7557,43 @@ function RecordDetailPage(): React.ReactElement {
       )}
     </div>
   );
+}
+
+/**
+ * Format a `workflow_events` timeline comment for display. For `source_update`
+ * events (integration contract R12), performer attribution lives in `metadata`
+ * (`performedByName` / `performedByEmail`) so `workflow_events.comment` stays
+ * free of personal data and append-only.
+ */
+export function formatSourceUpdateComment(event: {
+  comment: string | null;
+  metadata?: Record<string, unknown>;
+}): string | null {
+  const base = event.comment;
+  const meta = event.metadata;
+  if (meta?.type !== "source_update") return base;
+
+  const performedByName =
+    typeof meta.performedByName === "string" ? meta.performedByName : null;
+  const performedByEmail =
+    typeof meta.performedByEmail === "string" ? meta.performedByEmail : null;
+  const performedByUserId =
+    typeof meta.performedByUserId === "string" ? meta.performedByUserId : null;
+
+  let suffix: string | null = null;
+  if (performedByName === "[REDACTED]" || performedByEmail === "[REDACTED]") {
+    suffix = "performed by [REDACTED]";
+  } else if (performedByName) {
+    suffix = `performed by ${performedByName}`;
+  } else if (performedByEmail) {
+    suffix =
+      meta.performedByMatched === true
+        ? `performed by ${performedByEmail}`
+        : `performed by ${performedByEmail} (unmatched)`;
+  } else if (performedByUserId === "[REDACTED]") {
+    suffix = "performed by [REDACTED]";
+  }
+
+  if (!suffix) return base;
+  return base ? `${base}, ${suffix}` : suffix;
 }
