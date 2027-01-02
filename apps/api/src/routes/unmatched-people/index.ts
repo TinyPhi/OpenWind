@@ -90,11 +90,13 @@ unmatchedPeopleRouter.get(
         )
         .where(and(...conditions))
         .orderBy(desc(unmatchedPeople.firstSeenAt), desc(unmatchedPeople.id))
-        .limit(limit)
+        .limit(limit + 1)
         .offset(offset);
     });
 
-    return c.json({ data: rows, pagination: { limit, offset } }, 200);
+    const hasMore = rows.length > limit;
+    const items = hasMore ? rows.slice(0, limit) : rows;
+    return c.json({ data: items, pagination: { limit, offset, hasMore } }, 200);
   },
 );
 
@@ -174,8 +176,10 @@ unmatchedPeopleRouter.post(
         ),
       ];
 
+      const MAX_RESOLVE_ASSIGNMENTS = 50;
       const now = new Date();
       let assignedWorkItemCount = 0;
+      let hasMoreAssignments = false;
 
       if (assigneeWorkItemIds.length > 0) {
         const waitingItems = await tx
@@ -189,8 +193,10 @@ unmatchedPeopleRouter.post(
               isNull(entityInstances.closedAt),
               isNull(entityInstances.deletedAt),
             ),
-          );
-        for (const item of waitingItems) {
+          )
+          .limit(MAX_RESOLVE_ASSIGNMENTS + 1);
+        hasMoreAssignments = waitingItems.length > MAX_RESOLVE_ASSIGNMENTS;
+        for (const item of waitingItems.slice(0, MAX_RESOLVE_ASSIGNMENTS)) {
           await updateEntity(tx, tenantId, item.id, {
             assignedTo: targetUserId,
             actorId: adminUserId,
@@ -233,6 +239,7 @@ unmatchedPeopleRouter.post(
         kind: "resolved" as const,
         resolvedCount: rowIds.length,
         assignedWorkItemCount,
+        hasMoreAssignments,
       };
     });
 
@@ -261,6 +268,7 @@ unmatchedPeopleRouter.post(
         data: {
           resolvedCount: result.resolvedCount,
           assignedWorkItemCount: result.assignedWorkItemCount,
+          hasMoreAssignments: result.hasMoreAssignments,
         },
       },
       200,

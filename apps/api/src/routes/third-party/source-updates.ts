@@ -297,20 +297,19 @@ async function applySourceUpdateInTx(
       )
       .limit(1);
     const serviceName = svc?.name ?? serviceSourceSlug;
+    timelineComment = `reported by ${serviceName}`;
     const match = await findActivePersonByVerifiedEmail(
       tenantId,
       performedBy.email,
       tx,
     );
     if (match.matched) {
-      timelineComment = `reported by ${serviceName}, performed by ${match.name}`;
       performedByMetadata = {
         performedByMatched: true,
         performedByUserId: match.userId,
         performedByName: match.name,
       };
     } else {
-      timelineComment = `reported by ${serviceName}, performed by ${performedBy.email} (unmatched)`;
       performedByMetadata = {
         performedByMatched: false,
         performedByEmail: performedBy.email,

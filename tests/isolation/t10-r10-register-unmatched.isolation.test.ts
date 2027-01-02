@@ -8,6 +8,7 @@ import {
   outboundDataRegisterNotices,
   automationRules,
 } from "@platform/db";
+import { writeAuditEntry } from "@platform/audit";
 
 /**
  * RLS & tenant isolation tests for T10 (`unmatched_people`) and R10
@@ -66,5 +67,28 @@ describe("T10 & R10 tenant isolation", () => {
     expect(entries).toEqual([]);
     expect(notices).toEqual([]);
     expect(automationRules).toBeDefined();
+  });
+
+  it("S-2: audit_log_action_check accepts both event_subscription.created and unmatched_person.resolved", async () => {
+    await withTenantContext(tenantA, async (tx) => {
+      await writeAuditEntry(tx, {
+        tenantId: tenantA,
+        actorId: "00000000-0000-4000-8000-000000000099",
+        actorType: "user",
+        resourceType: "event_subscription",
+        resourceId: "00000000-0000-4000-8000-000000000101",
+        action: "event_subscription.created",
+        metadata: {},
+      });
+      await writeAuditEntry(tx, {
+        tenantId: tenantA,
+        actorId: "00000000-0000-4000-8000-000000000099",
+        actorType: "user",
+        resourceType: "unmatched_person",
+        resourceId: "00000000-0000-4000-8000-000000000102",
+        action: "unmatched_person.resolved",
+        metadata: {},
+      });
+    });
   });
 });

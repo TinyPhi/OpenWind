@@ -153,28 +153,11 @@ ALTER TABLE admin_audit_log ADD CONSTRAINT audit_log_action_check CHECK (
 
 ALTER TABLE admin_audit_log VALIDATE CONSTRAINT audit_log_action_check;
 
--- ── 5. Allow per-user erasure to redact workflow_events.comment & performedBy metadata ──
--- 0147 restricted app_user UPDATE on workflow_events to (metadata, actor_id, origin_performer_user_id),
--- and 0148 limited editable metadata keys. Source-updates record performedByUserId /
--- performedByName / performedByEmail in metadata and the performer name in comment, so
--- per-user erasure needs redaction-only permission on those fields.
-GRANT UPDATE (comment) ON workflow_events TO app_user;
-
-CREATE OR REPLACE FUNCTION workflow_events_comment_guard() RETURNS trigger AS $$
-BEGIN
-  IF NEW.comment IS DISTINCT FROM OLD.comment
-     AND (NEW.comment IS DISTINCT FROM '[REDACTED]' OR OLD.comment IS NULL) THEN
-    RAISE EXCEPTION 'workflow_events.comment may only be redacted' USING ERRCODE = '42501';
-  END IF;
-  RETURN NEW;
-END
-$$ LANGUAGE plpgsql;
-
-DROP TRIGGER IF EXISTS workflow_events_comment_guard ON workflow_events;
-CREATE TRIGGER workflow_events_comment_guard
-  BEFORE UPDATE OF comment ON workflow_events
-  FOR EACH ROW EXECUTE FUNCTION workflow_events_comment_guard();
-
+-- ── 5. Allow per-user erasure to redact performedBy metadata keys ────────────
+-- 0148 limited editable workflow_events.metadata keys. Source-updates record
+-- performedByUserId / performedByName / performedByEmail in metadata (never in
+-- workflow_events.comment, which stays append-only), so per-user erasure needs
+-- redaction-only permission on those three metadata keys.
 CREATE OR REPLACE FUNCTION workflow_events_metadata_guard() RETURNS trigger AS $$
 DECLARE
   editable text[] := ARRAY['fileIds', 'mentions', 'mentionIdentifiers', 'text',

@@ -497,11 +497,10 @@ export async function eraseUserFromTenant(
       ),
     );
   // Third-party source-updates record performedByUserId / performedByName /
-  // performedByEmail in metadata and the performer's name in comment.
+  // performedByEmail in metadata (comment itself holds no personal data).
   await tx
     .update(workflowEvents)
     .set({
-      comment: sql`CASE WHEN ${workflowEvents.comment} IS NOT NULL THEN ${REDACTED} ELSE NULL END`,
       metadata: sql`${workflowEvents.metadata}
         || jsonb_build_object('performedByUserId', to_jsonb(${REDACTED}::text))
         || CASE WHEN ${workflowEvents.metadata} ? 'performedByName'
@@ -960,7 +959,6 @@ export async function eraseUserFromTenant(
     await tx
       .update(workflowEvents)
       .set({
-        comment: sql`CASE WHEN ${workflowEvents.comment} IS NOT NULL THEN ${REDACTED} ELSE NULL END`,
         metadata: sql`${workflowEvents.metadata}
           || jsonb_build_object('performedByEmail', to_jsonb(${REDACTED}::text))
           || CASE WHEN ${workflowEvents.metadata} ? 'performedByName'

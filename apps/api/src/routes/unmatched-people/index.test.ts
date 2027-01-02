@@ -200,9 +200,17 @@ describe("unmatched-people routes (T10)", () => {
     });
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
-      data: { resolvedCount: number; assignedWorkItemCount: number };
+      data: {
+        resolvedCount: number;
+        assignedWorkItemCount: number;
+        hasMoreAssignments: boolean;
+      };
     };
-    expect(body.data).toEqual({ resolvedCount: 1, assignedWorkItemCount: 1 });
+    expect(body.data).toEqual({
+      resolvedCount: 1,
+      assignedWorkItemCount: 1,
+      hasMoreAssignments: false,
+    });
     expect(mockUpdateEntity).toHaveBeenCalledWith(
       expect.anything(),
       "00000000-0000-4000-8000-000000000001",
