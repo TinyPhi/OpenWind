@@ -17,11 +17,9 @@ let mockSubs: Array<Record<string, unknown>> = [];
 let mockServices: Array<Record<string, unknown>> = [];
 let mockTenant: Record<string, unknown> | null = { status: "active" };
 let mockUser: Record<string, unknown> | null = { email: "alice@example.com" };
-let mockSeqValue = 1;
 let mockWorkflowEvent: Record<string, unknown> | null = null;
 const insertedDeliveries: Array<Record<string, unknown>> = [];
 const insertedDeadLetters: Array<Record<string, unknown>> = [];
-let conflictOnInsert = false;
 
 vi.mock("@platform/db", async () => {
   const actual = await vi.importActual<Record<string, unknown>>("@platform/db");
@@ -30,8 +28,7 @@ vi.mock("@platform/db", async () => {
   };
 });
 
-const makeTx = () => ({
-  execute: vi.fn(async () => [{ last_sequence: mockSeqValue }]),
+const makeTx = (opts: { conflictOnInsert?: boolean } = {}) => ({
   select: () => {
     const {
       entityInstances,
@@ -81,14 +78,14 @@ const makeTx = () => ({
         insertedDeadLetters.push(vals);
         return Promise.resolve([]);
       }
-      if (!conflictOnInsert) {
+      if (!opts.conflictOnInsert) {
         insertedDeliveries.push(vals);
       }
       return {
         onConflictDoNothing: () => ({
           returning: () =>
             Promise.resolve(
-              conflictOnInsert
+              opts.conflictOnInsert
                 ? []
                 : [
                     {
@@ -104,8 +101,7 @@ const makeTx = () => ({
   }),
 });
 
-const { fanOutOutboxEvent, nextWorkItemEventSequence } =
-  await import("./event-subscription-fanout.js");
+const { fanOutOutboxEvent } = await import("./event-subscription-fanout.js");
 
 const TENANT_ID = "00000000-0000-4000-8000-000000000001";
 const WORKFLOW_ID = "11111111-1111-4111-8111-111111111111";
@@ -116,9 +112,7 @@ describe("event-subscription-fanout", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockEnv.EVENT_SUBSCRIPTIONS_ENABLED = true;
-    mockSeqValue = 1;
     mockWorkflowEvent = null;
-    conflictOnInsert = false;
     insertedDeliveries.length = 0;
     insertedDeadLetters.length = 0;
     mockTenant = { status: "active" };
@@ -147,14 +141,31 @@ describe("event-subscription-fanout", () => {
     ];
   });
 
-  it("nextWorkItemEventSequence returns atomic sequence number", async () => {
-    mockSeqValue = 7;
-    const seq = await nextWorkItemEventSequence(
-      makeTx() as never,
-      TENANT_ID,
-      ITEM_ID,
-    );
-    expect(seq).toBe(7);
+  it("copies workItemSequence from outbox row and skips when workItemSequence is null (M-5)", async () => {
+    const nullSeqJobs = await fanOutOutboxEvent(makeTx() as never, {
+      id: OUTBOX_ID,
+      tenantId: TENANT_ID,
+      eventType: "entity.created",
+      payload: { instanceId: ITEM_ID },
+      createdAt: new Date("2027-01-01T10:00:00.000Z"),
+      workItemSequence: null,
+    });
+    expect(nullSeqJobs).toEqual([]);
+    expect(insertedDeliveries).toHaveLength(0);
+
+    const jobs = await fanOutOutboxEvent(makeTx() as never, {
+      id: OUTBOX_ID,
+      tenantId: TENANT_ID,
+      eventType: "entity.created",
+      payload: { instanceId: ITEM_ID },
+      createdAt: new Date("2027-01-01T10:00:00.000Z"),
+      workItemSequence: 7,
+    });
+    expect(jobs).toHaveLength(1);
+    expect(insertedDeliveries[0]?.["sequence"]).toBe(7);
+    expect(
+      (insertedDeliveries[0]?.["data"] as { sequence: number }).sequence,
+    ).toBe(7);
   });
 
   it("skips non-published event types and entities without a workflow (R4)", async () => {
@@ -165,6 +176,7 @@ describe("event-subscription-fanout", () => {
       eventType: "entity.updated",
       payload: { instanceId: ITEM_ID },
       createdAt: new Date("2027-01-01T10:00:00.000Z"),
+      workItemSequence: 1,
     });
     expect(ignored).toEqual([]);
 
@@ -175,23 +187,24 @@ describe("event-subscription-fanout", () => {
       eventType: "entity.created",
       payload: { instanceId: ITEM_ID },
       createdAt: new Date("2027-01-01T10:00:00.000Z"),
+      workItemSequence: 1,
     });
     expect(noWorkflow).toEqual([]);
     expect(insertedDeliveries).toHaveLength(0);
   });
 
-  it("assigns sequence even when 0 subscriptions match (R5)", async () => {
+  it("returns empty jobs when 0 subscriptions match (R5)", async () => {
     mockSubs = [];
-    const tx = makeTx();
-    const jobs = await fanOutOutboxEvent(tx as never, {
+    const jobs = await fanOutOutboxEvent(makeTx() as never, {
       id: OUTBOX_ID,
       tenantId: TENANT_ID,
       eventType: "entity.created",
       payload: { instanceId: ITEM_ID },
       createdAt: new Date("2027-01-01T10:00:00.000Z"),
+      workItemSequence: 1,
     });
     expect(jobs).toEqual([]);
-    expect(tx.execute).toHaveBeenCalledTimes(1);
+    expect(insertedDeliveries).toHaveLength(0);
   });
 
   it("populates subjectUserIds without leaking raw userId in work_item.assigned (R9)", async () => {
@@ -201,6 +214,7 @@ describe("event-subscription-fanout", () => {
       eventType: "entity.assigned",
       payload: { instanceId: ITEM_ID, assigneeId: "user-alice" },
       createdAt: new Date("2027-01-01T10:00:00.000Z"),
+      workItemSequence: 2,
     });
     expect(jobs).toHaveLength(1);
     expect(insertedDeliveries[0]?.["subjectUserIds"]).toEqual(["user-alice"]);
@@ -218,6 +232,7 @@ describe("event-subscription-fanout", () => {
       eventType: "entity.created",
       payload: { instanceId: ITEM_ID },
       createdAt: new Date("2027-01-01T10:00:00.000Z"),
+      workItemSequence: 1,
     });
     expect(jobs).toEqual([]);
     expect(insertedDeliveries[0]?.["status"]).toBe("held");
@@ -252,24 +267,27 @@ describe("event-subscription-fanout", () => {
       eventType: "entity.created",
       payload: { instanceId: ITEM_ID },
       createdAt: new Date("2027-01-01T10:00:00.000Z"),
+      workItemSequence: 1,
     });
     expect(jobs).toHaveLength(1);
     expect(jobs[0]?.subscriptionId).toBe("sub-svc-match");
   });
 
   it("skips enqueueing on conflict (idempotent replay) and refuses missing fromState", async () => {
-    conflictOnInsert = true;
-    const replayJobs = await fanOutOutboxEvent(makeTx() as never, {
-      id: OUTBOX_ID,
-      tenantId: TENANT_ID,
-      eventType: "entity.created",
-      payload: { instanceId: ITEM_ID },
-      createdAt: new Date("2027-01-01T10:00:00.000Z"),
-    });
+    const replayJobs = await fanOutOutboxEvent(
+      makeTx({ conflictOnInsert: true }) as never,
+      {
+        id: OUTBOX_ID,
+        tenantId: TENANT_ID,
+        eventType: "entity.created",
+        payload: { instanceId: ITEM_ID },
+        createdAt: new Date("2027-01-01T10:00:00.000Z"),
+        workItemSequence: 1,
+      },
+    );
     expect(replayJobs).toEqual([]);
     expect(insertedDeliveries).toHaveLength(0);
 
-    conflictOnInsert = false;
     mockSubs = [
       {
         id: "sub-trans",
@@ -285,6 +303,7 @@ describe("event-subscription-fanout", () => {
       eventType: "workflow.transitioned",
       payload: { instanceId: ITEM_ID, toState: "closed" },
       createdAt: new Date("2027-01-01T10:00:00.000Z"),
+      workItemSequence: 1,
     });
     expect(invalidTransJobs).toEqual([]);
     expect(insertedDeliveries).toHaveLength(0);
@@ -300,6 +319,7 @@ describe("event-subscription-fanout", () => {
       eventType: "entity.unassigned",
       payload: { instanceId: ITEM_ID, previousAssigneeId: "user-a" },
       createdAt: new Date("2027-01-01T10:00:00.000Z"),
+      workItemSequence: 3,
     });
     expect(reassigned).toEqual([]);
     expect(insertedDeliveries).toHaveLength(0);
@@ -311,6 +331,7 @@ describe("event-subscription-fanout", () => {
       eventType: "entity.unassigned",
       payload: { instanceId: ITEM_ID, previousAssigneeId: "user-a" },
       createdAt: new Date("2027-01-01T10:00:00.000Z"),
+      workItemSequence: 4,
     });
     expect(unassigned).toHaveLength(1);
     const data = insertedDeliveries[0]?.["data"] as Record<string, unknown>;
@@ -318,7 +339,7 @@ describe("event-subscription-fanout", () => {
     expect(insertedDeliveries[0]?.["subjectUserIds"]).toEqual([]);
   });
 
-  it("reads transition comment from workflow_events and SLA dueAt from payload (M-4)", async () => {
+  it("reads transition comment from workflow_events and SLA dueAt from payload or breachedAt (M-4, G-10)", async () => {
     mockSubs = [
       {
         id: "sub-all",
@@ -343,6 +364,7 @@ describe("event-subscription-fanout", () => {
         workflowEventId: "wf-ev-1",
       },
       createdAt: new Date("2027-01-01T10:00:00.000Z"),
+      workItemSequence: 5,
     });
     expect(transJobs).toHaveLength(1);
     expect(
@@ -362,11 +384,31 @@ describe("event-subscription-fanout", () => {
         breachedAt: "2027-01-01T12:05:00.000Z",
       },
       createdAt: new Date("2027-01-01T12:05:00.000Z"),
+      workItemSequence: 6,
     });
     expect(slaJobs).toHaveLength(1);
     expect(
       (insertedDeliveries[1]?.["data"] as { event: { dueAt: string } }).event
         .dueAt,
     ).toBe(slaDue);
+
+    // G-10: Pre-dueAt payload falls back to breachedAt, not workItem.dueDate
+    mockWorkItem!["dueDate"] = new Date("2027-01-05T00:00:00.000Z");
+    const breachedFallback = "2027-01-01T13:05:00.000Z";
+    await fanOutOutboxEvent(makeTx() as never, {
+      id: OUTBOX_ID,
+      tenantId: TENANT_ID,
+      eventType: "workflow.sla_breached",
+      payload: {
+        instanceId: ITEM_ID,
+        breachedAt: breachedFallback,
+      },
+      createdAt: new Date("2027-01-01T13:05:00.000Z"),
+      workItemSequence: 7,
+    });
+    expect(
+      (insertedDeliveries[2]?.["data"] as { event: { dueAt: string } }).event
+        .dueAt,
+    ).toBe(breachedFallback);
   });
 });

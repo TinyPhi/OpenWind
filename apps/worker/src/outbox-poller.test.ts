@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mockExecute = vi.fn();
 const mockUpdate = vi.fn();
+const mockUpdateSet = vi.fn();
+const mockInsert = vi.fn();
 const mockAdd = vi.fn();
 const mockSetOutboxSweeperRole = vi.fn();
 const mockEventSubAdd = vi.fn();
@@ -29,9 +31,10 @@ vi.mock("@platform/db", () => ({
       return fn({
         execute: mockExecute,
         update: () => ({
-          set: () => ({
-            where: mockUpdate,
-          }),
+          set: (vals: unknown) => {
+            mockUpdateSet(vals);
+            return { where: mockUpdate };
+          },
         }),
       });
     },
@@ -248,6 +251,8 @@ describe("outbox poller tick", () => {
         event_type: "entity.created",
         payload: { instanceId: "wi-1" },
         created_at: new Date(),
+        work_item_sequence: 1,
+        fanout_attempts: 0,
       },
     ]);
     mockUpdate.mockResolvedValue(undefined);
@@ -298,6 +303,71 @@ describe("outbox poller tick", () => {
         deliveryId: "del-1",
       },
       { jobId: "del-row-1" },
+    );
+  });
+
+  it("persists fanoutAttempts and backoff on failure and dead-letters after 5 attempts (G-9)", async () => {
+    mockExecute.mockResolvedValueOnce([
+      {
+        id: "ob-fail",
+        tenant_id: "t-aaa",
+        event_type: "entity.created",
+        payload: { instanceId: "wi-1" },
+        created_at: new Date(),
+        work_item_sequence: 1,
+        fanout_attempts: 0,
+      },
+    ]);
+    mockFanOutOutboxEvent.mockRejectedValueOnce(new Error("boom"));
+    mockUpdate.mockResolvedValue(undefined);
+
+    await fanOutSubscriptions();
+
+    expect(mockUpdateSet).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fanoutAttempts: 1,
+        fanoutNextRetryAt: expect.any(Date),
+      }),
+    );
+
+    mockUpdateSet.mockClear();
+    mockExecute.mockResolvedValueOnce([
+      {
+        id: "ob-fail",
+        tenant_id: "t-aaa",
+        event_type: "entity.created",
+        payload: { instanceId: "wi-1" },
+        created_at: new Date(),
+        work_item_sequence: 1,
+        fanout_attempts: 4,
+      },
+    ]);
+    mockFanOutOutboxEvent.mockRejectedValueOnce(new Error("boom"));
+    mockWithTenantContext.mockImplementation(
+      async (_tid: string, fn: (tx: unknown) => Promise<unknown>) =>
+        fn({
+          insert: () => ({
+            values: (vals: unknown) => {
+              mockInsert(vals);
+              return Promise.resolve([]);
+            },
+          }),
+        }),
+    );
+
+    await fanOutSubscriptions();
+
+    expect(mockInsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tenantId: "t-aaa",
+        originalEventId: "ob-fail",
+        attemptCount: 5,
+      }),
+    );
+    expect(mockUpdateSet).toHaveBeenCalledWith(
+      expect.objectContaining({
+        subscriptionsFannedOutAt: expect.any(Date),
+      }),
     );
   });
 });

@@ -28,19 +28,11 @@ import {
 const BATCH_SIZE = 100;
 const DEFAULT_POLL_INTERVAL_MS = 2_000;
 const MAX_FANOUT_ATTEMPTS = 5;
-const MAX_FAILURE_TRACKED_ROWS = 5_000;
 const STALE_QUEUED_AGE_MS = 60_000;
-
-interface FanoutFailureState {
-  attempts: number;
-  nextRetryAt: number;
-}
 
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let activeTick: Promise<void> | null = null;
 let lastStaleSweepAt = 0;
-// Per-process retry state (resets on worker restart; multiple replicas count independently).
-const fanoutFailures = new Map<string, FanoutFailureState>();
 
 async function tick(): Promise<void> {
   try {
@@ -146,21 +138,6 @@ async function tick(): Promise<void> {
   }
 }
 
-function recordFanoutFailure(outboxEventId: string): FanoutFailureState {
-  if (fanoutFailures.size >= MAX_FAILURE_TRACKED_ROWS) {
-    const oldest = fanoutFailures.keys().next().value;
-    if (oldest !== undefined) fanoutFailures.delete(oldest);
-  }
-  const attempts = (fanoutFailures.get(outboxEventId)?.attempts ?? 0) + 1;
-  const backoffMs = Math.min(60_000, 2_000 * 2 ** (attempts - 1));
-  const state: FanoutFailureState = {
-    attempts,
-    nextRetryAt: Date.now() + backoffMs,
-  };
-  fanoutFailures.set(outboxEventId, state);
-  return state;
-}
-
 /**
  * M-3: Periodic sweep that re-enqueues `queued` delivery rows older than
  * `staleBeforeMs` (default 1 minute) that may have been orphaned if Redis
@@ -262,10 +239,13 @@ export async function fanOutSubscriptions(): Promise<void> {
         event_type: string;
         payload: unknown;
         created_at: Date | string;
+        work_item_sequence: number | string | null;
+        fanout_attempts: number | string | null;
       }>(sql`
-        SELECT id, tenant_id, event_type, payload, created_at
+        SELECT id, tenant_id, event_type, payload, created_at, work_item_sequence, fanout_attempts
         FROM outbox_events
         WHERE subscriptions_fanned_out_at IS NULL
+          AND (fanout_next_retry_at IS NULL OR fanout_next_retry_at <= now())
         ORDER BY created_at
         FOR UPDATE SKIP LOCKED
         LIMIT ${BATCH_SIZE}
@@ -273,11 +253,14 @@ export async function fanOutSubscriptions(): Promise<void> {
       if (rows.length === 0) return;
 
       const doneIds: string[] = [];
+      const failedUpdates: Array<{
+        id: string;
+        attempts: number;
+        nextRetryAt: Date;
+      }> = [];
       for (const r of rows) {
-        const failureState = fanoutFailures.get(r.id);
-        if (failureState && Date.now() < failureState.nextRetryAt) {
-          continue;
-        }
+        const workItemSequence =
+          r.work_item_sequence === null ? null : Number(r.work_item_sequence);
         const outboxRow: OutboxFanoutRow = {
           id: r.id,
           tenantId: r.tenant_id,
@@ -287,16 +270,23 @@ export async function fanOutSubscriptions(): Promise<void> {
             r.created_at instanceof Date
               ? r.created_at
               : new Date(r.created_at),
+          workItemSequence,
         };
         try {
           const jobs = await withTenantContext(outboxRow.tenantId, (tenantTx) =>
             fanOutOutboxEvent(tenantTx, outboxRow),
           );
-          fanoutFailures.delete(outboxRow.id);
           jobsToEnqueue.push(...jobs);
           doneIds.push(outboxRow.id);
         } catch (err) {
-          const { attempts } = recordFanoutFailure(outboxRow.id);
+          const prevAttempts =
+            typeof r.fanout_attempts === "number"
+              ? r.fanout_attempts
+              : Number(r.fanout_attempts ?? 0);
+          const attempts =
+            (Number.isFinite(prevAttempts) ? prevAttempts : 0) + 1;
+          const backoffMs = Math.min(60_000, 2_000 * 2 ** (attempts - 1));
+          const nextRetryAt = new Date(Date.now() + backoffMs);
           const message = spanErrorMessage(err);
           logger.error(
             {
@@ -324,7 +314,6 @@ export async function fanOutSubscriptions(): Promise<void> {
                   attemptCount: attempts,
                 }),
               );
-              fanoutFailures.delete(outboxRow.id);
               doneIds.push(outboxRow.id);
               logger.error(
                 {
@@ -335,6 +324,11 @@ export async function fanOutSubscriptions(): Promise<void> {
                 "Outbox subscription fan-out permanently failed after max attempts; dead-lettered row",
               );
             } catch (dlqErr) {
+              failedUpdates.push({
+                id: outboxRow.id,
+                attempts,
+                nextRetryAt,
+              });
               logger.error(
                 {
                   tenantId: outboxRow.tenantId,
@@ -344,8 +338,24 @@ export async function fanOutSubscriptions(): Promise<void> {
                 "Failed to write dead-letter event for failed fan-out; will retry",
               );
             }
+          } else {
+            failedUpdates.push({
+              id: outboxRow.id,
+              attempts,
+              nextRetryAt,
+            });
           }
         }
+      }
+
+      for (const failed of failedUpdates) {
+        await tx
+          .update(outboxEvents)
+          .set({
+            fanoutAttempts: failed.attempts,
+            fanoutNextRetryAt: failed.nextRetryAt,
+          })
+          .where(eq(outboxEvents.id, failed.id));
       }
 
       if (doneIds.length > 0) {

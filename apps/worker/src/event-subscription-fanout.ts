@@ -1,8 +1,9 @@
 /**
  * event-subscription-fanout.ts
  *
- * Outbox-to-event-subscription fan-out and atomic per-work-item sequence
- * assignment (integration contract T7, #1604; docs/specs/event-subscriptions.md
+ * Outbox-to-event-subscription fan-out using commit-order per-work-item
+ * sequences assigned by the DB trigger (migration 0203, #1836)
+ * (integration contract T7, #1604; docs/specs/event-subscriptions.md
  * R4, R5, R7, R9, R13, V1-V5).
  */
 
@@ -47,35 +48,7 @@ export interface OutboxFanoutRow {
   eventType: string;
   payload: unknown;
   createdAt: Date;
-}
-
-/**
- * Atomically increments and returns the monotonic per-work-item sequence
- * (docs/specs/event-subscriptions.md R5, integration contract V5).
- *
- * Runs inside the caller's tenant transaction so aborted transactions roll back
- * without advancing the counter.
- */
-export async function nextWorkItemEventSequence(
-  tx: DbOrTx,
-  tenantId: string,
-  workItemId: string,
-): Promise<number> {
-  const rows = await tx.execute<{ last_sequence: string | number }>(sql`
-    INSERT INTO work_item_event_sequences (tenant_id, work_item_id, last_sequence)
-    VALUES (${tenantId}, ${workItemId}, 1)
-    ON CONFLICT (tenant_id, work_item_id)
-    DO UPDATE SET last_sequence = work_item_event_sequences.last_sequence + 1
-    RETURNING last_sequence
-  `);
-  const raw = rows[0]?.last_sequence;
-  const seq = typeof raw === "number" ? raw : Number(raw);
-  if (!Number.isFinite(seq) || seq < 1) {
-    throw new Error(
-      `Invalid sequence returned for workItem=${workItemId}: ${String(raw)}`,
-    );
-  }
-  return seq;
+  workItemSequence: number | null;
 }
 
 function isServiceReachable(
@@ -213,11 +186,9 @@ async function buildEventPayload(
       const dueAt =
         typeof rawPayload["dueAt"] === "string"
           ? rawPayload["dueAt"]
-          : workItem.dueDate
-            ? workItem.dueDate.toISOString()
-            : typeof rawPayload["breachedAt"] === "string"
-              ? rawPayload["breachedAt"]
-              : occurredAt.toISOString();
+          : typeof rawPayload["breachedAt"] === "string"
+            ? rawPayload["breachedAt"]
+            : occurredAt.toISOString();
       return {
         event: { dueAt },
         subjectUserIds: [],
@@ -292,24 +263,16 @@ export async function fanOutOutboxEvent(
   }
   const workflowId = workItem.workflowId;
 
-  // R5 / G-3: Assign a sequence to every published event, even if 0 subscriptions match,
-  // so a subscription registered later continues the work item's numbering. On replay
-  // (if the outer outbox update failed after fan-out committed), reuse the existing
-  // delivery's sequence rather than burning a new sequence number.
-  const [existingDelivery] = await tx
-    .select({ sequence: eventSubscriptionDeliveries.sequence })
-    .from(eventSubscriptionDeliveries)
-    .where(
-      and(
-        eq(eventSubscriptionDeliveries.tenantId, outboxRow.tenantId),
-        eq(eventSubscriptionDeliveries.outboxEventId, outboxRow.id),
-      ),
-    )
-    .limit(1);
-
-  const sequence =
-    existingDelivery?.sequence ??
-    (await nextWorkItemEventSequence(tx, outboxRow.tenantId, workItem.id));
+  // M-5: Rows written before migration 0203 (or without a valid UUID instanceId)
+  // have work_item_sequence = NULL and are not published.
+  if (
+    outboxRow.workItemSequence === null ||
+    !Number.isFinite(outboxRow.workItemSequence) ||
+    outboxRow.workItemSequence < 1
+  ) {
+    return [];
+  }
+  const sequence = outboxRow.workItemSequence;
 
   const subs = await tx
     .select({

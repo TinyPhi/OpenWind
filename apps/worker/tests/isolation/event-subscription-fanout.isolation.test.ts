@@ -3,7 +3,7 @@
  * held-event erasure tests for event emission (T7, #1604).
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import {
   db,
@@ -19,10 +19,7 @@ import {
   withTenantContext,
 } from "@platform/db";
 import { env } from "@platform/config";
-import {
-  fanOutOutboxEvent,
-  nextWorkItemEventSequence,
-} from "../../src/event-subscription-fanout.js";
+import { fanOutOutboxEvent } from "../../src/event-subscription-fanout.js";
 import { fanOutSubscriptions } from "../../src/outbox-poller.js";
 
 const SUFFIX = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
@@ -122,6 +119,7 @@ describe("event subscription fan-out & sequence isolation (#1604 T7)", () => {
   });
 
   afterAll(async () => {
+    await db.delete(outboxEvents).where(eq(outboxEvents.tenantId, tenantAId));
     await db
       .delete(eventSubscriptionDeliveries)
       .where(eq(eventSubscriptionDeliveries.tenantId, tenantAId));
@@ -141,40 +139,83 @@ describe("event subscription fan-out & sequence isolation (#1604 T7)", () => {
     await db.delete(tenants).where(eq(tenants.id, tenantBId));
   });
 
-  it("assigns strictly increasing sequences under concurrent writers and rolls back on abort (R5, V5)", async () => {
-    const seqs = await Promise.all(
-      Array.from({ length: 5 }, () =>
-        withTenantContext(tenantAId, (tx) =>
-          nextWorkItemEventSequence(tx, tenantAId, workItemAId),
-        ),
-      ),
-    );
-    expect([...seqs].sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5]);
+  it("publishes overlapping-transaction outbox events in commit order through fanOutSubscriptions() (M-5, R5)", async () => {
+    const prevEnabled = env.EVENT_SUBSCRIPTIONS_ENABLED;
+    (
+      env as { EVENT_SUBSCRIPTIONS_ENABLED: boolean }
+    ).EVENT_SUBSCRIPTIONS_ENABLED = true;
+    const itemId = randomUUID();
+    try {
+      await withTenantContext(tenantAId, (tx) =>
+        tx.insert(entityInstances).values({
+          id: itemId,
+          tenantId: tenantAId,
+          entityTypeId: entityTypeAId,
+          workflowId: workflowAId,
+          currentState: "open",
+          createdBy: "admin-a",
+        }),
+      );
 
-    await expect(
-      withTenantContext(tenantAId, async (tx) => {
-        await nextWorkItemEventSequence(tx, tenantAId, workItemAId);
-        throw new Error("rollback");
-      }),
-    ).rejects.toThrow("rollback");
+      const { firstId, secondId } = await withTenantContext(
+        tenantAId,
+        async (early) => {
+          await early.execute(sql`SELECT now()`);
+          await new Promise((r) => setTimeout(r, 20));
+          const [committedFirst] = await withTenantContext(tenantAId, (late) =>
+            late
+              .insert(outboxEvents)
+              .values({
+                tenantId: tenantAId,
+                eventType: "entity.created",
+                version: 1,
+                payload: { instanceId: itemId },
+              })
+              .returning({ id: outboxEvents.id }),
+          );
+          const [committedSecond] = await early
+            .insert(outboxEvents)
+            .values({
+              tenantId: tenantAId,
+              eventType: "entity.assigned",
+              version: 1,
+              payload: { instanceId: itemId, assigneeId: assignedUserId },
+            })
+            .returning({ id: outboxEvents.id });
+          return {
+            firstId: committedFirst!.id,
+            secondId: committedSecond!.id,
+          };
+        },
+      );
 
-    const nextSeq = await withTenantContext(tenantAId, (tx) =>
-      nextWorkItemEventSequence(tx, tenantAId, workItemAId),
-    );
-    expect(nextSeq).toBe(6);
+      await fanOutSubscriptions();
 
-    const [stored] = await withTenantContext(tenantAId, (tx) =>
-      tx
-        .select({ lastSequence: workItemEventSequences.lastSequence })
-        .from(workItemEventSequences)
-        .where(
-          and(
-            eq(workItemEventSequences.tenantId, tenantAId),
-            eq(workItemEventSequences.workItemId, workItemAId),
+      const deliveries = await withTenantContext(tenantAId, (tx) =>
+        tx
+          .select({
+            outboxEventId: eventSubscriptionDeliveries.outboxEventId,
+            sequence: eventSubscriptionDeliveries.sequence,
+            eventType: eventSubscriptionDeliveries.eventType,
+          })
+          .from(eventSubscriptionDeliveries)
+          .where(
+            and(
+              eq(eventSubscriptionDeliveries.tenantId, tenantAId),
+              eq(eventSubscriptionDeliveries.workItemId, itemId),
+            ),
           ),
-        ),
-    );
-    expect(stored?.lastSequence).toBe(6);
+      );
+      const byOutbox = new Map(
+        deliveries.map((d) => [d.outboxEventId, d.sequence]),
+      );
+      expect(byOutbox.get(firstId)).toBe(1);
+      expect(byOutbox.get(secondId)).toBe(2);
+    } finally {
+      (
+        env as { EVENT_SUBSCRIPTIONS_ENABLED: boolean }
+      ).EVENT_SUBSCRIPTIONS_ENABLED = prevEnabled;
+    }
   });
 
   it("fans out only to tenant A (R13), is idempotent on replay (R4), and holds disabled deliveries (R7)", async () => {
@@ -185,6 +226,7 @@ describe("event subscription fan-out & sequence isolation (#1604 T7)", () => {
       eventType: "entity.assigned",
       payload: { instanceId: workItemAId, assigneeId: assignedUserId },
       createdAt: new Date(),
+      workItemSequence: 1,
     };
 
     await withTenantContext(tenantAId, (tx) => fanOutOutboxEvent(tx, row));
@@ -265,6 +307,43 @@ describe("event subscription fan-out & sequence isolation (#1604 T7)", () => {
       );
       expect(deliveries).toHaveLength(1);
       expect(deliveries[0]?.status).toBe("held");
+
+      // M-5: pre-0203 / NULL work_item_sequence row is marked fanned out without publishing
+      const nullSeqId = randomUUID();
+      await withTenantContext(tenantAId, (tx) =>
+        tx.insert(outboxEvents).values({
+          id: nullSeqId,
+          tenantId: tenantAId,
+          eventType: "entity.created",
+          version: 1,
+          payload: { instanceId: "not-a-uuid" },
+        }),
+      );
+      await fanOutSubscriptions();
+      const [nullOb] = await withTenantContext(tenantAId, (tx) =>
+        tx
+          .select({ fannedOutAt: outboxEvents.subscriptionsFannedOutAt })
+          .from(outboxEvents)
+          .where(
+            and(
+              eq(outboxEvents.tenantId, tenantAId),
+              eq(outboxEvents.id, nullSeqId),
+            ),
+          ),
+      );
+      expect(nullOb?.fannedOutAt).not.toBeNull();
+      const nullDeliveries = await withTenantContext(tenantAId, (tx) =>
+        tx
+          .select()
+          .from(eventSubscriptionDeliveries)
+          .where(
+            and(
+              eq(eventSubscriptionDeliveries.tenantId, tenantAId),
+              eq(eventSubscriptionDeliveries.outboxEventId, nullSeqId),
+            ),
+          ),
+      );
+      expect(nullDeliveries).toHaveLength(0);
     } finally {
       (
         env as { EVENT_SUBSCRIPTIONS_ENABLED: boolean }

@@ -124,6 +124,14 @@ export const outboxEvents = pgTable(
      * for event types that are not published and for rows written before that migration.
      */
     workItemSequence: bigint("work_item_sequence", { mode: "number" }),
+    /**
+     * Persisted retry counter and next-retry timestamp for event-subscription
+     * fan-out (G-9, #1604) so worker restarts and replicas share retry state.
+     */
+    fanoutAttempts: integer("fanout_attempts").default(0).notNull(),
+    fanoutNextRetryAt: timestamp("fanout_next_retry_at", {
+      withTimezone: true,
+    }),
   },
   (t) => ({
     undeliveredIdx: index("outbox_events_undelivered_idx").on(
