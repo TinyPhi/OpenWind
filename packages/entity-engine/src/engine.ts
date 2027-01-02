@@ -1815,6 +1815,9 @@ export async function listEntities(
     eq(entityInstances.entityTypeId, input.entityTypeId),
   ];
 
+  // Visibility predicates (`deletedAt`, `scopeToUserId`, `serviceScope` below): any new
+  // visibility/access predicate added here MUST also be mirrored in the `cursorCreatedAt`
+  // subquery below so a crafted cursor cannot act as a same-tenant existence or timestamp oracle.
   if (!input.includeDeleted) {
     conditions.push(isNull(entityInstances.deletedAt));
   }
@@ -1896,10 +1899,10 @@ export async function listEntities(
       : ownUnlinked;
     if (serviceCondition) conditions.push(serviceCondition);
   }
-  if (
+  const hasFieldFilters =
     input.fieldFilters !== undefined &&
-    Object.keys(input.fieldFilters).length > 0
-  ) {
+    Object.keys(input.fieldFilters).length > 0;
+  if (hasFieldFilters && input.fieldFilters !== undefined) {
     // A containment filter would let a caller probe the cells of a line-items table, or an engine
     // key, one guess at a time, although a list shows only counts and totals (#1259).
     const filterKeys = Object.keys(input.fieldFilters);
@@ -1941,39 +1944,58 @@ export async function listEntities(
       ),
     );
   }
-  // Millisecond-truncated on both sides of the comparison (and in ORDER BY
-  // below) -- entity_instances.createdAt is `timestamptz` at Postgres' default
-  // microsecond precision, but the cursor round-trips through a JS Date
-  // (encodeCursor's `.toISOString()`), which only carries millisecond
-  // precision. Comparing the raw (microsecond) column against a millisecond-
-  // truncated cursor value made the cursor's own pivot row satisfy `gt`
-  // against itself whenever its microsecond remainder was nonzero --
-  // reappearing on the next page instead of being excluded. Truncating the
-  // column to the same precision the cursor can actually represent removes
-  // the mismatch; using the identical truncated expression in ORDER BY keeps
-  // the sort and the WHERE-clause window aligned for rows sharing a
-  // millisecond bucket, so the existing id tie-break still applies correctly
-  // within that bucket.
-  const truncatedCreatedAt = sql`date_trunc('milliseconds', ${entityInstances.createdAt})`;
   const order = input.order ?? "asc";
   if (input.cursor) {
     const decoded = decodeCursor(input.cursor);
     // A cursor issued for the other order is treated like an invalid one: it would skip or repeat rows.
     if (decoded?.order === order) {
-      // Built as a single raw SQL fragment, not gt()/eq() over `truncatedCreatedAt` --
-      // those helpers expect a real Column on the left side to infer the
-      // right side's pg type; handed a bare SQL<unknown> fragment instead,
-      // they lose that inference. Even with an explicit `::timestamptz` cast,
-      // the postgres-js driver doesn't auto-serialize a raw JS `Date` bound
-      // through a `sql` template the way it does for a typed Column
-      // comparison -- it needs an ISO string handed to it directly.
-      const decodedCreatedAtIso = decoded.createdAt.toISOString();
+      // The cursor holds only milliseconds and Postgres keeps microseconds, so the exact time is read back
+      // from the cursor's own row. Scope the lookup to the same visibility predicates as the outer query
+      // (`deletedAt`, `scopeToUserId`, `serviceScope` above) — any new visibility predicate added to
+      // `listEntities` MUST also be mirrored here so a crafted cursor cannot probe existence or
+      // timestamps of inaccessible rows in the tenant.
+      // The fallback stays inside the subquery: outside it, RLS stops Postgres from using the index.
+      // In desc order, add 1 ms to the floored fallback so a deleted pivot row never skips same-ms rows.
+      const deletedFilter = input.includeDeleted
+        ? sql``
+        : sql` AND c.deleted_at IS NULL`;
+      const userScopeFilter =
+        input.scopeToUserId !== undefined
+          ? sql` AND (c.created_by = ${input.scopeToUserId} OR c.assigned_to = ${input.scopeToUserId} OR c.fields->'__accessUsers' ? ${input.scopeToUserId})`
+          : sql``;
+      const serviceScopeFilter =
+        input.serviceScope === undefined
+          ? sql``
+          : input.serviceScope.sourceSlug
+            ? sql` AND (c.source_system = ${input.serviceScope.sourceSlug} OR (c.source_system IS NULL AND c.created_by = ${input.serviceScope.actorId}))`
+            : sql` AND (c.source_system IS NULL AND c.created_by = ${input.serviceScope.actorId})`;
+      const fallbackTime =
+        order === "desc"
+          ? sql`${decoded.createdAt.toISOString()}::timestamptz + interval '1 millisecond'`
+          : sql`${decoded.createdAt.toISOString()}::timestamptz`;
+      const cursorCreatedAt = sql`(
+        SELECT coalesce(max(c.created_at), ${fallbackTime})
+        FROM entity_instances c
+        WHERE c.tenant_id = ${tenantId}
+          AND c.id = ${decoded.id}::uuid
+          AND c.entity_type_id = ${input.entityTypeId}${deletedFilter}${userScopeFilter}${serviceScopeFilter}
+      )`;
       const beyond = order === "desc" ? sql`<` : sql`>`;
       conditions.push(
-        sql`(${truncatedCreatedAt} ${beyond} ${decodedCreatedAtIso}::timestamptz OR (${truncatedCreatedAt} = ${decodedCreatedAtIso}::timestamptz AND ${entityInstances.id} ${beyond} ${decoded.id}))`,
+        sql`(${entityInstances.createdAt}, ${entityInstances.id}) ${beyond} (${cursorCreatedAt}, ${decoded.id}::uuid)`,
       );
     }
   }
+
+  // Postgres cannot estimate the jsonb filters, and in index order it may read every ticket to find a few
+  // matches. Adding nothing to the column keeps the order and makes it filter first, then sort.
+  // Benchmark (Postgres 16, 200k rows): in index order a selective custom-field filter regressed from
+  // ~50 ms to ~230 ms, whereas `+ interval '0'` kept custom-field filters at 51 ms and `scopeToUserId`
+  // ("My tickets") at 59 ms (vs 58 ms before) — re-check this hint on future Postgres major upgrades.
+  const filtersJsonb = input.scopeToUserId !== undefined || hasFieldFilters;
+  const sortTime = filtersJsonb
+    ? sql`${entityInstances.createdAt} + interval '0'`
+    : entityInstances.createdAt;
 
   const rows = await db
     .select()
@@ -1981,8 +2003,8 @@ export async function listEntities(
     .where(and(...conditions))
     .orderBy(
       ...(order === "desc"
-        ? [desc(truncatedCreatedAt), desc(entityInstances.id)]
-        : [asc(truncatedCreatedAt), asc(entityInstances.id)]),
+        ? [desc(sortTime), desc(entityInstances.id)]
+        : [asc(sortTime), asc(entityInstances.id)]),
     )
     .limit(limit + 1);
 

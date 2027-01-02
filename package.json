@@ -64,14 +64,14 @@
     "dev:reset": "tsx scripts/dev-reset.ts"
   },
   "devDependencies": {
-    "@commitlint/cli": "^19.0.0",
-    "@commitlint/config-conventional": "^19.0.0",
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
     "@eslint/js": "^9.0.0",
     "@platform/db": "workspace:*",
     "@platform/scheduler": "workspace:*",
     "@platform/secrets": "workspace:*",
-    "@typescript-eslint/eslint-plugin": "^8.77.0",
-    "@typescript-eslint/parser": "^8.77.0",
+    "@typescript-eslint/eslint-plugin": "~8.77.0",
+    "@typescript-eslint/parser": "~8.77.0",
     "dependency-cruiser": "^18.9.1",
     "dotenv-cli": "^11.1.0",
     "esbuild": "^0.28.2",
@@ -83,8 +83,8 @@
     "lint-staged": "^17.7.1",
     "postgres": "^3.4.12",
     "prettier": "^3.3.0",
-    "tsx": "^4.23.16",
-    "turbo": "^2.11.17",
+    "tsx": "^4.23.18",
+    "turbo": "^2.11.18",
     "typescript": "^5.5.0"
   },
   "lint-staged": {

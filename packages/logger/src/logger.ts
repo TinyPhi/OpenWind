@@ -1,5 +1,6 @@
 import pino from "pino";
 import { PINO_REDACT_PATHS, REDACTED, scrubString } from "./redact.js";
+import { serializeError } from "./serialize-error.js";
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   if (v === null || typeof v !== "object") {
@@ -14,19 +15,7 @@ const isDev = process.env["NODE_ENV"] !== "production";
 export const loggerOptions: pino.LoggerOptions = {
   level: process.env["LOG_LEVEL"] ?? "info",
   serializers: {
-    err(err: unknown) {
-      if (!(err instanceof Error)) {
-        return err;
-      }
-      const serialized = pino.stdSerializers.err(err);
-      for (const field of ["message", "stack"] as const) {
-        const v: unknown = serialized[field];
-        if (typeof v === "string") {
-          serialized[field] = scrubString(v);
-        }
-      }
-      return serialized;
-    },
+    err: (err: unknown) => (err instanceof Error ? serializeError(err) : err),
   },
   redact: { paths: [...PINO_REDACT_PATHS], censor: REDACTED },
   hooks: {
@@ -43,6 +32,9 @@ export const loggerOptions: pino.LoggerOptions = {
             const v = copy[key];
             if (typeof v === "string") {
               copy[key] = scrubString(v);
+            } else if (v instanceof Error && key !== "err") {
+              // pino only runs the serializer above on "err"; elsewhere it prints an error's raw fields.
+              copy[key] = serializeError(v);
             }
           }
           return copy;

@@ -1422,6 +1422,13 @@
       "when": 1796947200000,
       "tag": "0202_outbound_register_automation_rules",
       "breakpoints": false
+    },
+    {
+      "idx": 203,
+      "version": "7",
+      "when": 1797033600000,
+      "tag": "0203_outbox_work_item_sequence",
+      "breakpoints": false
     }
   ]
 }

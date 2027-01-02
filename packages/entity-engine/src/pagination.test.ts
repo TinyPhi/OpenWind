@@ -37,5 +37,22 @@ describe("cursor encoding", () => {
         Buffer.from(JSON.stringify({ id: ID })).toString("base64url"),
       ),
     ).toBeNull();
+    expect(
+      decodeCursor(
+        Buffer.from(
+          JSON.stringify({ createdAt: WHEN.toISOString(), id: "not-a-uuid" }),
+        ).toString("base64url"),
+      ),
+    ).toBeNull();
+    expect(
+      decodeCursor(
+        Buffer.from(
+          JSON.stringify({
+            createdAt: "-271821-04-20T00:00:00.000Z",
+            id: ID,
+          }),
+        ).toString("base64url"),
+      ),
+    ).toBeNull();
   });
 });

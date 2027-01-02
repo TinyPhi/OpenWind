@@ -1491,10 +1491,10 @@ describe("listEntities", () => {
       scopeToUserId: "user-xyz",
     });
 
-    // Three-way OR: createdBy, assignedTo, __accessUsers containment.
+    // Three-way OR: createdBy, assignedTo, __accessUsers containment, plus sortTime (+ interval '0').
     expect(eq).toHaveBeenCalledWith(expect.anything(), "user-xyz");
     expect(or).toHaveBeenCalled();
-    expect(sql).toHaveBeenCalled();
+    expect(sql).toHaveBeenCalledTimes(2);
   });
 
   it("omits the scope filter when scopeToUserId is not provided", async () => {
@@ -1506,12 +1506,8 @@ describe("listEntities", () => {
       entityTypeId: ENTITY_TYPE_ID,
     });
 
-    // `sql` is always called exactly once for the cursor/ORDER BY millisecond
-    // truncation (unconditional, independent of any filter) — the
-    // __accessUsers containment check would be a SECOND call, only fired as
-    // part of the scopeToUserId filter (or fieldFilters, unused here). Its
-    // absence here confirms the scope OR-clause wasn't built.
-    expect(sql).toHaveBeenCalledTimes(1);
+    // With no cursor and no filter the list builds no raw SQL, so any call is the scope clause.
+    expect(sql).not.toHaveBeenCalled();
   });
 
   it("applies JSONB containment filter when fieldFilters is provided", async () => {
@@ -1524,7 +1520,8 @@ describe("listEntities", () => {
       fieldFilters: { priority: "high" },
     });
 
-    expect(sql).toHaveBeenCalled();
+    // One call for JSONB containment (@>) and one for sortTime (+ interval '0').
+    expect(sql).toHaveBeenCalledTimes(2);
   });
 
   it("skips JSONB filter when fieldFilters is an empty object", async () => {
@@ -1537,10 +1534,152 @@ describe("listEntities", () => {
       fieldFilters: {},
     });
 
-    // Same reasoning as "omits the scope filter" above — `sql` is always
-    // called once for the unconditional cursor/ORDER BY truncation; a second
-    // call would indicate the (empty, should-be-skipped) JSONB filter fired.
-    expect(sql).toHaveBeenCalledTimes(1);
+    // Same reasoning as "omits the scope filter" above.
+    expect(sql).not.toHaveBeenCalled();
+  });
+
+  it("builds a scoped cursor subquery when a valid cursor matches the order", async () => {
+    const { sql } = await import("drizzle-orm");
+    const { encodeCursor } = await import("./pagination.js");
+    interface MockSqlFragment {
+      op: "sql";
+      strings: string[];
+      values: unknown[];
+    }
+    function isMockSqlFragment(value: unknown): value is MockSqlFragment {
+      return (
+        typeof value === "object" &&
+        value !== null &&
+        "op" in value &&
+        (value as { op: unknown }).op === "sql" &&
+        "strings" in value &&
+        "values" in value
+      );
+    }
+    function flattenSql(node: MockSqlFragment): {
+      text: string;
+      params: unknown[];
+    } {
+      let text = "";
+      const params: unknown[] = [];
+      for (let i = 0; i < node.strings.length; i++) {
+        text += node.strings[i] ?? "";
+        if (i < node.values.length) {
+          const val = node.values[i];
+          if (isMockSqlFragment(val)) {
+            const nested = flattenSql(val);
+            text += nested.text;
+            params.push(...nested.params);
+          } else {
+            params.push(val);
+          }
+        }
+      }
+      return { text, params };
+    }
+
+    const prevImpl = vi.mocked(sql).getMockImplementation();
+    vi.mocked(sql).mockImplementation(((
+      strings: TemplateStringsArray,
+      ...values: unknown[]
+    ) => ({
+      op: "sql",
+      strings: [...strings],
+      values,
+    })) as never);
+    try {
+      const cursor = encodeCursor(
+        new Date("2026-01-01T12:00:00.123Z"),
+        "11111111-1111-4111-8111-111111111111",
+        "desc",
+      );
+
+      vi.mocked(sql).mockClear();
+      dbMock.select.mockReturnValue(makeQueryBuilder(() => [fakeInstance]));
+
+      await listEntities(dbMock as never, TENANT_ID, {
+        entityTypeId: ENTITY_TYPE_ID,
+        order: "desc",
+        cursor,
+        scopeToUserId: "user-1",
+        serviceScope: { sourceSlug: "partner-a", actorId: "service-actor-a" },
+      });
+
+      const subqueryCall = vi
+        .mocked(sql)
+        .mock.calls.find((call) =>
+          (call[0] as readonly string[])
+            .join("")
+            .includes("SELECT coalesce(max(c.created_at)"),
+        );
+      expect(subqueryCall).toBeDefined();
+      const flattened = flattenSql({
+        op: "sql",
+        strings: [...(subqueryCall![0] as readonly string[])],
+        values: subqueryCall!.slice(1),
+      });
+      expect(flattened.text).toContain("c.entity_type_id");
+      expect(flattened.text).toContain("c.deleted_at IS NULL");
+      expect(flattened.text).toContain("c.created_by");
+      expect(flattened.text).toContain("c.assigned_to");
+      expect(flattened.text).toContain("__accessUsers");
+      expect(flattened.text).toContain("c.source_system");
+      expect(flattened.params).toContain(TENANT_ID);
+      expect(flattened.params).toContain(ENTITY_TYPE_ID);
+      expect(flattened.params).toContain("user-1");
+      expect(flattened.params).toContain("partner-a");
+      expect(flattened.params).toContain("service-actor-a");
+
+      // Also verify the sourceSlug: null serviceScope branch in the cursor subquery.
+      vi.mocked(sql).mockClear();
+      dbMock.select.mockReturnValue(makeQueryBuilder(() => [fakeInstance]));
+      await listEntities(dbMock as never, TENANT_ID, {
+        entityTypeId: ENTITY_TYPE_ID,
+        order: "desc",
+        cursor,
+        serviceScope: { sourceSlug: null, actorId: "service-actor-b" },
+      });
+      const unlinkedSubqueryCall = vi
+        .mocked(sql)
+        .mock.calls.find((call) =>
+          (call[0] as readonly string[])
+            .join("")
+            .includes("SELECT coalesce(max(c.created_at)"),
+        );
+      expect(unlinkedSubqueryCall).toBeDefined();
+      const unlinkedFlattened = flattenSql({
+        op: "sql",
+        strings: [...(unlinkedSubqueryCall![0] as readonly string[])],
+        values: unlinkedSubqueryCall!.slice(1),
+      });
+      expect(unlinkedFlattened.text).toContain("c.source_system IS NULL");
+      expect(unlinkedFlattened.text).toContain("c.created_by");
+      expect(unlinkedFlattened.params).toContain("service-actor-b");
+    } finally {
+      vi.mocked(sql).mockImplementation(
+        prevImpl ?? ((() => ({ op: "sql" })) as never),
+      );
+    }
+  });
+
+  it("ignores a malformed cursor without building cursor SQL", async () => {
+    const { sql } = await import("drizzle-orm");
+    vi.mocked(sql).mockClear();
+    dbMock.select.mockReturnValue(makeQueryBuilder(() => [fakeInstance]));
+
+    const badCursor = Buffer.from(
+      JSON.stringify({
+        createdAt: "2026-01-01T12:00:00.123Z",
+        id: "not-a-uuid",
+      }),
+    ).toString("base64url");
+
+    await listEntities(dbMock as never, TENANT_ID, {
+      entityTypeId: ENTITY_TYPE_ID,
+      cursor: badCursor,
+    });
+
+    expect(sql).not.toHaveBeenCalled();
   });
 });
 

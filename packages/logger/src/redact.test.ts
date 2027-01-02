@@ -32,6 +32,43 @@ describe("scrubString field patterns", () => {
     expect(scrubString("Authorization: Bearer abc")).not.toContain("abc");
   });
 
+  it.each([
+    ["+919876543210", "+**********10"],
+    ["+1 415-555-1234", "+*********34"],
+    ["(415) 555-1234", "********34"],
+    ["9876543210", "********10"],
+    ["919876543210", "**********10"],
+  ])("masks the phone number %s", (phone, masked) => {
+    expect(scrubString(`call ${phone}, please`)).toBe(`call ${masked}, please`);
+  });
+
+  it.each([
+    "instance 00000000-0000-4000-8000-000000000001",
+    "instance 3f2a91bc-1234-4567-8901-123456789012",
+    "fired at 1798871314841 and 1798871314",
+    "backup 20270102093015",
+    "due 2027-01-02T09:30:15.123+05:30 or 2027-01-02",
+    "user 312345678901234567",
+    "from 192.168.100.200:5432, version 10.78.0, took 1234.5678901234 ms",
+  ])("leaves ids, dates and timestamps alone: %s", (text) => {
+    expect(scrubString(text)).toBe(text);
+  });
+
+  it("removes query values from text and keeps the SQL and the stack frames", () => {
+    const text =
+      "Error: Failed query: select 1 where name = $1\nparams: Asha\n    at home\nRao\n    at run (/app/a.js:1:2)\n    at async Promise.all (index 0)";
+    expect(scrubString(text)).toBe(
+      "Error: Failed query: select 1 where name = $1\n[query values removed]\n    at run (/app/a.js:1:2)\n    at async Promise.all (index 0)",
+    );
+    expect(scrubString(JSON.stringify({ text }))).not.toMatch(/Asha|Rao/);
+  });
+
+  it("removes the value Postgres could not read", () => {
+    expect(
+      scrubString('invalid input syntax for type uuid: "Asha "R" Rao"'),
+    ).toBe("invalid input syntax for type uuid: [REDACTED]");
+  });
+
   it("leaves benign text alone", () => {
     const text = "Workflow transition failed for instance 3f2a at state open";
     expect(scrubString(text)).toBe(text);
@@ -74,6 +111,8 @@ describe("single source of rules", () => {
       "jwt",
       "email",
       "key-value-secret",
+      "postgres-input",
+      "phone",
     ]);
   });
 });
@@ -88,6 +127,12 @@ describe("ReDoS resistance", () => {
     "token=" + '"'.repeat(100_000),
     "a.".repeat(100_000) + "@",
     "x@" + "a.".repeat(100_000),
+    "1".repeat(200_000),
+    "+ ".repeat(100_000),
+    "415-".repeat(50_000),
+    "Failed query: ".repeat(15_000),
+    "Failed query: x\nparams: " + "\n    at a".repeat(20_000),
+    'invalid input syntax for type uuid: "'.repeat(5_000),
   ];
 
   it.each(hostile.map((h, i) => [i, h] as const))(

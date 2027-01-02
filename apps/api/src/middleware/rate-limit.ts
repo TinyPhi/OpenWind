@@ -13,6 +13,12 @@ export interface RateLimitOptions {
   authLimit?: number;
 }
 
+// GET /auth/access runs on every full page load, for everyone behind one address, so it gets the
+// general 500/min IP limit instead of the 10/min auth-route one (.claude/rules/security.md #6).
+// It takes no credential beyond the bearer token every other route takes (API keys are rejected
+// before hashing, JWKS is cached), and requireAuth() still applies the tenant limit after it.
+const ACCESS_CHECK_PATH = "/auth/access";
+
 // X-Forwarded-For is a comma-separated hop chain (client, proxy1, proxy2...)
 // — using the raw header verbatim as a Redis key let a single misbehaving
 // hop (or a client-supplied prefix a proxy appends to rather than
@@ -108,8 +114,11 @@ export function rateLimitKey(c: Parameters<MiddlewareHandler>[0]): string {
 
 export const rateLimit = (options: RateLimitOptions = {}): MiddlewareHandler =>
   createMiddleware(async (c, next) => {
+    const isAccessCheck =
+      c.req.method === "GET" && c.req.path === ACCESS_CHECK_PATH;
     const isAuthRoute =
-      c.req.path.startsWith("/auth") || c.req.path.startsWith("/api-keys");
+      !isAccessCheck &&
+      (c.req.path.startsWith("/auth") || c.req.path.startsWith("/api-keys"));
     const limit = isAuthRoute
       ? (options.authLimit ?? 10)
       : (options.limit ?? 500);
