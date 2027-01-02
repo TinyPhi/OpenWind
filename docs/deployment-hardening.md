@@ -36,9 +36,11 @@ production-only safety checks, including rejection of development secrets, unsaf
 and insecure OpenBao configuration.
 
 The supported Compose deployment sets this value for the API and worker through
-`docker-compose.prod.yml`. Always start production with both Compose files:
+`docker-compose.prod.yml`. Always start production with both Compose files, after setting the version
+([Releasing](runbooks/releasing.md#build-production-images)):
 
 ```bash
+source scripts/release-env.sh
 DC="docker compose -f docker-compose.yml -f docker-compose.prod.yml"
 $DC up -d
 ```
@@ -383,6 +385,9 @@ The API has two probes. `GET /health` answers `ok` while the process is serving;
 container health check, so that a database outage does not restart the API. `GET /ready` answers
 200 only when Postgres and the queue Redis respond within two seconds, and 503 otherwise; point a
 load balancer or uptime monitor at it. Neither needs a token or says anything about the deployment.
+
+Production images are named by version. To see which version a server runs, see
+[Releasing](runbooks/releasing.md#which-version-is-a-server-running).
 
 ### File storage ownership
 

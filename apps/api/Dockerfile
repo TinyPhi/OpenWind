@@ -48,4 +48,9 @@ USER node
 EXPOSE 3000
 HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=5 \
   CMD node -e "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+# After every other layer, so a new version does not rebuild them. Set by docker-compose.prod.yml (#1737).
+ARG OPENWIND_VERSION=unversioned
+ARG OPENWIND_COMMIT=unknown
+ENV OPENWIND_VERSION=${OPENWIND_VERSION} OPENWIND_COMMIT=${OPENWIND_COMMIT}
+LABEL org.opencontainers.image.version=${OPENWIND_VERSION} org.opencontainers.image.revision=${OPENWIND_COMMIT}
 CMD ["node", "dist/index.js"]

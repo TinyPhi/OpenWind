@@ -82,9 +82,11 @@ touches them.
   `COMPOSE_PROFILES` and the public URLs.
 - **No `.env.local`.** Production does not read it (#935). After cutover it is removed.
 
-All production commands use the production override. To keep them short, this page uses:
+All production commands use the production override. To keep them short, this page uses the lines below. The first
+names the images by version ([Releasing](releasing.md#build-production-images)):
 
 ```bash
+source scripts/release-env.sh
 DC="docker compose -f docker-compose.yml -f docker-compose.prod.yml"
 $DC up -d
 ```
