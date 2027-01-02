@@ -44,11 +44,23 @@ function New-RandomToken($length) {
     -join (1..$length | ForEach-Object { $chars[(Get-Random -Maximum $chars.Length)] })
 }
 
+# The first line with a value: an empty one must not hide a key saved below it.
 function Get-EnvLocalValue($key) {
     if (-not (Test-Path $envLocal)) { return $null }
-    $line = Select-String -Path $envLocal -Pattern "^$key=" -SimpleMatch:$false | Select-Object -First 1
+    $line = Select-String -Path $envLocal -Pattern "^$key=." -SimpleMatch:$false | Select-Object -First 1
     if (-not $line) { return $null }
     return ($line.Line -split '=', 2)[1]
+}
+
+function Initialize-EnvLocal {
+    if (Test-Path $envLocal -PathType Leaf) { return }
+    $example = Join-Path $owDir '.env.example'
+    if (Test-Path $example) {
+        Copy-Item $example $envLocal
+        Ok "Created .env.local from .env.example"
+    } else {
+        New-Item -ItemType File $envLocal | Out-Null
+    }
 }
 
 # A setting from .env.local: last line wins, surrounding spaces and quotes removed.
@@ -221,35 +233,41 @@ if ($zitadelMode -eq 'external') {
 } else {
 # The local path, down to the matching brace before step 3, keeps its original indentation.
 
-# ── Generated secrets (one-time, not persisted unless re-run) ────────────────
-# If .env.local already has these (re-run scenario), reuse them so Zitadel's
-# existing volume stays valid instead of getting wiped for nothing.
-$existingMasterkey = Get-EnvLocalValue 'ZITADEL_MASTERKEY'
-$existingAdminPass = Get-EnvLocalValue 'ZITADEL_ADMIN_PASSWORD'
+# ── Generated secrets (one-time, kept in .env.local) ─────────────────────────
+# If .env.local already has these (re-run scenario), reuse them: Zitadel's
+# existing volume only works with the values it was created with.
+$zitadelMasterkey     = Get-EnvLocalValue 'ZITADEL_MASTERKEY'
+$zitadelAdminPassword = Get-EnvLocalValue 'ZITADEL_ADMIN_PASSWORD'
 
-if ($existingMasterkey -and $existingAdminPass) {
-    $zitadelMasterkey   = $existingMasterkey
-    $zitadelAdminPassword = $existingAdminPass
-} else {
-    $zitadelMasterkey     = New-RandomToken 32
-    # 22 random alphanumeric chars + "@!" suffix satisfies Zitadel's default
-    # complexity policy (upper/lower/number/symbol) and avoids $ / % that would
-    # get mangled by Docker Compose variable interpolation.
-    $zitadelAdminPassword = (New-RandomToken 22) + '@!'
-
+if (-not $zitadelMasterkey -or -not $zitadelAdminPassword) {
+    # Never remove an old volume here. It holds every Zitadel user, and a missing .env.local does
+    # not prove it is stale. Only this checkout's volume: another checkout has its own project name.
+    $zitaDbVolume = "${zitaProjectName}_zitadel_db_data"
     # docker writes to stderr and exits non-zero when the volume doesn't exist
     # (the common case on a truly fresh machine) — with $ErrorActionPreference
     # = 'Stop', PowerShell turns that into a terminating error even with
     # 2>$null, so temporarily relax it just for this check.
     $prevEAP = $ErrorActionPreference
     $ErrorActionPreference = 'SilentlyContinue'
-    docker volume inspect "${zitaProjectName}_zitadel_db_data" *> $null
-    $staleVolumeExists = ($LASTEXITCODE -eq 0)
+    docker volume inspect $zitaDbVolume *> $null
+    $volumeExists = ($LASTEXITCODE -eq 0)
     $ErrorActionPreference = $prevEAP
-    if ($staleVolumeExists) {
-        Info "Removing stale Zitadel DB volume so Zitadel can reinitialise with new credentials..."
-        docker volume rm "${zitaProjectName}_zitadel_db_data" *> $null
+    if ($volumeExists) {
+        Fail (@(
+            "The Zitadel volume $zitaDbVolume exists, but .env.local does not have both ZITADEL_MASTERKEY and ZITADEL_ADMIN_PASSWORD for it."
+            "      To keep its users, restore .env.local and run setup again."
+            "      If setup has never finished here, it has no users to keep yet."
+            "      To start over and DELETE all its users, run:"
+            "        docker compose -f `"$(Join-Path $zitaDir 'docker-compose.yml')`" -p $zitaProjectName down"
+            "        docker volume rm $zitaDbVolume"
+        ) -join "`n")
     }
+
+    if (-not $zitadelMasterkey) { $zitadelMasterkey = New-RandomToken 32 }
+    # 22 random alphanumeric chars + "@!" suffix satisfies Zitadel's default
+    # complexity policy (upper/lower/number/symbol) and avoids $ / % that would
+    # get mangled by Docker Compose variable interpolation.
+    if (-not $zitadelAdminPassword) { $zitadelAdminPassword = (New-RandomToken 22) + '@!' }
 }
 
 $env:ZITADEL_MASTERKEY      = $zitadelMasterkey
@@ -282,6 +300,16 @@ Ok "docker-compose.yml written to $zitaDir"
 Banner "Step 2/4  Starting Zitadel and generating bootstrap PAT"
 Info "(First boot takes 60-90s while Zitadel initialises)"
 Write-Host ""
+
+# Saved before Zitadel starts, because its volume only works with these values: a run that fails
+# after this point can simply be repeated.
+Initialize-EnvLocal
+if (-not (Get-EnvLocalValue 'ZITADEL_MASTERKEY')) {
+    Add-Content -Path $envLocal -Value "`nZITADEL_MASTERKEY=$zitadelMasterkey"
+}
+if (-not (Get-EnvLocalValue 'ZITADEL_ADMIN_PASSWORD')) {
+    Add-Content -Path $envLocal -Value "`nZITADEL_ADMIN_PASSWORD=$zitadelAdminPassword"
+}
 
 Set-Location $zitaDir
 # Switch to the zitadel project name -- COMPOSE_PROJECT_NAME (env var) beats a
@@ -320,19 +348,7 @@ if ($demoUsers -eq 'true') {
 }
 Write-Host ""
 
-if (-not (Test-Path '.env.local' -PathType Leaf)) {
-    if (Test-Path '.env.example') {
-        Copy-Item '.env.example' '.env.local'
-        Ok "Created .env.local from .env.example"
-    } else {
-        New-Item -ItemType File '.env.local' | Out-Null
-    }
-}
-
-# Persist generated secrets for re-run idempotency (values already set above if re-run)
-if ($zitadelMode -eq 'local' -and -not (Get-EnvLocalValue 'ZITADEL_MASTERKEY')) {
-    Add-Content -Path '.env.local' -Value "`nZITADEL_MASTERKEY=$zitadelMasterkey`nZITADEL_ADMIN_PASSWORD=$zitadelAdminPassword"
-}
+Initialize-EnvLocal
 
 docker compose up -d postgres pgbouncer redis
 if ($LASTEXITCODE -ne 0) { Fail "Failed to start infrastructure containers" }

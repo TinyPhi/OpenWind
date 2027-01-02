@@ -3,8 +3,8 @@
  * PATH that records its calls. DOCKER_HOST points at a closed port, so even a real docker that got
  * called by mistake could not reach an engine.
  *
- * setup.ps1 is the Windows entry point (setup.bat calls Windows PowerShell), so its half runs on
- * Windows only and is reported as skipped on the Linux CI.
+ * setup.ps1 is the Windows entry point (setup.bat calls Windows PowerShell). Elsewhere its half runs
+ * in PowerShell 7 (`pwsh`), and is reported as skipped where that is not installed.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -40,7 +40,7 @@ const ADMIN_LOGIN = /owZitadelAdmin@/;
 const FAKE_DOCKER = `
 import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 const args = process.argv.slice(2);
-const { FAKE_DOCKER_LOG: log, FAKE_NETWORK_EXISTS: network, ...env } = process.env;
+const { FAKE_DOCKER_LOG: log, FAKE_NETWORK_EXISTS: network, FAKE_VOLUME_EXISTS: volume, ...env } = process.env;
 appendFileSync(log, JSON.stringify({
   args,
   project: env.COMPOSE_PROJECT_NAME ?? "",
@@ -51,7 +51,8 @@ appendFileSync(log, JSON.stringify({
 }) + "\\n");
 if (args.includes("ow-zita-setup")) writeFileSync("output/pat.txt", "generated-local-pat");
 if (args.at(-1) === "bootstrap" && env.FAKE_BOOTSTRAP_FAILS) process.exit(1);
-if (args[0] === "volume" && args[1] === "inspect") process.exit(1);
+if (args.join(" ") === "compose up -d" && env.FAKE_ZITADEL_FAILS) process.exit(1);
+if (args[0] === "volume" && args[1] === "inspect") process.exit(volume ? 0 : 1);
 if (args[0] === "network" && args[1] === "inspect") process.exit(network ? 0 : 1);
 `;
 
@@ -160,6 +161,10 @@ afterEach(() => {
   rmSync(parent, { recursive: true, force: true });
 });
 
+const WINDOWS = process.platform === "win32";
+const HAS_POWERSHELL =
+  WINDOWS || spawnSync("pwsh", ["-NoProfile", "-Version"]).status === 0;
+
 const SCRIPTS: Array<{
   name: string;
   command: string[];
@@ -169,14 +174,14 @@ const SCRIPTS: Array<{
   {
     name: "scripts/setup.ps1",
     command: [
-      "powershell",
+      WINDOWS ? "powershell" : "pwsh",
       "-NoProfile",
       "-ExecutionPolicy",
       "Bypass",
       "-File",
       "scripts/setup.ps1",
     ],
-    skip: process.platform === "win32" ? false : "needs Windows PowerShell",
+    skip: HAS_POWERSHELL ? false : "needs PowerShell",
   },
 ];
 
@@ -204,6 +209,39 @@ for (const { name, command, skip } of SCRIPTS) {
       assert.match(result.out, /Zitadel: {3}http:\/\/localhost:8080/);
       assert.match(result.out, ADMIN_LOGIN);
       assert.match(result.out, DEMO_LOGIN);
+    });
+
+    it("stops and keeps the Zitadel volume when .env.local has no key for it", () => {
+      const result = run({ FAKE_VOLUME_EXISTS: "1" });
+      assert.equal(result.status, 1, result.out);
+      // The complete list: nothing is removed and nothing is started.
+      assert.equal(result.lines.length, 1, result.out);
+      const volume = /^volume inspect (zitadel-\w+_zitadel_db_data)$/.exec(
+        result.lines[0] ?? "",
+      )?.[1];
+      assert.ok(volume, result.lines[0]);
+      assert.ok(result.out.includes(`The Zitadel volume ${volume} exists`));
+      assert.match(result.out, /restore \.env\.local/);
+      assert.ok(result.out.includes(`docker volume rm ${volume}`));
+      // A key saved now would make the next run start on a volume it does not fit.
+      assert.equal(existsSync(join(checkout, ".env.local")), false);
+      assert.equal(existsSync(join(parent, "zitadel")), false);
+    });
+
+    it("can be repeated with the same key after Zitadel failed to start", () => {
+      const saved = (): string[] =>
+        readFileSync(join(checkout, ".env.local"), "utf8")
+          .split(/\r?\n/)
+          .filter((l) => /^ZITADEL_(MASTERKEY|ADMIN_PASSWORD)=./.test(l));
+      if (name === "scripts/setup.ps1") writeEnvLocal("ZITADEL_MASTERKEY=");
+      const failed = run({ FAKE_ZITADEL_FAILS: "1" });
+      assert.notEqual(failed.status, 0, failed.out);
+      const keys = saved();
+      assert.equal(keys.length, 2, failed.out);
+
+      const repeated = run({ FAKE_VOLUME_EXISTS: "1" });
+      assert.equal(repeated.status, 0, repeated.out);
+      assert.deepEqual(saved(), keys);
     });
 
     it("treats an empty ZITADEL_DEPLOYMENT as local", () => {
