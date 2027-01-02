@@ -8,6 +8,8 @@ import {
   makeCustomAccent,
   hexToHsl,
   hslToHex,
+  contrastRatio,
+  readableLightness,
   ACCENT_COLORS,
 } from "./theme.js";
 
@@ -112,6 +114,44 @@ describe("theme module", () => {
 
       expect(mockStorage.getItem("ow_accent")).toBe("custom");
       expect(mockStorage.getItem("ow_accent_custom")).toBe("#00ff00");
+    });
+  });
+
+  describe("readable accent shades", () => {
+    const backgrounds = { light: "#ffffff", dark: hslToHex(222, 16, 14) };
+    const onAccent = { light: "#ffffff", dark: hslToHex(225, 25, 9) };
+    // The presets, and custom colours at both ends of the scale.
+    const accents = [
+      ...ACCENT_COLORS,
+      makeCustomAccent("#ffff00"),
+      makeCustomAccent("#00008b"),
+      makeCustomAccent("#808080"),
+    ];
+
+    it.each(["light", "dark"] as const)(
+      "can be read as text, and under text, in the %s theme",
+      (mode) => {
+        for (const { h, s, l } of accents) {
+          const shade = hslToHex(h, s, readableLightness(h, s, l, mode));
+          expect(contrastRatio(shade, backgrounds[mode])).toBeGreaterThan(4.5);
+          expect(contrastRatio(onAccent[mode], shade)).toBeGreaterThan(4.5);
+        }
+      },
+    );
+
+    it("keeps an accent that can be read already", () => {
+      expect(readableLightness(240, 80, 30, "light")).toBe(30);
+    });
+
+    it("gives each theme its own shade", () => {
+      applyAccent(ACCENT_COLORS[0]!);
+      const { style } = document.documentElement;
+      expect(style.getPropertyValue("--accent-primary-light")).toBe(
+        "hsl(175, 70%, 25%)",
+      );
+      expect(style.getPropertyValue("--accent-primary-dark")).toBe(
+        "hsl(175, 70%, 45%)",
+      );
     });
   });
 

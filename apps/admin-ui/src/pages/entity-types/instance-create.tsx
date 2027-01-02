@@ -444,7 +444,9 @@ export function EntityInstanceCreate(): React.ReactElement {
                         ? "var(--accent-primary)"
                         : "var(--bg-primary)",
                     color:
-                      assignMode === "user" ? "#fff" : "var(--text-primary)",
+                      assignMode === "user"
+                        ? "var(--on-accent)"
+                        : "var(--text-primary)",
                   }}
                 >
                   {t("entityTypes.assignModeUser", { defaultValue: "User" })}
@@ -464,7 +466,9 @@ export function EntityInstanceCreate(): React.ReactElement {
                         ? "var(--accent-primary)"
                         : "var(--bg-primary)",
                     color:
-                      assignMode === "team" ? "#fff" : "var(--text-primary)",
+                      assignMode === "team"
+                        ? "var(--on-accent)"
+                        : "var(--text-primary)",
                   }}
                 >
                   {t("entityTypes.assignModeTeam", { defaultValue: "Team" })}

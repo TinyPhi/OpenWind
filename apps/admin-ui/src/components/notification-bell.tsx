@@ -190,7 +190,7 @@ export function NotificationBell(): React.ReactElement {
               padding: "0 3px",
               borderRadius: "8px",
               background: "var(--danger)",
-              color: "#fff",
+              color: "var(--on-accent)",
               fontSize: "10px",
               fontWeight: 700,
               display: "flex",

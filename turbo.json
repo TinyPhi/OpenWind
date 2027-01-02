@@ -51,6 +51,8 @@
         "src/**",
         "tests/**",
         "vitest.config.*",
+        "vite.config.*",
+        "index.html",
         "$TURBO_ROOT$/scripts/lib/test-redis*.ts",
         "$TURBO_ROOT$/modules/*/seed/**",
         "$TURBO_ROOT$/docker/observability/**",

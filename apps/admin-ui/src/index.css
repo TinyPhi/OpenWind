@@ -9,15 +9,15 @@
   --font-sans: "Inter", "Noto Sans", "Noto Sans Bengali", "Noto Sans Devanagari", "Noto Sans Kannada", "Noto Sans Tamil", "Noto Sans Telugu", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-heading: "Outfit", var(--font-sans);
 
-  /* Accent color — overridden at runtime by theme.ts applyAccent() (default: teal) */
-  --accent-primary: hsl(175, 70%, 44%);
-  --accent-secondary: hsl(197, 70%, 38%);
-  --accent-gradient: linear-gradient(135deg, var(--accent-primary) 0%, var(--accent-secondary) 100%);
-  --accent-hover: hsl(175, 80%, 52%);
+  /* Accent color, a readable shade for each theme — overridden at runtime by theme.ts applyAccent() (default: teal) */
+  --accent-primary-dark: hsl(175, 70%, 45%);
+  --accent-secondary-dark: hsl(197, 70%, 60%);
+  --accent-hover-dark: hsl(175, 80%, 53%);
+  --accent-primary-light: hsl(175, 70%, 25%);
+  --accent-secondary-light: hsl(197, 70%, 32%);
+  --accent-hover-light: hsl(175, 80%, 19%);
 
-  --danger: hsl(350, 80%, 60%);
   --success: hsl(150, 75%, 45%);
-  --warning: hsl(40, 90%, 55%);
 
   /* CircleActionButton (components/action-icons.tsx); same in both themes */
   --action-grey-bg: hsl(222, 10%, 42%);
@@ -48,7 +48,16 @@
 
   --text-primary: hsl(0, 0%, 94%);
   --text-secondary: hsl(222, 10%, 74%);
-  --text-muted: hsl(222, 8%, 56%);
+  --text-muted: hsl(222, 8%, 64%);
+
+  --accent-primary: var(--accent-primary-dark);
+  --accent-secondary: var(--accent-secondary-dark);
+  --accent-hover: var(--accent-hover-dark);
+  --accent-gradient: linear-gradient(135deg, var(--accent-primary) 0%, var(--accent-secondary) 100%);
+  /* Text and icons on the accent or the danger colour */
+  --on-accent: hsl(225, 25%, 9%);
+  --danger: hsl(350, 80%, 76%);
+  --warning: hsl(35, 90%, 54%);
 
   --border-color: hsla(222, 12%, 40%, 0.35);
   --border-focus: hsla(250, 84%, 66%, 0.4);
@@ -84,7 +93,15 @@
 
   --text-primary: hsl(225, 25%, 10%);
   --text-secondary: hsl(225, 12%, 38%);
-  --text-muted: hsl(225, 10%, 54%);
+  --text-muted: hsl(225, 10%, 43%);
+
+  --accent-primary: var(--accent-primary-light);
+  --accent-secondary: var(--accent-secondary-light);
+  --accent-hover: var(--accent-hover-light);
+  --accent-gradient: linear-gradient(135deg, var(--accent-primary) 0%, var(--accent-secondary) 100%);
+  --on-accent: #fff;
+  --danger: hsl(350, 80%, 41%);
+  --warning: hsl(35, 90%, 28%);
 
   --border-color: hsla(225, 15%, 70%, 0.6);
   --border-focus: hsla(250, 84%, 60%, 0.35);
@@ -129,6 +146,24 @@ button, input, select, textarea {
   border: none;
   outline: none;
 }
+
+/* The rule above removes the browser's own focus ring, so keyboard users need this one (WCAG 2.4.7). The text colour
+   stands out in both themes with any accent colour. */
+button:focus-visible,
+[role="link"]:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
+}
+
+.ticket-table-open {
+  max-width: 100%;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ticket-table-open:focus-visible { outline-offset: -2px; }
 
 /* Utility Layouts */
 .flex { display: flex; }
@@ -331,7 +366,7 @@ h1, h2, h3, h4, h5, h6 {
 
 .menu-item.active {
   background-color: var(--accent-primary);
-  color: #fff;
+  color: var(--on-accent);
   border-left-color: var(--accent-primary);
 }
 
@@ -675,7 +710,7 @@ button.menu-item.sidebar-logout {
   height: 34px;
   border-radius: 8px;
   background: var(--accent-gradient);
-  color: #fff;
+  color: var(--on-accent);
   font-family: var(--font-heading);
   font-size: 17px;
   font-weight: 800;
@@ -863,7 +898,7 @@ button.menu-item.sidebar-logout {
   height: 60px;
   border-radius: var(--radius-md);
   background: var(--accent-gradient);
-  color: #fff;
+  color: var(--on-accent);
   font-family: var(--font-heading);
   font-size: 28px;
   font-weight: 800;
@@ -904,7 +939,7 @@ button.menu-item.sidebar-logout {
   width: 100%;
   background: var(--accent-gradient);
   background-size: 200% 200%;
-  color: #fff;
+  color: var(--on-accent);
   border: none;
   border-radius: var(--radius-sm);
   padding: 13px 20px;
@@ -937,8 +972,8 @@ button.menu-item.sidebar-logout {
   display: inline-block;
   width: 16px;
   height: 16px;
-  border: 2px solid rgba(255,255,255,.35);
-  border-top-color: #fff;
+  border: 2px solid color-mix(in srgb, var(--on-accent) 35%, transparent);
+  border-top-color: var(--on-accent);
   border-radius: 50%;
   animation: spin .7s linear infinite;
 }
@@ -1358,7 +1393,7 @@ button.menu-item.sidebar-logout {
   justify-content: center;
   font-weight: 800;
   font-size: 20px;
-  color: white;
+  color: var(--on-accent);
   flex-shrink: 0;
 }
 
@@ -1457,7 +1492,7 @@ button.menu-item.sidebar-logout {
   justify-content: center;
   font-size: 13px;
   font-weight: 700;
-  color: white;
+  color: var(--on-accent);
   flex-shrink: 0;
 }
 
@@ -2320,7 +2355,7 @@ button.menu-item.sidebar-logout {
   min-width: 40px;
   border-radius: var(--radius-md);
   background: var(--accent-gradient);
-  color: #fff;
+  color: var(--on-accent);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
 }
 
@@ -2592,7 +2627,7 @@ button.menu-item.sidebar-logout {
 }
 .settings-toggle input:checked + .settings-toggle-track::before {
   transform: translateX(18px);
-  background: #fff;
+  background: var(--on-accent);
 }
 .settings-toggle input:disabled + .settings-toggle-track {
   opacity: .5;
@@ -2620,7 +2655,7 @@ button.menu-item.sidebar-logout {
   min-width: 44px;
   border-radius: var(--radius-md);
   background: var(--accent-gradient);
-  color: #fff;
+  color: var(--on-accent);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
 }
 
@@ -2683,7 +2718,7 @@ button.menu-item.sidebar-logout {
   min-width: 24px;
   border-radius: 50%;
   background: var(--accent-gradient);
-  color: #fff;
+  color: var(--on-accent);
   font-size: 12px;
   font-weight: 700;
 }
@@ -3963,7 +3998,7 @@ select.form-input {
 
 .asgn-avatar {
   width: 22px; height: 22px; border-radius: 50%;
-  background: var(--accent-primary); color: #fff;
+  background: var(--accent-primary); color: var(--on-accent);
   font-size: 10px; font-weight: 700;
   display: flex; align-items: center; justify-content: center; flex-shrink: 0;
 }
@@ -4208,7 +4243,7 @@ select.form-input {
 }
 .rcd-tab-action-icon-btn:hover {
   background: var(--accent-primary);
-  color: #fff;
+  color: var(--on-accent);
 }
 
 /* Composer docked at bottom of activity card */
@@ -4303,7 +4338,7 @@ select.form-input {
 .portal-page-title { font-size: 22px; font-weight: 700; color: var(--text); letter-spacing: -.3px; margin-bottom: 4px; }
 .portal-page-subtitle { font-size: 14px; color: var(--text-2); }
 .portal-page-header { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 24px; gap: 16px; flex-wrap: wrap; }
-.portal-btn-primary { display: inline-flex; align-items: center; gap: 6px; padding: 8px 18px; border-radius: var(--radius-sm); font-size: 13.5px; font-weight: 500; background: var(--accent); color: #fff; border: none; cursor: pointer; transition: background .15s; text-decoration: none; }
+.portal-btn-primary { display: inline-flex; align-items: center; gap: 6px; padding: 8px 18px; border-radius: var(--radius-sm); font-size: 13.5px; font-weight: 500; background: var(--accent); color: var(--on-accent); border: none; cursor: pointer; transition: background .15s; text-decoration: none; }
 .portal-btn-primary:hover { background: var(--accent-hover); }
 .portal-btn-primary:disabled { opacity: .55; cursor: not-allowed; }
 .portal-btn-secondary { display: inline-flex; align-items: center; gap: 6px; padding: 7px 16px; border-radius: var(--radius-sm); font-size: 13.5px; font-weight: 500; background: var(--surface-2); color: var(--text-2); border: 1px solid var(--border); cursor: pointer; transition: background .15s, color .15s; text-decoration: none; }
@@ -4447,7 +4482,7 @@ select.form-input {
 .portal-field-value { font-size: 13.5px; color: var(--text); }
 .portal-transitions { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
 .portal-transition-btn { padding: 7px 16px; border-radius: var(--radius-sm); font-size: 13px; font-weight: 500; background: var(--surface); border: 1px solid var(--border); color: var(--text); transition: background .1s, border-color .1s, color .1s; }
-.portal-transition-btn:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); color: #fff; }
+.portal-transition-btn:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .portal-transition-btn:disabled { opacity: .55; cursor: not-allowed; }
 .portal-history { display: flex; flex-direction: column; padding: 4px 0; }
 .portal-history-item { display: flex; gap: 12px; padding: 12px 18px; }

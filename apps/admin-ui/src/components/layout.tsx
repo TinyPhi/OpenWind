@@ -424,7 +424,7 @@ function InitialsAvatar({
         height: `${size}px`,
         borderRadius: "50%",
         background: "var(--accent-primary, #00aa55)",
-        color: "#ffffff",
+        color: "var(--on-accent)",
         display: "inline-flex",
         alignItems: "center",
         justifyContent: "center",
@@ -579,7 +579,8 @@ export function Layout({
               maxWidth: "180px",
             }}
             onClick={() => setProfileOpen((o) => !o)}
-            aria-label={t("layout.openProfile")}
+            // Not aria-label: that would hide the visible name from voice control (WCAG 2.5.3).
+            title={t("layout.openProfile")}
           >
             <InitialsAvatar
               name={name}

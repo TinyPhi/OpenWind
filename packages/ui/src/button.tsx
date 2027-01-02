@@ -53,7 +53,7 @@ const variantStyle: Record<ButtonVariant, React.CSSProperties> = {
   primary: {
     border: "none",
     background: TOKENS.accentGradient,
-    color: "white",
+    color: TOKENS.onAccent,
     boxShadow: "0 2px 8px hsla(250, 84%, 66%, 0.2)",
   },
   secondary: {

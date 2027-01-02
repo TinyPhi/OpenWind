@@ -294,7 +294,8 @@ export function AutomationWizard(): React.ReactElement {
                     : done
                       ? "var(--accent-primary)"
                       : "var(--bg-secondary)",
-                  color: active || done ? "#fff" : "var(--text-muted)",
+                  color:
+                    active || done ? "var(--on-accent)" : "var(--text-muted)",
                   border: `2px solid ${active || done ? "var(--accent-primary)" : "var(--border-color)"}`,
                   transition: "all 0.2s",
                   position: "relative",
