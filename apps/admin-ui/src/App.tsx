@@ -20,13 +20,13 @@ import { RequirePlatformAdmin } from "./components/require-platform-admin.js";
 import { RejectPlatformAdmin } from "./components/reject-platform-admin.js";
 import { RequirePlatformAdminMfa } from "./components/require-platform-admin-mfa.js";
 import { AccessGate } from "./components/access-gate.js";
-import { AccessDenied } from "./pages/access-denied.js";
 import { ACCESS_DENIED_PATH } from "./lib/session-expiry.js";
 import { saveReturnPath } from "./lib/return-path.js";
 import { WhatsAppConsentGate } from "./components/whatsapp-consent-gate.js";
 import {
   Login,
   AuthCallback,
+  AccessDenied,
   PlatformAdminLogin,
   PlatformAdminMfa,
   PlatformAdminDashboard,

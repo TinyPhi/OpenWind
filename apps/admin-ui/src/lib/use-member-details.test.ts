@@ -24,4 +24,12 @@ describe("useMemberDetailsVisible", () => {
     await waitFor(() => expect(fetchWithAuth).toHaveBeenCalled());
     expect(result.current).toBe(true);
   });
+
+  it("skips the fetch when enabled is false", () => {
+    const { result } = renderHook(() =>
+      useMemberDetailsVisible({ enabled: false }),
+    );
+    expect(fetchWithAuth).not.toHaveBeenCalled();
+    expect(result.current).toBe(true);
+  });
 });

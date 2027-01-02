@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import "../i18n.js";
 import {
   render,
@@ -31,6 +31,7 @@ vi.mock("../entity-type-context.js", () => ({
   toTypeSlug: (name: string) => name.toLowerCase(),
 }));
 
+const { clearUsersCache } = await import("../lib/use-users.js");
 const { ThirdPartyAccessLogsPage } =
   await import("./third-party-access-logs.js");
 
@@ -43,6 +44,10 @@ function renderPage(): ReturnType<typeof render> {
 }
 
 describe("ThirdPartyAccessLogsPage", () => {
+  beforeEach(() => {
+    clearUsersCache();
+  });
+
   afterEach(() => {
     cleanup();
     mockFetchWithAuth.mockReset();

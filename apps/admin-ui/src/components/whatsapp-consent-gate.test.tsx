@@ -7,11 +7,26 @@ import {
   cleanup,
 } from "@testing-library/react";
 import type { WhatsAppPreference } from "../lib/whatsapp-preference.js";
+import type * as WhatsAppConsentDialogModule from "./whatsapp-consent-dialog.js";
+import type { WhatsAppConsentDialogProps } from "./whatsapp-consent-dialog.js";
 import {
   restoreEnglish,
   untranslated,
   switchToBracketedLanguage,
 } from "./whatsapp-test-fixtures.js";
+
+let shouldThrowDialog = false;
+vi.mock("./whatsapp-consent-dialog.js", async () => {
+  const actual = await vi.importActual<typeof WhatsAppConsentDialogModule>(
+    "./whatsapp-consent-dialog.js",
+  );
+  return {
+    WhatsAppConsentDialog: (props: WhatsAppConsentDialogProps) => {
+      if (shouldThrowDialog) throw new Error("Chunk load failed");
+      return <actual.WhatsAppConsentDialog {...props} />;
+    },
+  };
+});
 
 const mockFetchWithAuth =
   vi.fn<(url: string, options?: RequestInit) => Promise<unknown>>();
@@ -71,6 +86,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  shouldThrowDialog = false;
   cleanup();
   mockFetchWithAuth.mockReset();
 });
@@ -271,5 +287,41 @@ describe("WhatsAppConsentGate in another language (#1412)", () => {
     expect(
       await screen.findByText("[Could not save. Please try again.]"),
     ).toBeTruthy();
+  });
+});
+
+describe("WhatsAppConsentGate resilience", () => {
+  it("fails open without unmounting children when WhatsAppConsentDialog throws", async () => {
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    shouldThrowDialog = true;
+    renderGate();
+
+    expect(await screen.findByText("OpenWind app")).toBeTruthy();
+    await waitFor(() => expect(mockFetchWithAuth).toHaveBeenCalled());
+    expect(screen.getByText("OpenWind app")).toBeTruthy();
+    expect(screen.queryByText("Communication consent")).toBeNull();
+    consoleError.mockRestore();
+  });
+
+  it("ignores late preference responses after unmount", async () => {
+    let resolvePref!: (v: { data: WhatsAppPreference }) => void;
+    mockFetchWithAuth.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolvePref = resolve as typeof resolvePref;
+      }),
+    );
+
+    const { unmount } = render(
+      <WhatsAppConsentGate>
+        <p>OpenWind app</p>
+      </WhatsAppConsentGate>,
+    );
+    unmount();
+
+    resolvePref({ data: pref });
+    await Promise.resolve();
+    expect(screen.queryByText("Communication consent")).toBeNull();
   });
 });

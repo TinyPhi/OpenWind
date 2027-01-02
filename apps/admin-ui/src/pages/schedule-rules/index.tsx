@@ -30,6 +30,11 @@ import {
 } from "../../components/action-icons.js";
 import { fetchWithAuth, API_URL } from "../../lib/api.js";
 import { fetchAllPages } from "../../lib/fetch-all-pages.js";
+import {
+  fetchUsersShared,
+  toUserOption,
+  type UserOption,
+} from "../../lib/use-users.js";
 import { showAlert } from "../../components/global-alert-dialog.js";
 import { useOutsideClick } from "../../hooks/use-outside-click.js";
 
@@ -365,11 +370,6 @@ interface WorkflowOption {
   name: string;
 }
 
-interface UserOption {
-  userId: string;
-  displayName: string;
-}
-
 interface TeamOption {
   id: string;
   name: string;
@@ -427,13 +427,13 @@ export function ScheduleRulesPage(): React.ReactElement {
     Promise.all([
       fetchAllPages<ScheduleRule>("/admin/schedule-rules"),
       fetchWithAuth(`${API_URL}/workflows`),
-      fetchWithAuth(`${API_URL}/users`),
+      fetchUsersShared(),
       fetchAllPages<TeamOption>("/admin/teams"),
     ])
-      .then(([allRules, workflowsRes, usersRes, allTeams]) => {
+      .then(([allRules, workflowsRes, usersList, allTeams]) => {
         setRules(allRules);
         setWorkflows((workflowsRes as { data?: WorkflowOption[] }).data ?? []);
-        setUsers((usersRes as { data?: UserOption[] }).data ?? []);
+        setUsers(usersList.map(toUserOption));
         setTeams(allTeams);
       })
       .catch(() => showAlert(t("scheduleRules.failedToLoad")))

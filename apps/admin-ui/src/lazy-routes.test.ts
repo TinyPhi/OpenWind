@@ -17,6 +17,11 @@ const ROUTE_MANIFEST: readonly RouteManifestEntry[] = [
     namedExport: "AuthCallback",
   },
   {
+    exportName: "AccessDenied",
+    modulePath: "./pages/access-denied.js",
+    namedExport: "AccessDenied",
+  },
+  {
     exportName: "Dashboard",
     modulePath: "./pages/dashboard.js",
     namedExport: "Dashboard",
@@ -199,9 +204,9 @@ const ROUTE_MANIFEST: readonly RouteManifestEntry[] = [
 ];
 
 describe("lazy-routes completeness and integrity", () => {
-  it("exports exactly 32 lazy route components", () => {
-    expect(ROUTE_MANIFEST.length).toBe(36);
-    expect(Object.keys(LazyRoutes).length).toBe(36);
+  it("exports exactly 37 lazy route components", () => {
+    expect(ROUTE_MANIFEST.length).toBe(37);
+    expect(Object.keys(LazyRoutes).length).toBe(37);
   });
 
   for (const entry of ROUTE_MANIFEST) {

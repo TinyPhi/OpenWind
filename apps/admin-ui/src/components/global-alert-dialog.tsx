@@ -1,16 +1,13 @@
 import type React from "react";
-import { useEffect, useState, useCallback } from "react";
-import i18next from "i18next";
-import { useTranslation } from "react-i18next";
 import {
-  AlertDialog,
-  AlertDialogContent,
-  AlertDialogTitle,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogAction,
-  AlertDialogCancel,
-} from "@platform/ui";
+  Component,
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useState,
+} from "react";
+import i18next from "i18next";
 
 /**
  * Replaces native alert()/confirm() (#201) with the shared AlertDialog
@@ -23,14 +20,20 @@ import {
  * directly.
  */
 
-type AlertDialogEventDetail = {
+const GlobalAlertDialogView = lazy(() =>
+  import("./global-alert-dialog-view.js").then((m) => ({
+    default: m.GlobalAlertDialogView,
+  })),
+);
+
+export type AlertDialogEventDetail = {
   kind: "alert" | "confirm";
   title: string;
   message: string;
   resolve: (confirmed: boolean) => void;
 };
 
-interface AlertRequest extends AlertDialogEventDetail {
+export interface AlertRequest extends AlertDialogEventDetail {
   id: number;
 }
 
@@ -64,8 +67,36 @@ export function showConfirm(message: string, title?: string): Promise<boolean> {
   });
 }
 
+interface AlertErrorBoundaryProps {
+  onError: () => void;
+  children: React.ReactNode;
+}
+
+interface AlertErrorBoundaryState {
+  hasError: boolean;
+}
+
+class AlertErrorBoundary extends Component<
+  AlertErrorBoundaryProps,
+  AlertErrorBoundaryState
+> {
+  state: AlertErrorBoundaryState = { hasError: false };
+
+  static getDerivedStateFromError(): AlertErrorBoundaryState {
+    return { hasError: true };
+  }
+
+  componentDidCatch(): void {
+    this.props.onError();
+  }
+
+  render(): React.ReactNode {
+    if (this.state.hasError) return null;
+    return this.props.children;
+  }
+}
+
 export function GlobalAlertDialog(): React.ReactElement | null {
-  const { t } = useTranslation();
   const [queue, setQueue] = useState<AlertRequest[]>([]);
 
   useEffect(() => {
@@ -86,35 +117,39 @@ export function GlobalAlertDialog(): React.ReactElement | null {
     });
   }, []);
 
+  const handleChunkError = useCallback(
+    (req: AlertRequest) => {
+      let confirmed = false;
+      try {
+        const text = req.title ? `${req.title}\n\n${req.message}` : req.message;
+        if (req.kind === "confirm") {
+          confirmed =
+            typeof window.confirm === "function"
+              ? Boolean(window.confirm(text))
+              : false;
+        } else {
+          if (typeof window.alert === "function") window.alert(text);
+          confirmed = true;
+        }
+      } catch {
+        confirmed = false;
+      }
+      dismiss(req.id, confirmed);
+    },
+    [dismiss],
+  );
+
   const current = queue[0];
   if (!current) return null;
 
   return (
-    <AlertDialog
-      open
-      onOpenChange={(open) => {
-        if (!open) dismiss(current.id, false);
-      }}
+    <AlertErrorBoundary
+      key={current.id}
+      onError={() => handleChunkError(current)}
     >
-      <AlertDialogContent>
-        <AlertDialogTitle>{current.title}</AlertDialogTitle>
-        <AlertDialogDescription>{current.message}</AlertDialogDescription>
-        <AlertDialogFooter>
-          {/* No onClick here: Cancel already triggers onOpenChange(false)
-              via Radix, which calls dismiss(...) above - an explicit
-              handler here would double-fire it (dismiss is idempotent-safe
-              since resolve() and the queue filter are both no-ops on a
-              second call, but there's no reason to rely on that). */}
-          {current.kind === "confirm" && (
-            <AlertDialogCancel>{t("globalAlert.cancel")}</AlertDialogCancel>
-          )}
-          <AlertDialogAction onClick={() => dismiss(current.id, true)}>
-            {current.kind === "confirm"
-              ? t("globalAlert.confirm")
-              : t("globalAlert.ok")}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+      <Suspense fallback={null}>
+        <GlobalAlertDialogView current={current} onDismiss={dismiss} />
+      </Suspense>
+    </AlertErrorBoundary>
   );
 }

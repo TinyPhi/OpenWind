@@ -7,6 +7,11 @@ export const Login = lazy(() =>
 export const AuthCallback = lazy(() =>
   import("./pages/callback.js").then((m) => ({ default: m.AuthCallback })),
 );
+export const AccessDenied = lazy(() =>
+  import("./pages/access-denied.js").then((m) => ({
+    default: m.AccessDenied,
+  })),
+);
 export const Dashboard = lazy(() =>
   import("./pages/dashboard.js").then((m) => ({ default: m.Dashboard })),
 );

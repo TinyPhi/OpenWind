@@ -110,6 +110,7 @@ function useHistoryBlocker(when: boolean): {
   };
 }
 import { fetchWithAuth, API_URL } from "../../lib/api.js";
+import { fetchUsersShared, toUserOption } from "../../lib/use-users.js";
 import {
   roleNoticeFromSave,
   type RoleNotice,
@@ -1704,9 +1705,9 @@ export function WorkflowDetail(): React.ReactElement {
   }, []);
 
   useEffect(() => {
-    fetchWithAuth(`${API_URL}/users`)
-      .then((res) => {
-        setOrgUsers((res as { data?: UserOption[] }).data ?? []);
+    fetchUsersShared()
+      .then((usersList) => {
+        setOrgUsers(usersList.map(toUserOption));
       })
       .catch(() => {
         /* users list unavailable — picker stays empty */

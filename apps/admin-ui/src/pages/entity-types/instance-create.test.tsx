@@ -31,6 +31,7 @@ vi.mock("../../entity-type-context.js", () => ({
   toTypeSlug: (name: string) => name,
 }));
 
+const { clearUsersCache } = await import("../../lib/use-users.js");
 const { EntityInstanceCreate } = await import("./instance-create.js");
 
 const TEST_USER = {
@@ -115,6 +116,7 @@ async function fillMandatoryFields(): Promise<void> {
 describe("EntityInstanceCreate — Mandate/Other tabs", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clearUsersCache();
   });
 
   afterEach(() => {
@@ -171,6 +173,7 @@ describe("EntityInstanceCreate — Mandate/Other tabs", () => {
 describe("EntityInstanceCreate — mandatory assignedTo/dueDate/remark", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clearUsersCache();
   });
 
   afterEach(() => {
@@ -267,6 +270,7 @@ describe("EntityInstanceCreate — mandatory assignedTo/dueDate/remark", () => {
 describe("EntityInstanceCreate — team_id excluded from Other tab", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clearUsersCache();
   });
 
   afterEach(() => {
@@ -304,6 +308,7 @@ describe("EntityInstanceCreate — team_id excluded from Other tab", () => {
 describe("EntityInstanceCreate — User/Team assign-mode toggle", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clearUsersCache();
   });
 
   afterEach(() => {

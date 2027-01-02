@@ -20,6 +20,7 @@ import { showAlert } from "../components/global-alert-dialog.js";
 import { showToast, type ToastTone } from "../components/toast.js";
 import { rolesFromProfile } from "../lib/identity-claims.js";
 import { useMemberDetailsVisible } from "../lib/use-member-details.js";
+import { clearUsersCache } from "../lib/use-users.js";
 
 function getRolesFromProfile(
   profile: Record<string, unknown> | undefined,
@@ -278,6 +279,7 @@ export function UsersPage(): React.ReactElement {
         `${API_URL}/users/${encodeURIComponent(user.userId)}`,
         { method: "DELETE" },
       )) as { superset?: { status?: string; message?: string } } | undefined;
+      clearUsersCache();
       setUsers((all) => all.filter((u) => u.userId !== user.userId));
       const superset = supersetToast(res?.superset);
       showToast({

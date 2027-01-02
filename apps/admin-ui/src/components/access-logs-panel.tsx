@@ -19,12 +19,8 @@ import {
 } from "../lib/third-party-access-logs-client.js";
 import { relativeTime } from "../lib/format.js";
 import { fetchWithAuth, API_URL } from "../lib/api.js";
+import { fetchUsersShared } from "../lib/use-users.js";
 import { useEntityTypes, toTypeSlug } from "../entity-type-context.js";
-
-interface OrgUser {
-  userId: string;
-  displayName: string;
-}
 
 export interface AccessLogsPanelProps {
   /**
@@ -54,10 +50,13 @@ export function AccessLogsPanel({
   // table reads as a human name instead of a raw numeric id.
   const [usersById, setUsersById] = useState<Map<string, string>>(new Map());
   useEffect(() => {
-    fetchWithAuth(`${API_URL}/users`)
-      .then((res) => {
-        const users = (res as { data?: OrgUser[] }).data ?? [];
-        setUsersById(new Map(users.map((u) => [u.userId, u.displayName])));
+    fetchUsersShared()
+      .then((users) => {
+        setUsersById(
+          new Map(
+            users.map((u) => [u.userId, u.displayName ?? u.email ?? u.userId]),
+          ),
+        );
       })
       .catch(() => undefined);
   }, []);
