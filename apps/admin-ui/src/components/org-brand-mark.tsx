@@ -50,7 +50,7 @@ export function OrgBrandMark({
         height: `${size}px`,
         borderRadius: "6px",
         background: "var(--accent-primary, #00aa55)",
-        color: "#ffffff",
+        color: "var(--on-accent)",
         display: "inline-flex",
         alignItems: "center",
         justifyContent: "center",

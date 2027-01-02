@@ -807,7 +807,7 @@ export const connectorCredentials = pgTable(
  * outlive the catalog row if the connector is later removed.
  *
  * `deliveryId` is the idempotency identifier sent as the outbound request's
- * X-OpenWind-Delivery-Id header (mirrors svix-id) — stable across every retry
+ * webhook-id header (Standard Webhooks) — stable across every retry
  * of the same logical delivery, so multiple rows here can share one value
  * (one row per attemptNumber).
  */

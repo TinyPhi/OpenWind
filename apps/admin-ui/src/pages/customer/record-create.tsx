@@ -8,6 +8,7 @@ import { FieldInput } from "../../components/field-input.js";
 import { useEntityTypes } from "../../entity-type-context.js";
 import { useFileUpload } from "../../hooks/use-file-upload.js";
 import { useOutsideClick } from "../../hooks/use-outside-click.js";
+import { closeListProps } from "../../lib/close-list-props.js";
 import { initials, singularize } from "../../lib/format.js";
 import {
   AttachmentUploadZone,
@@ -40,10 +41,12 @@ function UnassignedRow({
 }): React.ReactElement {
   const { t } = useTranslation();
   return (
-    <div
+    <button
+      type="button"
       onClick={onSelect}
       className="user-picker-unassign-btn"
       style={{
+        width: "100%",
         display: "flex",
         alignItems: "center",
         gap: "10px",
@@ -55,7 +58,7 @@ function UnassignedRow({
       }}
     >
       {t("recordCreate.unassigned")}
-    </div>
+    </button>
   );
 }
 
@@ -69,10 +72,13 @@ function UserOptionRow({
   onSelect: () => void;
 }): React.ReactElement {
   return (
-    <div
+    <button
+      type="button"
       onClick={onSelect}
       className={`user-picker-option-row${isSelected ? " is-selected" : ""}`}
       style={{
+        width: "100%",
+        textAlign: "left",
         display: "flex",
         alignItems: "center",
         gap: "10px",
@@ -86,7 +92,7 @@ function UserOptionRow({
           height: "30px",
           borderRadius: "50%",
           background: "var(--accent-primary)",
-          color: "#fff",
+          color: "var(--on-accent)",
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
@@ -140,7 +146,7 @@ function UserOptionRow({
           />
         </svg>
       )}
-    </div>
+    </button>
   );
 }
 
@@ -158,6 +164,7 @@ function UserPicker({
   const [query, setQuery] = useState("");
   const ref = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   const selected = users.find((u) => u.userId === value) ?? null;
 
@@ -172,13 +179,11 @@ function UserPicker({
       })
     : users;
 
-  useOutsideClick(
-    ref,
-    useCallback(() => {
-      setOpen(false);
-      setQuery("");
-    }, []),
-  );
+  const close = useCallback(() => {
+    setOpen(false);
+    setQuery("");
+  }, []);
+  useOutsideClick(ref, close);
 
   function handleOpen(): void {
     setOpen(true);
@@ -187,13 +192,19 @@ function UserPicker({
 
   function handleSelect(userId: string): void {
     onChange(userId);
-    setOpen(false);
-    setQuery("");
+    close();
+    // The chosen row disappears; without this the keyboard position is lost with it.
+    triggerRef.current?.focus();
   }
 
   return (
-    <div ref={ref} style={{ position: "relative" }}>
+    <div
+      ref={ref}
+      style={{ position: "relative" }}
+      {...closeListProps(open, close, triggerRef)}
+    >
       <button
+        ref={triggerRef}
         type="button"
         onClick={handleOpen}
         style={{
@@ -228,7 +239,7 @@ function UserPicker({
                 height: "28px",
                 borderRadius: "50%",
                 background: "var(--accent-primary)",
-                color: "#fff",
+                color: "var(--on-accent)",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
@@ -375,16 +386,20 @@ function TeamPicker({
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const selected = teams.find((team) => team.id === value) ?? null;
 
-  useOutsideClick(
-    ref,
-    useCallback(() => setOpen(false), []),
-  );
+  const close = useCallback(() => setOpen(false), []);
+  useOutsideClick(ref, close);
 
   return (
-    <div ref={ref} style={{ position: "relative" }}>
+    <div
+      ref={ref}
+      style={{ position: "relative" }}
+      {...closeListProps(open, close, triggerRef)}
+    >
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => setOpen((v) => !v)}
         style={{
@@ -434,13 +449,18 @@ function TeamPicker({
             </div>
           ) : (
             teams.map((team) => (
-              <div
+              <button
                 key={team.id}
+                type="button"
                 onClick={() => {
                   onChange(team.id);
                   setOpen(false);
+                  triggerRef.current?.focus();
                 }}
                 style={{
+                  display: "block",
+                  width: "100%",
+                  textAlign: "left",
                   padding: "9px 12px",
                   cursor: "pointer",
                   fontSize: "13px",
@@ -448,7 +468,7 @@ function TeamPicker({
                 }}
               >
                 {team.name}
-              </div>
+              </button>
             ))
           )}
         </div>
@@ -783,10 +803,11 @@ export function CustomerRecordCreate(): React.ReactElement {
         {error && <div className="portal-alert-error">{error}</div>}
         {workflows.length > 0 && (
           <div className="portal-field-group">
-            <label className="portal-field-label">
+            <label className="portal-field-label" htmlFor="ticket-workflow">
               {t("recordCreate.workflow")}
             </label>
             <select
+              id="ticket-workflow"
               className="portal-input"
               value={workflowId}
               onChange={(e) => updateFormField("workflowId", e.target.value)}
@@ -917,7 +938,9 @@ export function CustomerRecordCreate(): React.ReactElement {
                         ? "var(--accent-primary)"
                         : "var(--bg-primary)",
                     color:
-                      assignMode === "user" ? "#fff" : "var(--text-primary)",
+                      assignMode === "user"
+                        ? "var(--on-accent)"
+                        : "var(--text-primary)",
                   }}
                 >
                   {t("recordCreate.assignUser")}
@@ -937,7 +960,9 @@ export function CustomerRecordCreate(): React.ReactElement {
                         ? "var(--accent-primary)"
                         : "var(--bg-primary)",
                     color:
-                      assignMode === "team" ? "#fff" : "var(--text-primary)",
+                      assignMode === "team"
+                        ? "var(--on-accent)"
+                        : "var(--text-primary)",
                   }}
                 >
                   {t("recordCreate.assignTeam")}
@@ -958,11 +983,12 @@ export function CustomerRecordCreate(): React.ReactElement {
               )}
             </div>
             <div className="portal-field-group" style={{ margin: 0 }}>
-              <label className="portal-field-label">
+              <label className="portal-field-label" htmlFor="ticket-due-date">
                 {t("recordCreate.dueDate")}
                 <span className="portal-required">*</span>
               </label>
               <input
+                id="ticket-due-date"
                 type="datetime-local"
                 className="portal-input"
                 value={dueDate}
@@ -983,11 +1009,12 @@ export function CustomerRecordCreate(): React.ReactElement {
               className="portal-field-group"
               style={{ margin: 0, gridColumn: "1 / -1" }}
             >
-              <label className="portal-field-label">
+              <label className="portal-field-label" htmlFor="ticket-remark">
                 {t("recordCreate.remark")}
                 <span className="portal-required">*</span>
               </label>
               <textarea
+                id="ticket-remark"
                 className="portal-input"
                 rows={3}
                 maxLength={4000}

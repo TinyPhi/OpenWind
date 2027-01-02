@@ -812,4 +812,34 @@ describe("per-user erasure anonymizes rather than deletes (#688)", () => {
     expect(personRow?.email).toBe(REDACTED);
     expect(personRow?.resolvedUserId).toBe(REDACTED);
   });
+
+  it("G-7: workflow_events_metadata_guard refuses non-redaction edits and additions on performedBy keys (42501)", async () => {
+    for (const [eventId, key] of [
+      [matchedSourceUpdateEventId, "performedByUserId"],
+      [matchedSourceUpdateEventId, "performedByName"],
+      [unmatchedSourceUpdateEventId, "performedByEmail"],
+    ] as const) {
+      await expect(
+        withTenantContext(TENANT, (tx) =>
+          tx
+            .update(workflowEvents)
+            .set({
+              metadata: sql`jsonb_set(${workflowEvents.metadata}, ${`{${key}}`}::text[], to_jsonb('tampered'::text))`,
+            })
+            .where(eq(workflowEvents.id, eventId)),
+        ),
+      ).rejects.toThrow();
+
+      await expect(
+        withTenantContext(TENANT, (tx) =>
+          tx
+            .update(workflowEvents)
+            .set({
+              metadata: sql`jsonb_set(${workflowEvents.metadata}, ${`{${key}}`}::text[], to_jsonb(${REDACTED}::text))`,
+            })
+            .where(eq(workflowEvents.id, unmentionedCommentId)),
+        ),
+      ).rejects.toThrow();
+    }
+  });
 });

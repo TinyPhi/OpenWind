@@ -506,7 +506,7 @@ export function KpiTile({
           style={{
             fontSize: "11px",
             fontWeight: 600,
-            color: active ? "rgba(255,255,255,.85)" : "var(--text-muted)",
+            color: active ? "#fff" : "var(--text-muted)",
             textTransform: "uppercase",
             letterSpacing: "0.06em",
             marginBottom: "2px",
@@ -638,7 +638,10 @@ function TicketRow({
           whiteSpace: "nowrap",
         }}
       >
-        {item.title}
+        {/* No handler: its click, also from Enter, reaches the row. */}
+        <button type="button" className="ticket-table-open">
+          {item.title}
+        </button>
       </td>
       <td
         style={{
@@ -667,7 +670,7 @@ function TicketRow({
         style={{
           padding: "9px 4px",
           borderBottom: "1px solid var(--border-color)",
-          color: item.isOverdue ? "hsl(350,80%,60%)" : "hsl(35,90%,50%)",
+          color: item.isOverdue ? "var(--danger)" : "var(--warning)",
           fontWeight: 700,
           textAlign: "right",
           whiteSpace: "nowrap",
@@ -1304,7 +1307,7 @@ export function Dashboard(): React.ReactElement {
               justifyContent: "center",
               fontSize: "18px",
               fontWeight: 800,
-              color: "#fff",
+              color: "var(--on-accent)",
               flexShrink: 0,
             }}
           >
@@ -1315,7 +1318,7 @@ export function Dashboard(): React.ReactElement {
               style={{
                 fontSize: "11px",
                 fontWeight: 700,
-                color: "hsla(0,0%,100%,.8)",
+                color: "var(--on-accent)",
                 textTransform: "uppercase",
                 letterSpacing: "0.08em",
                 marginBottom: "3px",
@@ -1330,7 +1333,7 @@ export function Dashboard(): React.ReactElement {
                 fontSize: "21px",
                 fontWeight: 800,
                 fontFamily: "var(--font-heading)",
-                color: "#fff",
+                color: "var(--on-accent)",
                 margin: 0,
               }}
             >
@@ -1346,11 +1349,11 @@ export function Dashboard(): React.ReactElement {
             gap: "8px",
             padding: "8px 16px",
             borderRadius: "999px",
-            background: "hsla(0,0%,100%,.16)",
+            background: "hsla(0,0%,100%,.1)",
             border: "1px solid hsla(0,0%,100%,.3)",
             fontSize: "13px",
             fontWeight: 700,
-            color: "#fff",
+            color: "var(--on-accent)",
           }}
         >
           <span style={{ fontSize: "15px" }}>
@@ -1423,7 +1426,7 @@ export function Dashboard(): React.ReactElement {
                     fontSize: "13px",
                     fontWeight: 700,
                     cursor: "pointer",
-                    color: isActive ? "#fff" : TOKENS.textSecondary,
+                    color: isActive ? "var(--on-accent)" : TOKENS.textSecondary,
                     transition: "color .2s ease",
                   }}
                 >
@@ -1923,7 +1926,7 @@ export function Dashboard(): React.ReactElement {
                         padding: "2px 8px",
                         borderRadius: "20px",
                         background: "hsla(35,90%,50%,.12)",
-                        color: "hsl(35,90%,50%)",
+                        color: "var(--warning)",
                         border: "1px solid hsla(35,90%,50%,.25)",
                       }}
                     >

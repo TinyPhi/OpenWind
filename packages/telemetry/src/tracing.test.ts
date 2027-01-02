@@ -5,6 +5,7 @@ import {
   getTracer,
   withSpan,
   sanitizeSpanErrorMessage,
+  spanErrorMessage,
   SpanStatusCode,
 } from "./tracing.js";
 
@@ -62,7 +63,66 @@ describe("sanitizeSpanErrorMessage", () => {
   });
 });
 
+/** The shape drizzle-orm throws: the wrapper's message holds the SQL and the bound values. */
+function queryError(value: string, cause: Error): Error {
+  return new Error(
+    `Failed query: select 1 from teams where name = $1\nparams: ${value}`,
+    { cause },
+  );
+}
+
+describe("spanErrorMessage", () => {
+  it("uses the innermost error, so a wrapped query error gives up neither SQL nor values", () => {
+    const wrapped = new Error("resolve failed", {
+      cause: queryError("Asha Rao", new Error("connection refused")),
+    });
+    expect(spanErrorMessage(wrapped)).toBe("connection refused");
+  });
+
+  it("keeps and masks the message of an error without a cause", () => {
+    expect(spanErrorMessage(new Error("No route for bob@example.com"))).toMatch(
+      /^No route for (?!bob@example\.com)/,
+    );
+    expect(spanErrorMessage("plain text")).toBe("plain text");
+  });
+
+  it("falls back to the error's name when the message is empty", () => {
+    expect(spanErrorMessage(new AggregateError([]))).toBe("AggregateError");
+  });
+
+  it("ignores a cause that is not an error, and stops on a circular cause", () => {
+    expect(
+      spanErrorMessage(new Error("outer", { cause: { detail: "x" } })),
+    ).toBe("outer");
+    const loop = new Error("loop");
+    loop.cause = loop;
+    expect(spanErrorMessage(loop)).toBe("loop");
+  });
+
+  it("masks a phone number that crosses the length limit before cutting", () => {
+    const text = spanErrorMessage(
+      new Error(`${"x".repeat(191)} +919876543210`),
+    );
+    expect(text).toHaveLength(200);
+    expect(text).not.toMatch(/\d/);
+  });
+});
+
 describe("withSpan", () => {
+  it("keeps the query and its values off the span, and rethrows the original error", async () => {
+    const err = queryError("Asha Rao", new Error("connection refused"));
+
+    await expect(
+      withSpan(getTracer("test-tracer"), "db.op", {}, () =>
+        Promise.reject(err),
+      ),
+    ).rejects.toBe(err);
+
+    const [span] = tracingHandle.exporter.getFinishedSpans();
+    expect(span?.status.code).toBe(SpanStatusCode.ERROR);
+    expect(span?.status.message).toBe("connection refused");
+  });
+
   it("records parent/child spans and scrubs error status messages", async () => {
     const tracer = getTracer("test-tracer");
 

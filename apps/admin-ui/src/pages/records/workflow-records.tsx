@@ -11,6 +11,7 @@ import {
 import { filterTransitionsByRoles } from "../../lib/transition-roles.js";
 import { needsRecordPage } from "../../lib/next-steps.js";
 import { fetchWithAuth, API_URL } from "../../lib/api.js";
+import { cardLinkProps } from "../../lib/card-link-props.js";
 import { fetchUsersShared, type TenantUser } from "../../lib/use-users.js";
 import { useEntityTypes, toTypeSlug } from "../../entity-type-context.js";
 import { userManager } from "../../authProvider.js";
@@ -292,7 +293,9 @@ function ChildTicketCard({
   return (
     <div
       className="kb-card kb-card--child"
-      onClick={() => void navigate(`/records/${typeSlug}/${ticket.id}`)}
+      {...cardLinkProps(
+        () => void navigate(`/records/${typeSlug}/${ticket.id}`),
+      )}
       style={
         ticket.severity
           ? { borderLeft: `3px solid ${SEVERITY_COLOR[ticket.severity]}` }
@@ -393,7 +396,9 @@ function RecordCard({
         _activeDragId = null;
         divRef.current?.classList.remove("kb-card--ghost");
       }}
-      onClick={() => void navigate(`/records/${typeSlug}/${record.id}`)}
+      {...cardLinkProps(
+        () => void navigate(`/records/${typeSlug}/${record.id}`),
+      )}
       style={
         record.severity
           ? { borderLeft: `3px solid ${SEVERITY_COLOR[record.severity]}` }
@@ -2242,12 +2247,12 @@ export function WorkflowRecords(): React.ReactElement {
         .kb-circ-btn:hover { background: var(--bg-tertiary); color: var(--text-primary); }
         .kb-circ-btn-open { border-color: var(--accent-primary); color: var(--accent-primary); background: hsla(250,84%,60%,.08); }
         .kb-circ-btn-active { border-color: var(--accent-primary); color: var(--accent-primary); }
-        .kb-circ-btn-primary { background: var(--accent-primary); border-color: var(--accent-primary); color: #fff; }
-        .kb-circ-btn-primary:hover { opacity: .88; background: var(--accent-primary); color: #fff; }
+        .kb-circ-btn-primary { background: var(--accent-primary); border-color: var(--accent-primary); color: var(--on-accent); }
+        .kb-circ-btn-primary:hover { opacity: .88; background: var(--accent-primary); color: var(--on-accent); }
         .kb-circ-badge {
           position: absolute; top: -3px; right: -3px;
           width: 14px; height: 14px; border-radius: 50%;
-          background: var(--accent-primary); color: #fff;
+          background: var(--accent-primary); color: var(--on-accent);
           font-size: 8px; font-weight: 700; line-height: 1;
           display: flex; align-items: center; justify-content: center;
           border: 1.5px solid var(--bg-primary);
@@ -2269,7 +2274,7 @@ export function WorkflowRecords(): React.ReactElement {
           display: inline-flex; align-items: center; gap: 6px;
           font-size: 13px; font-weight: 500; padding: 7px 14px;
           border-radius: var(--radius-sm);
-          background: var(--accent-primary); color: #fff;
+          background: var(--accent-primary); color: var(--on-accent);
           text-decoration: none;
           transition: opacity var(--transition-fast), transform var(--transition-fast);
           white-space: nowrap;
@@ -2359,7 +2364,7 @@ export function WorkflowRecords(): React.ReactElement {
         }
         .kb-col-empty {
           font-size: 12px; color: var(--text-muted);
-          text-align: center; padding: 28px 0; opacity: .6;
+          text-align: center; padding: 28px 0;
         }
 
         .kb-drop-zone {
@@ -2422,7 +2427,7 @@ export function WorkflowRecords(): React.ReactElement {
         }
         .kb-subtask-avatar {
           width: 18px; height: 18px; border-radius: 50%;
-          background: var(--accent-primary); color: #fff;
+          background: var(--accent-primary); color: var(--on-accent);
           font-size: 10px; font-weight: 600;
           display: flex; align-items: center; justify-content: center;
           flex-shrink: 0;
@@ -2508,16 +2513,16 @@ export function WorkflowRecords(): React.ReactElement {
           border-top: 1px solid var(--border-subtle);
           pointer-events: none;
         }
-        .kb-card-id   { font-size:10px; font-family:monospace; color:var(--text-muted); opacity:.7; }
-        .kb-card-time { font-size:10px; color:var(--text-muted); opacity:.7; }
+        .kb-card-id   { font-size:10px; font-family:monospace; color:var(--text-muted); }
+        .kb-card-time { font-size:10px; color:var(--text-muted); }
         .kb-card-assignee {
           display: flex; align-items: center; gap: 5px;
-          font-size: 10px; color: var(--text-muted); opacity: .8;
+          font-size: 10px; color: var(--text-muted);
           overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 120px;
         }
         .kb-card-avatar {
           width: 16px; height: 16px; border-radius: 50%; flex-shrink: 0;
-          background: var(--accent-primary); color: #fff;
+          background: var(--accent-primary); color: var(--on-accent);
           display: flex; align-items: center; justify-content: center;
           font-size: 9px; font-weight: 600;
         }
@@ -2617,7 +2622,7 @@ export function WorkflowRecords(): React.ReactElement {
         .kb-filter-section-count {
           display: inline-flex; align-items: center; justify-content: center;
           min-width: 15px; height: 15px; padding: 0 3px;
-          border-radius: 999px; background: var(--accent-primary); color: #fff;
+          border-radius: 999px; background: var(--accent-primary); color: var(--on-accent);
           font-size: 10px; font-weight: 700; text-transform: none; letter-spacing: 0;
         }
         .kb-filter-chevron { color: var(--text-muted); flex-shrink: 0; transition: transform .12s; }
@@ -2761,7 +2766,7 @@ export function WorkflowRecords(): React.ReactElement {
         }
         .tm-btn-cancel:hover { background: var(--bg-tertiary); color: var(--text-primary); }
         .tm-btn-confirm {
-          background: var(--accent-primary); color: #fff;
+          background: var(--accent-primary); color: var(--on-accent);
           border: none; font-size: 13px; font-weight: 500;
           padding: 7px 18px; border-radius: var(--radius-sm); cursor: pointer;
           transition: opacity var(--transition-fast);

@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { PlatformAdminAuthContext } from "@platform/auth";
 import { sessionHandler } from "./session.js";
+import { versionHandler } from "./version.js";
 import { mfaRequestHandler, mfaVerifyHandler, mfaEndHandler } from "./mfa.js";
 import {
   createSandboxHandler,
@@ -24,6 +25,7 @@ const router = new Hono<{
 }>();
 
 router.get("/session", ...sessionHandler);
+router.get("/version", ...versionHandler);
 router.post("/mfa/request", ...mfaRequestHandler);
 router.post("/mfa/verify", ...mfaVerifyHandler);
 router.post("/mfa/end", ...mfaEndHandler);

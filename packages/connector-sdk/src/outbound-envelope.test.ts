@@ -5,14 +5,15 @@
 
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
+import { Webhook } from "standardwebhooks";
 import {
   OUTBOUND_ENVELOPE_VERSION,
-  OUTBOUND_SIGNATURE_HEADER,
-  OUTBOUND_DELIVERY_ID_HEADER,
   buildOutboundEnvelope,
   signOutboundPayload,
   buildSignatureHeaderValue,
-  signOutboundRequest,
+  buildEventSubscriptionEnvelope,
+  generateWebhookSecret,
+  signWebhookRequest,
   verifyOutboundSignature,
   validateActionOutput,
 } from "./outbound-envelope.js";
@@ -92,14 +93,6 @@ describe("signOutboundPayload / verifyOutboundSignature", () => {
   it("buildSignatureHeaderValue matches the documented t=...,v1=... format", () => {
     expect(buildSignatureHeaderValue(1000, "abcd")).toBe("t=1000,v1=abcd");
   });
-
-  it("signOutboundRequest attaches both required headers, signature bound to the deliveryId", () => {
-    const headers = signOutboundRequest("secret", "body", "delivery-123", 1000);
-    expect(headers[OUTBOUND_SIGNATURE_HEADER]).toBe(
-      `t=1000,v1=${signOutboundPayload("secret", "delivery-123", 1000, "body")}`,
-    );
-    expect(headers[OUTBOUND_DELIVERY_ID_HEADER]).toBe("delivery-123");
-  });
 });
 
 describe("validateActionOutput", () => {
@@ -168,16 +161,8 @@ describe("validateActionOutput", () => {
   });
 });
 
-describe("signEventSubscriptionRequest & buildEventSubscriptionEnvelope", () => {
-  it("builds an envelope with subscriptionId and signs with one or two secrets (24h rotation)", async () => {
-    const {
-      buildEventSubscriptionEnvelope,
-      signEventSubscriptionRequest,
-      verifyOutboundSignature,
-      OUTBOUND_SIGNATURE_HEADER,
-      OUTBOUND_DELIVERY_ID_HEADER,
-    } = await import("./outbound-envelope.js");
-
+describe("buildEventSubscriptionEnvelope", () => {
+  it("builds an envelope with subscriptionId", () => {
     const env = buildEventSubscriptionEnvelope({
       deliveryId: "del-1",
       eventType: "subscription.test",
@@ -188,25 +173,86 @@ describe("signEventSubscriptionRequest & buildEventSubscriptionEnvelope", () => 
     });
     expect(env.subscriptionId).toBe("sub-1");
     expect(env.version).toBe(1);
+  });
+});
 
-    const rawBody = JSON.stringify(env);
-    const headers = signEventSubscriptionRequest(
-      ["new-secret", "old-secret"],
-      rawBody,
-      "del-1",
-      1735603200,
+describe("signWebhookRequest (Standard Webhooks, #1740)", () => {
+  const body = JSON.stringify({ name: "Zoë", amount: 5 });
+
+  it("is accepted by the published library", () => {
+    const secret = generateWebhookSecret();
+    const headers = signWebhookRequest([secret], body, "del-1");
+
+    expect(Object.keys(headers).sort()).toEqual([
+      "webhook-id",
+      "webhook-signature",
+      "webhook-timestamp",
+    ]);
+    expect(new Webhook(secret).verify(body, headers)).toEqual(JSON.parse(body));
+  });
+
+  it("matches the library's own signature for a fixed secret, id and time", () => {
+    const secret = `whsec_${Buffer.alloc(32, 7).toString("base64")}`;
+    const headers = signWebhookRequest([secret], body, "del-1", 1_735_603_200);
+
+    expect(headers["webhook-signature"]).toBe(
+      new Webhook(secret).sign("del-1", new Date(1_735_603_200_000), body),
     );
-    expect(headers[OUTBOUND_DELIVERY_ID_HEADER]).toBe("del-1");
-    const sigHeader = headers[OUTBOUND_SIGNATURE_HEADER];
-    expect(sigHeader).toMatch(/^t=1735603200,v1=[0-9a-f]+,v1=[0-9a-f]+$/);
-    const parts = sigHeader!.split(",");
-    const sig1 = parts[1]!.slice(3);
-    const sig2 = parts[2]!.slice(3);
-    expect(
-      verifyOutboundSignature("new-secret", "del-1", rawBody, 1735603200, sig1),
-    ).toBe(true);
-    expect(
-      verifyOutboundSignature("old-secret", "del-1", rawBody, 1735603200, sig2),
-    ).toBe(true);
+    expect(headers["webhook-timestamp"]).toBe("1735603200");
+  });
+
+  it("is rejected by the library when the body, id, time or secret differs", () => {
+    const secret = generateWebhookSecret();
+    const headers = signWebhookRequest([secret], body, "del-1");
+    const webhook = new Webhook(secret);
+    const later = String(Number(headers["webhook-timestamp"]) + 1);
+
+    expect(() => webhook.verify(`${body} `, headers)).toThrow();
+    expect(() =>
+      webhook.verify(body, { ...headers, "webhook-id": "del-2" }),
+    ).toThrow();
+    expect(() =>
+      webhook.verify(body, { ...headers, "webhook-timestamp": later }),
+    ).toThrow();
+    expect(() =>
+      new Webhook(generateWebhookSecret()).verify(body, headers),
+    ).toThrow();
+  });
+
+  it("verifies with either secret during a rotation", () => {
+    const current = generateWebhookSecret();
+    const previous = generateWebhookSecret();
+    const headers = signWebhookRequest([current, previous], body, "del-1");
+
+    expect(headers["webhook-signature"]!.split(" ")).toHaveLength(2);
+    expect(() => new Webhook(current).verify(body, headers)).not.toThrow();
+    expect(() => new Webhook(previous).verify(body, headers)).not.toThrow();
+  });
+
+  it("accepts a secret without the prefix, as the library does", () => {
+    const secret = Buffer.alloc(24, 9).toString("base64");
+    const headers = signWebhookRequest([secret], body, "del-1");
+    expect(() => new Webhook(secret).verify(body, headers)).not.toThrow();
+  });
+
+  it.each([
+    ["empty", ""],
+    ["only the prefix", "whsec_"],
+    ["not base64", "whsec_my-very-secret-value-that-is-long-enough!"],
+    ["too short", `whsec_${Buffer.alloc(23, 1).toString("base64")}`],
+    ["too long", `whsec_${Buffer.alloc(65, 1).toString("base64")}`],
+  ])("refuses a secret that is %s, without repeating it", (_what, secret) => {
+    let message = "";
+    try {
+      signWebhookRequest([secret], body, "del-1");
+    } catch (err) {
+      message = err instanceof Error ? err.message : String(err);
+    }
+    expect(message).toMatch(/signing secret must be base64/);
+    if (secret.length > "whsec_".length) expect(message).not.toContain(secret);
+  });
+
+  it("refuses to sign without a secret", () => {
+    expect(() => signWebhookRequest([], body, "del-1")).toThrow(/At least one/);
   });
 });

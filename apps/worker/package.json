@@ -47,6 +47,7 @@
   "devDependencies": {
     "@platform/tsconfig": "workspace:*",
     "@types/node": "^25.7.0",
+    "standardwebhooks": "1.4.2",
     "tsx": "^4.23.16",
     "typescript": "^5.5.0",
     "vitest": "^4.1.12"

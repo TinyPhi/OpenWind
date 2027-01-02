@@ -20,4 +20,9 @@ RUN pnpm exec turbo run build --filter=@platform/admin-ui^...
 EXPOSE 3001
 
 # Source is mounted as a volume at runtime — Vite watches for changes and HMRs
+# After every other layer, so a new version does not rebuild them. Set by docker-compose.prod.yml (#1737).
+ARG OPENWIND_VERSION=unversioned
+ARG OPENWIND_COMMIT=unknown
+ENV OPENWIND_VERSION=${OPENWIND_VERSION} OPENWIND_COMMIT=${OPENWIND_COMMIT}
+LABEL org.opencontainers.image.version=${OPENWIND_VERSION} org.opencontainers.image.revision=${OPENWIND_COMMIT}
 CMD ["pnpm", "--filter", "@platform/admin-ui", "dev", "--host"]

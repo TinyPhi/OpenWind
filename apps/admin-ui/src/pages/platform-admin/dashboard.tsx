@@ -20,6 +20,11 @@ interface PlatformAdminSession {
   email: string;
 }
 
+interface PlatformRelease {
+  version: string;
+  commit: string;
+}
+
 /**
  * T17 (docs/specs/multi-org-sandbox.md) -- the platform-admin dashboard: sandboxes only
  * (regular tenants never appear, R2), create/reset/delete/change-trial (R6a), and the T16
@@ -31,6 +36,7 @@ export function PlatformAdminDashboard(): React.ReactElement {
   const [session, setSession] = React.useState<PlatformAdminSession | null>(
     null,
   );
+  const [release, setRelease] = React.useState<PlatformRelease | null>(null);
   const [sandboxes, setSandboxes] = React.useState<SandboxView[] | null>(null);
   const [loadError, setLoadError] = React.useState<string | null>(null);
   const [truncated, setTruncated] = React.useState(false);
@@ -88,6 +94,16 @@ export function PlatformAdminDashboard(): React.ReactElement {
         // Non-fatal -- the dashboard is still usable without the identity banner;
         // RequirePlatformAdminMfa already confirmed the session is valid to get here.
       });
+    fetchWithAuth(`${API_URL}/platform-admin/version`)
+      .then((res) => {
+        if (cancelled) return;
+        // fetchWithAuth returns unknown; { data: PlatformRelease } is the
+        // platform-admin/version contract.
+        setRelease((res as { data: PlatformRelease }).data);
+      })
+      .catch(() => {
+        // Non-fatal -- the version line is left out.
+      });
     refresh();
     return () => {
       cancelled = true;
@@ -140,6 +156,14 @@ export function PlatformAdminDashboard(): React.ReactElement {
               {t("platformAdmin.signedInAs", {
                 name: session.displayName,
                 email: session.email,
+              })}
+            </p>
+          )}
+          {release?.version && (
+            <p className="pa-muted" style={{ margin: "4px 0 0" }}>
+              {t("platformAdmin.runningVersion", {
+                version: release.version,
+                commit: release.commit.slice(0, 8),
               })}
             </p>
           )}
