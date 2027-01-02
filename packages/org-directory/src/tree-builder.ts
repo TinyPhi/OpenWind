@@ -34,6 +34,7 @@ export interface ResolvedEmployee {
   /** Lowercased, trimmed; empty string when unset (R6). */
   department: string;
   email: string;
+  emailVerified: boolean;
 }
 
 export interface OrgTreeBuildResult {
@@ -120,6 +121,7 @@ export function buildOrgTree(
     title: record.title,
     department: normalizeDepartment(record.department),
     email: record.email,
+    emailVerified: record.emailVerified === true,
   }));
 
   const removedUserIds = prior

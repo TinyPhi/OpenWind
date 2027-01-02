@@ -40,6 +40,8 @@ BEGIN
 
   INSERT INTO api_keys (tenant_id, name, key_hash, created_by) VALUES (t, 'k', 'hash-' || t, u) RETURNING id INTO key;
   INSERT INTO registered_services (tenant_id, name, contact_email, status, created_by) VALUES (t, 'seed-service', 'ops@example.invalid', 'active', u);
+  INSERT INTO unmatched_people (tenant_id, email, kind, work_item_id, resolved_at, resolved_user_id, resolved_by)
+    VALUES (t, 'unmatched@example.invalid', 'assignee', inst, now(), u, u);
   INSERT INTO idempotency_keys (tenant_id, api_key_id, acting_person_id, idempotency_key, content_hash, response_status, response_body, expires_at)
     VALUES (t, key, u, 'idem', 'c', 200, '{}', now() + interval '1 day');
   INSERT INTO connector_credentials (tenant_id, connector_id, disabled_by) VALUES (t, conn, u);

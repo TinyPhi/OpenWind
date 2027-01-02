@@ -53,8 +53,14 @@ export const OUTBOUND_DATA_CATEGORIES: Readonly<
   },
   free_text_note: {
     id: "free_text_note",
-    description: "A note written back to a source tool",
-    sentIn: ["work_item.transitioned", "connector.write_back"],
+    description:
+      "A note or free-text field written back to a source tool or sent via an outbound webhook/connector",
+    sentIn: [
+      "work_item.transitioned",
+      "connector.write_back",
+      "automation.webhook",
+      "connector.outbound",
+    ],
     defaultPurpose: "Syncing work-item notes back to the source system",
     dataSubjects:
       "The tenant's users; may include anyone the text names (customers, vendors, other third parties)",
@@ -84,6 +90,12 @@ export const OUTBOUND_PAYLOAD_FIELD_CATEGORIES: Readonly<
     evidenceReference: "evidence_reference",
   },
   "connector.write_back": {
+    note: "free_text_note",
+  },
+  "automation.webhook": {
+    note: "free_text_note",
+  },
+  "connector.outbound": {
     note: "free_text_note",
   },
 };

@@ -16,6 +16,7 @@ export interface OrgNode {
   /** Lowercased at sync time (see §R6); empty string when unset. */
   department: string;
   email: string;
+  emailVerified?: boolean;
   isRoot: boolean;
 }
 
@@ -32,6 +33,7 @@ export interface OrgSourceRecord {
   name: string;
   title: string;
   email: string;
+  emailVerified?: boolean;
 }
 
 export interface OrgSourceImporter {
