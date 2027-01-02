@@ -18,7 +18,9 @@ let mockServices: Array<Record<string, unknown>> = [];
 let mockTenant: Record<string, unknown> | null = { status: "active" };
 let mockUser: Record<string, unknown> | null = { email: "alice@example.com" };
 let mockSeqValue = 1;
+let mockWorkflowEvent: Record<string, unknown> | null = null;
 const insertedDeliveries: Array<Record<string, unknown>> = [];
+const insertedDeadLetters: Array<Record<string, unknown>> = [];
 let conflictOnInsert = false;
 
 vi.mock("@platform/db", async () => {
@@ -37,6 +39,7 @@ const makeTx = () => ({
       registeredServices,
       tenants,
       tenantUsers,
+      workflowEvents,
     } = require("@platform/db") as Record<string, unknown>;
     const makeChain = (table: unknown): Record<string, unknown> => ({
       from: (t: unknown) => makeChain(t),
@@ -50,6 +53,9 @@ const makeTx = () => ({
         }
         if (table === tenantUsers) {
           return Promise.resolve(mockUser ? [mockUser] : []);
+        }
+        if (table === workflowEvents) {
+          return Promise.resolve(mockWorkflowEvent ? [mockWorkflowEvent] : []);
         }
         return Promise.resolve([]);
       },
@@ -65,8 +71,16 @@ const makeTx = () => ({
     });
     return makeChain(null);
   },
-  insert: () => ({
+  insert: (table: unknown) => ({
     values: (vals: Record<string, unknown>) => {
+      const { deadLetterEvents } = require("@platform/db") as Record<
+        string,
+        unknown
+      >;
+      if (table === deadLetterEvents) {
+        insertedDeadLetters.push(vals);
+        return Promise.resolve([]);
+      }
       if (!conflictOnInsert) {
         insertedDeliveries.push(vals);
       }
@@ -103,8 +117,10 @@ describe("event-subscription-fanout", () => {
     vi.clearAllMocks();
     mockEnv.EVENT_SUBSCRIPTIONS_ENABLED = true;
     mockSeqValue = 1;
+    mockWorkflowEvent = null;
     conflictOnInsert = false;
     insertedDeliveries.length = 0;
+    insertedDeadLetters.length = 0;
     mockTenant = { status: "active" };
     mockUser = { email: "alice@example.com" };
     mockServices = [];
@@ -272,5 +288,85 @@ describe("event-subscription-fanout", () => {
     });
     expect(invalidTransJobs).toEqual([]);
     expect(insertedDeliveries).toHaveLength(0);
+    expect(insertedDeadLetters).toHaveLength(1);
+    expect(insertedDeadLetters[0]?.["originalEventId"]).toBe(OUTBOX_ID);
+  });
+
+  it("handles entity.unassigned for A->B reassignment vs A->nobody unassignment (M-2)", async () => {
+    mockWorkItem!["assignedTo"] = "user-b";
+    const reassigned = await fanOutOutboxEvent(makeTx() as never, {
+      id: OUTBOX_ID,
+      tenantId: TENANT_ID,
+      eventType: "entity.unassigned",
+      payload: { instanceId: ITEM_ID, previousAssigneeId: "user-a" },
+      createdAt: new Date("2027-01-01T10:00:00.000Z"),
+    });
+    expect(reassigned).toEqual([]);
+    expect(insertedDeliveries).toHaveLength(0);
+
+    mockWorkItem!["assignedTo"] = null;
+    const unassigned = await fanOutOutboxEvent(makeTx() as never, {
+      id: OUTBOX_ID,
+      tenantId: TENANT_ID,
+      eventType: "entity.unassigned",
+      payload: { instanceId: ITEM_ID, previousAssigneeId: "user-a" },
+      createdAt: new Date("2027-01-01T10:00:00.000Z"),
+    });
+    expect(unassigned).toHaveLength(1);
+    const data = insertedDeliveries[0]?.["data"] as Record<string, unknown>;
+    expect(data["event"]).toEqual({ assignee: null });
+    expect(insertedDeliveries[0]?.["subjectUserIds"]).toEqual([]);
+  });
+
+  it("reads transition comment from workflow_events and SLA dueAt from payload (M-4)", async () => {
+    mockSubs = [
+      {
+        id: "sub-all",
+        registeredServiceId: null,
+        eventTypes: ["work_item.transitioned", "work_item.sla_breached"],
+        workflowIds: null,
+        status: "active",
+      },
+    ];
+    mockWorkflowEvent = {
+      comment: "Waiting on customer Alice",
+      actorId: "user-author",
+    };
+    const transJobs = await fanOutOutboxEvent(makeTx() as never, {
+      id: OUTBOX_ID,
+      tenantId: TENANT_ID,
+      eventType: "workflow.transitioned",
+      payload: {
+        instanceId: ITEM_ID,
+        fromState: "open",
+        toState: "waiting",
+        workflowEventId: "wf-ev-1",
+      },
+      createdAt: new Date("2027-01-01T10:00:00.000Z"),
+    });
+    expect(transJobs).toHaveLength(1);
+    expect(
+      (insertedDeliveries[0]?.["data"] as { event: { comment: string } }).event
+        .comment,
+    ).toBe("Waiting on customer Alice");
+    expect(insertedDeliveries[0]?.["subjectUserIds"]).toEqual(["user-author"]);
+
+    const slaDue = "2027-01-01T12:00:00.000Z";
+    const slaJobs = await fanOutOutboxEvent(makeTx() as never, {
+      id: OUTBOX_ID,
+      tenantId: TENANT_ID,
+      eventType: "workflow.sla_breached",
+      payload: {
+        instanceId: ITEM_ID,
+        dueAt: slaDue,
+        breachedAt: "2027-01-01T12:05:00.000Z",
+      },
+      createdAt: new Date("2027-01-01T12:05:00.000Z"),
+    });
+    expect(slaJobs).toHaveLength(1);
+    expect(
+      (insertedDeliveries[1]?.["data"] as { event: { dueAt: string } }).event
+        .dueAt,
+    ).toBe(slaDue);
   });
 });

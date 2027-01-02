@@ -10,12 +10,14 @@ import { randomUUID } from "node:crypto";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   type DbOrTx,
+  deadLetterEvents,
   entityInstances,
   eventSubscriptionDeliveries,
   eventSubscriptions,
   registeredServices,
   tenantUsers,
   tenants,
+  workflowEvents,
 } from "@platform/db";
 import {
   validateEventSubscriptionData,
@@ -34,6 +36,7 @@ export interface EventSubscriptionJobData {
 export const OUTBOX_TO_PUBLIC_EVENT_TYPE: Readonly<Record<string, string>> = {
   "entity.created": "work_item.created",
   "entity.assigned": "work_item.assigned",
+  "entity.unassigned": "work_item.assigned",
   "workflow.transitioned": "work_item.transitioned",
   "workflow.sla_breached": "work_item.sla_breached",
 };
@@ -91,6 +94,7 @@ function isServiceReachable(
 async function buildEventPayload(
   tx: DbOrTx,
   tenantId: string,
+  outboxEventType: string,
   publicEventType: string,
   rawPayload: Record<string, unknown>,
   workItem: {
@@ -114,6 +118,9 @@ async function buildEventPayload(
       return { event, subjectUserIds: [] };
     }
     case "work_item.assigned": {
+      if (outboxEventType === "entity.unassigned") {
+        return { event: { assignee: null }, subjectUserIds: [] };
+      }
       const assigneeId =
         typeof rawPayload["assigneeId"] === "string"
           ? rawPayload["assigneeId"]
@@ -152,11 +159,43 @@ async function buildEventPayload(
             ? rawPayload["toState"]
             : workItem.currentState,
       };
-      if (
+      let comment: string | null | undefined =
         typeof rawPayload["comment"] === "string" ||
         rawPayload["comment"] === null
+          ? (rawPayload["comment"] as string | null)
+          : undefined;
+      let commentActorId: string | null =
+        typeof rawPayload["actorId"] === "string"
+          ? rawPayload["actorId"]
+          : null;
+
+      if (
+        comment === undefined &&
+        typeof rawPayload["workflowEventId"] === "string"
       ) {
-        event["comment"] = rawPayload["comment"];
+        const [wfEvent] = await tx
+          .select({
+            comment: workflowEvents.comment,
+            actorId: workflowEvents.actorId,
+          })
+          .from(workflowEvents)
+          .where(
+            and(
+              eq(workflowEvents.tenantId, tenantId),
+              eq(workflowEvents.id, rawPayload["workflowEventId"]),
+            ),
+          )
+          .limit(1);
+        if (wfEvent) {
+          comment = wfEvent.comment;
+          if (!commentActorId && wfEvent.actorId) {
+            commentActorId = wfEvent.actorId;
+          }
+        }
+      }
+
+      if (comment !== undefined) {
+        event["comment"] = comment;
       }
       if (
         typeof rawPayload["decidedOnVersion"] === "string" ||
@@ -164,13 +203,21 @@ async function buildEventPayload(
       ) {
         event["decidedOnVersion"] = rawPayload["decidedOnVersion"];
       }
-      return { event, subjectUserIds: [] };
+      const subjectUserIds =
+        typeof comment === "string" && comment.length > 0 && commentActorId
+          ? [commentActorId]
+          : [];
+      return { event, subjectUserIds };
     }
     case "work_item.sla_breached": {
       const dueAt =
-        typeof rawPayload["breachedAt"] === "string"
-          ? rawPayload["breachedAt"]
-          : (workItem.dueDate ?? occurredAt).toISOString();
+        typeof rawPayload["dueAt"] === "string"
+          ? rawPayload["dueAt"]
+          : workItem.dueDate
+            ? workItem.dueDate.toISOString()
+            : typeof rawPayload["breachedAt"] === "string"
+              ? rawPayload["breachedAt"]
+              : occurredAt.toISOString();
       return {
         event: { dueAt },
         subjectUserIds: [],
@@ -233,6 +280,14 @@ export async function fanOutOutboxEvent(
 
   // R4: An event for an entity with no workflow (or deleted/missing) is not published.
   if (!workItem?.workflowId) {
+    return [];
+  }
+  // M-2: Reassignment (A -> B) emits both entity.assigned and entity.unassigned;
+  // only publish assignee: null when the item actually has no current assignee.
+  if (
+    outboxRow.eventType === "entity.unassigned" &&
+    workItem.assignedTo !== null
+  ) {
     return [];
   }
   const workflowId = workItem.workflowId;
@@ -334,6 +389,7 @@ export async function fanOutOutboxEvent(
   const { event, subjectUserIds } = await buildEventPayload(
     tx,
     outboxRow.tenantId,
+    outboxRow.eventType,
     publicEventType,
     rawPayload,
     workItem,
@@ -376,6 +432,15 @@ export async function fanOutOutboxEvent(
       },
       "event-subscription fan-out: refusing invalid contract envelope",
     );
+    await tx.insert(deadLetterEvents).values({
+      tenantId: outboxRow.tenantId,
+      originalEventId: outboxRow.id,
+      eventType: outboxRow.eventType,
+      payload: rawPayload,
+      ruleId: null,
+      error: `Event subscription envelope validation failed: ${validation.reason}`,
+      attemptCount: 1,
+    });
     return [];
   }
 

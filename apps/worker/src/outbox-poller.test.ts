@@ -42,6 +42,12 @@ vi.mock("@platform/db", () => ({
     subscriptionsFannedOutAt: "subscriptionsFannedOutAt",
   },
   tenants: { id: "id", status: "status" },
+  deadLetterEvents: { id: "id" },
+  eventSubscriptionAttempts: {
+    id: "id",
+    tenantId: "tenantId",
+    deliveryRowId: "deliveryRowId",
+  },
   eventSubscriptionDeliveries: {
     id: "id",
     subscriptionId: "subscriptionId",
@@ -63,9 +69,11 @@ vi.mock("drizzle-orm", () => ({
     { join: (parts: unknown[]) => parts },
   ),
   and: vi.fn((...args: unknown[]) => args),
+  asc: vi.fn((col: unknown) => col),
   eq: vi.fn((a: unknown, b: unknown) => [a, b]),
   lt: vi.fn((a: unknown, b: unknown) => [a, b]),
   ne: vi.fn((a: unknown, b: unknown) => [a, b]),
+  notExists: vi.fn((subq: unknown) => subq),
   inArray: vi.fn((col: unknown, vals: unknown) => ({ col, vals })),
 }));
 
@@ -257,6 +265,9 @@ describe("outbox poller tick", () => {
           select: () => ({
             from: () => ({
               where: () => ({
+                orderBy: () => ({
+                  limit: () => Promise.resolve(mockStaleDeliveries),
+                }),
                 limit: () => Promise.resolve(mockStaleDeliveries),
               }),
             }),

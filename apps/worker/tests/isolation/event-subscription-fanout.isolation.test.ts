@@ -15,12 +15,15 @@ import {
   eventSubscriptions,
   eventSubscriptionDeliveries,
   workItemEventSequences,
+  outboxEvents,
   withTenantContext,
 } from "@platform/db";
+import { env } from "@platform/config";
 import {
   fanOutOutboxEvent,
   nextWorkItemEventSequence,
 } from "../../src/event-subscription-fanout.js";
+import { fanOutSubscriptions } from "../../src/outbox-poller.js";
 
 const SUFFIX = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
 
@@ -215,5 +218,57 @@ describe("event subscription fan-out & sequence isolation (#1604 T7)", () => {
         ),
     );
     expect(deliveriesB).toHaveLength(0);
+  });
+
+  it("fanOutSubscriptions() claims outbox_events and marks subscriptionsFannedOutAt in real Postgres", async () => {
+    const prevEnabled = env.EVENT_SUBSCRIPTIONS_ENABLED;
+    (
+      env as { EVENT_SUBSCRIPTIONS_ENABLED: boolean }
+    ).EVENT_SUBSCRIPTIONS_ENABLED = true;
+    const outboxId = randomUUID();
+    try {
+      await withTenantContext(tenantAId, (tx) =>
+        tx.insert(outboxEvents).values({
+          id: outboxId,
+          tenantId: tenantAId,
+          eventType: "entity.created",
+          version: 1,
+          payload: { instanceId: workItemAId },
+        }),
+      );
+
+      await fanOutSubscriptions();
+
+      const [ob] = await withTenantContext(tenantAId, (tx) =>
+        tx
+          .select({ fannedOutAt: outboxEvents.subscriptionsFannedOutAt })
+          .from(outboxEvents)
+          .where(
+            and(
+              eq(outboxEvents.tenantId, tenantAId),
+              eq(outboxEvents.id, outboxId),
+            ),
+          ),
+      );
+      expect(ob?.fannedOutAt).not.toBeNull();
+
+      const deliveries = await withTenantContext(tenantAId, (tx) =>
+        tx
+          .select()
+          .from(eventSubscriptionDeliveries)
+          .where(
+            and(
+              eq(eventSubscriptionDeliveries.tenantId, tenantAId),
+              eq(eventSubscriptionDeliveries.outboxEventId, outboxId),
+            ),
+          ),
+      );
+      expect(deliveries).toHaveLength(1);
+      expect(deliveries[0]?.status).toBe("held");
+    } finally {
+      (
+        env as { EVENT_SUBSCRIPTIONS_ENABLED: boolean }
+      ).EVENT_SUBSCRIPTIONS_ENABLED = prevEnabled;
+    }
   });
 });

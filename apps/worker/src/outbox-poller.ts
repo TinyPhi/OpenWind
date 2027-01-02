@@ -1,6 +1,8 @@
-import { and, eq, inArray, lt, ne, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, lt, ne, notExists, sql } from "drizzle-orm";
 import {
   db,
+  deadLetterEvents,
+  eventSubscriptionAttempts,
   eventSubscriptionDeliveries,
   outboxEvents,
   setOutboxSweeperRole,
@@ -29,10 +31,16 @@ const MAX_FANOUT_ATTEMPTS = 5;
 const MAX_FAILURE_TRACKED_ROWS = 5_000;
 const STALE_QUEUED_AGE_MS = 60_000;
 
+interface FanoutFailureState {
+  attempts: number;
+  nextRetryAt: number;
+}
+
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let activeTick: Promise<void> | null = null;
 let lastStaleSweepAt = 0;
-const fanoutFailures = new Map<string, number>();
+// Per-process retry state (resets on worker restart; multiple replicas count independently).
+const fanoutFailures = new Map<string, FanoutFailureState>();
 
 async function tick(): Promise<void> {
   try {
@@ -138,14 +146,19 @@ async function tick(): Promise<void> {
   }
 }
 
-function recordFanoutFailure(outboxEventId: string): number {
+function recordFanoutFailure(outboxEventId: string): FanoutFailureState {
   if (fanoutFailures.size >= MAX_FAILURE_TRACKED_ROWS) {
     const oldest = fanoutFailures.keys().next().value;
     if (oldest !== undefined) fanoutFailures.delete(oldest);
   }
-  const next = (fanoutFailures.get(outboxEventId) ?? 0) + 1;
-  fanoutFailures.set(outboxEventId, next);
-  return next;
+  const attempts = (fanoutFailures.get(outboxEventId)?.attempts ?? 0) + 1;
+  const backoffMs = Math.min(60_000, 2_000 * 2 ** (attempts - 1));
+  const state: FanoutFailureState = {
+    attempts,
+    nextRetryAt: Date.now() + backoffMs,
+  };
+  fanoutFailures.set(outboxEventId, state);
+  return state;
 }
 
 /**
@@ -182,8 +195,23 @@ export async function sweepStaleQueuedDeliveries(
                 eq(eventSubscriptionDeliveries.tenantId, tenant.id),
                 eq(eventSubscriptionDeliveries.status, "queued"),
                 lt(eventSubscriptionDeliveries.createdAt, cutoff),
+                notExists(
+                  tx
+                    .select({ id: eventSubscriptionAttempts.id })
+                    .from(eventSubscriptionAttempts)
+                    .where(
+                      and(
+                        eq(eventSubscriptionAttempts.tenantId, tenant.id),
+                        eq(
+                          eventSubscriptionAttempts.deliveryRowId,
+                          eventSubscriptionDeliveries.id,
+                        ),
+                      ),
+                    ),
+                ),
               ),
             )
+            .orderBy(asc(eventSubscriptionDeliveries.createdAt))
             .limit(BATCH_SIZE),
         );
 
@@ -246,6 +274,10 @@ export async function fanOutSubscriptions(): Promise<void> {
 
       const doneIds: string[] = [];
       for (const r of rows) {
+        const failureState = fanoutFailures.get(r.id);
+        if (failureState && Date.now() < failureState.nextRetryAt) {
+          continue;
+        }
         const outboxRow: OutboxFanoutRow = {
           id: r.id,
           tenantId: r.tenant_id,
@@ -264,27 +296,54 @@ export async function fanOutSubscriptions(): Promise<void> {
           jobsToEnqueue.push(...jobs);
           doneIds.push(outboxRow.id);
         } catch (err) {
-          const attempts = recordFanoutFailure(outboxRow.id);
+          const { attempts } = recordFanoutFailure(outboxRow.id);
+          const message = spanErrorMessage(err);
           logger.error(
             {
               tenantId: outboxRow.tenantId,
               outboxEventId: outboxRow.id,
               attempts,
-              err: spanErrorMessage(err),
+              err: message,
             },
             "Outbox subscription fan-out failed for row",
           );
           if (attempts >= MAX_FANOUT_ATTEMPTS) {
-            fanoutFailures.delete(outboxRow.id);
-            doneIds.push(outboxRow.id);
-            logger.error(
-              {
-                tenantId: outboxRow.tenantId,
-                outboxEventId: outboxRow.id,
-                attempts,
-              },
-              "Outbox subscription fan-out permanently failed after max attempts; skipping row",
-            );
+            try {
+              await withTenantContext(outboxRow.tenantId, (tenantTx) =>
+                tenantTx.insert(deadLetterEvents).values({
+                  tenantId: outboxRow.tenantId,
+                  originalEventId: outboxRow.id,
+                  eventType: outboxRow.eventType,
+                  payload:
+                    typeof outboxRow.payload === "object" &&
+                    outboxRow.payload !== null
+                      ? outboxRow.payload
+                      : {},
+                  ruleId: null,
+                  error: `Event subscription fan-out failed after ${attempts} attempts: ${message}`,
+                  attemptCount: attempts,
+                }),
+              );
+              fanoutFailures.delete(outboxRow.id);
+              doneIds.push(outboxRow.id);
+              logger.error(
+                {
+                  tenantId: outboxRow.tenantId,
+                  outboxEventId: outboxRow.id,
+                  attempts,
+                },
+                "Outbox subscription fan-out permanently failed after max attempts; dead-lettered row",
+              );
+            } catch (dlqErr) {
+              logger.error(
+                {
+                  tenantId: outboxRow.tenantId,
+                  outboxEventId: outboxRow.id,
+                  err: spanErrorMessage(dlqErr),
+                },
+                "Failed to write dead-letter event for failed fan-out; will retry",
+              );
+            }
           }
         }
       }

@@ -407,6 +407,56 @@ describe("event subscriptions — real Postgres isolation & FK clearing (#1237)"
           }
         ).event.assignee.email,
       ).toBeNull();
+
+      // M-4: erasure also reaches transition comment in held rows
+      const [heldTrans] = await tx
+        .insert(eventSubscriptionDeliveries)
+        .values({
+          tenantId: tenantAId,
+          subscriptionId: subAId,
+          outboxEventId: randomUUID(),
+          deliveryId: randomUUID(),
+          eventType: "work_item.transitioned",
+          workItemId: randomUUID(),
+          sequence: 2,
+          occurredAt: new Date(),
+          data: {
+            contractVersion: 1,
+            sequence: 2,
+            occurredAt: new Date().toISOString(),
+            workItem: {
+              id: randomUUID(),
+              workflowId: randomUUID(),
+              state: "closed",
+              dueDate: null,
+            },
+            source: null,
+            event: {
+              fromState: "open",
+              toState: "closed",
+              comment: "Author note mentioning customer",
+            },
+          },
+          subjectUserIds: [targetUser],
+          status: "held",
+        })
+        .returning({ id: eventSubscriptionDeliveries.id });
+
+      await eraseUserFromTenant(tx, tenantAId, targetUser);
+
+      const [afterTrans] = await tx
+        .select({
+          data: eventSubscriptionDeliveries.data,
+          subjectUserIds: eventSubscriptionDeliveries.subjectUserIds,
+        })
+        .from(eventSubscriptionDeliveries)
+        .where(eq(eventSubscriptionDeliveries.id, heldTrans!.id));
+
+      expect(afterTrans?.subjectUserIds).toEqual([]);
+      expect(
+        (afterTrans?.data as { event: { comment: string | null } }).event
+          .comment,
+      ).toBeNull();
     });
   });
 

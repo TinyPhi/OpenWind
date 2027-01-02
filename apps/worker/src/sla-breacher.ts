@@ -174,6 +174,7 @@ export const slaBreacher = new Worker<SlaJobData>(
         state: stateName,
         slaHours,
         breachedAt: new Date().toISOString(),
+        dueAt: new Date(job.data.fireAt).toISOString(),
       };
 
       await tx.insert(outboxEvents).values({

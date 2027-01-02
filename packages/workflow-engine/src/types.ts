@@ -311,6 +311,8 @@ export interface WorkflowTransitionedEvent {
   // the async worker path and the sync in-process automation path can agree
   // on which transition this is, for exactly-once rule execution (#143).
   transitionEventId?: string;
+  /** ID of the persisted workflow_events row for comment/metadata lookup. */
+  workflowEventId?: string;
   /** Transition outcomes (#1592, R2): declared outcome when the transition ran, if any. */
   outcome?: TransitionOutcome;
 }
@@ -328,6 +330,8 @@ export interface WorkflowSlaBreachedEvent {
   state: string;
   slaHours: number;
   breachedAt: string;
+  /** Scheduled SLA due timestamp (ISO 8601). */
+  dueAt?: string;
 }
 
 // ── The next-steps answer (ADR-033) ───────────────────────────────────────────
