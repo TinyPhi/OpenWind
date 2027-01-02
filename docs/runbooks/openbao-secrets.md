@@ -521,11 +521,14 @@ snapshot as one backup set. See [backup-dr-runbook](../specs/backup-dr-runbook.m
   [local setup](../local-setup.md#backup--disaster-recovery)) and OpenBao (**[ops repo]**: snapshot
   and key custody). Record which snapshot goes with which dump.
 - **Restore order:**
-  1. OpenBao restored and **unsealed** (**[ops repo]**).
-  2. Database restored ([steps](upgrade-and-rollback.md#restore-the-backup)).
-  3. Applications started (`$DC up -d`).
+  1. OpenBao restored and **unsealed** (**[ops repo]**). On a new server the snapshot needs `-force`, and afterwards only
+     the **old** unseal keys work ([details](upgrade-and-rollback.md#before-a-restore-on-a-new-server)).
+  2. Zitadel restored, if it was lost too, with its old master key.
+  3. Database restored ([steps](upgrade-and-rollback.md#restore-the-backup)).
+  4. Applications started (`$DC up -d`).
 - **Test before go-live:** restore both into a non-production target, start the apps, and decrypt
-  one existing credential (for example, run a connector that uses it). Time it.
+  one existing credential (for example, run a connector that uses it). Time it. Done once on a laptop with a throwaway
+  OpenBao on 2027-01-02 ([result](upgrade-and-rollback.md#a-lost-server)); not yet on a server like yours.
 - **Not in either backup:** the role files and the non-secret `.env`. If the server is lost:
   - role files: re-onboard, i.e. issue new secret IDs and rewrite the files
     ([first-time setup](#first-time-setup) step 3);
