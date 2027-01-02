@@ -6,4 +6,4 @@
 
 ### Changed
 
-- **The ticket board and ticket lists no longer sort every ticket for each page.** With 200,000 tickets of one type, loading the board's 500 newest took about 0.6 seconds of API time and now takes about 0.1. Lists with few tickets, and lists filtered by a custom field or limited to one person's tickets, take the same time as before. The order is the same, except that tickets created within the same millisecond now follow their exact creation time.
+- **The ticket board and ticket lists no longer sort every ticket for each page.** With 200,000 tickets of one type, loading the board's 500 newest took about 0.6 seconds of API time and now takes about 0.1. Lists with few tickets, and lists filtered by a custom field or limited to one person's tickets, take the same time as before. Ascending lists filtered by a rare `state` or `assignedTo` concentrated in the newest tickets can walk older index rows first (still low tens of milliseconds at 200,000 tickets). The order is the same, except that tickets created within the same millisecond now follow their exact creation time.

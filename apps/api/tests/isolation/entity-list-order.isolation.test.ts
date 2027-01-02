@@ -275,26 +275,150 @@ describe("listEntities — rows created within one millisecond", () => {
         createdBy: OTHER_USER,
       }),
     );
-    const victimId = oldestFirst[0];
-    expect(victimId).toBeDefined();
-    // Crafted cursor with a far-future fallback timestamp pointing at OWNER's row:
-    // if the subquery were unscoped, it would resolve victimId's 2026 timestamp and return ownRow.
-    const crafted = Buffer.from(
-      JSON.stringify({
-        createdAt: "2099-01-01T00:00:00.000Z",
-        id: victimId,
-      }),
-    ).toString("base64url");
-    const page = await withTenantContext(TENANT, (tx) =>
-      listEntities(tx, TENANT, {
-        entityTypeId: entityType.id,
-        limit: 10,
-        order: "asc",
-        cursor: crafted,
-        scopeToUserId: OTHER_USER,
-      }),
-    );
-    expect(page.data).toEqual([]);
-    await db.delete(entityInstances).where(eq(entityInstances.id, ownRow.id));
+    try {
+      const victimId = oldestFirst[0];
+      expect(victimId).toBeDefined();
+      // Crafted cursor with a far-future fallback timestamp pointing at OWNER's row:
+      // if the subquery were unscoped, it would resolve victimId's 2026 timestamp and return ownRow.
+      const crafted = Buffer.from(
+        JSON.stringify({
+          createdAt: "2099-01-01T00:00:00.000Z",
+          id: victimId,
+        }),
+      ).toString("base64url");
+      const page = await withTenantContext(TENANT, (tx) =>
+        listEntities(tx, TENANT, {
+          entityTypeId: entityType.id,
+          limit: 10,
+          order: "asc",
+          cursor: crafted,
+          scopeToUserId: OTHER_USER,
+        }),
+      );
+      expect(page.data).toEqual([]);
+    } finally {
+      await db.delete(entityInstances).where(eq(entityInstances.id, ownRow.id));
+    }
   });
+
+  it.each([
+    [
+      "with sourceSlug",
+      { sourceSlug: "partner-a", actorId: "service-actor-a" },
+      "partner-a",
+    ],
+    [
+      "without sourceSlug",
+      { sourceSlug: null, actorId: "service-actor-b" },
+      undefined,
+    ],
+  ] as const)(
+    "does not leak another caller's row timestamp through a crafted cursor with serviceScope (%s)",
+    async (_label, serviceScope, ownSourceSystem) => {
+      const ownRow = await withTenantContext(TENANT, (tx) =>
+        createEntity(tx, TENANT, {
+          entityTypeId: entityType.id,
+          fields: {},
+          createdBy: serviceScope.actorId,
+          ...(ownSourceSystem !== undefined
+            ? {
+                sourceSystem: ownSourceSystem,
+                externalRef: `ext-own-${serviceScope.actorId}`,
+                sourceVersion: "1",
+                sourceRevision: 1,
+              }
+            : {}),
+        }),
+      );
+      const otherServiceRow = await withTenantContext(TENANT, (tx) =>
+        createEntity(tx, TENANT, {
+          entityTypeId: entityType.id,
+          fields: {},
+          createdBy: serviceScope.actorId,
+          sourceSystem: "partner-b",
+          externalRef: `ext-other-${serviceScope.actorId}`,
+          sourceVersion: "1",
+          sourceRevision: 1,
+        }),
+      );
+      try {
+        await db
+          .update(entityInstances)
+          .set({ createdAt: new Date("2026-01-01T12:00:00.000Z") })
+          .where(eq(entityInstances.id, otherServiceRow.id));
+
+        for (const victimId of [oldestFirst[0], otherServiceRow.id]) {
+          expect(victimId).toBeDefined();
+          const crafted = Buffer.from(
+            JSON.stringify({
+              createdAt: "2099-01-01T00:00:00.000Z",
+              id: victimId,
+            }),
+          ).toString("base64url");
+          const page = await withTenantContext(TENANT, (tx) =>
+            listEntities(tx, TENANT, {
+              entityTypeId: entityType.id,
+              limit: 10,
+              order: "asc",
+              cursor: crafted,
+              serviceScope,
+            }),
+          );
+          expect(page.data).toEqual([]);
+        }
+      } finally {
+        await db
+          .delete(entityInstances)
+          .where(eq(entityInstances.id, ownRow.id));
+        await db
+          .delete(entityInstances)
+          .where(eq(entityInstances.id, otherServiceRow.id));
+      }
+    },
+  );
+
+  it.each(["asc", "desc"] as const)(
+    "never skips remaining same-millisecond rows when the pivot row is soft-deleted (%s)",
+    async (order) => {
+      const expected =
+        order === "desc" ? [...oldestFirst].reverse() : oldestFirst;
+      const page1 = await withTenantContext(TENANT, (tx) =>
+        listEntities(tx, TENANT, {
+          entityTypeId: entityType.id,
+          limit: 2,
+          order,
+        }),
+      );
+      expect(page1.data.map((r) => r.id)).toEqual(expected.slice(0, 2));
+      expect(page1.nextCursor).not.toBeNull();
+
+      const pivotId = expected[1]!;
+      const remaining = expected.slice(2);
+
+      await db
+        .update(entityInstances)
+        .set({ deletedAt: new Date() })
+        .where(eq(entityInstances.id, pivotId));
+      try {
+        const page2 = await withTenantContext(TENANT, (tx) =>
+          listEntities(tx, TENANT, {
+            entityTypeId: entityType.id,
+            limit: 10,
+            order,
+            ...(page1.nextCursor ? { cursor: page1.nextCursor } : {}),
+          }),
+        );
+        const page2Ids = page2.data.map((r) => r.id);
+        expect(page2Ids).not.toContain(pivotId);
+        expect(page2Ids.filter((id) => remaining.includes(id))).toEqual(
+          remaining,
+        );
+      } finally {
+        await db
+          .update(entityInstances)
+          .set({ deletedAt: null })
+          .where(eq(entityInstances.id, pivotId));
+      }
+    },
+  );
 });

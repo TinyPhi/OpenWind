@@ -1815,6 +1815,9 @@ export async function listEntities(
     eq(entityInstances.entityTypeId, input.entityTypeId),
   ];
 
+  // Visibility predicates (`deletedAt`, `scopeToUserId`, `serviceScope` below): any new
+  // visibility/access predicate added here MUST also be mirrored in the `cursorCreatedAt`
+  // subquery below so a crafted cursor cannot act as a same-tenant existence or timestamp oracle.
   if (!input.includeDeleted) {
     conditions.push(isNull(entityInstances.deletedAt));
   }
@@ -1948,7 +1951,9 @@ export async function listEntities(
     if (decoded?.order === order) {
       // The cursor holds only milliseconds and Postgres keeps microseconds, so the exact time is read back
       // from the cursor's own row. Scope the lookup to the same visibility predicates as the outer query
-      // so a crafted cursor cannot probe existence or timestamps of inaccessible rows in the tenant.
+      // (`deletedAt`, `scopeToUserId`, `serviceScope` above) — any new visibility predicate added to
+      // `listEntities` MUST also be mirrored here so a crafted cursor cannot probe existence or
+      // timestamps of inaccessible rows in the tenant.
       // The fallback stays inside the subquery: outside it, RLS stops Postgres from using the index.
       // In desc order, add 1 ms to the floored fallback so a deleted pivot row never skips same-ms rows.
       const deletedFilter = input.includeDeleted
@@ -1984,6 +1989,9 @@ export async function listEntities(
 
   // Postgres cannot estimate the jsonb filters, and in index order it may read every ticket to find a few
   // matches. Adding nothing to the column keeps the order and makes it filter first, then sort.
+  // Benchmark (Postgres 16, 200k rows): in index order a selective custom-field filter regressed from
+  // ~50 ms to ~230 ms, whereas `+ interval '0'` kept custom-field filters at 51 ms and `scopeToUserId`
+  // ("My tickets") at 59 ms (vs 58 ms before) — re-check this hint on future Postgres major upgrades.
   const filtersJsonb = input.scopeToUserId !== undefined || hasFieldFilters;
   const sortTime = filtersJsonb
     ? sql`${entityInstances.createdAt} + interval '0'`

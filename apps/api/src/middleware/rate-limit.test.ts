@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Hono } from "hono";
 import { rateLimit } from "./rate-limit.js";
+import { accessRouter } from "../routes/access/index.js";
 
 let mockTrustProxy = "true";
 vi.mock("@platform/config", () => ({
@@ -172,6 +173,24 @@ describe("rateLimit — pre-auth IP-only keying (#195)", () => {
     await makeApp().request("/auth/access", {
       headers: { "x-forwarded-for": "1.2.3.4" },
     });
+    expect(mockCheckRateLimit).toHaveBeenCalledWith(
+      expect.anything(),
+      "rl:ip:1.2.3.4:api",
+      500,
+      expect.any(Number),
+    );
+  });
+
+  it("routes GET /auth/access through the real accessRouter under the general limit", async () => {
+    const app = new Hono();
+    app.use("*", rateLimit());
+    app.route("/auth", accessRouter);
+
+    const res = await app.request("/auth/access", {
+      headers: { "x-forwarded-for": "1.2.3.4" },
+    });
+
+    expect(res.status).toBe(401);
     expect(mockCheckRateLimit).toHaveBeenCalledWith(
       expect.anything(),
       "rl:ip:1.2.3.4:api",

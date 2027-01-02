@@ -1541,20 +1541,125 @@ describe("listEntities", () => {
   it("builds a scoped cursor subquery when a valid cursor matches the order", async () => {
     const { sql } = await import("drizzle-orm");
     const { encodeCursor } = await import("./pagination.js");
-    vi.mocked(sql).mockClear();
-    dbMock.select.mockReturnValue(makeQueryBuilder(() => [fakeInstance]));
+    interface MockSqlFragment {
+      op: "sql";
+      strings: string[];
+      values: unknown[];
+    }
+    function isMockSqlFragment(value: unknown): value is MockSqlFragment {
+      return (
+        typeof value === "object" &&
+        value !== null &&
+        "op" in value &&
+        (value as { op: unknown }).op === "sql" &&
+        "strings" in value &&
+        "values" in value
+      );
+    }
+    function flattenSql(node: MockSqlFragment): {
+      text: string;
+      params: unknown[];
+    } {
+      let text = "";
+      const params: unknown[] = [];
+      for (let i = 0; i < node.strings.length; i++) {
+        text += node.strings[i] ?? "";
+        if (i < node.values.length) {
+          const val = node.values[i];
+          if (isMockSqlFragment(val)) {
+            const nested = flattenSql(val);
+            text += nested.text;
+            params.push(...nested.params);
+          } else {
+            params.push(val);
+          }
+        }
+      }
+      return { text, params };
+    }
 
-    await listEntities(dbMock as never, TENANT_ID, {
-      entityTypeId: ENTITY_TYPE_ID,
-      order: "desc",
-      cursor: encodeCursor(
+    const prevImpl = vi.mocked(sql).getMockImplementation();
+    vi.mocked(sql).mockImplementation(((
+      strings: TemplateStringsArray,
+      ...values: unknown[]
+    ) => ({
+      op: "sql",
+      strings: [...strings],
+      values,
+    })) as never);
+    try {
+      const cursor = encodeCursor(
         new Date("2026-01-01T12:00:00.123Z"),
         "11111111-1111-4111-8111-111111111111",
         "desc",
-      ),
-    });
+      );
 
-    expect(sql).toHaveBeenCalled();
+      vi.mocked(sql).mockClear();
+      dbMock.select.mockReturnValue(makeQueryBuilder(() => [fakeInstance]));
+
+      await listEntities(dbMock as never, TENANT_ID, {
+        entityTypeId: ENTITY_TYPE_ID,
+        order: "desc",
+        cursor,
+        scopeToUserId: "user-1",
+        serviceScope: { sourceSlug: "partner-a", actorId: "service-actor-a" },
+      });
+
+      const subqueryCall = vi
+        .mocked(sql)
+        .mock.calls.find((call) =>
+          (call[0] as readonly string[])
+            .join("")
+            .includes("SELECT coalesce(max(c.created_at)"),
+        );
+      expect(subqueryCall).toBeDefined();
+      const flattened = flattenSql({
+        op: "sql",
+        strings: [...(subqueryCall![0] as readonly string[])],
+        values: subqueryCall!.slice(1),
+      });
+      expect(flattened.text).toContain("c.entity_type_id");
+      expect(flattened.text).toContain("c.deleted_at IS NULL");
+      expect(flattened.text).toContain("c.created_by");
+      expect(flattened.text).toContain("c.assigned_to");
+      expect(flattened.text).toContain("__accessUsers");
+      expect(flattened.text).toContain("c.source_system");
+      expect(flattened.params).toContain(TENANT_ID);
+      expect(flattened.params).toContain(ENTITY_TYPE_ID);
+      expect(flattened.params).toContain("user-1");
+      expect(flattened.params).toContain("partner-a");
+      expect(flattened.params).toContain("service-actor-a");
+
+      // Also verify the sourceSlug: null serviceScope branch in the cursor subquery.
+      vi.mocked(sql).mockClear();
+      dbMock.select.mockReturnValue(makeQueryBuilder(() => [fakeInstance]));
+      await listEntities(dbMock as never, TENANT_ID, {
+        entityTypeId: ENTITY_TYPE_ID,
+        order: "desc",
+        cursor,
+        serviceScope: { sourceSlug: null, actorId: "service-actor-b" },
+      });
+      const unlinkedSubqueryCall = vi
+        .mocked(sql)
+        .mock.calls.find((call) =>
+          (call[0] as readonly string[])
+            .join("")
+            .includes("SELECT coalesce(max(c.created_at)"),
+        );
+      expect(unlinkedSubqueryCall).toBeDefined();
+      const unlinkedFlattened = flattenSql({
+        op: "sql",
+        strings: [...(unlinkedSubqueryCall![0] as readonly string[])],
+        values: unlinkedSubqueryCall!.slice(1),
+      });
+      expect(unlinkedFlattened.text).toContain("c.source_system IS NULL");
+      expect(unlinkedFlattened.text).toContain("c.created_by");
+      expect(unlinkedFlattened.params).toContain("service-actor-b");
+    } finally {
+      vi.mocked(sql).mockImplementation(
+        prevImpl ?? ((() => ({ op: "sql" })) as never),
+      );
+    }
   });
 
   it("ignores a malformed cursor without building cursor SQL", async () => {
