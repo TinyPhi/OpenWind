@@ -84,6 +84,12 @@ describe("spanErrorMessage", () => {
     expect(spanErrorMessage(wrapped)).toBe("connection refused");
   });
 
+  it("drops the values of a query error that has no cause", () => {
+    expect(
+      spanErrorMessage(new Error("Failed query: select 1\nparams: Asha Rao")),
+    ).toBe("Failed query: select 1\n[query values removed]");
+  });
+
   it("keeps and masks the message of an error without a cause", () => {
     expect(spanErrorMessage(new Error("No route for bob@example.com"))).toMatch(
       /^No route for (?!bob@example\.com)/,

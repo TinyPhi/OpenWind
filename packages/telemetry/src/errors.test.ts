@@ -294,6 +294,26 @@ describe("Sentry event scrubbing (ADR-015 Decision #2)", () => {
     expect(event).not.toHaveProperty("server_name");
   });
 
+  it("masks phone numbers and drops the values of a failed query (#1831)", async () => {
+    const hook = await beforeSend();
+    const event = hook({
+      exception: {
+        values: [
+          { type: "Error", value: "Failed sending to +14155552671" },
+          {
+            type: "Error",
+            value:
+              "Failed query: select 1 from teams where name = $1\nparams: Asha Rao",
+          },
+        ],
+      },
+    });
+    expect(event.exception.values.map((v: any) => v.value)).toEqual([
+      "Failed sending to +*********71",
+      "Failed query: select 1 from teams where name = $1\n[query values removed]",
+    ]);
+  });
+
   it("drops request body and query string and strips the URL query", async () => {
     const hook = await beforeSend();
     const event = hook({
