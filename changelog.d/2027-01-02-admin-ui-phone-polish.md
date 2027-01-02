@@ -1,0 +1,11 @@
+## [Unreleased — phone polish across the ticket board, create form, and detail view]
+
+### Fixed
+
+- **Touch-friendly attachments and camera picker hint.** On touch devices (`pointer: coarse`), the attachment box now says "Tap to attach a photo or file" instead of "Click or drag files to attach", and file inputs set an `accept` list (`image/*` plus supported document/text/zip extensions) so mobile browsers offer the camera alongside the file picker.
+- **Legible mobile text and clearer tab label.** Raised 9–11.5px text across the board, create form, record detail, attachments, and comments to at least 12px, and renamed the create form's "Mandate" tab to "Required".
+
+### Added
+
+- **Mobile list view on the ticket board.** Added a `Board | List` toggle in the records toolbar; phones (`<= 640px`) default to the stacked list view with zero horizontal column scrolling, while desktop keeps the board view by default.
+- **One-tap "Mark done" action.** Terminal/closing transitions in `NextSteps` and on child tickets are promoted as a primary one-tap button with a 44px touch target on mobile.

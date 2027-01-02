@@ -229,4 +229,70 @@ describe("NextSteps", () => {
         .disabled,
     ).toBe(true);
   });
+
+  it("promotes an available terminal step as a one-tap mark-done action", () => {
+    const onChoose = vi.fn();
+    const closeStep = step({
+      transitionId: "t-close",
+      label: "Close",
+      toState: "closed",
+      status: "ready",
+    });
+    const reopenStep = step({
+      transitionId: "t-reopen",
+      label: "Hold",
+      toState: "on_hold",
+      status: "needs_input",
+      requirements: [{ kind: "comment", satisfied: false }],
+    });
+    render(
+      <NextSteps
+        {...base}
+        answer={answer({ steps: [reopenStep, closeStep] })}
+        terminalStates={new Set(["closed"])}
+        onChoose={onChoose}
+      />,
+    );
+
+    const closeBtn = screen.getByRole("button", { name: "Close" });
+    const holdBtn = screen.getByRole("button", { name: "Hold" });
+    expect(closeBtn.className).toContain("ns-mark-done-btn");
+    expect(holdBtn.className).not.toContain("ns-mark-done-btn");
+
+    fireEvent.click(closeBtn);
+    expect(onChoose).toHaveBeenCalledWith(closeStep);
+  });
+
+  it("promotes a terminal step that needs input while still showing requirements, and does not promote blocked terminal steps", () => {
+    const needsCommentClose = step({
+      transitionId: "t-close-input",
+      label: "Resolve",
+      toState: "closed",
+      status: "needs_input",
+      requirements: [{ kind: "comment", satisfied: false }],
+    });
+    const blockedClose = step({
+      transitionId: "t-close-blocked",
+      label: "Force close",
+      toState: "done",
+      status: "blocked",
+      blockedBy: [{ code: "ROLE_MISSING" }],
+    });
+    render(
+      <NextSteps
+        {...base}
+        answer={answer({ steps: [needsCommentClose, blockedClose] })}
+        terminalStates={new Set(["closed", "done"])}
+      />,
+    );
+
+    const resolveBtn = screen.getByRole("button", { name: "Resolve" });
+    const blockedBtn = screen.getByRole("button", {
+      name: "Force close",
+    }) as HTMLButtonElement;
+    expect(resolveBtn.className).toContain("ns-mark-done-btn");
+    expect(screen.getByText("Needs: a comment")).toBeDefined();
+    expect(blockedBtn.className).not.toContain("ns-mark-done-btn");
+    expect(blockedBtn.disabled).toBe(true);
+  });
 });

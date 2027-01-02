@@ -25,6 +25,7 @@ import { useFileUpload } from "../../hooks/use-file-upload.js";
 import { useDebouncedCallback } from "../../hooks/use-debounce.js";
 import { subscribeToTicketRoom } from "../../lib/notifications-client.js";
 import {
+  ALLOWED_ATTACHMENT_ACCEPT,
   type AttachmentFile,
   FileChip,
   FileCardRow,
@@ -746,6 +747,7 @@ function CommentComposer({
             <input
               type="file"
               multiple
+              accept={ALLOWED_ATTACHMENT_ACCEPT}
               style={{ display: "none" }}
               onChange={(e) => {
                 const files = Array.from(e.target.files ?? []);
@@ -1337,7 +1339,7 @@ function AccessUserRow({
         {user.displayName && (
           <div
             style={{
-              fontSize: "11px",
+              fontSize: "12px",
               color: "var(--text-muted, #6b7280)",
               overflow: "hidden",
               textOverflow: "ellipsis",
@@ -1351,7 +1353,7 @@ function AccessUserRow({
       <span
         style={{
           flexShrink: 0,
-          fontSize: "10px",
+          fontSize: "12px",
           fontWeight: 600,
           padding: "2px 6px",
           borderRadius: "4px",
@@ -1937,6 +1939,10 @@ function RecordDetailPage(): React.ReactElement {
   // ADR-033: the answer replaces the state menu for a workflow record, so a step that needs a file or a
   // comment is never started without it. A child ticket has no workflow and keeps its own actions.
   const usesNextSteps = !isChildTicket && !!record?.workflowId;
+  const terminalStateNames = useMemo(
+    () => new Set(allStates.filter((s) => s.isTerminal).map((s) => s.name)),
+    [allStates],
+  );
 
   // Only the latest request may write state: a slower, older answer (the record changed state, or another
   // record was opened) must not overwrite a newer one.
@@ -4642,6 +4648,7 @@ function RecordDetailPage(): React.ReactElement {
               error={nextStepsError}
               busy={stepBusy}
               notice={nextStepsNotice}
+              terminalStates={terminalStateNames}
               onRetry={() => void refreshNextSteps()}
               onChoose={(step) => {
                 if (step.status === "ready") void takeStep(step, {}, "");
@@ -4671,6 +4678,47 @@ function RecordDetailPage(): React.ReactElement {
                     }
                   }}
                 />
+                {(() => {
+                  const childCloseTransition =
+                    isChildTicket &&
+                    !usesNextSteps &&
+                    record.currentState !== "closed" &&
+                    canChangeState &&
+                    !record.deletedAt
+                      ? (effectiveTransitions.find(
+                          (tr) =>
+                            tr.fromState === record.currentState &&
+                            tr.toState === "closed",
+                        ) ?? null)
+                      : null;
+                  if (!childCloseTransition) return null;
+                  return (
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      className="ns-mark-done-btn"
+                      disabled={!!transitioning}
+                      onClick={() =>
+                        void executeTransition(childCloseTransition)
+                      }
+                    >
+                      <svg
+                        width="14"
+                        height="14"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <polyline points="20 6 9 17 4 12" />
+                      </svg>
+                      {t("records.markDone", { defaultValue: "Mark done" })}
+                    </Button>
+                  );
+                })()}
               </div>
             </div>
 

@@ -18,8 +18,13 @@ vi.mock("../lib/api.js", () => ({
   fetchRawWithAuth: (url: string): Promise<unknown> => mockFetchRaw(url),
 }));
 
-const { FileCard, FileChip, StagedFileChip } =
-  await import("./file-attachment.js");
+const {
+  ALLOWED_ATTACHMENT_ACCEPT,
+  AttachmentUploadZone,
+  FileCard,
+  FileChip,
+  StagedFileChip,
+} = await import("./file-attachment.js");
 
 const i18n = i18next.createInstance();
 await i18n.use(initReactI18next).init({
@@ -127,5 +132,29 @@ describe("a file stored without a scan (#1340)", () => {
     } finally {
       window.removeEventListener("ui:alert-dialog", listener);
     }
+  });
+});
+
+describe("AttachmentUploadZone", () => {
+  it("sets the accept attribute to ALLOWED_ATTACHMENT_ACCEPT including image/* and .pdf", () => {
+    const { container } = render(
+      wrap(<AttachmentUploadZone onFiles={vi.fn()} />),
+    );
+    const input = container.querySelector('input[type="file"]');
+    expect(input).not.toBeNull();
+    const accept = input?.getAttribute("accept") ?? "";
+    expect(accept).toBe(ALLOWED_ATTACHMENT_ACCEPT);
+    expect(accept).toContain("image/*");
+    expect(accept).toContain(".pdf");
+  });
+
+  it("renders both desktop and touch upload prompt spans", () => {
+    const { container } = render(
+      wrap(<AttachmentUploadZone onFiles={vi.fn()} />),
+    );
+    const desktop = container.querySelector(".fa-upload-prompt-desktop");
+    const touch = container.querySelector(".fa-upload-prompt-touch");
+    expect(desktop?.textContent).toBe("Click or drag files to attach");
+    expect(touch?.textContent).toBe("Tap to attach a photo or file");
   });
 });

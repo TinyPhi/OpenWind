@@ -7,6 +7,9 @@ import { showAlert } from "./global-alert-dialog.js";
 
 /* ── Types ─────────────────────────────────────────────────────── */
 
+export const ALLOWED_ATTACHMENT_ACCEPT =
+  "image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.json,.zip";
+
 export type AttachmentFile = {
   id: string;
   originalName: string;
@@ -728,11 +731,17 @@ export function AttachmentUploadZone({
         <polyline points="17 8 12 3 7 8" />
         <line x1="12" y1="3" x2="12" y2="15" />
       </svg>
-      <span>{t("fileAttachment.uploadPrompt")}</span>
+      <span className="fa-upload-prompt-desktop">
+        {t("fileAttachment.uploadPrompt")}
+      </span>
+      <span className="fa-upload-prompt-touch">
+        {t("fileAttachment.uploadPromptTouch")}
+      </span>
       <input
         ref={inputRef}
         type="file"
         multiple
+        accept={ALLOWED_ATTACHMENT_ACCEPT}
         style={{ display: "none" }}
         onChange={(e) => {
           const files = Array.from(e.target.files ?? []);

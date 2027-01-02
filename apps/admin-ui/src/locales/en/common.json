@@ -257,7 +257,10 @@
     "filterCreated": "I created",
     "filterSubtasks": "Sub-tasks",
     "workflowCount": "{{count}} workflows",
-    "statesTransitions": "{{states}} states · {{transitions}} transitions"
+    "statesTransitions": "{{states}} states · {{transitions}} transitions",
+    "viewBoard": "Board",
+    "viewList": "List",
+    "markDone": "Mark done"
   },
   "workflows": {
     "title": "Workflows",
@@ -517,7 +520,7 @@
     "workflow": "Workflow",
     "noWorkflow": "No workflow",
     "initialState": "Initial State",
-    "mandateTab": "Mandate",
+    "mandateTab": "Required",
     "otherTab": "Other",
     "assignTo": "Assigned To",
     "assignModeUser": "User",
@@ -1682,7 +1685,7 @@
     "ticket": "Ticket",
     "workflow": "Workflow",
     "noWorkflow": "No workflow",
-    "tabMandate": "Mandate",
+    "tabMandate": "Required",
     "tabOther": "Other",
     "assignTo": "Assign To",
     "assignUser": "User",
@@ -2165,6 +2168,7 @@
     "deleteConfirmTitle": "Delete attachment?",
     "deleteConfirmMessage": "{{name}} will be permanently removed.",
     "uploadPrompt": "Click or drag files to attach",
+    "uploadPromptTouch": "Tap to attach a photo or file",
     "loading": "Loading…",
     "noPreview": "No preview available for this file type.",
     "useDownload": "Use the download button above to open it."
