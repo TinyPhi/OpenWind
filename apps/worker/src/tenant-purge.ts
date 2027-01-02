@@ -96,6 +96,10 @@ import {
   outboundDataRegisterEntries,
   outboundDataRegisterNotices,
   unmatchedPeople,
+  eventSubscriptions,
+  eventSubscriptionDeliveries,
+  eventSubscriptionAttempts,
+  workItemEventSequences,
 } from "@platform/db";
 import { env, supersetErasureMode } from "@platform/config";
 import { logger } from "@platform/logger";
@@ -197,6 +201,10 @@ export const PURGED_TENANT_TABLES: readonly string[] = [
   "outbound_data_register_notices",
   "outbound_data_register_entries",
   "unmatched_people",
+  "event_subscription_attempts",
+  "event_subscription_deliveries",
+  "event_subscriptions",
+  "work_item_event_sequences",
 ];
 
 /**
@@ -567,6 +575,21 @@ export const tenantPurgeWorker = new Worker<PurgeJobData>(
         .delete(deadLetterEvents)
         .where(eq(deadLetterEvents.tenantId, tenantId));
       await tx.delete(outboxEvents).where(eq(outboxEvents.tenantId, tenantId));
+
+      // Event subscriptions (#1237) — delete attempts -> deliveries -> subscriptions
+      // before registeredServices (event_subscriptions has composite FK to registered_services).
+      await tx
+        .delete(eventSubscriptionAttempts)
+        .where(eq(eventSubscriptionAttempts.tenantId, tenantId));
+      await tx
+        .delete(eventSubscriptionDeliveries)
+        .where(eq(eventSubscriptionDeliveries.tenantId, tenantId));
+      await tx
+        .delete(eventSubscriptions)
+        .where(eq(eventSubscriptions.tenantId, tenantId));
+      await tx
+        .delete(workItemEventSequences)
+        .where(eq(workItemEventSequences.tenantId, tenantId));
 
       // Connector delivery attempts (issue #365) + credentials + API keys
       await tx

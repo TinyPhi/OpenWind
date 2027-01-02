@@ -55,6 +55,7 @@ export interface RegisterEntryView {
   tenantId: string;
   flowKind: RegisterFlowKind;
   flowId: string;
+  eventSubscriptionId: string | null;
   connectorInstallationId: string | null;
   registeredServiceId: string | null;
   automationRuleId: string | null;
@@ -165,6 +166,7 @@ function toEntryView(
     tenantId: row.tenantId,
     flowKind: row.flowKind,
     flowId: row.flowId,
+    eventSubscriptionId: row.eventSubscriptionId,
     connectorInstallationId: row.connectorInstallationId,
     registeredServiceId: row.registeredServiceId,
     automationRuleId: row.automationRuleId,
@@ -240,6 +242,7 @@ export interface WriteRegisterEntryInput {
   tenantId: string;
   flowKind: RegisterFlowKind;
   flowId: string;
+  eventSubscriptionId?: string | null;
   connectorInstallationId?: string | null;
   registeredServiceId?: string | null;
   automationRuleId?: string | null;
@@ -276,6 +279,7 @@ export async function writeRegisterEntry(
         tenantId: input.tenantId,
         flowKind: input.flowKind,
         flowId: input.flowId,
+        eventSubscriptionId: input.eventSubscriptionId ?? null,
         connectorInstallationId: input.connectorInstallationId ?? null,
         registeredServiceId: input.registeredServiceId ?? null,
         automationRuleId: input.automationRuleId ?? null,
@@ -345,6 +349,7 @@ export interface VersionRegisterEntryInput {
   transferCountry?: string | null | undefined;
   transferSafeguard?: string | null | undefined;
   adminNote?: string | null | undefined;
+  eventSubscriptionId?: string | null | undefined;
   connectorInstallationId?: string | null | undefined;
   registeredServiceId?: string | null | undefined;
   automationRuleId?: string | null | undefined;
@@ -453,6 +458,10 @@ export async function versionRegisterEntry(
         tenantId: input.tenantId,
         flowKind: current.flowKind,
         flowId: current.flowId,
+        eventSubscriptionId:
+          input.eventSubscriptionId !== undefined
+            ? input.eventSubscriptionId
+            : current.eventSubscriptionId,
         connectorInstallationId:
           input.connectorInstallationId !== undefined
             ? input.connectorInstallationId
@@ -741,6 +750,7 @@ export async function getRegisterEntryWithChain(
     tenantId: String(r["tenant_id"]),
     flowKind: r["flow_kind"] as RegisterFlowKind,
     flowId: String(r["flow_id"]),
+    eventSubscriptionId: asNullableString(r["event_subscription_id"]),
     connectorInstallationId: asNullableString(r["connector_installation_id"]),
     registeredServiceId: asNullableString(r["registered_service_id"]),
     automationRuleId: asNullableString(r["automation_rule_id"]),

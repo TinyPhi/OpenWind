@@ -2,7 +2,15 @@ import { zValidator } from "../../lib/validator.js";
 import { z } from "zod";
 import { requireAuth, requireRole } from "@platform/auth";
 import { withTenantContext } from "@platform/db";
-import { bulkSetState, BULK_MAX_ITEMS } from "@platform/entity-engine";
+import {
+  bulkSetState,
+  BULK_MAX_ITEMS,
+  type StateChangeClassifier,
+} from "@platform/entity-engine";
+import {
+  classifyStateChangeByTransitions,
+  isTransitionOutcome,
+} from "@platform/workflow-engine";
 import { factory } from "./factory.js";
 import { handleEntityError } from "../../lib/handle-entity-error.js";
 
@@ -18,6 +26,17 @@ const BulkSetStateSchema = z.object({
     .max(BULK_MAX_ITEMS),
 });
 
+const classifyBulkStateChange: StateChangeClassifier = (
+  transitionsBetween,
+  targetIsTerminal,
+) =>
+  classifyStateChangeByTransitions(
+    transitionsBetween.map((t) => ({
+      outcome: t.outcome && isTransitionOutcome(t.outcome) ? t.outcome : null,
+    })),
+    targetIsTerminal,
+  );
+
 export const bulkSetStateHandler = factory.createHandlers(
   requireAuth(),
   requireRole("admin", "agent"),
@@ -28,7 +47,7 @@ export const bulkSetStateHandler = factory.createHandlers(
 
     try {
       const result = await withTenantContext(tenantId, (tx) =>
-        bulkSetState(tx, tenantId, items, userId),
+        bulkSetState(tx, tenantId, items, userId, classifyBulkStateChange),
       );
       return c.json({ data: result });
     } catch (err) {

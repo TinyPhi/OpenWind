@@ -44,8 +44,9 @@ overrides:
   # fix not backported to 4.3.0 — bumped from "4.3.0" (originally pinned for the merge-key
   # chain issue) to close this too. Bumped again to 4.3.2 (2026-09-09) for
   # GHSA-2883-xcg3-v3hh — maxTotalMergeKeys doesn't bound CPU use when the merge source is
-  # empty, a gap 4.3.1's fix didn't cover.
-  "js-yaml@4": "4.3.2"
+  # empty, a gap 4.3.1's fix didn't cover. Bumped again to 4.3.3 (2026-12-31) for
+  # GHSA-2xrw-5p2q-h55j (high): uncontrolled resource consumption, patched in 4.3.3.
+  "js-yaml@4": "4.3.3"
   # GHSA-4c8g-83qw-93j6 + GHSA-v2hh-gcrm-f6hx: fast-uri host confusion (IDN canonicalization
   # failure, literal backslash authority delimiter) — pulled in via commitlint's ajv dep
   # GHSA-7p8r-x3mc-p8w7: fast-uri host confusion via backslash authority introducer

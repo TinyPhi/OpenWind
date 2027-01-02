@@ -89,7 +89,7 @@ unmatchedPeopleRouter.get(
           ),
         )
         .where(and(...conditions))
-        .orderBy(desc(unmatchedPeople.firstSeenAt))
+        .orderBy(desc(unmatchedPeople.firstSeenAt), desc(unmatchedPeople.id))
         .limit(limit)
         .offset(offset);
     });

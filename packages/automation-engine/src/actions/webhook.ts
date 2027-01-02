@@ -26,6 +26,7 @@ import { enforceWebhookFreeTextRegister } from "../free-text-register.js";
 import { AutomationError } from "../types.js";
 import type { WebhookActionConfig } from "../types.js";
 import { logger } from "@platform/logger";
+import { outboundDeliveryAttemptsTotal } from "@platform/telemetry";
 
 export type { WebhookActionConfig };
 
@@ -64,6 +65,10 @@ export async function executeWebhookAction(
   try {
     validatedIp = await validateWebhookUrl(url, options.extraBlockCidrs ?? []);
   } catch (err) {
+    outboundDeliveryAttemptsTotal.add(1, {
+      path: "automation_webhook",
+      outcome: "blocked",
+    });
     if (err instanceof AutomationError && err.code === "WEBHOOK_SSRF_BLOCKED") {
       // Already logged inside validateWebhookUrl with full context.
       // Re-throw so executor records this as degraded (not failed).
@@ -199,6 +204,10 @@ export async function executeWebhookAction(
       // Drain the response to free the socket
       res.resume();
       if (status < 200 || status >= 300) {
+        outboundDeliveryAttemptsTotal.add(1, {
+          path: "automation_webhook",
+          outcome: "failed",
+        });
         logger.warn(
           { tenantId, ruleId, url, status },
           "automation: webhook action received non-2xx response",
@@ -212,6 +221,10 @@ export async function executeWebhookAction(
         );
         return;
       }
+      outboundDeliveryAttemptsTotal.add(1, {
+        path: "automation_webhook",
+        outcome: "success",
+      });
       logger.info(
         { tenantId, ruleId, url, status },
         "automation: webhook action delivered",
@@ -220,6 +233,10 @@ export async function executeWebhookAction(
     });
 
     req.on("timeout", () => {
+      outboundDeliveryAttemptsTotal.add(1, {
+        path: "automation_webhook",
+        outcome: "failed",
+      });
       req.destroy();
       reject(
         new AutomationError("ACTION_FAILED", {
@@ -230,6 +247,10 @@ export async function executeWebhookAction(
     });
 
     req.on("error", (err) => {
+      outboundDeliveryAttemptsTotal.add(1, {
+        path: "automation_webhook",
+        outcome: "failed",
+      });
       reject(
         new AutomationError("ACTION_FAILED", {
           url,

@@ -9,20 +9,21 @@ import {
   extractHostOnly,
 } from "@platform/db";
 import { writeAuditEntry } from "@platform/audit";
+import type { FieldType } from "@platform/entity-engine";
 import type { TriggerEvent } from "./event-schemas.js";
 import type { ActionConfig, WebhookActionConfig } from "./types.js";
 
 /**
  * Outbound personal-data register R10 (#1805, Refs #1652, Q-11 to Q-14):
  *
- * Q-11: A "free-text field" is a field of type `text` or `long_text`, a comment
+ * Q-11: A "free-text field" is a field of type `text` or `longtext`, a comment
  * or transition note, and any template that interpolates one of them. Choice,
  * number, date, and boolean fields are not free text. Detection ignores tags
  * (`pii`/`financial` remain redacted per ADR-009 Decision 10).
  */
-export const FREE_TEXT_FIELD_TYPES: ReadonlySet<string> = new Set([
+export const FREE_TEXT_FIELD_TYPES: ReadonlySet<string> = new Set<FieldType>([
   "text",
-  "long_text",
+  "longtext",
 ]);
 
 export const BUILTIN_FREE_TEXT_FIELDS: ReadonlySet<string> = new Set([

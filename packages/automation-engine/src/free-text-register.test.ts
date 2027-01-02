@@ -4,20 +4,25 @@ import {
   detectConnectorActionFreeTextFields,
   enforceWebhookFreeTextRegister,
   loadTenantFieldTypes,
+  FREE_TEXT_FIELD_TYPES,
 } from "./free-text-register.js";
+import { FIELD_TYPES } from "@platform/entity-engine";
 import type { TriggerEvent } from "./event-schemas.js";
 
 describe("free-text-register (R10, Q-11 to Q-13)", () => {
   const fieldTypes = new Map<string, string>([
     ["summary", "text"],
-    ["details", "long_text"],
+    ["details", "longtext"],
     ["status_choice", "choice"],
     ["amount", "number"],
     ["due", "date"],
     ["urgent", "boolean"],
   ]);
 
-  it("Q-11: detects text, long_text, comment/note, and templates; ignores choice/number/date/boolean", () => {
+  it("Q-11: detects text, longtext, comment/note, and templates; ignores choice/number/date/boolean", () => {
+    for (const ft of FREE_TEXT_FIELD_TYPES) {
+      expect(FIELD_TYPES).toContain(ft);
+    }
     expect(
       detectWebhookFreeTextFields(
         {
@@ -177,7 +182,7 @@ describe("free-text-register (R10, Q-11 to Q-13)", () => {
     expect(result.payload.fields).toEqual({ summary: "Allowed note" });
   });
 
-  it("M-1: withholds both old and new values of changed long_text fields on entity.updated when uncovered", async () => {
+  it("M-1: withholds both old and new values of changed longtext fields on entity.updated when uncovered", async () => {
     const insertedNotices: unknown[] = [];
     let selectIndex = 0;
     const mockTx = {
@@ -187,7 +192,7 @@ describe("free-text-register (R10, Q-11 to Q-13)", () => {
             selectIndex++;
             if (selectIndex === 1) {
               return Promise.resolve([
-                { name: "description", fieldType: "long_text" },
+                { name: "description", fieldType: "longtext" },
                 { name: "amount", fieldType: "number" },
               ]);
             }
@@ -310,7 +315,7 @@ describe("free-text-register (R10, Q-11 to Q-13)", () => {
         from: () => ({
           where: () =>
             Promise.resolve([
-              { name: "details", fieldType: "long_text" },
+              { name: "details", fieldType: "longtext" },
               { name: "details", fieldType: "number" },
             ]),
         }),
@@ -318,6 +323,59 @@ describe("free-text-register (R10, Q-11 to Q-13)", () => {
     };
 
     const map = await loadTenantFieldTypes(mockTx as never, "t-1");
-    expect(map.get("details")).toBe("long_text");
+    expect(map.get("details")).toBe("longtext");
+  });
+
+  it("M-3 (custom port): allows free text when active entry recipientHosts matches webhook host:port", async () => {
+    let selectIndex = 0;
+    const mockTx = {
+      select: () => ({
+        from: () => ({
+          where: () => {
+            selectIndex++;
+            if (selectIndex === 1) {
+              return Promise.resolve([{ name: "summary", fieldType: "text" }]);
+            }
+            return {
+              limit: () =>
+                Promise.resolve([
+                  {
+                    categories: ["free_text_note"],
+                    recipientHosts: ["hooks.example.com:8443"],
+                  },
+                ]),
+            };
+          },
+        }),
+      }),
+    };
+
+    const event: TriggerEvent = {
+      eventType: "entity.created",
+      tenantId: "t-1",
+      entityTypeId: "et-1",
+      instanceId: "inst-1",
+      fields: { summary: "Custom port note" },
+    };
+
+    const result = await enforceWebhookFreeTextRegister(
+      mockTx as never,
+      "t-1",
+      "rule-1",
+      event,
+      {
+        url: "https://hooks.example.com:8443/hook",
+        includePayload: true,
+        sendFields: ["summary"],
+      },
+      {
+        eventType: "entity.created",
+        fields: { summary: "Custom port note" },
+      },
+    );
+
+    expect(result.withheldCount).toBe(0);
+    expect(result.notified).toBe(false);
+    expect(result.payload.fields).toEqual({ summary: "Custom port note" });
   });
 });

@@ -36,6 +36,8 @@ import {
   orgDirectorySyncRuns,
   outboundDataRegisterEntries,
   unmatchedPeople,
+  eventSubscriptions,
+  eventSubscriptionDeliveries,
   withTenantPurgeRoleSavepoint,
 } from "@platform/db";
 import type { EntityField } from "@platform/entity-engine";
@@ -101,6 +103,10 @@ export const USER_REFERENCE_COLUMNS_HANDLED: readonly string[] = [
   "unmatched_people.resolved_by",
   "tenant_pack_versions.applied_by",
   "workflow_transitions.service_permitted_cleared_by",
+  "event_subscriptions.created_by",
+  "event_subscriptions.approved_by",
+  "event_subscriptions.status_changed_by",
+  "event_subscription_deliveries.subject_user_ids",
 ];
 
 /** User-reference columns deliberately left untouched, with the reason. */
@@ -778,6 +784,49 @@ export async function eraseUserFromTenant(
       ),
     );
 
+  // Event subscriptions (#1237, R9): pseudonymise user actor columns (service: ids never match targetUserId),
+  // and scrub personal data from undelivered/exhausted delivery payloads containing targetUserId.
+  await tx
+    .update(eventSubscriptions)
+    .set({
+      createdBy: sql`CASE WHEN ${eventSubscriptions.createdBy} = ${targetUserId} THEN ${REDACTED} ELSE ${eventSubscriptions.createdBy} END`,
+      approvedBy: sql`CASE WHEN ${eventSubscriptions.approvedBy} = ${targetUserId} THEN ${REDACTED} ELSE ${eventSubscriptions.approvedBy} END`,
+      statusChangedBy: sql`CASE WHEN ${eventSubscriptions.statusChangedBy} = ${targetUserId} THEN ${REDACTED} ELSE ${eventSubscriptions.statusChangedBy} END`,
+    })
+    .where(
+      and(
+        eq(eventSubscriptions.tenantId, tenantId),
+        or(
+          eq(eventSubscriptions.createdBy, targetUserId),
+          eq(eventSubscriptions.approvedBy, targetUserId),
+          eq(eventSubscriptions.statusChangedBy, targetUserId),
+        ),
+      ),
+    );
+
+  await tx
+    .update(eventSubscriptionDeliveries)
+    .set({
+      data: sql`CASE
+        WHEN ${eventSubscriptionDeliveries.data} IS NOT NULL
+         AND jsonb_typeof(${eventSubscriptionDeliveries.data} -> 'event' -> 'assignee') = 'object'
+        THEN jsonb_set(${eventSubscriptionDeliveries.data}, '{event,assignee,email}', 'null'::jsonb, false)
+        ELSE ${eventSubscriptionDeliveries.data}
+      END`,
+      subjectUserIds: sql`array_remove(${eventSubscriptionDeliveries.subjectUserIds}, ${targetUserId})`,
+    })
+    .where(
+      and(
+        eq(eventSubscriptionDeliveries.tenantId, tenantId),
+        inArray(eventSubscriptionDeliveries.status, [
+          "held",
+          "queued",
+          "exhausted",
+        ]),
+        sql`${targetUserId} = ANY(${eventSubscriptionDeliveries.subjectUserIds})`,
+      ),
+    );
+
   // docs/specs/org-directory.md T12 -- reparent this user's direct reports one hop
   // up to their own parent (same mechanic as R5's manager-removal reparent,
   // simpler here since we already have the row's own parent_id on hand, no
@@ -882,8 +931,51 @@ export async function eraseUserFromTenant(
       ),
     );
 
-  // Unmatched people (integration contract T10, #1606): redact email alongside
-  // resolved_user_id when the entry was resolved to this user, and redact resolved_by.
+  // Unmatched people (integration contract T10, #1606): before redacting
+  // unmatched_people.email, collect emails resolved to this user so we can also
+  // redact any earlier workflow_events that recorded performedByEmail when the
+  // person was still unmatched.
+  const resolvedUnmatchedRows = await tx
+    .select({ email: unmatchedPeople.email })
+    .from(unmatchedPeople)
+    .where(
+      and(
+        eq(unmatchedPeople.tenantId, tenantId),
+        eq(unmatchedPeople.resolvedUserId, targetUserId),
+        sql`${unmatchedPeople.email} <> ${REDACTED}`,
+      ),
+    );
+  const resolvedUnmatchedEmails = [
+    ...new Set(
+      resolvedUnmatchedRows
+        .map((r) => r.email.trim().toLowerCase())
+        .filter((e) => e.length > 0),
+    ),
+  ];
+  if (resolvedUnmatchedEmails.length > 0) {
+    const emailListSql = sql.join(
+      resolvedUnmatchedEmails.map((e) => sql`${e}`),
+      sql`, `,
+    );
+    await tx
+      .update(workflowEvents)
+      .set({
+        comment: sql`CASE WHEN ${workflowEvents.comment} IS NOT NULL THEN ${REDACTED} ELSE NULL END`,
+        metadata: sql`${workflowEvents.metadata}
+          || jsonb_build_object('performedByEmail', to_jsonb(${REDACTED}::text))
+          || CASE WHEN ${workflowEvents.metadata} ? 'performedByName'
+            THEN jsonb_build_object('performedByName', to_jsonb(${REDACTED}::text))
+            ELSE '{}'::jsonb END`,
+      })
+      .where(
+        and(
+          eq(workflowEvents.tenantId, tenantId),
+          sql`jsonb_typeof(${workflowEvents.metadata}) = 'object'`,
+          sql`lower(${workflowEvents.metadata} ->> 'performedByEmail') IN (${emailListSql})`,
+        ),
+      );
+  }
+
   await tx
     .update(unmatchedPeople)
     .set({ email: REDACTED, resolvedUserId: REDACTED })

@@ -32,6 +32,8 @@ export const LARGE_TABLES: readonly string[] = [
   "connector_delivery_attempts",
   "dead_letter_events",
   "entity_instances",
+  "event_subscription_attempts",
+  "event_subscription_deliveries",
   "notification_recipients",
   "notifications",
   "outbox_events",

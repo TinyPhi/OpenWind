@@ -30,6 +30,8 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@opentelemetry/api": "^1.9.0",
+    "@opentelemetry/sdk-node": "^0.222.0",
     "@platform/tsconfig": "workspace:*",
     "@types/node": "^25.7.0",
     "tsx": "^4.23.16",

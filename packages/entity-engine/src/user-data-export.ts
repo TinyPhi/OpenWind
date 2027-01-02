@@ -18,6 +18,7 @@ import {
   getTableName,
   inArray,
   or,
+  type SQL,
   sql,
 } from "drizzle-orm";
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
@@ -75,6 +76,8 @@ type SectionSpec = {
   /** Columns that tie a row to the subject; a row matches if any does. */
   userColumns: readonly UserColumnSpec[];
   orderBy: string;
+  /** Optional custom predicate tying rows to the subject (e.g. via resolved unmatched_people). */
+  extraMatch?: (tenantId: string, userId: string) => SQL;
   /** RLS policy also requires user_id = app.user_id (saved_views). */
   userScopedRls?: true;
   transform?: (row: Record<string, unknown>) => Record<string, unknown>;
@@ -309,6 +312,8 @@ function buildSectionList(): readonly SectionSpec[] {
         { key: "originPerformerUserId" },
         { key: "metadata", jsonValue: true },
       ],
+      extraMatch: (tenantId, userId) =>
+        sql`jsonb_typeof(${workflowEvents.metadata}) = 'object' AND lower(${workflowEvents.metadata} ->> 'performedByEmail') IN (SELECT lower(${unmatchedPeople.email}) FROM ${unmatchedPeople} WHERE ${unmatchedPeople.tenantId} = ${tenantId} AND ${unmatchedPeople.resolvedUserId} = ${userId} AND ${unmatchedPeople.email} <> '[REDACTED]')`,
       orderBy: "id",
     },
     {
@@ -643,6 +648,14 @@ export const USER_DATA_EXPORT_EXCLUDED_COLUMNS: Readonly<
     "workflow-definition config actor column recording which admin cleared service_permitted on a transition when switching its outcome to deciding; redacted on erasure and not personal data about the subject",
   "sandbox_provisioning_jobs.requested_by":
     "platform_admin who requested provisioning, not a tenant member; the table is platform-level and holds no tenant data",
+  "event_subscriptions.created_by":
+    "admin config actor column recording who created an event subscription; redacted on erasure and not personal data about the subject",
+  "event_subscriptions.approved_by":
+    "admin config actor column recording who approved an event subscription; redacted on erasure and not personal data about the subject",
+  "event_subscriptions.status_changed_by":
+    "admin config actor column recording who paused, resumed, or killed an event subscription; redacted on erasure and not personal data about the subject",
+  "event_subscription_deliveries.subject_user_ids":
+    "internal erasure-tracking index of user IDs referenced in held or queued outbound payloads; used only to scrub personal data on erasure",
 };
 
 /** Columns named in each section's allow-list; used by tests to check redaction. */
@@ -689,6 +702,9 @@ async function selectSection(
     }
     return u.array ? sql`${userId} = ANY(${col})` : eq(col, userId);
   });
+  if (spec.extraMatch) {
+    matches.push(spec.extraMatch(tenantId, userId));
+  }
   const run = (q: DbOrTx): Promise<Record<string, unknown>[]> =>
     q
       .select(projectionOf(spec))

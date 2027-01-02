@@ -50,6 +50,7 @@ import { platformAdminRouter } from "./routes/platform-admin/index.js";
 import { connectorsRouter } from "./routes/connectors/index.js";
 import { outboundDataRegisterRouter } from "./routes/outbound-data-register/index.js";
 import { unmatchedPeopleRouter } from "./routes/unmatched-people/index.js";
+import { eventSubscriptionsRouter } from "./routes/event-subscriptions/index.js";
 import { thirdPartyRouter } from "./routes/third-party/index.js";
 import { openApiSpec } from "./openapi.js";
 import {
@@ -219,6 +220,7 @@ export function createApp(): Hono<AppVars> {
   app.route("/connectors", connectorsRouter);
   app.route("/outbound-data-register", outboundDataRegisterRouter);
   app.route("/unmatched-people", unmatchedPeopleRouter);
+  app.route("/event-subscriptions", eventSubscriptionsRouter);
   app.route("/org-directory", orgDirectoryRouter);
   // ADR-012 Phase B — third-party ticket-lifecycle API, versioned separately
   // from every other route above since it's a public/partner-facing surface

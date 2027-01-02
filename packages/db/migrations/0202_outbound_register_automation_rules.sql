@@ -104,6 +104,10 @@ BEGIN
   IF OLD.status = 'retired' THEN
     allowed := OLD;
 
+    IF NEW.event_subscription_id IS NULL THEN
+      allowed.event_subscription_id := NULL;
+    END IF;
+
     IF NEW.connector_installation_id IS NULL THEN
       allowed.connector_installation_id := NULL;
     END IF;
@@ -165,7 +169,22 @@ SELECT
   left(btrim(r."name"), 200),
   array_agg(DISTINCT
     COALESCE(
-      NULLIF(lower(substring(act->'config'->>'url' FROM '^[a-zA-Z]+://([^/:?#]+)')), ''),
+      NULLIF(
+        CASE
+          WHEN lower(act->'config'->>'url') LIKE 'http://%' THEN regexp_replace(
+            lower(substring(act->'config'->>'url' FROM '^[a-zA-Z]+://(?:[^/@?#]+@)?([^/?#]+)')),
+            ':80$',
+            ''
+          )
+          WHEN lower(act->'config'->>'url') LIKE 'https://%' THEN regexp_replace(
+            lower(substring(act->'config'->>'url' FROM '^[a-zA-Z]+://(?:[^/@?#]+@)?([^/?#]+)')),
+            ':443$',
+            ''
+          )
+          ELSE lower(substring(act->'config'->>'url' FROM '^[a-zA-Z]+://(?:[^/@?#]+@)?([^/?#]+)'))
+        END,
+        ''
+      ),
       'unknown'
     )
   ),

@@ -9,6 +9,7 @@ DECLARE
   u text := '__USER__';
   et uuid; wf uuid; inst uuid; inst2 uuid; rule uuid; outbox uuid; f uuid;
   lbl uuid; team uuid; srule uuid; notif uuid; conn uuid; key uuid; root uuid;
+  esub uuid; edel uuid;
 BEGIN
   -- connector_definitions is a platform catalog (no tenant_id); a fresh test
   -- database has none, so create a dedicated one idempotently.
@@ -49,6 +50,16 @@ BEGIN
     VALUES (t, 'connector', gen_random_uuid(), 'Seed Connector', ARRAY['example.invalid'], ARRAY['free_text_note'], ARRAY['The tenant''s users'], 'Syncing work-item notes back to the source system', 'retired', u, 'user', u, 'user', now(), 'flow_deleted');
   INSERT INTO outbound_data_register_notices (tenant_id, flow_kind, flow_id, category)
     VALUES (t, 'connector', gen_random_uuid(), 'free_text_note');
+  INSERT INTO event_subscriptions (tenant_id, url, event_types, secret_ciphertext, status, created_by, approved_by, status_changed_by)
+    VALUES (t, 'https://example.invalid/webhook', ARRAY['work_item.created'], 'fixture-placeholder-ciphertext', 'active', u, u, u)
+    RETURNING id INTO esub;
+  INSERT INTO event_subscription_deliveries (tenant_id, subscription_id, delivery_id, event_type, work_item_id, sequence, occurred_at, data, subject_user_ids, status)
+    VALUES (t, esub, gen_random_uuid(), 'work_item.assigned', inst, 1, now(), '{"event":{"assignee":{"email":"u@example.invalid"}}}'::jsonb, ARRAY[u], 'held')
+    RETURNING id INTO edel;
+  INSERT INTO event_subscription_attempts (tenant_id, delivery_row_id, attempt_number, status)
+    VALUES (t, edel, 1, 'pending');
+  INSERT INTO work_item_event_sequences (tenant_id, work_item_id, last_sequence)
+    VALUES (t, inst, 1);
   INSERT INTO plugin_errors (tenant_id, kind, detail) VALUES (t, 'runtime_exception', '{}');
 
   INSERT INTO tenant_users (tenant_id, user_id) VALUES (t, u);

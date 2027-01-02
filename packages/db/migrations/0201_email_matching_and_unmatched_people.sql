@@ -143,6 +143,10 @@ ALTER TABLE admin_audit_log ADD CONSTRAINT audit_log_action_check CHECK (
         'workflow.transition_outcome_updated',
         'pack.owner_reassigned',
         'data_register.entry_written', 'data_register.entry_retired',
+        'event_subscription.created', 'event_subscription.updated',
+        'event_subscription.approved', 'event_subscription.disabled',
+        'event_subscription.enabled', 'event_subscription.secret_rotated',
+        'event_subscription.deleted', 'event_subscription.tested',
         'unmatched_person.resolved'
     ])
 ) NOT VALID;
