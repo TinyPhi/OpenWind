@@ -18,6 +18,8 @@
 //     lacks the loader's settings;
 //   - ClamAV is not part of the stack (the base file puts it behind the `av`
 //     profile for local runs; stage and production must scan uploads).
+//
+// With `--managed` it checks docker-compose.managed.yml instead (managed-compose.ts).
 // A standalone CLI like packages/db's scripts: it reads COMPOSE_PROFILES the
 // same way Docker Compose does, so direct process.env access is intentional.
 /* eslint-disable no-restricted-syntax */
@@ -25,17 +27,24 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, resolve, basename } from "node:path";
 import { fileURLToPath } from "node:url";
+import { MANAGED_ENV, managedProblems } from "./managed-compose.js";
 
 type ComposePort =
   | string
   | { host_ip?: string; published?: string | number; target?: number };
 
-interface ComposeService {
+export interface ComposeService {
   profiles?: string[] | null;
   ports?: ComposePort[] | null;
   image?: string | null;
-  build?: { args?: Record<string, string> | null } | null;
+  build?: {
+    target?: string;
+    dockerfile?: string;
+    args?: Record<string, string> | null;
+  } | null;
+  networks?: Record<string, unknown> | string[] | null;
   entrypoint?: string[] | string | null;
+  command?: string[] | string | null;
   environment?: Record<string, unknown> | string[] | null;
   env_file?: { path?: string }[] | null;
   volumes?: { source?: string; target?: string; read_only?: boolean }[] | null;
@@ -43,6 +52,8 @@ interface ComposeService {
 
 export interface ComposeConfig {
   services?: Record<string, ComposeService>;
+  networks?: Record<string, unknown> | null;
+  volumes?: Record<string, { name?: string } | null> | null;
 }
 
 const LOADER_ENV = [
@@ -184,8 +195,11 @@ const DEV_OPENBAO = ["openbao", "openbao-init"];
 const REBUILT_FROM_BASE = ["novu-api", "novu-worker"];
 
 export interface CheckOptions {
-  /** "rollback" checks prod + docker-compose.rollback.yml (#943). */
-  mode?: "prod" | "rollback";
+  /**
+   * "rollback" checks prod + docker-compose.rollback.yml (#943); "managed" checks docker-compose.managed.yml,
+   * where no profile may add a service back, so every service is checked.
+   */
+  mode?: "prod" | "rollback" | "managed";
   /** The stack includes docker-compose.demo.yml. */
   demo?: boolean;
   /** docker-compose.yml rendered on its own, for the pinned-image comparison. */
@@ -256,12 +270,15 @@ export function checkComposeConfig(
   options: CheckOptions = {},
 ): string[] {
   const problems: string[] = [];
-  const services = activeServices(config, profiles);
+  const managed = options.mode === "managed";
+  const active = activeServices(config, profiles);
+  const services = managed ? (config.services ?? {}) : active;
+  const allowlist = managed ? MANAGED_ENV : ALLOWED_ENV;
   const pathKind = options.pathKind ?? realPathKind;
 
-  if (!("clamav" in services)) {
+  if (!("clamav" in active)) {
     problems.push(
-      "clamav: not part of the production stack (stage and production must scan uploads; take the `av` profile off it in docker-compose.prod.yml)",
+      `clamav: not part of the production stack (stage and production must scan uploads; take the \`av\` profile off it in docker-compose.${managed ? "managed" : "prod"}.yml)`,
     );
   }
 
@@ -320,21 +337,23 @@ export function checkComposeConfig(
     }
 
     const allowed = new Set([
-      ...(ALLOWED_ENV[name] ?? []),
+      ...(allowlist[name] ?? []),
       ...(options.demo ? (DEMO_ENV[name] ?? []) : []),
     ]);
     const keys = envKeys(service.environment);
     const unexpected = keys.filter((key) => !allowed.has(key)).sort();
     if (unexpected.length > 0) {
       const why =
-        name in ALLOWED_ENV
-          ? "not on the non-secret allowlist"
+        name in allowlist
+          ? `not on the ${managed ? "managed" : "non-secret"} allowlist`
           : "service not reviewed for production";
       problems.push(
         `${name}: environment keys ${why}: ${unexpected.join(", ")}`,
       );
     }
   }
+
+  if (managed) return [...problems, ...managedProblems(config)];
 
   for (const name of LOADER_SERVICES) {
     const service = services[name];
@@ -433,9 +452,14 @@ function main(): number {
   const rollback = process.argv.includes("--rollback");
   const secretFiles = process.argv.includes("--secret-files");
   const demo = process.argv.includes("--demo");
+  const managed = process.argv.includes("--managed");
+  if (managed && (rollback || secretFiles || demo)) {
+    console.error("--managed cannot be combined with another option");
+    return 2;
+  }
   const prod = render(repoRoot, [
     "docker-compose.yml",
-    "docker-compose.prod.yml",
+    managed ? "docker-compose.managed.yml" : "docker-compose.prod.yml",
     ...(secretFiles ? ["docker-compose.secret-files.yml"] : []),
     ...(demo ? ["docker-compose.demo.yml"] : []),
     ...(rollback ? ["docker-compose.rollback.yml"] : []),
@@ -448,15 +472,16 @@ function main(): number {
     return 2;
   }
 
+  const mode = managed ? "managed" : rollback ? "rollback" : "prod";
   const profiles = composeProfiles(repoRoot);
   const problems = checkComposeConfig(prod, profiles, {
     base,
-    mode: rollback ? "rollback" : "prod",
+    mode,
     demo,
   });
   if (problems.length === 0) {
     console.error(
-      `OK: ${rollback ? "rollback" : "production"} compose config passes the ADR-023 checks (profiles: ${profiles.join(",") || "none"}).`,
+      `OK: ${mode === "prod" ? "production" : mode} compose config passes the ADR-023 checks (profiles: ${profiles.join(",") || "none"}).`,
     );
     return 0;
   }

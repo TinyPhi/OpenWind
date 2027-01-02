@@ -72,8 +72,8 @@ that account.
 
 **Current limits.** The compose file still expects the Docker network `openwind_zitadel`, so setup creates an empty one.
 The backend and the worker take the Zitadel address from the shell or `.env`, not from `.env.local`, so setup saves
-`ZITADEL_URL` in `.env`. Git tracks that file: do not commit the change. A compose file that needs neither is later work in
-[#1764](https://github.com/TinyPhi/OpenWind/issues/1764).
+`ZITADEL_URL` in `.env`. Git tracks that file: do not commit the change. For production without OpenBao,
+`docker-compose.managed.yml` needs neither: see [Choose your services](choose-your-services.md).
 
 ### Zitadel Cloud, what to check before relying on it
 

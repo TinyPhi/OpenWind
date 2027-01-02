@@ -26,6 +26,7 @@ repo's compose file (there isn't one).
 - [Services reference](#services-reference)
 - [Choosing how people sign in (identity provider options)](identity-options.md)
 - [Choosing how notification e-mail is sent](email-options.md)
+- [Choose your services: login, e-mail and secrets](choose-your-services.md)
 - [Environment variables reference](#environment-variables-reference)
 - [Database operations](#database-operations)
 - [Troubleshooting](#troubleshooting)
@@ -330,7 +331,8 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 
 Never drop `-f docker-compose.prod.yml` during setup, updates, rollback, or recovery. The override
 sets `NODE_ENV=production`, disables development OpenBao, and enables the production secret-loading
-path. Deployments using another orchestrator must provide the same environment contract explicitly.
+path. The one alternative is [`docker-compose.managed.yml`](choose-your-services.md), which takes its place for a
+deployment with an outside Zitadel and no OpenBao. Deployments using another orchestrator must provide the same environment contract explicitly.
 
 Before exposing the deployment, complete the [production hardening checklist](deployment-hardening.md),
 including TLS/HSTS, trusted-proxy configuration, encrypted storage, backups, production OpenBao,

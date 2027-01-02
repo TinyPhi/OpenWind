@@ -1291,11 +1291,15 @@ async function main(): Promise<void> {
   const { projectId, oidcClientId } = await runZitadelSetup(authToken);
   ok(`Project configured (id=${projectId})`);
   ok(`OIDC client id: ${oidcClientId}`);
+  // The production container has no Docker, and the plain commands below use the development compose file.
+  const inProductionContainer =
+    process.env["NODE_ENV"] === "production" &&
+    process.env["RUNNING_IN_DOCKER"] === "true";
   if (secretsFile) {
     const names = secretsFile.keyNames;
     if (names.length > 0) {
       warn(
-        `New secrets written to the BOOTSTRAP_SECRETS_OUT file: ${names.join(", ")}. Load them into OpenBao (kv patch the service paths that use them — kv put replaces the whole path), then delete the file.`,
+        `New secrets written to the BOOTSTRAP_SECRETS_OUT file: ${names.join(", ")}. Load them into your secrets store, then delete the file. With OpenBao, kv patch the service paths that use them: kv put replaces the whole path.`,
       );
     } else {
       ok("No new secrets were created — nothing written");
@@ -1307,17 +1311,19 @@ async function main(): Promise<void> {
   // Recreate api + frontend so both pick up the new env vars written above.
   // `docker restart` reuses the baked-in env; `docker compose up -d` re-reads
   // env_file and the environment: block, recreating the container if anything changed.
-  info("Recreating api and frontend containers with updated credentials...");
-  try {
-    execSync("docker compose up -d --force-recreate ow-backend ow-frontend", {
-      stdio: "ignore",
-      cwd: ROOT,
-    });
-    ok("ow-backend and ow-frontend recreated with updated credentials");
-  } catch {
-    warn(
-      "Could not recreate containers — run `docker compose up -d --force-recreate ow-backend ow-frontend` manually",
-    );
+  if (!inProductionContainer) {
+    info("Recreating api and frontend containers with updated credentials...");
+    try {
+      execSync("docker compose up -d --force-recreate ow-backend ow-frontend", {
+        stdio: "ignore",
+        cwd: ROOT,
+      });
+      ok("ow-backend and ow-frontend recreated with updated credentials");
+    } catch {
+      warn(
+        "Could not recreate containers — run `docker compose up -d --force-recreate ow-backend ow-frontend` manually",
+      );
+    }
   }
 
   // The setup scripts do this themselves.
@@ -1390,6 +1396,18 @@ async function main(): Promise<void> {
     Username:  ${DIM}owZitadelAdmin@openwind.local${RESET}
     Password:  ${DIM}see ZITADEL_ADMIN_PASSWORD in .env.local${RESET}`;
 
+  const lastStep = inProductionContainer
+    ? `  ${YELLOW}${BOLD}  ⚠  One last step:${RESET} load any new secrets, then start OpenWind with the same compose files as this run.`
+    : `  ${YELLOW}${BOLD}  ⚠  One last step:${RESET} recreate the app containers to apply credentials
+  (setup.sh and setup.bat do this for you; a plain restart keeps the old values).
+  In a new terminal, first set COMPOSE_PROJECT_NAME to the name setup printed:
+
+    ${BOLD}docker compose up -d --force-recreate ow-backend ow-frontend${RESET}
+
+  ${BOLD}─────────────────────────────────────────────────────────────${RESET}
+  ${DIM}Rebuild after code changes:  docker compose up -d --build${RESET}
+  ${DIM}Reset everything:            see "Resetting everything" in docs/local-setup.md${RESET}`;
+
   console.log(`
 ${BOLD}${GREEN}  ✅  OpenWind is ready!${RESET}
 
@@ -1406,15 +1424,7 @@ ${loginAccounts}
     URL:       ${CYAN}${ZITADEL_BROWSER_URL}${RESET}${consoleLogin}
 
   ${BOLD}─────────────────────────────────────────────────────────────${RESET}
-  ${YELLOW}${BOLD}  ⚠  One last step:${RESET} recreate the app containers to apply credentials
-  (setup.sh and setup.bat do this for you; a plain restart keeps the old values).
-  In a new terminal, first set COMPOSE_PROJECT_NAME to the name setup printed:
-
-    ${BOLD}docker compose up -d --force-recreate ow-backend ow-frontend${RESET}
-
-  ${BOLD}─────────────────────────────────────────────────────────────${RESET}
-  ${DIM}Rebuild after code changes:  docker compose up -d --build${RESET}
-  ${DIM}Reset everything:            see "Resetting everything" in docs/local-setup.md${RESET}
+${lastStep}
 `);
 }
 
