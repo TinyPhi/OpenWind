@@ -52,8 +52,7 @@ describe("event subscription fan-out & sequence isolation (#1604 T7)", () => {
         .values({
           tenantId: tenantAId,
           name: `ticket_${SUFFIX}`,
-          slug: `ticket-${SUFFIX}`,
-          displayName: "Ticket",
+          plural: `tickets_${SUFFIX}`,
         })
         .returning({ id: entityTypes.id });
       entityTypeAId = et!.id;
@@ -64,6 +63,7 @@ describe("event subscription fan-out & sequence isolation (#1604 T7)", () => {
           tenantId: tenantAId,
           entityTypeId: entityTypeAId,
           name: "Default",
+          initialState: "open",
         })
         .returning({ id: workflows.id });
       workflowAId = wf!.id;
@@ -119,6 +119,21 @@ describe("event subscription fan-out & sequence isolation (#1604 T7)", () => {
   });
 
   afterAll(async () => {
+    await db
+      .delete(eventSubscriptionDeliveries)
+      .where(eq(eventSubscriptionDeliveries.tenantId, tenantAId));
+    await db
+      .delete(eventSubscriptions)
+      .where(eq(eventSubscriptions.tenantId, tenantAId));
+    await db
+      .delete(workItemEventSequences)
+      .where(eq(workItemEventSequences.tenantId, tenantAId));
+    await db
+      .delete(entityInstances)
+      .where(eq(entityInstances.tenantId, tenantAId));
+    await db.delete(workflows).where(eq(workflows.tenantId, tenantAId));
+    await db.delete(entityTypes).where(eq(entityTypes.tenantId, tenantAId));
+    await db.delete(tenantUsers).where(eq(tenantUsers.tenantId, tenantAId));
     await db.delete(tenants).where(eq(tenants.id, tenantAId));
     await db.delete(tenants).where(eq(tenants.id, tenantBId));
   });
