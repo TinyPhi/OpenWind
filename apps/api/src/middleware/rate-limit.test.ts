@@ -32,6 +32,8 @@ function makeApp() {
   app.use("*", rateLimit());
   app.get("/entities", (c) => c.json({ data: [] }));
   app.get("/api-keys", (c) => c.json({ data: [] }));
+  app.get("/auth/access", (c) => c.json({ data: { allowed: true } }));
+  app.get("/auth/debug", (c) => c.json({ data: {} }));
   return app;
 }
 
@@ -156,6 +158,48 @@ describe("rateLimit — pre-auth IP-only keying (#195)", () => {
 
   it("applies the tighter auth-route limit and key class for /api-keys", async () => {
     await makeApp().request("/api-keys", {
+      headers: { "x-forwarded-for": "1.2.3.4" },
+    });
+    expect(mockCheckRateLimit).toHaveBeenCalledWith(
+      expect.anything(),
+      "rl:ip:1.2.3.4:auth",
+      10,
+      expect.any(Number),
+    );
+  });
+
+  it("counts the page-load access check against the general limit, not the auth-route one", async () => {
+    await makeApp().request("/auth/access", {
+      headers: { "x-forwarded-for": "1.2.3.4" },
+    });
+    expect(mockCheckRateLimit).toHaveBeenCalledWith(
+      expect.anything(),
+      "rl:ip:1.2.3.4:api",
+      500,
+      expect.any(Number),
+    );
+  });
+
+  it.each([
+    "/auth/debug",
+    "/auth/access/",
+    "/auth/access/other",
+    "/auth/accessory",
+  ])("keeps the tighter auth-route limit for %s", async (path) => {
+    await makeApp().request(path, {
+      headers: { "x-forwarded-for": "1.2.3.4" },
+    });
+    expect(mockCheckRateLimit).toHaveBeenCalledWith(
+      expect.anything(),
+      "rl:ip:1.2.3.4:auth",
+      10,
+      expect.any(Number),
+    );
+  });
+
+  it("keeps the tighter auth-route limit for non-GET requests to /auth/access", async () => {
+    await makeApp().request("/auth/access", {
+      method: "POST",
       headers: { "x-forwarded-for": "1.2.3.4" },
     });
     expect(mockCheckRateLimit).toHaveBeenCalledWith(

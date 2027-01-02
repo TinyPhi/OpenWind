@@ -1491,10 +1491,10 @@ describe("listEntities", () => {
       scopeToUserId: "user-xyz",
     });
 
-    // Three-way OR: createdBy, assignedTo, __accessUsers containment.
+    // Three-way OR: createdBy, assignedTo, __accessUsers containment, plus sortTime (+ interval '0').
     expect(eq).toHaveBeenCalledWith(expect.anything(), "user-xyz");
     expect(or).toHaveBeenCalled();
-    expect(sql).toHaveBeenCalled();
+    expect(sql).toHaveBeenCalledTimes(2);
   });
 
   it("omits the scope filter when scopeToUserId is not provided", async () => {
@@ -1506,12 +1506,8 @@ describe("listEntities", () => {
       entityTypeId: ENTITY_TYPE_ID,
     });
 
-    // `sql` is always called exactly once for the cursor/ORDER BY millisecond
-    // truncation (unconditional, independent of any filter) — the
-    // __accessUsers containment check would be a SECOND call, only fired as
-    // part of the scopeToUserId filter (or fieldFilters, unused here). Its
-    // absence here confirms the scope OR-clause wasn't built.
-    expect(sql).toHaveBeenCalledTimes(1);
+    // With no cursor and no filter the list builds no raw SQL, so any call is the scope clause.
+    expect(sql).not.toHaveBeenCalled();
   });
 
   it("applies JSONB containment filter when fieldFilters is provided", async () => {
@@ -1524,7 +1520,8 @@ describe("listEntities", () => {
       fieldFilters: { priority: "high" },
     });
 
-    expect(sql).toHaveBeenCalled();
+    // One call for JSONB containment (@>) and one for sortTime (+ interval '0').
+    expect(sql).toHaveBeenCalledTimes(2);
   });
 
   it("skips JSONB filter when fieldFilters is an empty object", async () => {
@@ -1537,10 +1534,47 @@ describe("listEntities", () => {
       fieldFilters: {},
     });
 
-    // Same reasoning as "omits the scope filter" above — `sql` is always
-    // called once for the unconditional cursor/ORDER BY truncation; a second
-    // call would indicate the (empty, should-be-skipped) JSONB filter fired.
-    expect(sql).toHaveBeenCalledTimes(1);
+    // Same reasoning as "omits the scope filter" above.
+    expect(sql).not.toHaveBeenCalled();
+  });
+
+  it("builds a scoped cursor subquery when a valid cursor matches the order", async () => {
+    const { sql } = await import("drizzle-orm");
+    const { encodeCursor } = await import("./pagination.js");
+    vi.mocked(sql).mockClear();
+    dbMock.select.mockReturnValue(makeQueryBuilder(() => [fakeInstance]));
+
+    await listEntities(dbMock as never, TENANT_ID, {
+      entityTypeId: ENTITY_TYPE_ID,
+      order: "desc",
+      cursor: encodeCursor(
+        new Date("2026-01-01T12:00:00.123Z"),
+        "11111111-1111-4111-8111-111111111111",
+        "desc",
+      ),
+    });
+
+    expect(sql).toHaveBeenCalled();
+  });
+
+  it("ignores a malformed cursor without building cursor SQL", async () => {
+    const { sql } = await import("drizzle-orm");
+    vi.mocked(sql).mockClear();
+    dbMock.select.mockReturnValue(makeQueryBuilder(() => [fakeInstance]));
+
+    const badCursor = Buffer.from(
+      JSON.stringify({
+        createdAt: "2026-01-01T12:00:00.123Z",
+        id: "not-a-uuid",
+      }),
+    ).toString("base64url");
+
+    await listEntities(dbMock as never, TENANT_ID, {
+      entityTypeId: ENTITY_TYPE_ID,
+      cursor: badCursor,
+    });
+
+    expect(sql).not.toHaveBeenCalled();
   });
 });
 
