@@ -86,20 +86,18 @@ export const NON_STAFF_EVENT_METADATA_KEYS: ReadonlySet<string> = new Set([
   "text",
   "fileIds",
   "mentions",
+  "replyTo",
   "actorName",
   "changed",
   "targetUserId",
   "level",
+  "previousSeverity",
   "severity",
-  "tag",
-  "fromSeverity",
-  "toSeverity",
+  "tagText",
+  "counterpartId",
   "linkType",
-  "targetInstanceId",
-  "targetTitle",
   "fileId",
-  "fileName",
-  "filename",
+  "originalName",
   "performedByMatched",
   "performedByName",
   "override",
@@ -113,7 +111,7 @@ export const NON_STAFF_EVENT_METADATA_KEYS: ReadonlySet<string> = new Set([
  * third-party emails (`performedByEmail`) and any future internal/PII keys are
  * never exposed to customer viewers over the history/events API (#1833).
  */
-export function stripPerformedByEmailForNonStaff(
+export function filterEventMetadataForViewer(
   roles: readonly string[],
   metadata: Record<string, unknown>,
 ): Record<string, unknown> {

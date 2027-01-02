@@ -22,7 +22,7 @@ import {
 } from "../../lib/resolve-origin-display.js";
 import {
   memberNameFilter,
-  stripPerformedByEmailForNonStaff,
+  filterEventMetadataForViewer,
 } from "../../lib/member-details.js";
 
 function resolveDisplayName(
@@ -195,7 +195,7 @@ export const listWorkflowEventsHandler = factory.createHandlers(
         return {
           ...e,
           actorDisplayName,
-          metadata: stripPerformedByEmailForNonStaff(roles, {
+          metadata: filterEventMetadataForViewer(roles, {
             ...e.metadata,
             changed: enrichedChanged,
             ...(rawSnapshot

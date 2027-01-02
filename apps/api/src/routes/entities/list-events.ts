@@ -14,7 +14,7 @@ import { handleWorkflowError } from "../../lib/handle-workflow-error.js";
 import { hasEntityAccess } from "../../lib/entity-access.js";
 import {
   memberNameFilter,
-  stripPerformedByEmailForNonStaff,
+  filterEventMetadataForViewer,
 } from "../../lib/member-details.js";
 
 export const listEventsHandler = factory.createHandlers(
@@ -57,10 +57,7 @@ export const listEventsHandler = factory.createHandlers(
       const safeName = await memberNameFilter(c.get("auth"), actorNames);
       const data = events.map((e, i) => {
         const name = actorNames[i];
-        const filteredMeta = stripPerformedByEmailForNonStaff(
-          roles,
-          e.metadata,
-        );
+        const filteredMeta = filterEventMetadataForViewer(roles, e.metadata);
         if (typeof name === "string") {
           return {
             ...e,
