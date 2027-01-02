@@ -27,6 +27,7 @@ import {
   writeRegisterEntry,
   retireRegisterEntry,
 } from "../../src/services/outbound-data-register/service.js";
+import { eraseUserFromTenant } from "../../src/services/user-erasure.js";
 
 const SUFFIX = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
 
@@ -319,6 +320,68 @@ describe("event subscriptions — real Postgres isolation & FK clearing (#1237)"
         .from(eventSubscriptionDeliveries)
         .where(eq(eventSubscriptionDeliveries.id, heldDeliveryRowId));
       expect(del?.status).toBe("queued");
+    });
+  });
+
+  it("scrubs assignee.email and subjectUserIds on held event_subscription_deliveries during user erasure (R9, R14)", async () => {
+    const targetUser = `erasure-held-${SUFFIX}`;
+    let heldRowId = "";
+
+    await withTenantContext(tenantAId, async (tx) => {
+      const [del] = await tx
+        .insert(eventSubscriptionDeliveries)
+        .values({
+          tenantId: tenantAId,
+          subscriptionId: subAId,
+          deliveryId: randomUUID(),
+          eventType: "work_item.assigned",
+          workItemId: randomUUID(),
+          sequence: 1,
+          occurredAt: new Date(),
+          data: {
+            contractVersion: 1,
+            sequence: 1,
+            occurredAt: new Date().toISOString(),
+            workItem: {
+              id: randomUUID(),
+              workflowId: randomUUID(),
+              state: "open",
+              dueDate: null,
+            },
+            source: null,
+            event: {
+              assignee: {
+                email: "erased-person@example.invalid",
+                matched: true,
+              },
+            },
+          },
+          subjectUserIds: [targetUser],
+          status: "held",
+        })
+        .returning({ id: eventSubscriptionDeliveries.id });
+      heldRowId = del!.id;
+
+      await eraseUserFromTenant(tx, tenantAId, targetUser);
+
+      const [after] = await tx
+        .select({
+          data: eventSubscriptionDeliveries.data,
+          subjectUserIds: eventSubscriptionDeliveries.subjectUserIds,
+          status: eventSubscriptionDeliveries.status,
+        })
+        .from(eventSubscriptionDeliveries)
+        .where(eq(eventSubscriptionDeliveries.id, heldRowId));
+
+      expect(after?.status).toBe("held");
+      expect(after?.subjectUserIds).toEqual([]);
+      expect(
+        (
+          after?.data as {
+            event: { assignee: { email: string | null; matched: boolean } };
+          }
+        ).event.assignee.email,
+      ).toBeNull();
     });
   });
 });

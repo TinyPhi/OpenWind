@@ -15,6 +15,7 @@ import {
   signOutboundRequest,
   verifyOutboundSignature,
   validateActionOutput,
+  validateEventSubscriptionData,
 } from "./outbound-envelope.js";
 import { DEFAULT_MAX_OUTPUT_BYTES } from "./types.js";
 
@@ -208,5 +209,79 @@ describe("signEventSubscriptionRequest & buildEventSubscriptionEnvelope", () => 
     expect(
       verifyOutboundSignature("old-secret", "del-1", rawBody, 1735603200, sig2),
     ).toBe(true);
+  });
+});
+
+describe("validateEventSubscriptionData (integration-contract §I & R4)", () => {
+  const baseWorkItem = {
+    id: "11111111-1111-4111-8111-111111111111",
+    workflowId: "22222222-2222-4222-8222-222222222222",
+    state: "open",
+    dueDate: null,
+  };
+
+  it("accepts valid contract payloads for all 4 T7 event types", () => {
+    const cases: Array<[string, Record<string, unknown>]> = [
+      ["work_item.created", { state: "open", emailMatched: true }],
+      [
+        "work_item.assigned",
+        { assignee: { email: "alice@example.com", matched: true } },
+      ],
+      [
+        "work_item.assigned",
+        { assignee: { email: null, matched: false }, team: null },
+      ],
+      [
+        "work_item.transitioned",
+        {
+          fromState: "open",
+          toState: "approved",
+          comment: "looks good",
+          decidedOnVersion: "v2",
+        },
+      ],
+      ["work_item.sla_breached", { dueAt: "2027-01-01T12:00:00.000Z" }],
+    ];
+
+    for (const [eventType, event] of cases) {
+      const res = validateEventSubscriptionData(eventType, {
+        contractVersion: 1,
+        sequence: 1,
+        occurredAt: "2027-01-01T10:00:00.000Z",
+        workItem: baseWorkItem,
+        source: null,
+        event,
+      });
+      expect(res.ok, eventType).toBe(true);
+    }
+  });
+
+  it("rejects domain fields on workItem, data root, or event (R4)", () => {
+    const withDomainFields = validateEventSubscriptionData(
+      "work_item.created",
+      {
+        contractVersion: 1,
+        sequence: 1,
+        occurredAt: "2027-01-01T10:00:00.000Z",
+        workItem: baseWorkItem,
+        source: null,
+        fields: { secretCustomField: "nope" },
+        event: { state: "open" },
+      },
+    );
+    expect(withDomainFields.ok).toBe(false);
+
+    const withRawUserId = validateEventSubscriptionData("work_item.assigned", {
+      contractVersion: 1,
+      sequence: 1,
+      occurredAt: "2027-01-01T10:00:00.000Z",
+      workItem: baseWorkItem,
+      source: null,
+      event: {
+        assignee: { email: "a@example.com", matched: true },
+        userId: "internal-user-123",
+      },
+    });
+    expect(withRawUserId.ok).toBe(false);
   });
 });

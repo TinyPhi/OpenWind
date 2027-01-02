@@ -22,6 +22,7 @@ vi.mock("@platform/db", () => ({
     id: "id",
     deliveredAt: "deliveredAt",
   },
+  withTenantContext: vi.fn(),
   setOutboxSweeperRole: mockSetOutboxSweeperRole,
 }));
 
@@ -42,6 +43,7 @@ vi.mock("./queues.js", () => ({
   notifyOutboundQueue: {
     add: (...args: unknown[]) => mockOutboundAdd(...args),
   },
+  eventSubscriptionQueue: { add: vi.fn() },
 }));
 
 vi.mock("@platform/automation-engine", () => ({

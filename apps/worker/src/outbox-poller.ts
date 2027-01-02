@@ -1,11 +1,25 @@
 import { sql, inArray } from "drizzle-orm";
-import { db, outboxEvents, setOutboxSweeperRole } from "@platform/db";
+import {
+  db,
+  outboxEvents,
+  setOutboxSweeperRole,
+  withTenantContext,
+} from "@platform/db";
 import { env } from "@platform/config";
 import { logger } from "@platform/logger";
 import { OUTBOUND_HANDOFF_EVENT } from "@platform/automation-engine";
 import { runWithTraceparent } from "@platform/telemetry";
 import { AUTOMATION_EVENT_TYPES } from "./outbox-event-types.js";
-import { automationQueue, notifyOutboundQueue } from "./queues.js";
+import {
+  automationQueue,
+  eventSubscriptionQueue,
+  notifyOutboundQueue,
+} from "./queues.js";
+import {
+  fanOutOutboxEvent,
+  type EventSubscriptionJobData,
+  type OutboxFanoutRow,
+} from "./event-subscription-fanout.js";
 
 const BATCH_SIZE = 100;
 const DEFAULT_POLL_INTERVAL_MS = 2_000;
@@ -120,10 +134,18 @@ async function tick(): Promise<void> {
 export async function fanOutSubscriptions(): Promise<void> {
   if (!env.EVENT_SUBSCRIPTIONS_ENABLED) return;
   try {
+    const jobsToEnqueue: EventSubscriptionJobData[] = [];
+
     await db.transaction(async (tx) => {
       await setOutboxSweeperRole(tx);
-      const rows = await tx.execute<{ id: string }>(sql`
-        SELECT id
+      const rows = await tx.execute<{
+        id: string;
+        tenant_id: string;
+        event_type: string;
+        payload: unknown;
+        created_at: Date | string;
+      }>(sql`
+        SELECT id, tenant_id, event_type, payload, created_at
         FROM outbox_events
         WHERE subscriptions_fanned_out_at IS NULL
         ORDER BY created_at
@@ -131,16 +153,54 @@ export async function fanOutSubscriptions(): Promise<void> {
         LIMIT ${BATCH_SIZE}
       `);
       if (rows.length === 0) return;
-      await tx
-        .update(outboxEvents)
-        .set({ subscriptionsFannedOutAt: new Date() })
-        .where(
-          inArray(
-            outboxEvents.id,
-            rows.map((r) => r.id),
-          ),
-        );
+
+      const doneIds: string[] = [];
+      for (const r of rows) {
+        const outboxRow: OutboxFanoutRow = {
+          id: r.id,
+          tenantId: r.tenant_id,
+          eventType: r.event_type,
+          payload: r.payload,
+          createdAt:
+            r.created_at instanceof Date
+              ? r.created_at
+              : new Date(r.created_at),
+        };
+        try {
+          const jobs = await withTenantContext(outboxRow.tenantId, (tenantTx) =>
+            fanOutOutboxEvent(tenantTx, outboxRow),
+          );
+          jobsToEnqueue.push(...jobs);
+          doneIds.push(outboxRow.id);
+        } catch (err) {
+          logger.error(
+            {
+              tenantId: outboxRow.tenantId,
+              outboxEventId: outboxRow.id,
+              err: String(err),
+            },
+            "Outbox subscription fan-out failed for row",
+          );
+        }
+      }
+
+      if (doneIds.length > 0) {
+        await tx
+          .update(outboxEvents)
+          .set({ subscriptionsFannedOutAt: new Date() })
+          .where(inArray(outboxEvents.id, doneIds));
+      }
     });
+
+    if (jobsToEnqueue.length > 0) {
+      await Promise.all(
+        jobsToEnqueue.map((job) =>
+          eventSubscriptionQueue.add("event-subscription", job, {
+            jobId: job.deliveryRowId,
+          }),
+        ),
+      );
+    }
   } catch (err) {
     logger.error({ err }, "Outbox subscription fan-out tick failed");
   }
