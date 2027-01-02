@@ -13,6 +13,7 @@ import {
   memberNameFilter,
   namesOnly,
   safeMemberName,
+  filterEventMetadataForViewer,
 } from "./member-details.js";
 
 const caller = (...roles: string[]) => ({
@@ -108,5 +109,124 @@ describe("after review of #1689", () => {
 describe("safeMemberName without a user id (#1701)", () => {
   it("does not leave a bare 'Member '", () => {
     expect(safeMemberName("priya@example.test", "")).toBe("A member");
+  });
+});
+
+describe("filterEventMetadataForViewer (#1833)", () => {
+  it("strips performedByEmail and unlisted keys for non-staff viewers while preserving allowlisted keys", () => {
+    const meta = {
+      type: "source_update",
+      performedByMatched: false,
+      performedByEmail: "ext@example.com",
+      actingPersonId: "u-2",
+      futurePiiField: "secret@example.com",
+    };
+    const out = filterEventMetadataForViewer(["user"], meta);
+    expect(out).toEqual({
+      type: "source_update",
+      performedByMatched: false,
+    });
+    expect(out).not.toHaveProperty("performedByEmail");
+    expect(out).not.toHaveProperty("futurePiiField");
+  });
+
+  it("retains performedByEmail for admin and agent viewers", () => {
+    const meta = {
+      type: "source_update",
+      performedByMatched: false,
+      performedByEmail: "ext@example.com",
+    };
+    expect(filterEventMetadataForViewer(["admin"], meta)).toBe(meta);
+    expect(filterEventMetadataForViewer(["agent"], meta)).toBe(meta);
+  });
+
+  it("returns the same reference when all keys are allowlisted", () => {
+    const meta = { type: "source_update", performedByMatched: true };
+    expect(filterEventMetadataForViewer(["user"], meta)).toBe(meta);
+  });
+
+  it("preserves every metadata key read by record-detail.tsx across all event types", () => {
+    const shapes: Record<string, unknown>[] = [
+      {
+        type: "comment",
+        text: "Reply text",
+        fileIds: ["f-1"],
+        mentions: ["u-2"],
+        replyTo: "ev-parent",
+        actorName: "Alice",
+      },
+      {
+        type: "update",
+        changed: { title: { old: "A", new: "B" } },
+        actorName: "Alice",
+      },
+      {
+        type: "access_grant",
+        targetUserId: "u-2",
+        level: "read_comment",
+        actorName: "Alice",
+      },
+      {
+        type: "file_attached",
+        fileId: "f-1",
+        originalName: "report.pdf",
+        actorName: "Alice",
+      },
+      {
+        type: "file_deleted",
+        fileId: "f-1",
+        originalName: "report.pdf",
+        actorName: "Alice",
+      },
+      {
+        type: "file_downloaded",
+        fileId: "f-1",
+        originalName: "report.pdf",
+        actorName: "Alice",
+      },
+      {
+        type: "file_viewed",
+        fileId: "f-1",
+        originalName: "report.pdf",
+        actorName: "Alice",
+      },
+      {
+        type: "severity_changed",
+        previousSeverity: "low",
+        severity: "high",
+        actorName: "Alice",
+      },
+      {
+        type: "tag_added",
+        tagText: "billing",
+        actorName: "Alice",
+      },
+      {
+        type: "tag_removed",
+        tagText: "billing",
+        actorName: "Alice",
+      },
+      {
+        type: "link_created",
+        counterpartId: "rec-2",
+        linkType: "blocks",
+        actorName: "Alice",
+      },
+      {
+        type: "reference_removed",
+        counterpartId: "rec-2",
+        linkType: "relates_to",
+        actorName: "Alice",
+      },
+      {
+        type: "source_update",
+        performedByMatched: true,
+        performedByName: "Alice",
+      },
+    ];
+
+    for (const shape of shapes) {
+      expect(filterEventMetadataForViewer(["user"], shape)).toEqual(shape);
+    }
   });
 });

@@ -7,6 +7,7 @@ import type * as WorkflowEngine from "@platform/workflow-engine";
 
 const mockWithTenantContext = vi.fn();
 const mockGetWorkflowEventLog = vi.fn();
+let callerRoles: string[] = ["user"];
 
 vi.mock("@platform/auth", () => ({
   requireAuth:
@@ -15,7 +16,7 @@ vi.mock("@platform/auth", () => ({
       c.set("auth", {
         tenantId: "t-1",
         userId: "u-1",
-        roles: ["user"],
+        roles: callerRoles,
         email: "",
         displayName: "u-1",
       });
@@ -78,5 +79,82 @@ describe("GET /:id/events hides another member's address (#1687)", () => {
       "Member 9876",
       "Ana",
     ]);
+  });
+
+  it("strips metadata.performedByEmail for non-staff viewers (#1833)", async () => {
+    callerRoles = ["user"];
+    mockGetWorkflowEventLog.mockReturnValue([
+      {
+        actorId: "service:jira",
+        comment: "reported by Jira",
+        metadata: {
+          type: "source_update",
+          performedByMatched: false,
+          performedByEmail: "ext@example.com",
+        },
+      },
+    ]);
+    mockWithTenantContext
+      .mockImplementationOnce((_t: string, fn: (tx: unknown) => unknown) =>
+        fn({}),
+      )
+      .mockResolvedValueOnce(true)
+      .mockImplementationOnce((_t: string, fn: (tx: unknown) => unknown) =>
+        fn({}),
+      );
+
+    const app = new Hono<{ Variables: { auth: AuthContext } }>();
+    app.get("/:id/events", ...listEventsHandler);
+    const res = await app.request("/r-1/events");
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      data: { metadata: Record<string, unknown> }[];
+    };
+    expect(body.data[0]?.metadata).toEqual({
+      type: "source_update",
+      performedByMatched: false,
+    });
+    expect(body.data[0]?.metadata).not.toHaveProperty("performedByEmail");
+  });
+
+  it("retains metadata.performedByEmail for admin and agent viewers (#1833)", async () => {
+    for (const role of ["admin", "agent"]) {
+      callerRoles = [role];
+      mockGetWorkflowEventLog.mockReturnValue([
+        {
+          actorId: "service:jira",
+          comment: "reported by Jira",
+          metadata: {
+            type: "source_update",
+            performedByMatched: false,
+            performedByEmail: "ext@example.com",
+          },
+        },
+      ]);
+      mockWithTenantContext
+        .mockImplementationOnce((_t: string, fn: (tx: unknown) => unknown) =>
+          fn({}),
+        )
+        .mockResolvedValueOnce(true)
+        .mockImplementationOnce((_t: string, fn: (tx: unknown) => unknown) =>
+          fn({}),
+        );
+
+      const app = new Hono<{ Variables: { auth: AuthContext } }>();
+      app.get("/:id/events", ...listEventsHandler);
+      const res = await app.request("/r-1/events");
+
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        data: { metadata: Record<string, unknown> }[];
+      };
+      expect(body.data[0]?.metadata).toMatchObject({
+        type: "source_update",
+        performedByMatched: false,
+        performedByEmail: "ext@example.com",
+      });
+    }
+    callerRoles = ["user"];
   });
 });

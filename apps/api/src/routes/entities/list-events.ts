@@ -12,7 +12,10 @@ import { handleWorkflowError } from "../../lib/handle-workflow-error.js";
 // or a workflow admin who can GET/PATCH the record gets locked out of its
 // own event log.
 import { hasEntityAccess } from "../../lib/entity-access.js";
-import { memberNameFilter } from "../../lib/member-details.js";
+import {
+  memberNameFilter,
+  filterEventMetadataForViewer,
+} from "../../lib/member-details.js";
 
 export const listEventsHandler = factory.createHandlers(
   requireAuth(),
@@ -54,15 +57,19 @@ export const listEventsHandler = factory.createHandlers(
       const safeName = await memberNameFilter(c.get("auth"), actorNames);
       const data = events.map((e, i) => {
         const name = actorNames[i];
-        return typeof name === "string"
-          ? {
-              ...e,
-              metadata: {
-                ...e.metadata,
-                actorName: safeName(name, e.actorId ?? ""),
-              },
-            }
-          : e;
+        const filteredMeta = filterEventMetadataForViewer(roles, e.metadata);
+        if (typeof name === "string") {
+          return {
+            ...e,
+            metadata: {
+              ...filteredMeta,
+              actorName: safeName(name, e.actorId ?? ""),
+            },
+          };
+        }
+        return filteredMeta === e.metadata
+          ? e
+          : { ...e, metadata: filteredMeta };
       });
       return c.json({ data });
     } catch (err) {

@@ -71,3 +71,60 @@ export async function maskMemberNames(
   const safeName = await memberNameFilter(auth, [...names.values()]);
   for (const [userId, name] of names) names.set(userId, safeName(name, userId));
 }
+
+/**
+ * Metadata keys on `workflow_events` that non-staff (`!admin && !agent`) viewers
+ * may receive from the history/events API (#1833, fail-closed allowlist).
+ * Any key omitted here — including `performedByEmail`, `performedByUserId`,
+ * `actingPersonId`, `apiKeyId`, `mentionIdentifiers`, and future fields — is
+ * stripped automatically for non-staff callers.
+ * (`performedByName` is only populated when `performedByMatched` is true for a
+ * matched org-directory member; unmatched requests set `performedByEmail` only.)
+ */
+export const NON_STAFF_EVENT_METADATA_KEYS: ReadonlySet<string> = new Set([
+  "type",
+  "text",
+  "fileIds",
+  "mentions",
+  "replyTo",
+  "actorName",
+  "changed",
+  "targetUserId",
+  "level",
+  "previousSeverity",
+  "severity",
+  "tagText",
+  "counterpartId",
+  "linkType",
+  "fileId",
+  "originalName",
+  "performedByMatched",
+  "performedByName",
+  "override",
+  "reason",
+  "source",
+]);
+
+/**
+ * Filters `workflow_events.metadata` to `NON_STAFF_EVENT_METADATA_KEYS` when
+ * the caller is not staff (`admin` or `agent`), failing closed so unmatched
+ * third-party emails (`performedByEmail`) and any future internal/PII keys are
+ * never exposed to customer viewers over the history/events API (#1833).
+ */
+export function filterEventMetadataForViewer(
+  roles: readonly string[],
+  metadata: Record<string, unknown>,
+): Record<string, unknown> {
+  if (roles.includes("admin") || roles.includes("agent")) return metadata;
+  const keys = Object.keys(metadata);
+  if (keys.every((k) => NON_STAFF_EVENT_METADATA_KEYS.has(k))) {
+    return metadata;
+  }
+  const filtered: Record<string, unknown> = {};
+  for (const k of keys) {
+    if (NON_STAFF_EVENT_METADATA_KEYS.has(k)) {
+      filtered[k] = metadata[k];
+    }
+  }
+  return filtered;
+}
