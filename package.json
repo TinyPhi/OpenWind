@@ -65,7 +65,7 @@
   },
   "devDependencies": {
     "@commitlint/cli": "^19.0.0",
-    "@commitlint/config-conventional": "^19.0.0",
+    "@commitlint/config-conventional": "^21.3.0",
     "@eslint/js": "^9.0.0",
     "@platform/db": "workspace:*",
     "@platform/scheduler": "workspace:*",
