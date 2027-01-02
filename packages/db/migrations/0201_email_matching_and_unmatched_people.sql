@@ -158,6 +158,9 @@ ALTER TABLE admin_audit_log VALIDATE CONSTRAINT audit_log_action_check;
 -- performedByUserId / performedByName / performedByEmail in metadata (never in
 -- workflow_events.comment, which stays append-only), so per-user erasure needs
 -- redaction-only permission on those three metadata keys.
+-- Owner decisions (PR #1808):
+--   - @abmish:     https://github.com/TinyPhi/OpenWind/pull/1808#issuecomment-8298707010
+--   - @PrabhuVijit: https://github.com/TinyPhi/OpenWind/pull/1808#issuecomment-8298984500
 CREATE OR REPLACE FUNCTION workflow_events_metadata_guard() RETURNS trigger AS $$
 DECLARE
   editable text[] := ARRAY['fileIds', 'mentions', 'mentionIdentifiers', 'text',
