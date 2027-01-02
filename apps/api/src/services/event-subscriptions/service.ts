@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   withTenantContext,
@@ -16,6 +16,7 @@ import {
 import { listUserIdsWithRole } from "@platform/auth";
 import {
   assertEgressAllowed,
+  generateWebhookSecret,
   validateSubscriptionUrlSyntax,
 } from "@platform/connector-sdk";
 import { encryptCredential } from "@platform/secrets";
@@ -101,10 +102,6 @@ function sanitizeUrlForAudit(rawUrl: string): string {
   } catch {
     return "[invalid-url]";
   }
-}
-
-function generateSigningSecret(): string {
-  return randomBytes(32).toString("hex");
 }
 
 function assertValidEventTypes(eventTypes: readonly string[]): void {
@@ -369,7 +366,7 @@ export async function createAdminSubscription(params: {
     );
   }
 
-  const secret = generateSigningSecret();
+  const secret = generateWebhookSecret();
   const secretCiphertext = await encryptCredential(params.tenantId, secret);
 
   const view = await withTenantContext(params.tenantId, async (tx) => {
@@ -1006,7 +1003,7 @@ export async function rotateSubscriptionSecret(params: {
   actorId: string;
   actorType: "user" | "service";
 }): Promise<{ subscription: EventSubscriptionView; secret: string }> {
-  const newSecret = generateSigningSecret();
+  const newSecret = generateWebhookSecret();
   const newCiphertext = await encryptCredential(params.tenantId, newSecret);
   const expiresAt = new Date(Date.now() + SECRET_ROTATION_GRACE_MS);
 
@@ -1414,7 +1411,7 @@ export async function upsertServiceSubscription(params: {
       .for("update");
 
     if (!existing) {
-      const secret = generateSigningSecret();
+      const secret = generateWebhookSecret();
       const secretCiphertext = await encryptCredential(params.tenantId, secret);
       const now = new Date();
       const [created] = await tx
