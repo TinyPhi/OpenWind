@@ -195,9 +195,9 @@ protects each resource and test recovery after rotation.
 
 ## Backup encryption and handling
 
-`scripts/backup.sh` produces a PostgreSQL dump and a copy of local file
-storage. The script does not encrypt or move them off-host. Follow the backup
-procedure in `docs/local-setup.md`, then apply these controls:
+`scripts/backup.sh` saves the OpenWind and Zitadel databases, the uploaded files and, when given, the OpenBao snapshot,
+unencrypted on the server. `scripts/backup-offsite.sh` encrypts that set and copies it to a second location. Set it up as in
+[local setup](local-setup.md#encrypted-copy-at-a-second-location), then apply these controls:
 
 1. Write backups directly to an encrypted filesystem or encrypt the archive
    before it leaves the host.
