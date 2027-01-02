@@ -603,8 +603,9 @@ const EnvSchema = z
       .string()
       .transform((v) => v === "true")
       .prefault("false"),
-    // Secrets Provider: "openbao" for external vault, "local" for local AES-256-GCM encryption
-    SECRETS_PROVIDER: z.enum(["openbao", "local"]).default("openbao"),
+    // Secrets Provider: "openbao" for external vault, "local" for local AES-256-GCM encryption,
+    // "none" to run without encryption: credentials can then be neither saved nor used (#1764)
+    SECRETS_PROVIDER: z.enum(["openbao", "local", "none"]).default("openbao"),
     // OpenBao — Transit envelope encryption for connector credentials
     OPENBAO_ADDR: z.string().url().optional(),
     OPENBAO_TRANSIT_KEY: z.string().default("platform-credentials"),
@@ -740,6 +741,13 @@ const EnvSchema = z
     {
       message:
         "NOTIFY_WHATSAPP_ENABLED=true needs SECRETS_PROVIDER=openbao in production",
+    },
+  )
+  .refine(
+    (v) => !(v.NOTIFY_WHATSAPP_ENABLED && v.SECRETS_PROVIDER === "none"),
+    {
+      message:
+        "NOTIFY_WHATSAPP_ENABLED=true cannot be used with SECRETS_PROVIDER=none: each organisation's key must be encrypted",
     },
   )
   // The NMS key travels in a header, so never over plain http.

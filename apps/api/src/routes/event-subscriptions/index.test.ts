@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Hono } from "hono";
 import type { AuthContext } from "@platform/auth";
+import { EncryptionNotConfiguredError } from "@platform/secrets";
 import { handleError } from "../../middleware/error-handler.js";
 
 const mockAuth: AuthContext = {
@@ -122,6 +123,26 @@ describe("event-subscriptions admin routes", () => {
     expect(res.status).toBe(201);
     const body = (await res.json()) as { data: { secret: string } };
     expect(body.data.secret).toBe("raw-signing-secret");
+  });
+
+  it("answers 409 on create when the server cannot encrypt the signing secret (#1796)", async () => {
+    mockService.createAdminSubscription.mockRejectedValue(
+      new EncryptionNotConfiguredError(),
+    );
+    const app = createTestApp();
+    const res = await app.request("/event-subscriptions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        url: "https://hooks.example.com/events",
+        eventTypes: ["work_item.created"],
+      }),
+    });
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({
+      error: "ENCRYPTION_NOT_CONFIGURED",
+    });
   });
 
   it("maps SUBSCRIPTION_URL_BLOCKED to 422 without leaking details", async () => {

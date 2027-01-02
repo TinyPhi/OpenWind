@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import type { Context } from "hono";
 import type { WorkflowError } from "@platform/workflow-engine";
 import type { EntityError, ValidationError } from "@platform/entity-engine";
+import { isEncryptionNotConfiguredError } from "@platform/secrets";
 import type { DataRegisterError } from "../services/outbound-data-register/service.js";
 import type { EventSubscriptionError } from "../services/event-subscriptions/service.js";
 import { isOpenSourceRefViolation } from "../lib/source-ref-violation.js";
@@ -236,6 +237,21 @@ export function handleError(err: unknown, c: Context): Response {
     return c.json(
       { error: err.code, message: err.message },
       toStatus(DATA_REGISTER_STATUS, err.code),
+    );
+  }
+
+  if (isEncryptionNotConfiguredError(err)) {
+    logger.warn(
+      { requestId, path: c.req.path, method: c.req.method, code: err.code },
+      "Refused: SECRETS_PROVIDER=none cannot encrypt or decrypt credentials",
+    );
+    return c.json(
+      {
+        error: err.code,
+        message:
+          "This server is not set up to encrypt credentials, so they cannot be saved or used. Ask the person who runs the server to set up OpenBao.",
+      },
+      409,
     );
   }
 

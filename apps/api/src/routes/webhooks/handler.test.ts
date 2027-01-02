@@ -35,7 +35,9 @@ vi.mock("@platform/db", () => ({
 // ── @platform/secrets ────────────────────────────────────────────────────────
 
 const mockDecryptCredential = vi.fn().mockResolvedValue("shared-secret");
+let encryptionConfigured = true;
 vi.mock("@platform/secrets", () => ({
+  isEncryptionConfigured: () => encryptionConfigured,
   decryptCredential: (...args: unknown[]) => mockDecryptCredential(...args),
 }));
 
@@ -151,6 +153,7 @@ function validHeaders(
 
 beforeEach(() => {
   vi.clearAllMocks();
+  encryptionConfigured = true;
   installationRow = { secrets: { webhookSigningSecret: "ciphertext" } };
   mockDecryptCredential.mockResolvedValue("shared-secret");
   mockRedisSet.mockResolvedValue("OK");
@@ -277,6 +280,32 @@ describe("POST /webhooks/:connectorId/:tenantId — AC4 no existence oracle", ()
       [OUTBOUND_DELIVERY_ID_HEADER]: "attacker-chosen-delivery-id",
     };
     const res = await sendWebhook(body, relabeled);
+    expect(res.status).toBe(401);
+    expect(mockQueueAdd).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /webhooks/:connectorId/:tenantId — SECRETS_PROVIDER=none (#1764)", () => {
+  it("answers the same 503 whether or not the installation exists, so senders retry and learn nothing", async () => {
+    encryptionConfigured = false;
+    const body = JSON.stringify({});
+
+    const knownRes = await sendWebhook(body, validHeaders(body));
+    installationRow = undefined;
+    const unknownRes = await sendWebhook(body, validHeaders(body));
+
+    expect(knownRes.status).toBe(503);
+    expect(unknownRes.status).toBe(503);
+    expect(knownRes.headers.get("Retry-After")).toBe("3600");
+    expect(unknownRes.headers.get("Retry-After")).toBe("3600");
+    expect(await knownRes.json()).toEqual(await unknownRes.json());
+    expect(mockSelect).not.toHaveBeenCalled();
+    expect(mockQueueAdd).not.toHaveBeenCalled();
+  });
+
+  it("still answers 401 when the signature headers are missing", async () => {
+    encryptionConfigured = false;
+    const res = await sendWebhook(JSON.stringify({}));
     expect(res.status).toBe(401);
     expect(mockQueueAdd).not.toHaveBeenCalled();
   });

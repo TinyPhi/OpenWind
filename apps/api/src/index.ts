@@ -10,6 +10,11 @@ import {
   stopTenantStatusInvalidationSubscriber,
 } from "@platform/auth";
 import { logAvScanSkipWarning } from "@platform/files";
+import { hasStoredCredentials } from "@platform/db";
+import {
+  assertNoStoredCredentials,
+  isEncryptionConfigured,
+} from "@platform/secrets";
 import { createApp } from "./app.js";
 import { assertModuleCatalog } from "./lib/module-catalog-assertion.js";
 import { logSupersetConfigWarnings } from "./lib/superset-config-warnings.js";
@@ -27,6 +32,12 @@ logger.info(
 );
 logSupersetConfigWarnings(env);
 logAvScanSkipWarning();
+if (!isEncryptionConfigured()) {
+  logger.warn(
+    {},
+    "SECRETS_PROVIDER=none: connector and WhatsApp credentials and event subscriptions cannot be saved or used; see docs/secrets-options.md",
+  );
+}
 
 if (env.NODE_ENV === "production") {
   if (env.OPENWIND_VERSION === "unversioned") {
@@ -51,6 +62,9 @@ if (env.NODE_ENV === "production") {
 }
 
 async function start(): Promise<void> {
+  // ADR-023 Amendment 1: never serve traffic with credentials that nothing can decrypt.
+  await assertNoStoredCredentials(hasStoredCredentials);
+
   // ADR-005 Amendment 1: the catalog is written by the migration step. Refuse to
   // serve traffic on an empty one instead of showing an empty Templates page.
   try {

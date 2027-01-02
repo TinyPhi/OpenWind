@@ -228,6 +228,9 @@ OpenWind uses tenant context when calling the Transit engine so connector
 credential ciphertext is tenant-bound. Protecting the Transit key and its
 recovery material remains the deployer's responsibility.
 
+A deployment that needs no connector or WhatsApp credentials and no event subscriptions can run without OpenBao: see
+[Choosing where secrets live](secrets-options.md).
+
 **Breaking change for existing production servers (ADR-023).** With
 `NODE_ENV=production`, the API and worker refuse to start on `SECRETS_PROVIDER=local`,
 a static `OPENBAO_TOKEN`, a non-`https://` `OPENBAO_ADDR`, a missing or default

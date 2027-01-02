@@ -701,12 +701,14 @@ export function Settings(): React.ReactElement {
             )}
             {/* Admin: the organisation's own NMS key (write-only), sender
                 number and template mapping (ADR-025 Decision 6). */}
-            {isAdmin && orgWhatsApp && (
-              <WhatsAppCredentialsForm
-                credentials={orgWhatsApp.credentials}
-                onSaved={setOrgWhatsApp}
-              />
-            )}
+            {isAdmin &&
+              orgWhatsApp &&
+              orgWhatsApp.credentialsCanBeSaved !== false && (
+                <WhatsAppCredentialsForm
+                  credentials={orgWhatsApp.credentials}
+                  onSaved={setOrgWhatsApp}
+                />
+              )}
             {isAdmin && orgWhatsApp && (
               <WhatsAppTicketNameSetting
                 disabled={!orgWhatsApp.serverAvailable || !orgWhatsApp.enabled}

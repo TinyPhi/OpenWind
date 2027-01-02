@@ -78,6 +78,7 @@ import * as http from "node:http";
 import * as https from "node:https";
 import { Worker, outboundDeliveryAttemptsTotal } from "@platform/telemetry";
 import { env } from "@platform/config";
+import { UnrecoverableError } from "bullmq";
 import type { Job } from "bullmq";
 import { eq, and, or, isNull } from "drizzle-orm";
 import {
@@ -101,7 +102,10 @@ import {
   assertWriteBackAction,
 } from "@platform/connector-sdk";
 import type { WriteBackPayload } from "@platform/connector-sdk";
-import { decryptCredential } from "@platform/secrets";
+import {
+  decryptCredential,
+  isEncryptionNotConfiguredError,
+} from "@platform/secrets";
 import { logger } from "@platform/logger";
 import { connection, connectorOutboundQueue } from "./queues.js";
 import { validateActiveTenant } from "./tenant-guard.js";
@@ -517,8 +521,10 @@ async function processJob(job: Job<ConnectorOutboundJobData>): Promise<void> {
   } catch (err) {
     const latencyMs = Date.now() - startedAt;
     const message = err instanceof Error ? err.message : String(err);
+    // SECRETS_PROVIDER=none: only a configuration change can help, so do not retry.
+    const cannotRecover = isEncryptionNotConfiguredError(err);
 
-    if (isLastAttempt) {
+    if (isLastAttempt || cannotRecover) {
       outboundDeliveryAttemptsTotal.add(1, {
         path: "connector_outbound",
         outcome: "exhausted",
@@ -582,6 +588,7 @@ async function processJob(job: Job<ConnectorOutboundJobData>): Promise<void> {
 
     // Rethrow so BullMQ records this attempt as failed and schedules the
     // next retry per connectorOutboundQueue's backoff config.
+    if (cannotRecover) throw new UnrecoverableError(message);
     throw err;
   }
 }

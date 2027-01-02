@@ -193,6 +193,18 @@ describe("assertProviderAllowed", () => {
   });
 });
 
+describe("assertProviderAllowed with SECRETS_PROVIDER=none", () => {
+  it("refuses in every environment: there is nothing to encrypt with", () => {
+    for (const NODE_ENV of ["production", "development", undefined]) {
+      assert.throws(
+        () => assertProviderAllowed({ NODE_ENV, SECRETS_PROVIDER: "none" }),
+        (err: unknown) =>
+          err instanceof CredentialSetError && /none/.test(err.message),
+      );
+    }
+  });
+});
+
 describe("mergeSecret", () => {
   it("sets the key and keeps every other key untouched", () => {
     assert.deepEqual(

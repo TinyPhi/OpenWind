@@ -18,6 +18,7 @@ const state = vi.hoisted(() => ({
   orgEnabled: true,
   hasCredentials: true,
   serverAvailable: true,
+  credentialsCanBeSaved: undefined as boolean | undefined,
   ticketName: false,
   puts: [] as unknown[],
   ticketNamePuts: [] as unknown[],
@@ -58,6 +59,7 @@ vi.mock("../lib/api.js", () => ({
         data: {
           enabled: state.orgEnabled && state.hasCredentials,
           serverAvailable: state.serverAvailable,
+          credentialsCanBeSaved: state.credentialsCanBeSaved,
           credentials: state.hasCredentials
             ? {
                 provider: "nms",
@@ -93,6 +95,7 @@ beforeEach(() => {
   state.orgEnabled = true;
   state.hasCredentials = true;
   state.serverAvailable = true;
+  state.credentialsCanBeSaved = undefined;
   state.ticketName = false;
   state.puts = [];
   state.ticketNamePuts = [];
@@ -158,6 +161,19 @@ describe("Settings → Notifications: WhatsApp for the organisation", () => {
     expect(
       screen.getByRole("form", { name: "WhatsApp provider settings" }),
     ).toBeTruthy();
+  });
+
+  it("hides the provider form when the server cannot encrypt a key (#1796)", async () => {
+    state.serverAvailable = false;
+    state.hasCredentials = false;
+    state.credentialsCanBeSaved = false;
+    await openNotifications();
+    expect(
+      await screen.findByText("WhatsApp isn't set up on this server yet."),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("form", { name: "WhatsApp provider settings" }),
+    ).toBeNull();
   });
 
   it("is not shown to a user who is not an admin", async () => {

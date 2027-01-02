@@ -122,12 +122,18 @@ export async function readSecretFromStdin(input: SecretInput): Promise<string> {
 
 /**
  * Refuse `SECRETS_PROVIDER=local` in production: its key is published in the
- * repo, so its ciphertext protects nothing (ADR-023 Decision 7).
+ * repo, so its ciphertext protects nothing (ADR-023 Decision 7). Refuse `none`
+ * everywhere: there is nothing to encrypt the value with.
  */
 export function assertProviderAllowed(env: {
   NODE_ENV?: string | undefined;
   SECRETS_PROVIDER?: string | undefined;
 }): void {
+  if (env.SECRETS_PROVIDER === "none") {
+    throw new CredentialSetError(
+      "SECRETS_PROVIDER=none cannot encrypt credentials, so nothing was saved — use OpenBao Transit (docs/secrets-options.md)",
+    );
+  }
   if (env.NODE_ENV === "production" && env.SECRETS_PROVIDER === "local") {
     throw new CredentialSetError(
       "SECRETS_PROVIDER=local is not allowed in production — use OpenBao Transit",

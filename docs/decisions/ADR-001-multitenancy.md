@@ -241,6 +241,15 @@ Some tables are legitimately platform-wide and should not be tenant-scoped: `ten
 
 > **Note (2026-12-23).** `workflow_templates` was never built (ADR-007). `entity_types` has had RLS since migration 0037 (ADR-007). `modules` and `connector_definitions` stay platform-wide.
 
+**Functions that read across tenants.** Some `SECURITY DEFINER` functions run as their owner to answer one narrow question that the calling role can't answer itself. Recorded here so far:
+
+| Function                     | Migration | Callable by      | What the caller learns                                                                                                    |
+| ---------------------------- | --------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `tenant_for_org()`           | 0114      | `analytics_user` | Which tenant a Zitadel organisation id belongs to                                                                         |
+| `stored_credentials_exist()` | 0204      | `app_user`       | Whether any organisation has a stored connector, WhatsApp or event subscription secret (yes or no), for the startup check |
+
+The list is not complete. Older functions, such as the API key lookup (first added in 0031), are described in their migrations.
+
 #### 8. Per-tenant limits via PgBouncer
 
 PgBouncer is configured with per-database (per-application-user) connection limits. Application-level rate limiting enforces per-tenant query budgets. Large tenants generating disproportionate query load trigger alerts and are reviewed for dedicated read-replica routing.
