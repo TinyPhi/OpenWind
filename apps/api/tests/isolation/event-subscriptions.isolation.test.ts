@@ -600,7 +600,7 @@ describe("event subscriptions — real Postgres isolation & FK clearing (#1237)"
         "work_item.transitioned",
       ]);
 
-      expect(updated.status).toBe("pending_approval");
+      expect(updated.subscription.status).toBe("pending_approval");
     });
   });
 });
