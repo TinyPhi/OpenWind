@@ -225,14 +225,14 @@ export const eventSubscriptionAttempts = pgTable(
 );
 
 /**
- * workItemEventSequences — monotonic per-work-item sequence counter (R5).
+ * workItemEventSequences — monotonic per-work-item sequence counter (R5). Written by the
+ * outbox_events_assign_sequence trigger (migration 0203). No foreign key to tenants, like the
+ * outbox_events and entity_instances rows it follows; tenant-purge.ts deletes it explicitly.
  */
 export const workItemEventSequences = pgTable(
   "work_item_event_sequences",
   {
-    tenantId: uuid("tenant_id")
-      .notNull()
-      .references(() => tenants.id, { onDelete: "cascade" }),
+    tenantId: uuid("tenant_id").notNull(),
     workItemId: uuid("work_item_id").notNull(),
     lastSequence: bigint("last_sequence", { mode: "number" })
       .default(0)

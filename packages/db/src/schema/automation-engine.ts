@@ -1,5 +1,6 @@
 import {
   pgTable,
+  bigint,
   uuid,
   text,
   boolean,
@@ -117,6 +118,12 @@ export const outboxEvents = pgTable(
     subscriptionsFannedOutAt: timestamp("subscriptions_fanned_out_at", {
       withTimezone: true,
     }),
+    /**
+     * The work item's sequence number for this event, in commit order (docs/specs/event-subscriptions.md
+     * R5). Set only by the outbox_events_assign_sequence trigger (migration 0203), never by code. NULL
+     * for event types that are not published and for rows written before that migration.
+     */
+    workItemSequence: bigint("work_item_sequence", { mode: "number" }),
   },
   (t) => ({
     undeliveredIdx: index("outbox_events_undelivered_idx").on(
