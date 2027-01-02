@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { UnrecoverableError, type Job } from "bullmq";
+import { Webhook } from "standardwebhooks";
 
 const mockEnv = {
   EVENT_SUBSCRIPTIONS_ENABLED: true,
@@ -14,6 +15,10 @@ vi.mock("@platform/config", () => ({
 vi.mock("@platform/logger", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
+
+function secretFor(ciphertext: string): string {
+  return `whsec_${Buffer.from(ciphertext.padEnd(32, "-")).toString("base64")}`;
+}
 
 const mockMetricAdd = vi.fn();
 let capturedProcessor: ((job: Job) => Promise<void>) | null = null;
@@ -67,11 +72,35 @@ vi.mock("@platform/connector-sdk", async () => {
 });
 
 vi.mock("@platform/secrets", () => ({
-  decryptCredential: vi.fn().mockResolvedValue("plain-secret"),
+  decryptCredential: vi.fn((_tenantId: string, ciphertext: string) =>
+    Promise.resolve(secretFor(ciphertext)),
+  ),
 }));
 
 vi.mock("@platform/auth", () => ({
   listUserIdsWithRole: vi.fn().mockResolvedValue(new Set(["admin-1"])),
+}));
+
+const sent: { headers: Record<string, string>; body: string } = {
+  headers: {},
+  body: "",
+};
+vi.mock("node:https", () => ({
+  Agent: vi.fn(),
+  request: vi.fn(
+    (
+      options: { headers: Record<string, string> },
+      onResponse: (res: unknown) => void,
+    ) => ({
+      on: vi.fn(),
+      destroy: vi.fn(),
+      write: (body: string) => {
+        sent.headers = options.headers;
+        sent.body = body;
+      },
+      end: () => onResponse({ statusCode: 200, destroy: vi.fn() }),
+    }),
+  ),
 }));
 
 const updateSetCalls: Array<Record<string, unknown>> = [];
@@ -238,6 +267,23 @@ describe("event-subscription-worker", () => {
       path: "event_subscription",
       outcome: "blocked",
     });
+  });
+
+  it("sends a delivery the published Standard Webhooks library verifies with the current and the previous secret (#1740)", async () => {
+    mockAssertEgressAllowed.mockResolvedValue("198.51.100.7");
+    mockSubRow!["previousSecretCiphertext"] = "cipher-0";
+    mockSubRow!["previousSecretExpiresAt"] = new Date(Date.now() + 60_000);
+
+    await capturedProcessor!(makeJob());
+
+    const { headers, body } = sent;
+    expect(headers["webhook-id"]).toBe("del-1");
+    for (const ciphertext of ["cipher-1", "cipher-0"]) {
+      expect(
+        new Webhook(secretFor(ciphertext)).verify(body, headers),
+      ).toMatchObject({ deliveryId: "del-1" });
+    }
+    expect(headers).not.toHaveProperty("X-OpenWind-Signature");
   });
 
   it("reads active outbound_data_register_entries row when present", async () => {

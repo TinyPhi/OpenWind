@@ -40,8 +40,11 @@ export {
   EVENT_SUBSCRIPTION_EVENT_SCHEMAS,
   signOutboundPayload,
   buildSignatureHeaderValue,
-  signOutboundRequest,
-  signEventSubscriptionRequest,
+  WEBHOOK_ID_HEADER,
+  WEBHOOK_TIMESTAMP_HEADER,
+  WEBHOOK_SIGNATURE_HEADER,
+  generateWebhookSecret,
+  signWebhookRequest,
   verifyOutboundSignature,
   validateActionOutput,
 } from "./outbound-envelope.js";
