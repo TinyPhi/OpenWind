@@ -240,4 +240,37 @@ describe("event-subscription-fanout", () => {
     expect(jobs).toHaveLength(1);
     expect(jobs[0]?.subscriptionId).toBe("sub-svc-match");
   });
+
+  it("skips enqueueing on conflict (idempotent replay) and refuses missing fromState", async () => {
+    conflictOnInsert = true;
+    const replayJobs = await fanOutOutboxEvent(makeTx() as never, {
+      id: OUTBOX_ID,
+      tenantId: TENANT_ID,
+      eventType: "entity.created",
+      payload: { instanceId: ITEM_ID },
+      createdAt: new Date("2027-01-01T10:00:00.000Z"),
+    });
+    expect(replayJobs).toEqual([]);
+    expect(insertedDeliveries).toHaveLength(0);
+
+    conflictOnInsert = false;
+    mockSubs = [
+      {
+        id: "sub-trans",
+        registeredServiceId: null,
+        eventTypes: ["work_item.transitioned"],
+        workflowIds: null,
+        status: "active",
+      },
+    ];
+    const invalidTransJobs = await fanOutOutboxEvent(makeTx() as never, {
+      id: OUTBOX_ID,
+      tenantId: TENANT_ID,
+      eventType: "workflow.transitioned",
+      payload: { instanceId: ITEM_ID, toState: "closed" },
+      createdAt: new Date("2027-01-01T10:00:00.000Z"),
+    });
+    expect(invalidTransJobs).toEqual([]);
+    expect(insertedDeliveries).toHaveLength(0);
+  });
 });

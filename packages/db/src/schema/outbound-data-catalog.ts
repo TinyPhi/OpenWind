@@ -54,7 +54,7 @@ export const OUTBOUND_DATA_CATEGORIES: Readonly<
   free_text_note: {
     id: "free_text_note",
     description: "A note written back to a source tool",
-    sentIn: ["connector.write_back"],
+    sentIn: ["work_item.transitioned", "connector.write_back"],
     defaultPurpose: "Syncing work-item notes back to the source system",
     dataSubjects:
       "The tenant's users; may include anyone the text names (customers, vendors, other third parties)",
@@ -79,6 +79,7 @@ export const OUTBOUND_PAYLOAD_FIELD_CATEGORIES: Readonly<
     emailMatched: "work_contact_email",
   },
   "work_item.transitioned": {
+    comment: "free_text_note",
     evidenceLinkUrl: "evidence_link_url",
     evidenceReference: "evidence_reference",
   },

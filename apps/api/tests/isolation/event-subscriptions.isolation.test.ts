@@ -591,5 +591,16 @@ describe("event subscriptions — real Postgres isolation & FK clearing (#1237)"
         "disabled",
       );
     });
+
+    it("requires re-approval when adding work_item.transitioned (free_text_note, M-2)", async () => {
+      await insertServiceSubscription("active");
+
+      const updated = await servicePut(APPROVED_URL, [
+        "work_item.created",
+        "work_item.transitioned",
+      ]);
+
+      expect(updated.status).toBe("pending_approval");
+    });
   });
 });

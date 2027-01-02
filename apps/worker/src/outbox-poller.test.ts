@@ -4,9 +4,27 @@ const mockExecute = vi.fn();
 const mockUpdate = vi.fn();
 const mockAdd = vi.fn();
 const mockSetOutboxSweeperRole = vi.fn();
+const mockEventSubAdd = vi.fn();
+const mockWithTenantContext = vi.fn();
+let mockSweepTenants: Array<{ id: string }> = [];
+let mockStaleDeliveries: Array<{
+  id: string;
+  subscriptionId: string;
+  deliveryId: string;
+}> = [];
+const mockFanOutOutboxEvent = vi.fn();
+
+vi.mock("@platform/config", () => ({
+  env: { EVENT_SUBSCRIPTIONS_ENABLED: true },
+}));
 
 vi.mock("@platform/db", () => ({
   db: {
+    select: () => ({
+      from: () => ({
+        where: () => Promise.resolve(mockSweepTenants),
+      }),
+    }),
     transaction: async (fn: (tx: unknown) => Promise<unknown>) => {
       return fn({
         execute: mockExecute,
@@ -21,8 +39,18 @@ vi.mock("@platform/db", () => ({
   outboxEvents: {
     id: "id",
     deliveredAt: "deliveredAt",
+    subscriptionsFannedOutAt: "subscriptionsFannedOutAt",
   },
-  withTenantContext: vi.fn(),
+  tenants: { id: "id", status: "status" },
+  eventSubscriptionDeliveries: {
+    id: "id",
+    subscriptionId: "subscriptionId",
+    deliveryId: "deliveryId",
+    tenantId: "tenantId",
+    status: "status",
+    createdAt: "createdAt",
+  },
+  withTenantContext: (...args: unknown[]) => mockWithTenantContext(...args),
   setOutboxSweeperRole: mockSetOutboxSweeperRole,
 }));
 
@@ -34,6 +62,10 @@ vi.mock("drizzle-orm", () => ({
     }),
     { join: (parts: unknown[]) => parts },
   ),
+  and: vi.fn((...args: unknown[]) => args),
+  eq: vi.fn((a: unknown, b: unknown) => [a, b]),
+  lt: vi.fn((a: unknown, b: unknown) => [a, b]),
+  ne: vi.fn((a: unknown, b: unknown) => [a, b]),
   inArray: vi.fn((col: unknown, vals: unknown) => ({ col, vals })),
 }));
 
@@ -43,7 +75,13 @@ vi.mock("./queues.js", () => ({
   notifyOutboundQueue: {
     add: (...args: unknown[]) => mockOutboundAdd(...args),
   },
-  eventSubscriptionQueue: { add: vi.fn() },
+  eventSubscriptionQueue: {
+    add: (...args: unknown[]) => mockEventSubAdd(...args),
+  },
+}));
+
+vi.mock("./event-subscription-fanout.js", () => ({
+  fanOutOutboxEvent: (...args: unknown[]) => mockFanOutOutboxEvent(...args),
 }));
 
 vi.mock("@platform/automation-engine", () => ({
@@ -56,14 +94,20 @@ const mockRunWithTraceparent = vi.fn(
 vi.mock("@platform/telemetry", () => ({
   runWithTraceparent: (traceparent: string | undefined, fn: () => unknown) =>
     mockRunWithTraceparent(traceparent, fn),
+  spanErrorMessage: (err: unknown) =>
+    err instanceof Error ? err.message : String(err),
 }));
 
 vi.mock("@platform/logger", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
-const { startOutboxPoller, stopOutboxPoller } =
-  await import("./outbox-poller.js");
+const {
+  startOutboxPoller,
+  stopOutboxPoller,
+  fanOutSubscriptions,
+  sweepStaleQueuedDeliveries,
+} = await import("./outbox-poller.js");
 
 const fakeRow = {
   id: "00000000-0000-0000-0000-000000000001",
@@ -186,5 +230,63 @@ describe("outbox poller tick", () => {
     await new Promise((r) => setTimeout(r, 100));
 
     expect(mockExecute.mock.calls.length).toBe(callCountAfterStop);
+  });
+
+  it("sweeps stale queued deliveries when initial queue.add fails (M-3)", async () => {
+    mockExecute.mockResolvedValue([
+      {
+        id: "ob-1",
+        tenant_id: "t-aaa",
+        event_type: "entity.created",
+        payload: { instanceId: "wi-1" },
+        created_at: new Date(),
+      },
+    ]);
+    mockUpdate.mockResolvedValue(undefined);
+    mockFanOutOutboxEvent.mockResolvedValue([
+      {
+        tenantId: "t-aaa",
+        deliveryRowId: "del-row-1",
+        subscriptionId: "sub-1",
+        deliveryId: "del-1",
+      },
+    ]);
+    mockWithTenantContext.mockImplementation(
+      async (_tid: string, fn: (tx: unknown) => Promise<unknown>) =>
+        fn({
+          select: () => ({
+            from: () => ({
+              where: () => ({
+                limit: () => Promise.resolve(mockStaleDeliveries),
+              }),
+            }),
+          }),
+        }),
+    );
+
+    // 1. Initial fanOutSubscriptions fails when enqueueing to Redis
+    mockEventSubAdd.mockRejectedValueOnce(new Error("Redis unavailable"));
+    await fanOutSubscriptions();
+    expect(mockUpdate).toHaveBeenCalled();
+
+    // 2. Stale sweep picks up the orphaned queued row and re-enqueues idempotently
+    mockSweepTenants = [{ id: "t-aaa" }];
+    mockStaleDeliveries = [
+      { id: "del-row-1", subscriptionId: "sub-1", deliveryId: "del-1" },
+    ];
+    mockEventSubAdd.mockResolvedValueOnce(undefined);
+
+    const swept = await sweepStaleQueuedDeliveries(60_000);
+    expect(swept).toBe(1);
+    expect(mockEventSubAdd).toHaveBeenLastCalledWith(
+      "event-subscription",
+      {
+        tenantId: "t-aaa",
+        deliveryRowId: "del-row-1",
+        subscriptionId: "sub-1",
+        deliveryId: "del-1",
+      },
+      { jobId: "del-row-1" },
+    );
   });
 });

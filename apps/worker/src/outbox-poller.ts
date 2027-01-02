@@ -1,14 +1,16 @@
-import { sql, inArray } from "drizzle-orm";
+import { and, eq, inArray, lt, ne, sql } from "drizzle-orm";
 import {
   db,
+  eventSubscriptionDeliveries,
   outboxEvents,
   setOutboxSweeperRole,
+  tenants,
   withTenantContext,
 } from "@platform/db";
 import { env } from "@platform/config";
 import { logger } from "@platform/logger";
 import { OUTBOUND_HANDOFF_EVENT } from "@platform/automation-engine";
-import { runWithTraceparent } from "@platform/telemetry";
+import { runWithTraceparent, spanErrorMessage } from "@platform/telemetry";
 import { AUTOMATION_EVENT_TYPES } from "./outbox-event-types.js";
 import {
   automationQueue,
@@ -23,9 +25,14 @@ import {
 
 const BATCH_SIZE = 100;
 const DEFAULT_POLL_INTERVAL_MS = 2_000;
+const MAX_FANOUT_ATTEMPTS = 5;
+const MAX_FAILURE_TRACKED_ROWS = 5_000;
+const STALE_QUEUED_AGE_MS = 60_000;
 
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let activeTick: Promise<void> | null = null;
+let lastStaleSweepAt = 0;
+const fanoutFailures = new Map<string, number>();
 
 async function tick(): Promise<void> {
   try {
@@ -127,8 +134,91 @@ async function tick(): Promise<void> {
       logger.info({ count: rows.length }, "Outbox: delivered events to queue");
     });
   } catch (err) {
-    logger.error({ err }, "Outbox poller tick failed");
+    logger.error({ err: spanErrorMessage(err) }, "Outbox poller tick failed");
   }
+}
+
+function recordFanoutFailure(outboxEventId: string): number {
+  if (fanoutFailures.size >= MAX_FAILURE_TRACKED_ROWS) {
+    const oldest = fanoutFailures.keys().next().value;
+    if (oldest !== undefined) fanoutFailures.delete(oldest);
+  }
+  const next = (fanoutFailures.get(outboxEventId) ?? 0) + 1;
+  fanoutFailures.set(outboxEventId, next);
+  return next;
+}
+
+/**
+ * M-3: Periodic sweep that re-enqueues `queued` delivery rows older than
+ * `staleBeforeMs` (default 1 minute) that may have been orphaned if Redis
+ * was unavailable or the worker restarted after the DB commit. Uses
+ * `jobId = deliveryRowId`, which BullMQ deduplicates idempotently.
+ */
+export async function sweepStaleQueuedDeliveries(
+  staleBeforeMs = STALE_QUEUED_AGE_MS,
+): Promise<number> {
+  if (!env.EVENT_SUBSCRIPTIONS_ENABLED) return 0;
+  const cutoff = new Date(Date.now() - staleBeforeMs);
+  let swept = 0;
+
+  try {
+    const activeTenants = await db
+      .select({ id: tenants.id })
+      .from(tenants)
+      .where(ne(tenants.status, "deleted"));
+
+    for (const tenant of activeTenants) {
+      try {
+        const staleRows = await withTenantContext(tenant.id, (tx) =>
+          tx
+            .select({
+              id: eventSubscriptionDeliveries.id,
+              subscriptionId: eventSubscriptionDeliveries.subscriptionId,
+              deliveryId: eventSubscriptionDeliveries.deliveryId,
+            })
+            .from(eventSubscriptionDeliveries)
+            .where(
+              and(
+                eq(eventSubscriptionDeliveries.tenantId, tenant.id),
+                eq(eventSubscriptionDeliveries.status, "queued"),
+                lt(eventSubscriptionDeliveries.createdAt, cutoff),
+              ),
+            )
+            .limit(BATCH_SIZE),
+        );
+
+        if (staleRows.length > 0) {
+          await Promise.all(
+            staleRows.map((row) =>
+              eventSubscriptionQueue.add(
+                "event-subscription",
+                {
+                  tenantId: tenant.id,
+                  deliveryRowId: row.id,
+                  subscriptionId: row.subscriptionId,
+                  deliveryId: row.deliveryId,
+                },
+                { jobId: row.id },
+              ),
+            ),
+          );
+          swept += staleRows.length;
+        }
+      } catch (err) {
+        logger.error(
+          { tenantId: tenant.id, err: spanErrorMessage(err) },
+          "Stale queued delivery sweep failed for tenant",
+        );
+      }
+    }
+  } catch (err) {
+    logger.error(
+      { err: spanErrorMessage(err) },
+      "Stale queued delivery sweep failed",
+    );
+  }
+
+  return swept;
 }
 
 export async function fanOutSubscriptions(): Promise<void> {
@@ -170,17 +260,32 @@ export async function fanOutSubscriptions(): Promise<void> {
           const jobs = await withTenantContext(outboxRow.tenantId, (tenantTx) =>
             fanOutOutboxEvent(tenantTx, outboxRow),
           );
+          fanoutFailures.delete(outboxRow.id);
           jobsToEnqueue.push(...jobs);
           doneIds.push(outboxRow.id);
         } catch (err) {
+          const attempts = recordFanoutFailure(outboxRow.id);
           logger.error(
             {
               tenantId: outboxRow.tenantId,
               outboxEventId: outboxRow.id,
-              err: String(err),
+              attempts,
+              err: spanErrorMessage(err),
             },
             "Outbox subscription fan-out failed for row",
           );
+          if (attempts >= MAX_FANOUT_ATTEMPTS) {
+            fanoutFailures.delete(outboxRow.id);
+            doneIds.push(outboxRow.id);
+            logger.error(
+              {
+                tenantId: outboxRow.tenantId,
+                outboxEventId: outboxRow.id,
+                attempts,
+              },
+              "Outbox subscription fan-out permanently failed after max attempts; skipping row",
+            );
+          }
         }
       }
 
@@ -201,8 +306,17 @@ export async function fanOutSubscriptions(): Promise<void> {
         ),
       );
     }
+
+    const now = Date.now();
+    if (now - lastStaleSweepAt >= STALE_QUEUED_AGE_MS) {
+      lastStaleSweepAt = now;
+      await sweepStaleQueuedDeliveries();
+    }
   } catch (err) {
-    logger.error({ err }, "Outbox subscription fan-out tick failed");
+    logger.error(
+      { err: spanErrorMessage(err) },
+      "Outbox subscription fan-out tick failed",
+    );
   }
 }
 

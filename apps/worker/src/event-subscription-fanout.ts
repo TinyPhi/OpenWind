@@ -146,7 +146,7 @@ async function buildEventPayload(
         fromState:
           typeof rawPayload["fromState"] === "string"
             ? rawPayload["fromState"]
-            : "",
+            : null,
         toState:
           typeof rawPayload["toState"] === "string"
             ? rawPayload["toState"]
@@ -237,13 +237,24 @@ export async function fanOutOutboxEvent(
   }
   const workflowId = workItem.workflowId;
 
-  // R5: Assign a sequence to every published event, even if 0 subscriptions match,
-  // so a subscription registered later continues the work item's numbering.
-  const sequence = await nextWorkItemEventSequence(
-    tx,
-    outboxRow.tenantId,
-    workItem.id,
-  );
+  // R5 / G-3: Assign a sequence to every published event, even if 0 subscriptions match,
+  // so a subscription registered later continues the work item's numbering. On replay
+  // (if the outer outbox update failed after fan-out committed), reuse the existing
+  // delivery's sequence rather than burning a new sequence number.
+  const [existingDelivery] = await tx
+    .select({ sequence: eventSubscriptionDeliveries.sequence })
+    .from(eventSubscriptionDeliveries)
+    .where(
+      and(
+        eq(eventSubscriptionDeliveries.tenantId, outboxRow.tenantId),
+        eq(eventSubscriptionDeliveries.outboxEventId, outboxRow.id),
+      ),
+    )
+    .limit(1);
+
+  const sequence =
+    existingDelivery?.sequence ??
+    (await nextWorkItemEventSequence(tx, outboxRow.tenantId, workItem.id));
 
   const subs = await tx
     .select({
@@ -254,7 +265,12 @@ export async function fanOutOutboxEvent(
       status: eventSubscriptions.status,
     })
     .from(eventSubscriptions)
-    .where(eq(eventSubscriptions.tenantId, outboxRow.tenantId));
+    .where(
+      and(
+        eq(eventSubscriptions.tenantId, outboxRow.tenantId),
+        sql`${eventSubscriptions.eventTypes} @> ARRAY[${publicEventType}]::text[]`,
+      ),
+    );
 
   const candidateSubs = subs.filter(
     (s) =>
