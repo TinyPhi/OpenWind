@@ -810,6 +810,9 @@ export async function eraseUserFromTenant(
         WHEN ${eventSubscriptionDeliveries.data} IS NOT NULL
          AND jsonb_typeof(${eventSubscriptionDeliveries.data} -> 'event' -> 'assignee') = 'object'
         THEN jsonb_set(${eventSubscriptionDeliveries.data}, '{event,assignee,email}', 'null'::jsonb, false)
+        WHEN ${eventSubscriptionDeliveries.data} IS NOT NULL
+         AND jsonb_typeof(${eventSubscriptionDeliveries.data} -> 'event' -> 'comment') = 'string'
+        THEN jsonb_set(${eventSubscriptionDeliveries.data}, '{event,comment}', 'null'::jsonb, false)
         ELSE ${eventSubscriptionDeliveries.data}
       END`,
       subjectUserIds: sql`array_remove(${eventSubscriptionDeliveries.subjectUserIds}, ${targetUserId})`,

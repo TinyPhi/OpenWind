@@ -56,6 +56,7 @@ export const OUTBOUND_DATA_CATEGORIES: Readonly<
     description:
       "A note or free-text field written back to a source tool or sent via an outbound webhook/connector",
     sentIn: [
+      "work_item.transitioned",
       "connector.write_back",
       "automation.webhook",
       "connector.outbound",
@@ -84,6 +85,7 @@ export const OUTBOUND_PAYLOAD_FIELD_CATEGORIES: Readonly<
     emailMatched: "work_contact_email",
   },
   "work_item.transitioned": {
+    comment: "free_text_note",
     evidenceLinkUrl: "evidence_link_url",
     evidenceReference: "evidence_reference",
   },

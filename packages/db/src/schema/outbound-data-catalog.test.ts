@@ -66,6 +66,19 @@ describe("outbound-data-catalog (contract V3)", () => {
     );
   });
 
+  it("maps work_item.transitioned comment to free_text_note (M-2)", () => {
+    expect(
+      OUTBOUND_PAYLOAD_FIELD_CATEGORIES["work_item.transitioned"]?.["comment"],
+    ).toBe("free_text_note");
+    expect(categoriesForEventTypes(["work_item.transitioned"])).toEqual(
+      expect.arrayContaining([
+        "free_text_note",
+        "evidence_link_url",
+        "evidence_reference",
+      ]),
+    );
+  });
+
   it("flags categories no longer emitted by any known outbound event", () => {
     expect(
       deprecatedCategoriesForEntry(["work_contact_email", "legacy_removed"]),

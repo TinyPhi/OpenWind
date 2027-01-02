@@ -30,6 +30,7 @@ import {
   writeRegisterEntry,
   retireRegisterEntry,
 } from "../../src/services/outbound-data-register/service.js";
+import { eraseUserFromTenant } from "../../src/services/user-erasure.js";
 
 // The test hosts do not resolve; the egress guard has its own tests.
 vi.mock("@platform/connector-sdk", async (importOriginal) => ({
@@ -347,6 +348,118 @@ describe("event subscriptions — real Postgres isolation & FK clearing (#1237)"
     });
   });
 
+  it("scrubs assignee.email and subjectUserIds on held event_subscription_deliveries during user erasure (R9, R14)", async () => {
+    const targetUser = `erasure-held-${SUFFIX}`;
+    let heldRowId = "";
+
+    await withTenantContext(tenantAId, async (tx) => {
+      const [del] = await tx
+        .insert(eventSubscriptionDeliveries)
+        .values({
+          tenantId: tenantAId,
+          subscriptionId: subAId,
+          deliveryId: randomUUID(),
+          eventType: "work_item.assigned",
+          workItemId: randomUUID(),
+          sequence: 1,
+          occurredAt: new Date(),
+          data: {
+            contractVersion: 1,
+            sequence: 1,
+            occurredAt: new Date().toISOString(),
+            workItem: {
+              id: randomUUID(),
+              workflowId: randomUUID(),
+              state: "open",
+              dueDate: null,
+            },
+            source: null,
+            event: {
+              assignee: {
+                email: "erased-person@example.invalid",
+                matched: true,
+              },
+            },
+          },
+          subjectUserIds: [targetUser],
+          status: "held",
+        })
+        .returning({ id: eventSubscriptionDeliveries.id });
+      heldRowId = del!.id;
+
+      await eraseUserFromTenant(tx, tenantAId, targetUser);
+
+      const [after] = await tx
+        .select({
+          data: eventSubscriptionDeliveries.data,
+          subjectUserIds: eventSubscriptionDeliveries.subjectUserIds,
+          status: eventSubscriptionDeliveries.status,
+        })
+        .from(eventSubscriptionDeliveries)
+        .where(eq(eventSubscriptionDeliveries.id, heldRowId));
+
+      expect(after?.status).toBe("held");
+      expect(after?.subjectUserIds).toEqual([]);
+      expect(
+        (
+          after?.data as {
+            event: { assignee: { email: string | null; matched: boolean } };
+          }
+        ).event.assignee.email,
+      ).toBeNull();
+
+      // M-4: erasure also reaches transition comment in held rows
+      const [heldTrans] = await tx
+        .insert(eventSubscriptionDeliveries)
+        .values({
+          tenantId: tenantAId,
+          subscriptionId: subAId,
+          outboxEventId: randomUUID(),
+          deliveryId: randomUUID(),
+          eventType: "work_item.transitioned",
+          workItemId: randomUUID(),
+          sequence: 2,
+          occurredAt: new Date(),
+          data: {
+            contractVersion: 1,
+            sequence: 2,
+            occurredAt: new Date().toISOString(),
+            workItem: {
+              id: randomUUID(),
+              workflowId: randomUUID(),
+              state: "closed",
+              dueDate: null,
+            },
+            source: null,
+            event: {
+              fromState: "open",
+              toState: "closed",
+              comment: "Author note mentioning customer",
+            },
+          },
+          subjectUserIds: [targetUser],
+          status: "held",
+        })
+        .returning({ id: eventSubscriptionDeliveries.id });
+
+      await eraseUserFromTenant(tx, tenantAId, targetUser);
+
+      const [afterTrans] = await tx
+        .select({
+          data: eventSubscriptionDeliveries.data,
+          subjectUserIds: eventSubscriptionDeliveries.subjectUserIds,
+        })
+        .from(eventSubscriptionDeliveries)
+        .where(eq(eventSubscriptionDeliveries.id, heldTrans!.id));
+
+      expect(afterTrans?.subjectUserIds).toEqual([]);
+      expect(
+        (afterTrans?.data as { event: { comment: string | null } }).event
+          .comment,
+      ).toBeNull();
+    });
+  });
+
   describe("approval of a service's subscription (#1817)", () => {
     const APPROVED_URL = "https://hooks.a.example.invalid/approved";
     const NEW_URL = "https://hooks.a.example.invalid/changed";
@@ -527,6 +640,17 @@ describe("event subscriptions — real Postgres isolation & FK clearing (#1237)"
       expect((await getAdminSubscription(tenantAId, id)).status).toBe(
         "disabled",
       );
+    });
+
+    it("requires re-approval when adding work_item.transitioned (free_text_note, M-2)", async () => {
+      await insertServiceSubscription("active");
+
+      const updated = await servicePut(APPROVED_URL, [
+        "work_item.created",
+        "work_item.transitioned",
+      ]);
+
+      expect(updated.subscription.status).toBe("pending_approval");
     });
   });
 });

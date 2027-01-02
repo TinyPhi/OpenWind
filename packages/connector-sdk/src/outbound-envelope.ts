@@ -19,6 +19,7 @@
  */
 
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { z } from "zod";
 import type { ActionDefinition } from "./types.js";
 import { DEFAULT_MAX_OUTPUT_BYTES } from "./types.js";
 import { WriteBackPayloadSchema } from "./write-back.js";
@@ -154,6 +155,125 @@ export function signWebhookRequest(
 
 export const EVENT_SUBSCRIPTION_USER_AGENT = "OpenWind-Webhooks/1";
 export const MAX_EVENT_SUBSCRIPTION_ENVELOPE_BYTES = 65_536;
+
+export const EventSubscriptionWorkItemSchema = z
+  .object({
+    id: z.string().uuid(),
+    workflowId: z.string().uuid(),
+    state: z.string().min(1),
+    dueDate: z.string().datetime().nullable(),
+  })
+  .strict();
+
+export const EventSubscriptionSourceSchema = z
+  .object({
+    sourceSystem: z.string().min(1),
+    externalRef: z.string().min(1),
+    sourceVersion: z.string().nullable(),
+    sourceRevision: z.number().int().nullable(),
+  })
+  .strict()
+  .nullable();
+
+export const WorkItemCreatedEventPayloadSchema = z
+  .object({
+    state: z.string().min(1),
+    emailMatched: z.boolean().optional(),
+  })
+  .strict();
+
+export const WorkItemAssignedEventPayloadSchema = z
+  .object({
+    assignee: z
+      .object({
+        email: z.string().email().nullable(),
+        matched: z.boolean(),
+      })
+      .strict()
+      .nullable(),
+    team: z.string().nullable().optional(),
+  })
+  .strict();
+
+export const WorkItemTransitionedEventPayloadSchema = z
+  .object({
+    fromState: z.string().min(1),
+    toState: z.string().min(1),
+    comment: z.string().nullable().optional(),
+    decidedOnVersion: z.string().nullable().optional(),
+  })
+  .strict();
+
+export const WorkItemSlaBreachedEventPayloadSchema = z
+  .object({
+    dueAt: z.string().datetime(),
+  })
+  .strict();
+
+export const EVENT_SUBSCRIPTION_EVENT_SCHEMAS = {
+  "work_item.created": WorkItemCreatedEventPayloadSchema,
+  "work_item.assigned": WorkItemAssignedEventPayloadSchema,
+  "work_item.transitioned": WorkItemTransitionedEventPayloadSchema,
+  "work_item.sla_breached": WorkItemSlaBreachedEventPayloadSchema,
+} as const;
+
+export const EventSubscriptionDataSchema = z
+  .object({
+    contractVersion: z.literal(1),
+    sequence: z.number().int().positive(),
+    occurredAt: z.string().datetime(),
+    workItem: EventSubscriptionWorkItemSchema,
+    source: EventSubscriptionSourceSchema,
+    event: z.record(z.string(), z.unknown()),
+  })
+  .strict();
+
+export type EventSubscriptionData = z.infer<typeof EventSubscriptionDataSchema>;
+
+/**
+ * Validates an outbound event subscription `data` block against the integration
+ * contract §I envelope schema and R4 (no domain fields, no raw internal user IDs).
+ */
+export function validateEventSubscriptionData(
+  eventType: string,
+  candidate: unknown,
+): { ok: true; data: EventSubscriptionData } | { ok: false; reason: string } {
+  const base = EventSubscriptionDataSchema.safeParse(candidate);
+  if (!base.success) {
+    return {
+      ok: false,
+      reason: `envelope data failed contract schema: ${base.error.message}`,
+    };
+  }
+  const eventSchema = Object.prototype.hasOwnProperty.call(
+    EVENT_SUBSCRIPTION_EVENT_SCHEMAS,
+    eventType,
+  )
+    ? (EVENT_SUBSCRIPTION_EVENT_SCHEMAS as Record<string, z.ZodTypeAny>)[
+        eventType
+      ]
+    : undefined;
+  if (!eventSchema) {
+    return {
+      ok: false,
+      reason: `unsupported eventType "${eventType}" for contract envelope`,
+    };
+  }
+  const eventParsed = eventSchema.safeParse(base.data.event);
+  if (!eventParsed.success) {
+    return {
+      ok: false,
+      reason: `event payload for "${eventType}" failed contract schema: ${eventParsed.error.message}`,
+    };
+  }
+  return {
+    ok: true,
+    data: {
+      ...base.data,
+      event: eventParsed.data as Record<string, unknown>,
+    },
+  };
+}
 
 export interface EventSubscriptionEnvelope {
   version: number;

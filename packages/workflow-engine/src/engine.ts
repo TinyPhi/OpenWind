@@ -398,6 +398,7 @@ async function commitStateChange(
     actorId: change.actorId ?? null,
     occurredAt: occurredAt.toISOString(),
     transitionEventId,
+    workflowEventId: eventRow.id,
     ...(change.depth !== undefined && { depth: change.depth }),
     ...(change.override === true && { override: true as const }),
     ...(change.outcome ? { outcome: change.outcome } : {}),

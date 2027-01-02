@@ -22,6 +22,7 @@ export {
 export type {
   OutboundEnvelope,
   EventSubscriptionEnvelope,
+  EventSubscriptionData,
   PayloadValidationResult,
 } from "./outbound-envelope.js";
 export {
@@ -32,6 +33,11 @@ export {
   MAX_EVENT_SUBSCRIPTION_ENVELOPE_BYTES,
   buildOutboundEnvelope,
   buildEventSubscriptionEnvelope,
+  validateEventSubscriptionData,
+  EventSubscriptionDataSchema,
+  EventSubscriptionWorkItemSchema,
+  EventSubscriptionSourceSchema,
+  EVENT_SUBSCRIPTION_EVENT_SCHEMAS,
   signOutboundPayload,
   buildSignatureHeaderValue,
   WEBHOOK_ID_HEADER,

@@ -348,4 +348,45 @@ describe("event-subscription-worker", () => {
       expect.objectContaining({ status: "paused" }),
     );
   });
+
+  it("withholds transition comment as null when free_text_note is not covered (M-2)", async () => {
+    mockAssertEgressAllowed.mockResolvedValue("198.51.100.7");
+    mockDeliveryRow = {
+      ...mockDeliveryRow,
+      eventType: "work_item.transitioned",
+      data: {
+        contractVersion: 1,
+        sequence: 1,
+        occurredAt: "2027-01-01T10:00:00.000Z",
+        workItem: {
+          id: "wi-1",
+          workflowId: "wf-1",
+          state: "closed",
+          dueDate: null,
+        },
+        source: null,
+        event: {
+          fromState: "open",
+          toState: "closed",
+          comment: "Customer Alice approved",
+        },
+      },
+    };
+    mockRegisterRow = {
+      id: "reg-1",
+      categories: ["evidence_link_url", "evidence_reference"],
+      status: "active",
+    };
+
+    await expect(capturedProcessor!(makeJob())).resolves.toBeUndefined();
+    const body = JSON.parse(sent.body) as {
+      data?: { event?: { comment?: unknown } };
+    };
+    expect(body.data?.event?.comment).toBeNull();
+    expect(updateSetCalls).toContainEqual(
+      expect.objectContaining({
+        status: "delivered",
+      }),
+    );
+  });
 });
