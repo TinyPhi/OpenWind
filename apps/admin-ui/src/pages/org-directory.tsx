@@ -143,7 +143,7 @@ function OrgCard({
         style={{
           fontSize: "13px",
           fontWeight: 700,
-          color: node.isRoot ? "#fff" : "var(--text-primary)",
+          color: node.isRoot ? "var(--on-accent)" : "var(--text-primary)",
           overflow: "hidden",
           textOverflow: "ellipsis",
           whiteSpace: "nowrap",
@@ -548,7 +548,7 @@ export function OrgChartPanel({
                 background: syncing
                   ? "var(--bg-tertiary)"
                   : "var(--accent-primary)",
-                color: syncing ? "var(--text-muted)" : "#fff",
+                color: syncing ? "var(--text-muted)" : "var(--on-accent)",
                 cursor: syncing ? "default" : "pointer",
               }}
             >
@@ -563,9 +563,7 @@ export function OrgChartPanel({
           {t("orgDirectory.loading")}
         </div>
       ) : error ? (
-        <div style={{ fontSize: "13px", color: "hsl(350,80%,60%)" }}>
-          {error}
-        </div>
+        <div style={{ fontSize: "13px", color: "var(--danger)" }}>{error}</div>
       ) : !tree ? (
         <div style={{ fontSize: "13px", color: "var(--text-muted)" }}>
           {t("orgDirectory.noData")}

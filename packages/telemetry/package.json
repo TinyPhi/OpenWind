@@ -24,6 +24,7 @@
     "@opentelemetry/exporter-prometheus": "^0.303.0",
     "@opentelemetry/exporter-trace-otlp-http": "^0.303.0",
     "@opentelemetry/sdk-node": "^0.303.0",
+    "@opentelemetry/sdk-trace": "^3.2.0",
     "@platform/config": "workspace:*",
     "@platform/logger": "workspace:*",
     "@platform/redis": "workspace:*",

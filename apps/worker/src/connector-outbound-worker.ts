@@ -58,8 +58,8 @@
  *      packages/connector-sdk's assertEgressAllowed (the #362-built guard,
  *      reused rather than porting a third copy — see PROGRESS.md for why
  *      this one was picked over automation-engine's ssrf-guard.ts).
- *   6. AC3 — build the versioned envelope, sign it (HMAC-SHA256 over
- *      `timestamp.rawBody`), attach the delivery-id header, and deliver via
+ *   6. AC3 — build the versioned envelope, sign it the Standard Webhooks way
+ *      (signWebhookRequest, #1740), and deliver via
  *      node:http(s).request with the connection pinned to the exact IP
  *      assertEgressAllowed validated (same DNS-rebinding defense as
  *      automation-engine/src/actions/webhook.ts and connector-sdk/runtime.ts
@@ -95,7 +95,7 @@ import {
   getConnectorDefinition,
   assertEgressAllowed,
   buildOutboundEnvelope,
-  signOutboundRequest,
+  signWebhookRequest,
   validateActionOutput,
   WriteBackPayloadSchema,
   assertWriteBackAction,
@@ -493,7 +493,7 @@ async function processJob(job: Job<ConnectorOutboundJobData>): Promise<void> {
     });
     const rawBody = JSON.stringify(envelope);
     const secret = await decryptCredential(tenantId, signingSecretCiphertext);
-    const headers = signOutboundRequest(secret, rawBody, deliveryId);
+    const headers = signWebhookRequest([secret], rawBody, deliveryId);
 
     logger.info(
       { tenantId, connectorId, deliveryId, attemptNumber, eventType },

@@ -245,7 +245,7 @@ function TeamMemberRow({ member }: { member: TeamMember }): React.ReactElement {
           textAlign: "right",
           fontWeight: 700,
           color:
-            member.overdueCount > 0 ? "hsl(350,80%,60%)" : "var(--text-muted)",
+            member.overdueCount > 0 ? "var(--danger)" : "var(--text-muted)",
         }}
       >
         {member.overdueCount}
@@ -415,7 +415,7 @@ function TeamTicketRow({
           textAlign: "right",
           fontWeight: 600,
           whiteSpace: "nowrap",
-          color: ticket.isOverdue ? "hsl(350,80%,60%)" : "var(--text-muted)",
+          color: ticket.isOverdue ? "var(--danger)" : "var(--text-muted)",
         }}
       >
         {ticket.stateName}

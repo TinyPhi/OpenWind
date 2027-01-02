@@ -108,7 +108,10 @@ import { stopSandboxDeleteWorker } from "./sandbox-delete-worker.js";
 import { logAvScanSkipWarning } from "@platform/files";
 import { warnIfClamavUnreachable } from "./av-reachability.js";
 
-logger.info({}, "Worker process starting");
+logger.info(
+  { version: env.OPENWIND_VERSION, commit: env.OPENWIND_COMMIT },
+  "Worker process starting",
+);
 logAvScanSkipWarning();
 // Not awaited: the check has a 3 s timeout and must never hold up or break start-up.
 void warnIfClamavUnreachable();

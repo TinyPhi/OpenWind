@@ -357,6 +357,9 @@ const EnvSchema = z
       .positive()
       .default(15 * 60),
     ZITADEL_ISSUER: z.string().url(),
+    // Which release this is. Baked into the production images (#1737); a source run has neither.
+    OPENWIND_VERSION: z.string().min(1).default("unversioned"),
+    OPENWIND_COMMIT: z.string().min(1).default("unknown"),
     // Which identity provider adapter OpenWind runs against (ADR-032 Decision 6). Zitadel is the only
     // one today. The default is explicit, not a silent fallback: an existing deployment keeps working,
     // and any other value fails startup here instead of selecting a permissive adapter.

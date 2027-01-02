@@ -1166,7 +1166,7 @@ function AssignedUserChip({
           height: "24px",
           borderRadius: "50%",
           background: "var(--accent-primary)",
-          color: "#fff",
+          color: "var(--on-accent)",
           fontSize: "10px",
           fontWeight: 700,
           flexShrink: 0,
@@ -2695,7 +2695,9 @@ export function WorkflowDetail(): React.ReactElement {
                             ? "var(--accent-primary)"
                             : "transparent",
                         color:
-                          canvasView === v ? "#fff" : "var(--text-secondary)",
+                          canvasView === v
+                            ? "var(--on-accent)"
+                            : "var(--text-secondary)",
                         transition: "background 0.15s",
                       }}
                     >

@@ -32,6 +32,7 @@
   "devDependencies": {
     "@opentelemetry/api": "^1.10.0",
     "@opentelemetry/sdk-node": "^0.303.0",
+    "@opentelemetry/sdk-trace": "^3.2.0",
     "@platform/tsconfig": "workspace:*",
     "@types/node": "^25.7.0",
     "tsx": "^4.23.16",

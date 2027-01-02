@@ -18,6 +18,9 @@
 #
 #   pnpm --filter @platform/openbao-deploy check:prod-compose
 #
+# Each build is named by version, so the previous version's images stay on the server. Before a build or `up`, run
+# `source scripts/release-env.sh`, which takes the version from the checkout (docs/runbooks/releasing.md).
+#
 # Notes:
 #   - ClamAV is part of the production stack: the base file puts it behind the `av` profile for
 #     local runs, and this file takes the profile off (`clamav: profiles: !reset []`).
@@ -52,6 +55,10 @@ x-novu-env: &novu-env
   MONGO_URL: mongodb://novu-mongo:27017/novu
   REDIS_HOST: redis
   REDIS_PORT: 6379
+
+x-release-args: &release-args
+  OPENWIND_VERSION: ${OPENWIND_VERSION:-unversioned}
+  OPENWIND_COMMIT: ${OPENWIND_COMMIT:-unknown}
 
 x-node-loader: &node-loader
   - node
@@ -113,8 +120,10 @@ services:
   ow-backend:
     entrypoint: *node-loader
     # Compiled output on the non-root `runtime` image target (#1016).
+    image: openwind-api:${OPENWIND_VERSION:-unversioned}
     build:
       target: runtime
+      args: *release-args
     command: ["node", "dist/index.js"]
     # No demo packs in production: only the files mount survives (the base file also mounts ./demo-packs, read-only).
     volumes: !override
@@ -164,8 +173,10 @@ services:
 
   ow-worker:
     entrypoint: *node-loader
+    image: openwind-worker:${OPENWIND_VERSION:-unversioned}
     build:
       target: runtime
+      args: *release-args
     command: ["node", "dist/index.js"]
     volumes: !override
       - "${FILES_STORAGE_PATH_HOST:-../openwind-files}:/data/files"
@@ -214,6 +225,10 @@ services:
 
   # ── Frontend: no OpenBao role; public values only (ADR-023 Decision 3) ──────
   ow-frontend:
+    # The image holds the dependencies; the app's source is mounted from the checkout below.
+    image: openwind-web:${OPENWIND_VERSION:-unversioned}
+    build:
+      args: *release-args
     # Loopback only: reached through the reverse proxy on the host, never
     # directly (the base file publishes it on every interface).
     ports: !override
@@ -286,6 +301,9 @@ services:
 
   # ── One-shots ───────────────────────────────────────────────────────────────
   bootstrap:
+    image: openwind-bootstrap:${OPENWIND_VERSION:-unversioned}
+    build:
+      args: *release-args
     entrypoint: *node-loader
     command: ["tsx", "scripts/bootstrap.ts"]
     env_file: !override

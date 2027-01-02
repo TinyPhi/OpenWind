@@ -17,7 +17,7 @@
  *    callback with SNI/cert verification against the original hostname (R10).
  *  - Redirects are never followed (3xx is treated as a failed non-2xx attempt).
  *  - Secrets are decrypted per-attempt via `@platform/secrets` and signed with
- *    `signEventSubscriptionRequest` (dual-`v1` during 24h rotation window).
+ *    `signWebhookRequest` (Standard Webhooks; two signatures during the 24h rotation window).
  *  - Exhausted deliveries never write to `dead_letter_events` (R8); if no
  *    successful delivery occurred in the last 24h, the subscription is
  *    auto-paused and tenant admins are notified once.
@@ -45,7 +45,7 @@ import { listUserIdsWithRole } from "@platform/auth";
 import {
   assertEgressAllowed,
   buildEventSubscriptionEnvelope,
-  signEventSubscriptionRequest,
+  signWebhookRequest,
   EVENT_SUBSCRIPTION_USER_AGENT,
   MAX_EVENT_SUBSCRIPTION_ENVELOPE_BYTES,
 } from "@platform/connector-sdk";
@@ -614,7 +614,7 @@ async function processJob(job: Job<EventSubscriptionJobData>): Promise<void> {
       );
     }
 
-    const headers = signEventSubscriptionRequest(secrets, rawBody, deliveryId);
+    const headers = signWebhookRequest(secrets, rawBody, deliveryId);
     const httpStatus = await deliverPinnedHttps(
       sub.url,
       headers,

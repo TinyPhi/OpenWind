@@ -34,6 +34,7 @@ export const TOKENS = {
   mutedHover: "var(--muted-hover, hsl(222, 14%, 23%))",
   radiusLg: "var(--radius-lg, 20px)",
   radiusSm: "var(--radius-sm, 6px)",
+  onAccent: "var(--on-accent, hsl(0, 0%, 100%))",
   ring: "var(--ring, hsl(215, 90%, 60%))",
   shadowLg: "var(--shadow-lg, 0 16px 48px rgba(0, 0, 0, 0.6))",
   textMuted: "var(--text-muted, hsl(222, 8%, 56%))",

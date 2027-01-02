@@ -82,9 +82,11 @@ touches them.
   `COMPOSE_PROFILES` and the public URLs.
 - **No `.env.local`.** Production does not read it (#935). After cutover it is removed.
 
-All production commands use the production override. To keep them short, this page uses:
+All production commands use the production override. To keep them short, this page uses the lines below. The first
+names the images by version ([Releasing](releasing.md#build-production-images)):
 
 ```bash
+source scripts/release-env.sh
 DC="docker compose -f docker-compose.yml -f docker-compose.prod.yml"
 $DC up -d
 ```
@@ -517,10 +519,11 @@ snapshot as one backup set. See [backup-dr-runbook](../specs/backup-dr-runbook.m
 
 - **Back up together:** the database (`scripts/backup.sh`, see
   [local setup](../local-setup.md#backup--disaster-recovery)) and OpenBao (**[ops repo]**: snapshot
-  and key custody). Record which snapshot goes with which dump.
+  and key custody). Set `OPENBAO_SNAPSHOT_FILE` to the
+  latest snapshot: it then joins the same backup set, and `manifest.txt` records it.
 - **Restore order:**
   1. OpenBao restored and **unsealed** (**[ops repo]**).
-  2. Database restored.
+  2. Database restored ([steps](upgrade-and-rollback.md#restore-the-backup)).
   3. Applications started (`$DC up -d`).
 - **Test before go-live:** restore both into a non-production target, start the apps, and decrypt
   one existing credential (for example, run a connector that uses it). Time it.

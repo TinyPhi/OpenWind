@@ -35,6 +35,27 @@ export function sanitizeSpanErrorMessage(message: string): string {
   return scrubString(masked).slice(0, MAX_ERROR_LEN);
 }
 
+/**
+ * Error text that is safe to put on a span or in an audit entry. Reads the innermost `cause`, because a
+ * query wrapper's own message carries the SQL and its bound values (#1812), then masks and cuts it.
+ * Never empty for an error: callers use the text to tell a failure from a success.
+ */
+export function spanErrorMessage(err: unknown): string {
+  let root = err;
+  const seen = new Set<unknown>();
+  while (
+    root instanceof Error &&
+    root.cause instanceof Error &&
+    !seen.has(root)
+  ) {
+    seen.add(root);
+    root = root.cause;
+  }
+  return sanitizeSpanErrorMessage(
+    root instanceof Error ? root.message || root.name : String(root),
+  );
+}
+
 /** Returns a tracer from the active OpenTelemetry provider. */
 export function getTracer(name: string): Tracer {
   return trace.getTracer(name);
@@ -69,10 +90,9 @@ export async function withSpan<T>(
       try {
         return await fn(span);
       } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : String(err);
         span.setStatus({
           code: SpanStatusCode.ERROR,
-          message: sanitizeSpanErrorMessage(message),
+          message: spanErrorMessage(err),
         });
         throw err;
       } finally {
