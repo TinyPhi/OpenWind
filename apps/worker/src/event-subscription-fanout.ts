@@ -214,6 +214,18 @@ export async function fanOutOutboxEvent(
     return [];
   }
 
+  // M-5: Rows written before migration 0203 (or without a valid UUID instanceId)
+  // have work_item_sequence = NULL and are not published. Check before querying
+  // entity_instances so a non-UUID instanceId never throws 22P02.
+  if (
+    outboxRow.workItemSequence === null ||
+    !Number.isFinite(outboxRow.workItemSequence) ||
+    outboxRow.workItemSequence < 1
+  ) {
+    return [];
+  }
+  const sequence = outboxRow.workItemSequence;
+
   const rawPayload =
     typeof outboxRow.payload === "object" && outboxRow.payload !== null
       ? (outboxRow.payload as Record<string, unknown>)
@@ -262,17 +274,6 @@ export async function fanOutOutboxEvent(
     return [];
   }
   const workflowId = workItem.workflowId;
-
-  // M-5: Rows written before migration 0203 (or without a valid UUID instanceId)
-  // have work_item_sequence = NULL and are not published.
-  if (
-    outboxRow.workItemSequence === null ||
-    !Number.isFinite(outboxRow.workItemSequence) ||
-    outboxRow.workItemSequence < 1
-  ) {
-    return [];
-  }
-  const sequence = outboxRow.workItemSequence;
 
   const subs = await tx
     .select({
