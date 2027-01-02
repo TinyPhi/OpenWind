@@ -41,6 +41,7 @@ export const LARGE_TABLES: readonly string[] = [
   "schedule_executions",
   "tenant_usage_daily",
   "workflow_events",
+  "work_item_event_sequences",
 ];
 
 /**
