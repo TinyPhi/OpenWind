@@ -1,8 +1,10 @@
-import { and, desc, eq, isNotNull } from "drizzle-orm";
+import { and, desc, eq, isNotNull, sql } from "drizzle-orm";
 import {
   withTenantContext,
   orgEmployees,
   orgDirectorySyncRuns,
+  tenantUsers,
+  type DbOrTx,
 } from "@platform/db";
 import type { OrgNode, OrgTree, SyncStatus } from "./types.js";
 
@@ -266,5 +268,89 @@ export async function getSyncStatus(tenantId: string): Promise<SyncStatus> {
       ? Date.now() - new Date(lastSyncedAt).getTime()
       : null,
     syncInProgress: running !== undefined,
+  };
+}
+
+export type VerifiedEmailMatchResult =
+  | { matched: true; userId: string; name: string; email: string }
+  | { matched: false; reason: "not_found" | "unverified" | "ambiguous" };
+
+/**
+ * Matches an email address to an active org-directory person on a **verified**
+ * email only (integration contract R12, D7, T10). Never matches an unverified
+ * address, and treats multiple verified matches as unmatched (ambiguous).
+ */
+export async function findActivePersonByVerifiedEmail(
+  tenantId: string,
+  rawEmail: string,
+  tx?: DbOrTx,
+): Promise<VerifiedEmailMatchResult> {
+  const normalized = rawEmail.trim().toLowerCase();
+  if (!normalized) {
+    return { matched: false, reason: "not_found" };
+  }
+
+  const runQuery = async (
+    dbTx: DbOrTx,
+  ): Promise<
+    Array<{
+      userId: string | null;
+      name: string;
+      email: string;
+      emailVerified: boolean;
+    }>
+  > =>
+    dbTx
+      .select({
+        userId: orgEmployees.userId,
+        name: orgEmployees.name,
+        email: orgEmployees.email,
+        emailVerified: orgEmployees.emailVerified,
+      })
+      .from(orgEmployees)
+      .innerJoin(
+        tenantUsers,
+        and(
+          eq(tenantUsers.tenantId, orgEmployees.tenantId),
+          eq(tenantUsers.userId, orgEmployees.userId),
+        ),
+      )
+      .where(
+        and(
+          eq(orgEmployees.tenantId, tenantId),
+          eq(orgEmployees.isRoot, false),
+          isNotNull(orgEmployees.userId),
+          sql`lower(${orgEmployees.email}) = ${normalized}`,
+        ),
+      );
+
+  const rows = tx
+    ? await runQuery(tx)
+    : await withTenantContext(tenantId, runQuery);
+
+  if (rows.length === 0) {
+    return { matched: false, reason: "not_found" };
+  }
+
+  const verified = rows.filter(
+    (r): r is typeof r & { userId: string } =>
+      r.emailVerified === true && r.userId !== null,
+  );
+  if (verified.length === 0) {
+    return { matched: false, reason: "unverified" };
+  }
+  if (verified.length > 1) {
+    return { matched: false, reason: "ambiguous" };
+  }
+
+  const match = verified[0];
+  if (!match) {
+    return { matched: false, reason: "not_found" };
+  }
+  return {
+    matched: true,
+    userId: match.userId,
+    name: match.name,
+    email: match.email,
   };
 }

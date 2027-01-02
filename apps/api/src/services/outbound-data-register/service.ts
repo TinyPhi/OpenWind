@@ -14,7 +14,10 @@ import {
 } from "@platform/db";
 import { writeAuditEntry } from "@platform/audit";
 
-export type RegisterFlowKind = "event_subscription" | "connector";
+export type RegisterFlowKind =
+  | "event_subscription"
+  | "connector"
+  | "automation_rule";
 export type RegisterActorKind = "user" | "service";
 export type RegisterRetireReason =
   | "superseded"
@@ -55,6 +58,7 @@ export interface RegisterEntryView {
   eventSubscriptionId: string | null;
   connectorInstallationId: string | null;
   registeredServiceId: string | null;
+  automationRuleId: string | null;
   recipientName: string;
   recipientHosts: string[];
   categories: string[];
@@ -165,6 +169,7 @@ function toEntryView(
     eventSubscriptionId: row.eventSubscriptionId,
     connectorInstallationId: row.connectorInstallationId,
     registeredServiceId: row.registeredServiceId,
+    automationRuleId: row.automationRuleId,
     recipientName: row.recipientName,
     recipientHosts: row.recipientHosts,
     categories: row.categories,
@@ -240,6 +245,7 @@ export interface WriteRegisterEntryInput {
   eventSubscriptionId?: string | null;
   connectorInstallationId?: string | null;
   registeredServiceId?: string | null;
+  automationRuleId?: string | null;
   recipientName: string;
   recipientHosts: readonly string[];
   categories: readonly string[];
@@ -276,6 +282,7 @@ export async function writeRegisterEntry(
         eventSubscriptionId: input.eventSubscriptionId ?? null,
         connectorInstallationId: input.connectorInstallationId ?? null,
         registeredServiceId: input.registeredServiceId ?? null,
+        automationRuleId: input.automationRuleId ?? null,
         recipientName: input.recipientName.trim(),
         recipientHosts,
         categories,
@@ -345,6 +352,7 @@ export interface VersionRegisterEntryInput {
   eventSubscriptionId?: string | null | undefined;
   connectorInstallationId?: string | null | undefined;
   registeredServiceId?: string | null | undefined;
+  automationRuleId?: string | null | undefined;
 }
 
 /**
@@ -462,6 +470,10 @@ export async function versionRegisterEntry(
           input.registeredServiceId !== undefined
             ? input.registeredServiceId
             : current.registeredServiceId,
+        automationRuleId:
+          input.automationRuleId !== undefined
+            ? input.automationRuleId
+            : current.automationRuleId,
         recipientName: (input.recipientName ?? current.recipientName).trim(),
         recipientHosts,
         categories,
@@ -741,6 +753,7 @@ export async function getRegisterEntryWithChain(
     eventSubscriptionId: asNullableString(r["event_subscription_id"]),
     connectorInstallationId: asNullableString(r["connector_installation_id"]),
     registeredServiceId: asNullableString(r["registered_service_id"]),
+    automationRuleId: asNullableString(r["automation_rule_id"]),
     recipientName: String(r["recipient_name"]),
     recipientHosts: r["recipient_hosts"] as string[],
     categories: r["categories"] as string[],

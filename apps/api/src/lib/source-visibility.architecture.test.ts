@@ -136,6 +136,8 @@ const RETURNS_NO_INSTANCE: Record<string, string> = {
   "entities/remove-tag.ts": "access check only; returns no body",
   "entity-types/export.ts":
     "writes fixed columns and entity fields only, never the source block",
+  "unmatched-people/index.ts":
+    "calls updateEntity to assign waiting items; returns counts only, never a work item",
 };
 
 function walk(dir: string, out: string[] = []): string[] {

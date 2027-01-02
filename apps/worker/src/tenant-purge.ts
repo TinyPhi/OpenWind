@@ -95,6 +95,7 @@ import {
   tenantPackVersions,
   outboundDataRegisterEntries,
   outboundDataRegisterNotices,
+  unmatchedPeople,
   eventSubscriptions,
   eventSubscriptionDeliveries,
   eventSubscriptionAttempts,
@@ -199,6 +200,7 @@ export const PURGED_TENANT_TABLES: readonly string[] = [
   "tenant_pack_versions",
   "outbound_data_register_notices",
   "outbound_data_register_entries",
+  "unmatched_people",
   "event_subscription_attempts",
   "event_subscription_deliveries",
   "event_subscriptions",
@@ -543,6 +545,11 @@ export const tenantPurgeWorker = new Worker<PurgeJobData>(
       await tx
         .delete(entityRelations)
         .where(eq(entityRelations.tenantId, tenantId));
+
+      // Unmatched people (FK child of entityInstances and registeredServices)
+      await tx
+        .delete(unmatchedPeople)
+        .where(eq(unmatchedPeople.tenantId, tenantId));
 
       // Entity instances
       await tx

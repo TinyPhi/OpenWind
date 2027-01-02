@@ -32,6 +32,7 @@ export const orgEmployees = pgTable(
     // Lowercased at sync time (R6); empty string when unset.
     department: text("department").notNull().default(""),
     email: text("email").notNull().default(""),
+    emailVerified: boolean("email_verified").notNull().default(false),
     isRoot: boolean("is_root").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()

@@ -97,6 +97,14 @@ vi.mock("../../lib/resolve-org-member.js", () => ({
   isMachineActorId: () => false,
   resolveOrgMemberUserId: vi.fn(async () => ({ ok: true, userId: "u-1" })),
 }));
+vi.mock("@platform/org-directory", () => ({
+  findActivePersonByVerifiedEmail: vi.fn(async () => ({
+    matched: true,
+    userId: "u-1",
+    name: "User One",
+    email: "u1@example.com",
+  })),
+}));
 vi.mock("../../lib/redact-entity-fields.js", () => ({
   redactEntityFieldsForThirdParty: vi.fn(
     async (_tx: unknown, _t: string, _e: string, fields: unknown) => fields,

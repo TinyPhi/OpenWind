@@ -400,6 +400,7 @@ async function runAction(
       case "webhook":
         await executeWebhookAction(tenantId, ruleId, event, action.config, {
           extraBlockCidrs: env.SSRF_BLOCK_CIDRS,
+          db,
         });
         break;
       case "resolve_oncall":

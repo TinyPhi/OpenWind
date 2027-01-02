@@ -42,15 +42,23 @@ export const createAutomationRuleHandler = factory.createHandlers(
   requireRole("admin"),
   zValidator("json", CreateAutomationRuleSchema),
   async (c) => {
-    const { tenantId } = c.get("auth");
+    const { tenantId, userId, roles, authMethod } = c.get("auth");
     const input = c.req.valid("json");
     try {
       const rule = await withTenantContext(tenantId, (tx) =>
-        createAutomationRule(tx, tenantId, {
-          ...input,
-          triggerType: input.triggerType as TriggerType,
-          actions: input.actions as ActionConfig[],
-        }),
+        createAutomationRule(
+          tx,
+          tenantId,
+          {
+            ...input,
+            triggerType: input.triggerType as TriggerType,
+            actions: input.actions as ActionConfig[],
+          },
+          {
+            actorId: userId,
+            isAdmin: authMethod === "jwt" && roles.includes("admin"),
+          },
+        ),
       );
       return c.json({ data: rule }, 201);
     } catch (err) {

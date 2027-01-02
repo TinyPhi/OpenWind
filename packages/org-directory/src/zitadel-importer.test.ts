@@ -32,6 +32,7 @@ describe("ZitadelOrgSourceImporter", () => {
       {
         userId: "u1",
         email: "jane@example.com",
+        emailVerified: true,
         displayName: "Jane Doe",
         loginName: "jane",
         phone: undefined,
@@ -53,6 +54,7 @@ describe("ZitadelOrgSourceImporter", () => {
         name: "Jane Doe",
         title: "Staff Engineer",
         email: "jane@example.com",
+        emailVerified: true,
       },
     ]);
     expect(mockListOrgUsers).toHaveBeenCalledWith("org-1");

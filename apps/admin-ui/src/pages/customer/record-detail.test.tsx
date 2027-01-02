@@ -2609,3 +2609,126 @@ describe("CustomerRecordDetail — sample-record history notice", () => {
     ).toBeNull();
   });
 });
+
+describe("CustomerRecordDetail — source_update performer attribution (R12)", () => {
+  function mockSourceUpdateHistory(
+    events: Array<{
+      id: string;
+      comment: string | null;
+      metadata: Record<string, unknown>;
+    }>,
+  ): void {
+    const now = new Date().toISOString();
+    mockFetchWithAuth.mockReset();
+    mockFetchWithAuth.mockImplementation((url: string) => {
+      if (url === `/api/entities/${RECORD_ID}`) {
+        return Promise.resolve({
+          data: { ...BASE_RECORD, createdAt: now },
+        });
+      }
+      if (url.startsWith(`/api/entities/${RECORD_ID}/transitions/history`)) {
+        return Promise.resolve({
+          data: events.map((ev) => ({
+            id: ev.id,
+            fromState: "open",
+            toState: "open",
+            actorId: "service:jira",
+            comment: ev.comment,
+            triggeredAt: now,
+            createdAt: now,
+            metadata: ev.metadata,
+          })),
+        });
+      }
+      return Promise.resolve({ data: [] });
+    });
+  }
+
+  beforeEach(() => {
+    capturedRoomHandler = null;
+  });
+  afterEach(() => {
+    mockProfileRoles = ["user"];
+    cleanup();
+  });
+
+  it("renders matched, unmatched, and [REDACTED] performer attribution for admins/agents", async () => {
+    mockProfileRoles = ["admin"];
+    mockSourceUpdateHistory([
+      {
+        id: "ev-matched",
+        comment: "reported by Jira",
+        metadata: {
+          type: "source_update",
+          performedByMatched: true,
+          performedByUserId: "u-1",
+          performedByName: "Alice Smith",
+        },
+      },
+      {
+        id: "ev-unmatched",
+        comment: "reported by Jira",
+        metadata: {
+          type: "source_update",
+          performedByMatched: false,
+          performedByEmail: "ext@example.com",
+        },
+      },
+      {
+        id: "ev-redacted-matched",
+        comment: "reported by Jira",
+        metadata: {
+          type: "source_update",
+          performedByMatched: true,
+          performedByUserId: "[REDACTED]",
+          performedByName: "[REDACTED]",
+        },
+      },
+      {
+        id: "ev-redacted-unmatched",
+        comment: "reported by Jira",
+        metadata: {
+          type: "source_update",
+          performedByMatched: false,
+          performedByEmail: "[REDACTED]",
+        },
+      },
+    ]);
+
+    renderRecordDetail();
+    fireEvent.click(await screen.findByRole("button", { name: /history/i }));
+
+    expect(
+      await screen.findByText('"reported by Jira, performed by Alice Smith"'),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(
+        '"reported by Jira, performed by ext@example.com (unmatched)"',
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getAllByText('"reported by Jira, performed by [REDACTED]"'),
+    ).toHaveLength(2);
+  });
+
+  it("hides unmatched performer email from customer viewers", async () => {
+    mockProfileRoles = ["user"];
+    mockSourceUpdateHistory([
+      {
+        id: "ev-unmatched-customer",
+        comment: "reported by Jira",
+        metadata: {
+          type: "source_update",
+          performedByMatched: false,
+          performedByEmail: "ext@example.com",
+        },
+      },
+    ]);
+
+    renderRecordDetail();
+    fireEvent.click(await screen.findByRole("button", { name: /history/i }));
+
+    expect(await screen.findByText('"reported by Jira"')).toBeTruthy();
+    expect(screen.queryByText(/ext@example\.com/)).toBeNull();
+  });
+});
