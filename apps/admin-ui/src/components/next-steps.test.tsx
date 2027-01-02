@@ -230,69 +230,38 @@ describe("NextSteps", () => {
     ).toBe(true);
   });
 
-  it("promotes an available terminal step as a one-tap mark-done action", () => {
+  it("does not highlight or add a checkmark to a terminal rejected step", () => {
     const onChoose = vi.fn();
-    const closeStep = step({
-      transitionId: "t-close",
-      label: "Close",
-      toState: "closed",
+    const approveStep = step({
+      transitionId: "t-approve",
+      label: "Approve",
+      toState: "approved",
       status: "ready",
     });
-    const reopenStep = step({
-      transitionId: "t-reopen",
-      label: "Hold",
-      toState: "on_hold",
+    const rejectStep = step({
+      transitionId: "t-reject",
+      label: "Reject",
+      toState: "rejected",
       status: "needs_input",
       requirements: [{ kind: "comment", satisfied: false }],
     });
     render(
       <NextSteps
         {...base}
-        answer={answer({ steps: [reopenStep, closeStep] })}
-        terminalStates={new Set(["closed"])}
+        answer={answer({ steps: [approveStep, rejectStep] })}
         onChoose={onChoose}
       />,
     );
 
-    const closeBtn = screen.getByRole("button", { name: "Close" });
-    const holdBtn = screen.getByRole("button", { name: "Hold" });
-    expect(closeBtn.className).toContain("ns-mark-done-btn");
-    expect(holdBtn.className).not.toContain("ns-mark-done-btn");
-
-    fireEvent.click(closeBtn);
-    expect(onChoose).toHaveBeenCalledWith(closeStep);
-  });
-
-  it("promotes a terminal step that needs input while still showing requirements, and does not promote blocked terminal steps", () => {
-    const needsCommentClose = step({
-      transitionId: "t-close-input",
-      label: "Resolve",
-      toState: "closed",
-      status: "needs_input",
-      requirements: [{ kind: "comment", satisfied: false }],
-    });
-    const blockedClose = step({
-      transitionId: "t-close-blocked",
-      label: "Force close",
-      toState: "done",
-      status: "blocked",
-      blockedBy: [{ code: "ROLE_MISSING" }],
-    });
-    render(
-      <NextSteps
-        {...base}
-        answer={answer({ steps: [needsCommentClose, blockedClose] })}
-        terminalStates={new Set(["closed", "done"])}
-      />,
-    );
-
-    const resolveBtn = screen.getByRole("button", { name: "Resolve" });
-    const blockedBtn = screen.getByRole("button", {
-      name: "Force close",
-    }) as HTMLButtonElement;
-    expect(resolveBtn.className).toContain("ns-mark-done-btn");
+    const approveBtn = screen.getByRole("button", { name: "Approve" });
+    const rejectBtn = screen.getByRole("button", { name: "Reject" });
+    expect(approveBtn.className).not.toContain("ns-mark-done-btn");
+    expect(rejectBtn.className).not.toContain("ns-mark-done-btn");
+    expect(rejectBtn.querySelector("svg")).toBeNull();
+    expect(approveBtn.querySelector("svg")).toBeNull();
     expect(screen.getByText("Needs: a comment")).toBeDefined();
-    expect(blockedBtn.className).not.toContain("ns-mark-done-btn");
-    expect(blockedBtn.disabled).toBe(true);
+
+    fireEvent.click(rejectBtn);
+    expect(onChoose).toHaveBeenCalledWith(rejectStep);
   });
 });

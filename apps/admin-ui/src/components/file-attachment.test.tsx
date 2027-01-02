@@ -136,7 +136,7 @@ describe("a file stored without a scan (#1340)", () => {
 });
 
 describe("AttachmentUploadZone", () => {
-  it("sets the accept attribute to ALLOWED_ATTACHMENT_ACCEPT including image/* and .pdf", () => {
+  it("sets the accept attribute to the exact backend-supported image MIME types and document extensions", () => {
     const { container } = render(
       wrap(<AttachmentUploadZone onFiles={vi.fn()} />),
     );
@@ -144,7 +144,12 @@ describe("AttachmentUploadZone", () => {
     expect(input).not.toBeNull();
     const accept = input?.getAttribute("accept") ?? "";
     expect(accept).toBe(ALLOWED_ATTACHMENT_ACCEPT);
-    expect(accept).toContain("image/*");
+    expect(accept).not.toContain("image/*");
+    expect(accept).toContain("image/jpeg");
+    expect(accept).toContain("image/png");
+    expect(accept).toContain("image/gif");
+    expect(accept).toContain("image/webp");
+    expect(accept).toContain("image/svg+xml");
     expect(accept).toContain(".pdf");
   });
 

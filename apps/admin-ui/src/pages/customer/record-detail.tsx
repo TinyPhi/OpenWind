@@ -1939,10 +1939,6 @@ function RecordDetailPage(): React.ReactElement {
   // ADR-033: the answer replaces the state menu for a workflow record, so a step that needs a file or a
   // comment is never started without it. A child ticket has no workflow and keeps its own actions.
   const usesNextSteps = !isChildTicket && !!record?.workflowId;
-  const terminalStateNames = useMemo(
-    () => new Set(allStates.filter((s) => s.isTerminal).map((s) => s.name)),
-    [allStates],
-  );
 
   // Only the latest request may write state: a slower, older answer (the record changed state, or another
   // record was opened) must not overwrite a newer one.
@@ -4648,7 +4644,6 @@ function RecordDetailPage(): React.ReactElement {
               error={nextStepsError}
               busy={stepBusy}
               notice={nextStepsNotice}
-              terminalStates={terminalStateNames}
               onRetry={() => void refreshNextSteps()}
               onChoose={(step) => {
                 if (step.status === "ready") void takeStep(step, {}, "");

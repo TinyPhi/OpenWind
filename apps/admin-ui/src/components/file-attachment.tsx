@@ -7,8 +7,9 @@ import { showAlert } from "./global-alert-dialog.js";
 
 /* ── Types ─────────────────────────────────────────────────────── */
 
+// Mirrors the image MIME types and document/archive extensions accepted by apps/api/src/routes/files/initiate.ts.
 export const ALLOWED_ATTACHMENT_ACCEPT =
-  "image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.json,.zip";
+  "image/jpeg,image/png,image/gif,image/webp,image/svg+xml,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.json,.zip";
 
 export type AttachmentFile = {
   id: string;
