@@ -170,6 +170,7 @@ describe("event subscription fan-out & sequence isolation (#1604 T7)", () => {
                 eventType: "entity.created",
                 version: 1,
                 payload: { instanceId: itemId },
+                createdAt: new Date("2020-01-01T00:00:00.000Z"),
               })
               .returning({ id: outboxEvents.id }),
           );
@@ -180,6 +181,7 @@ describe("event subscription fan-out & sequence isolation (#1604 T7)", () => {
               eventType: "entity.assigned",
               version: 1,
               payload: { instanceId: itemId, assigneeId: assignedUserId },
+              createdAt: new Date("2020-01-01T00:00:00.100Z"),
             })
             .returning({ id: outboxEvents.id });
           return {
@@ -276,6 +278,7 @@ describe("event subscription fan-out & sequence isolation (#1604 T7)", () => {
           eventType: "entity.created",
           version: 1,
           payload: { instanceId: workItemAId },
+          createdAt: new Date("2020-01-01T00:00:01.000Z"),
         }),
       );
 
@@ -317,6 +320,7 @@ describe("event subscription fan-out & sequence isolation (#1604 T7)", () => {
           eventType: "entity.created",
           version: 1,
           payload: { instanceId: "not-a-uuid" },
+          createdAt: new Date("2020-01-01T00:00:02.000Z"),
         }),
       );
       await fanOutSubscriptions();
