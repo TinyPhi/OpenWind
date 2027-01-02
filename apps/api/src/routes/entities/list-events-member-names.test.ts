@@ -79,4 +79,40 @@ describe("GET /:id/events hides another member's address (#1687)", () => {
       "Ana",
     ]);
   });
+
+  it("strips metadata.performedByEmail for non-staff viewers (#1833)", async () => {
+    mockGetWorkflowEventLog.mockReturnValue([
+      {
+        actorId: "service:jira",
+        comment: "reported by Jira",
+        metadata: {
+          type: "source_update",
+          performedByMatched: false,
+          performedByEmail: "ext@example.com",
+        },
+      },
+    ]);
+    mockWithTenantContext
+      .mockImplementationOnce((_t: string, fn: (tx: unknown) => unknown) =>
+        fn({}),
+      )
+      .mockResolvedValueOnce(true)
+      .mockImplementationOnce((_t: string, fn: (tx: unknown) => unknown) =>
+        fn({}),
+      );
+
+    const app = new Hono<{ Variables: { auth: AuthContext } }>();
+    app.get("/:id/events", ...listEventsHandler);
+    const res = await app.request("/r-1/events");
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      data: { metadata: Record<string, unknown> }[];
+    };
+    expect(body.data[0]?.metadata).toEqual({
+      type: "source_update",
+      performedByMatched: false,
+    });
+    expect(body.data[0]?.metadata).not.toHaveProperty("performedByEmail");
+  });
 });

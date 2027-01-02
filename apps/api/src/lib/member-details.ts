@@ -71,3 +71,20 @@ export async function maskMemberNames(
   const safeName = await memberNameFilter(auth, [...names.values()]);
   for (const [userId, name] of names) names.set(userId, safeName(name, userId));
 }
+
+/**
+ * Strips `performedByEmail` from `workflow_events.metadata` when the caller is
+ * not staff (`admin` or `agent`), so unmatched third-party emails are never
+ * exposed to customer viewers over the history/events API (#1833).
+ */
+export function stripPerformedByEmailForNonStaff(
+  roles: readonly string[],
+  metadata: Record<string, unknown>,
+): Record<string, unknown> {
+  if (roles.includes("admin") || roles.includes("agent")) return metadata;
+  if (!Object.prototype.hasOwnProperty.call(metadata, "performedByEmail")) {
+    return metadata;
+  }
+  const { performedByEmail: _omit, ...rest } = metadata;
+  return rest;
+}

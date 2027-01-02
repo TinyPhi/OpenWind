@@ -20,7 +20,10 @@ import {
   batchLookupPerformerNames,
   toOriginDisplay,
 } from "../../lib/resolve-origin-display.js";
-import { memberNameFilter } from "../../lib/member-details.js";
+import {
+  memberNameFilter,
+  stripPerformedByEmailForNonStaff,
+} from "../../lib/member-details.js";
 
 function resolveDisplayName(
   userId: string,
@@ -192,13 +195,13 @@ export const listWorkflowEventsHandler = factory.createHandlers(
         return {
           ...e,
           actorDisplayName,
-          metadata: {
+          metadata: stripPerformedByEmailForNonStaff(roles, {
             ...e.metadata,
             changed: enrichedChanged,
             ...(rawSnapshot
               ? { actorName: safeName(rawSnapshot, e.actorId ?? "") }
               : {}),
-          },
+          }),
           origin: toOriginDisplay(
             e,
             originNameByClientId,

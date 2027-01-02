@@ -13,6 +13,7 @@ import {
   memberNameFilter,
   namesOnly,
   safeMemberName,
+  stripPerformedByEmailForNonStaff,
 } from "./member-details.js";
 
 const caller = (...roles: string[]) => ({
@@ -108,5 +109,36 @@ describe("after review of #1689", () => {
 describe("safeMemberName without a user id (#1701)", () => {
   it("does not leave a bare 'Member '", () => {
     expect(safeMemberName("priya@example.test", "")).toBe("A member");
+  });
+});
+
+describe("stripPerformedByEmailForNonStaff (#1833)", () => {
+  it("strips performedByEmail for non-staff viewers while preserving other keys", () => {
+    const meta = {
+      type: "source_update",
+      performedByMatched: false,
+      performedByEmail: "ext@example.com",
+    };
+    const out = stripPerformedByEmailForNonStaff(["user"], meta);
+    expect(out).toEqual({
+      type: "source_update",
+      performedByMatched: false,
+    });
+    expect(out).not.toHaveProperty("performedByEmail");
+  });
+
+  it("retains performedByEmail for admin and agent viewers", () => {
+    const meta = {
+      type: "source_update",
+      performedByMatched: false,
+      performedByEmail: "ext@example.com",
+    };
+    expect(stripPerformedByEmailForNonStaff(["admin"], meta)).toBe(meta);
+    expect(stripPerformedByEmailForNonStaff(["agent"], meta)).toBe(meta);
+  });
+
+  it("returns the same reference when performedByEmail is absent", () => {
+    const meta = { type: "source_update", performedByMatched: true };
+    expect(stripPerformedByEmailForNonStaff(["user"], meta)).toBe(meta);
   });
 });
