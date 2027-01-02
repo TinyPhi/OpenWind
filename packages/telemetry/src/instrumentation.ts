@@ -1,13 +1,15 @@
-import { NodeSDK, tracing } from "@opentelemetry/sdk-node";
+import { NodeSDK } from "@opentelemetry/sdk-node";
 import type { NodeSDKConfiguration } from "@opentelemetry/sdk-node";
+import {
+  ParentBasedSampler,
+  TraceIdRatioBasedSampler,
+} from "@opentelemetry/sdk-trace";
 import { getNodeAutoInstrumentations } from "@opentelemetry/auto-instrumentations-node";
 import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http";
 import { PrometheusExporter } from "@opentelemetry/exporter-prometheus";
 import { PostgresInstrumentation } from "otel-instrumentation-postgres";
 import { env } from "@platform/config";
 import { logger } from "@platform/logger";
-
-const { ParentBasedSampler, TraceIdRatioBasedSampler } = tracing;
 
 export let prometheusExporter: PrometheusExporter | undefined;
 
@@ -31,7 +33,7 @@ if (env.TELEMETRY_ENABLED) {
 
   const sdkOptions: Partial<NodeSDKConfiguration> = {
     serviceName: env.OTEL_SERVICE_NAME ?? "openwind",
-    metricReader: prometheusExporter,
+    metricReaders: [prometheusExporter],
     sampler,
     instrumentations: [
       getNodeAutoInstrumentations({
