@@ -24,6 +24,9 @@ export function encodeCursor(
   return Buffer.from(JSON.stringify(payload)).toString("base64url");
 }
 
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export function decodeCursor(
   cursor: string,
 ): { createdAt: Date; id: string; order: CursorOrder } | null {
@@ -32,12 +35,14 @@ export function decodeCursor(
     const payload = JSON.parse(raw) as CursorPayload;
     if (
       typeof payload.createdAt !== "string" ||
-      typeof payload.id !== "string"
+      typeof payload.id !== "string" ||
+      !UUID_RE.test(payload.id)
     ) {
       return null;
     }
     const createdAt = new Date(payload.createdAt);
-    if (isNaN(createdAt.getTime())) return null;
+    const year = createdAt.getUTCFullYear();
+    if (isNaN(createdAt.getTime()) || year < 1970 || year > 9999) return null;
     return {
       createdAt,
       id: payload.id,
