@@ -17,6 +17,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { Webhook } from "standardwebhooks";
 import { z } from "zod";
 import type { ConnectorDefinition } from "@platform/connector-sdk";
 import type * as ConnectorSdk from "@platform/connector-sdk";
@@ -150,7 +151,8 @@ vi.mock("@platform/workflow-engine", () => ({
 
 // ── @platform/secrets ────────────────────────────────────────────────────────
 
-const mockDecryptCredential = vi.fn().mockResolvedValue("signing-secret");
+const SIGNING_SECRET = `whsec_${Buffer.alloc(32, 3).toString("base64")}`;
+const mockDecryptCredential = vi.fn().mockResolvedValue(SIGNING_SECRET);
 vi.mock("@platform/secrets", () => ({
   decryptCredential: (...args: unknown[]) => mockDecryptCredential(...args),
 }));
@@ -320,7 +322,7 @@ beforeEach(() => {
   capturedRequestBody = "";
   responseStatus = 200;
   mockAssertEgressAllowed.mockResolvedValue("93.184.216.34");
-  mockDecryptCredential.mockResolvedValue("signing-secret");
+  mockDecryptCredential.mockResolvedValue(SIGNING_SECRET);
   mockIsTenantActive.mockResolvedValue(true);
 });
 
@@ -345,7 +347,7 @@ describe("connector-outbound-worker: happy path", () => {
     );
   });
 
-  it("signs the envelope and attaches the delivery-id + signature headers", async () => {
+  it("sends a delivery the published Standard Webhooks library verifies (#1740)", async () => {
     registerTestConnector();
 
     await capturedProcessor!(baseJob());
@@ -354,8 +356,11 @@ describe("connector-outbound-worker: happy path", () => {
       string,
       string
     >;
-    expect(headers["X-OpenWind-Delivery-Id"]).toBe("delivery-1");
-    expect(headers["X-OpenWind-Signature"]).toMatch(/^t=\d+,v1=[0-9a-f]{64}$/);
+    expect(headers["webhook-id"]).toBe("delivery-1");
+    expect(() =>
+      new Webhook(SIGNING_SECRET).verify(capturedRequestBody, headers),
+    ).not.toThrow();
+    expect(headers).not.toHaveProperty("X-OpenWind-Signature");
 
     const sentBody = JSON.parse(capturedRequestBody) as {
       version: number;

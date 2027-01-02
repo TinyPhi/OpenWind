@@ -218,6 +218,8 @@ Keep this order. The migration step signs in to both OpenBao and Zitadel.
 - The API and worker logs show `starting` with that version, and no errors after it.
 - Sign in, open an existing ticket, create one and move it a step. Its history shows the move.
 - After a restore, also open an uploaded file, and run a connector that uses a stored credential if you have one.
+- After a restore, compare the members in OpenWind with the users in Zitadel. The two databases are dumped minutes apart, so
+  someone added or removed in between can be in only one of them. Add or remove them again.
 
 ## What was rehearsed
 

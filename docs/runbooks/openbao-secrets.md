@@ -519,7 +519,8 @@ snapshot as one backup set. See [backup-dr-runbook](../specs/backup-dr-runbook.m
 
 - **Back up together:** the database (`scripts/backup.sh`, see
   [local setup](../local-setup.md#backup--disaster-recovery)) and OpenBao (**[ops repo]**: snapshot
-  and key custody). Record which snapshot goes with which dump.
+  and key custody). Set `OPENBAO_SNAPSHOT_FILE` to the
+  latest snapshot: it then joins the same backup set, and `manifest.txt` records it.
 - **Restore order:**
   1. OpenBao restored and **unsealed** (**[ops repo]**). On a new server the snapshot needs `-force`, and afterwards only
      the **old** unseal keys work ([details](upgrade-and-rollback.md#before-a-restore-on-a-new-server)).
