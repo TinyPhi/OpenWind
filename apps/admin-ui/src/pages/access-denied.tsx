@@ -162,7 +162,7 @@ export function AccessDenied(): React.ReactElement {
         .acd-countdown { margin: 0 0 16px; font-size: 13px; color: var(--text-tertiary, #667085); }
         .acd-button {
           width: 100%; padding: 10px 16px; font-size: 14px; font-weight: 600; cursor: pointer;
-          border: none; border-radius: 8px; color: #fff; background: var(--accent-primary, #2f6fed);
+          border: none; border-radius: 8px; color: var(--on-accent, #fff); background: var(--accent-primary, #2f6fed);
         }
         .acd-button:disabled { opacity: 0.6; cursor: default; }
         .acd-contact { display: inline-block; margin-top: 14px; font-size: 12.5px; color: var(--text-tertiary, #667085); }

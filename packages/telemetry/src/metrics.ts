@@ -32,6 +32,15 @@ export const httpRequestsTotal = meter.createCounter("http_requests_total", {
   description: "Total number of HTTP requests",
 });
 
+// 2b. Outbound Delivery Attempts Total (ADR-010 OQ-5, event-subscriptions Q-1)
+export const outboundDeliveryAttemptsTotal = meter.createCounter(
+  "outbound_delivery_attempts_total",
+  {
+    description:
+      "Total outbound delivery attempts across automation_webhook, connector_outbound, and event_subscription (no tenant label)",
+  },
+);
+
 // 3. Queue Depths (Observable Gauge)
 const queueNames = [
   "automation",
@@ -48,6 +57,7 @@ const queueNames = [
   "connector-outbound",
   "connector-inbound",
   "connector-poll",
+  "event-subscription",
   "mention-resolution",
   "superset-erasure",
   "superset-erasure-reconcile",

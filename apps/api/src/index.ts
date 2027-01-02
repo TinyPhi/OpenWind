@@ -26,17 +26,26 @@ import {
 const app = createApp();
 const port = 3000;
 
-logger.info({ port }, "API server starting");
+logger.info(
+  { port, version: env.OPENWIND_VERSION, commit: env.OPENWIND_COMMIT },
+  "API server starting",
+);
 logSupersetConfigWarnings(env);
 logAvScanSkipWarning();
 if (!isEncryptionConfigured()) {
   logger.warn(
     {},
-    "SECRETS_PROVIDER=none: connector and WhatsApp credentials cannot be saved or used; see docs/secrets-options.md",
+    "SECRETS_PROVIDER=none: connector and WhatsApp credentials and event subscriptions cannot be saved or used; see docs/secrets-options.md",
   );
 }
 
 if (env.NODE_ENV === "production") {
+  if (env.OPENWIND_VERSION === "unversioned") {
+    logger.warn(
+      {},
+      "This image was built without a version: run `source scripts/release-env.sh` before building; see docs/runbooks/releasing.md",
+    );
+  }
   // TRUST_PROXY defaults to "false" in the config schema, so unset reaches here as "false".
   if (env.TRUST_PROXY === "false") {
     logger.warn(

@@ -14,7 +14,10 @@ import {
 } from "@platform/db";
 import { writeAuditEntry } from "@platform/audit";
 
-export type RegisterFlowKind = "event_subscription" | "connector";
+export type RegisterFlowKind =
+  | "event_subscription"
+  | "connector"
+  | "automation_rule";
 export type RegisterActorKind = "user" | "service";
 export type RegisterRetireReason =
   | "superseded"
@@ -52,8 +55,10 @@ export interface RegisterEntryView {
   tenantId: string;
   flowKind: RegisterFlowKind;
   flowId: string;
+  eventSubscriptionId: string | null;
   connectorInstallationId: string | null;
   registeredServiceId: string | null;
+  automationRuleId: string | null;
   recipientName: string;
   recipientHosts: string[];
   categories: string[];
@@ -161,8 +166,10 @@ function toEntryView(
     tenantId: row.tenantId,
     flowKind: row.flowKind,
     flowId: row.flowId,
+    eventSubscriptionId: row.eventSubscriptionId,
     connectorInstallationId: row.connectorInstallationId,
     registeredServiceId: row.registeredServiceId,
+    automationRuleId: row.automationRuleId,
     recipientName: row.recipientName,
     recipientHosts: row.recipientHosts,
     categories: row.categories,
@@ -235,8 +242,10 @@ export interface WriteRegisterEntryInput {
   tenantId: string;
   flowKind: RegisterFlowKind;
   flowId: string;
+  eventSubscriptionId?: string | null;
   connectorInstallationId?: string | null;
   registeredServiceId?: string | null;
+  automationRuleId?: string | null;
   recipientName: string;
   recipientHosts: readonly string[];
   categories: readonly string[];
@@ -270,8 +279,10 @@ export async function writeRegisterEntry(
         tenantId: input.tenantId,
         flowKind: input.flowKind,
         flowId: input.flowId,
+        eventSubscriptionId: input.eventSubscriptionId ?? null,
         connectorInstallationId: input.connectorInstallationId ?? null,
         registeredServiceId: input.registeredServiceId ?? null,
+        automationRuleId: input.automationRuleId ?? null,
         recipientName: input.recipientName.trim(),
         recipientHosts,
         categories,
@@ -338,8 +349,10 @@ export interface VersionRegisterEntryInput {
   transferCountry?: string | null | undefined;
   transferSafeguard?: string | null | undefined;
   adminNote?: string | null | undefined;
+  eventSubscriptionId?: string | null | undefined;
   connectorInstallationId?: string | null | undefined;
   registeredServiceId?: string | null | undefined;
+  automationRuleId?: string | null | undefined;
 }
 
 /**
@@ -445,6 +458,10 @@ export async function versionRegisterEntry(
         tenantId: input.tenantId,
         flowKind: current.flowKind,
         flowId: current.flowId,
+        eventSubscriptionId:
+          input.eventSubscriptionId !== undefined
+            ? input.eventSubscriptionId
+            : current.eventSubscriptionId,
         connectorInstallationId:
           input.connectorInstallationId !== undefined
             ? input.connectorInstallationId
@@ -453,6 +470,10 @@ export async function versionRegisterEntry(
           input.registeredServiceId !== undefined
             ? input.registeredServiceId
             : current.registeredServiceId,
+        automationRuleId:
+          input.automationRuleId !== undefined
+            ? input.automationRuleId
+            : current.automationRuleId,
         recipientName: (input.recipientName ?? current.recipientName).trim(),
         recipientHosts,
         categories,
@@ -729,8 +750,10 @@ export async function getRegisterEntryWithChain(
     tenantId: String(r["tenant_id"]),
     flowKind: r["flow_kind"] as RegisterFlowKind,
     flowId: String(r["flow_id"]),
+    eventSubscriptionId: asNullableString(r["event_subscription_id"]),
     connectorInstallationId: asNullableString(r["connector_installation_id"]),
     registeredServiceId: asNullableString(r["registered_service_id"]),
+    automationRuleId: asNullableString(r["automation_rule_id"]),
     recipientName: String(r["recipient_name"]),
     recipientHosts: r["recipient_hosts"] as string[],
     categories: r["categories"] as string[],

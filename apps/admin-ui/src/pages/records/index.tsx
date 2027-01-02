@@ -373,7 +373,10 @@ export function AdminRecords(): React.ReactElement {
                 activeFilter === chip
                   ? "var(--accent-primary)"
                   : "var(--bg-secondary)",
-              color: activeFilter === chip ? "#fff" : "var(--text-secondary)",
+              color:
+                activeFilter === chip
+                  ? "var(--on-accent)"
+                  : "var(--text-secondary)",
               transition: "all .15s",
             }}
           >
@@ -582,7 +585,9 @@ function WorkflowCard({
                     fontSize: "11px",
                     fontWeight: 500,
                     background: s.color ? `${s.color}22` : "var(--bg-tertiary)",
-                    color: s.color ?? "var(--text-muted)",
+                    color: s.color
+                      ? "var(--text-primary)"
+                      : "var(--text-muted)",
                     border: `1px solid ${s.color ? `${s.color}44` : "var(--border-color)"}`,
                   }}
                 >

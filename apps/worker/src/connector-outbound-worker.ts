@@ -58,8 +58,8 @@
  *      packages/connector-sdk's assertEgressAllowed (the #362-built guard,
  *      reused rather than porting a third copy — see PROGRESS.md for why
  *      this one was picked over automation-engine's ssrf-guard.ts).
- *   6. AC3 — build the versioned envelope, sign it (HMAC-SHA256 over
- *      `timestamp.rawBody`), attach the delivery-id header, and deliver via
+ *   6. AC3 — build the versioned envelope, sign it the Standard Webhooks way
+ *      (signWebhookRequest, #1740), and deliver via
  *      node:http(s).request with the connection pinned to the exact IP
  *      assertEgressAllowed validated (same DNS-rebinding defense as
  *      automation-engine/src/actions/webhook.ts and connector-sdk/runtime.ts
@@ -76,7 +76,8 @@
 import { randomUUID } from "node:crypto";
 import * as http from "node:http";
 import * as https from "node:https";
-import { Worker } from "@platform/telemetry";
+import { Worker, outboundDeliveryAttemptsTotal } from "@platform/telemetry";
+import { env } from "@platform/config";
 import { UnrecoverableError } from "bullmq";
 import type { Job } from "bullmq";
 import { eq, and, or, isNull } from "drizzle-orm";
@@ -95,7 +96,7 @@ import {
   getConnectorDefinition,
   assertEgressAllowed,
   buildOutboundEnvelope,
-  signOutboundRequest,
+  signWebhookRequest,
   validateActionOutput,
   WriteBackPayloadSchema,
   assertWriteBackAction,
@@ -482,7 +483,9 @@ async function processJob(job: Job<ConnectorOutboundJobData>): Promise<void> {
     // Step 5 (AC4) — mandatory per-attempt SSRF re-validation. Never cached
     // across attempts: targetUrl could have been reconfigured to point at an
     // internal target since the last attempt.
-    const validatedIp = await assertEgressAllowed(targetUrl);
+    const validatedIp = await assertEgressAllowed(targetUrl, {
+      extraBlockedCidrs: env.SSRF_BLOCK_CIDRS,
+    });
 
     // Step 6 (AC3) — envelope, signing, delivery-id, pinned delivery.
     const envelope = buildOutboundEnvelope({
@@ -494,7 +497,7 @@ async function processJob(job: Job<ConnectorOutboundJobData>): Promise<void> {
     });
     const rawBody = JSON.stringify(envelope);
     const secret = await decryptCredential(tenantId, signingSecretCiphertext);
-    const headers = signOutboundRequest(secret, rawBody, deliveryId);
+    const headers = signWebhookRequest([secret], rawBody, deliveryId);
 
     logger.info(
       { tenantId, connectorId, deliveryId, attemptNumber, eventType },
@@ -507,6 +510,10 @@ async function processJob(job: Job<ConnectorOutboundJobData>): Promise<void> {
       status: "success",
       latencyMs: Date.now() - startedAt,
     });
+    outboundDeliveryAttemptsTotal.add(1, {
+      path: "connector_outbound",
+      outcome: "success",
+    });
     logger.info(
       { tenantId, connectorId, deliveryId, attemptNumber },
       "connector-outbound: delivery succeeded",
@@ -518,6 +525,10 @@ async function processJob(job: Job<ConnectorOutboundJobData>): Promise<void> {
     const cannotRecover = isEncryptionNotConfiguredError(err);
 
     if (isLastAttempt || cannotRecover) {
+      outboundDeliveryAttemptsTotal.add(1, {
+        path: "connector_outbound",
+        outcome: "exhausted",
+      });
       await finalizeAttempt(tenantId, attemptRowId, {
         status: "exhausted",
         latencyMs,
@@ -554,6 +565,10 @@ async function processJob(job: Job<ConnectorOutboundJobData>): Promise<void> {
         "connector-outbound: delivery exhausted — dead-lettered",
       );
     } else {
+      outboundDeliveryAttemptsTotal.add(1, {
+        path: "connector_outbound",
+        outcome: "failed",
+      });
       // BullMQ's own exponential backoff computes the actual retry delay;
       // this column is an operator-facing approximation of the same
       // schedule (connectorOutboundQueue's documented delay * 2^i formula),

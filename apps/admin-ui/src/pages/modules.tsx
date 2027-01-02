@@ -914,6 +914,9 @@ export function Modules(): React.ReactElement {
                 variant="primary"
                 style={{
                   background: `linear-gradient(135deg, ${MODULE_COLOR[previewTarget.slug] ?? "var(--accent-primary)"}, ${MODULE_COLOR[previewTarget.slug] ?? "var(--accent-primary)"}cc)`,
+                  ...(MODULE_COLOR[previewTarget.slug]
+                    ? { color: "#fff" }
+                    : {}),
                 }}
                 onClick={() => {
                   setPreviewTarget(null);

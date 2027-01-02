@@ -64,6 +64,7 @@ export class ZitadelOrgSourceImporter implements OrgSourceImporter {
           name: user.displayName,
           title: metadata.title ?? "",
           email: user.email,
+          emailVerified: user.emailVerified === true,
         };
       },
     );

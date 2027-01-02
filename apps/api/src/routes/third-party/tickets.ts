@@ -1,7 +1,14 @@
 import { z } from "zod";
 import { and, eq, isNull } from "drizzle-orm";
 import { requireAuth, requireActingPerson } from "@platform/auth";
-import { withTenantContext, db, entityInstances } from "@platform/db";
+import {
+  withTenantContext,
+  db,
+  entityInstances,
+  registeredServices,
+  unmatchedPeople,
+} from "@platform/db";
+import { findActivePersonByVerifiedEmail } from "@platform/org-directory";
 import {
   getEntity,
   createEntity,
@@ -204,7 +211,8 @@ const CreateThirdPartyTicketSchema = z.object({
   // PR #576 review (PrabhuVijit, F2/M4) -- bounded + trimmed so an
   // unbounded-length or whitespace-padded value never reaches
   // resolveOrgMemberUserId or (on the unresolved path) the log line.
-  assignedTo: z.string().trim().min(1).max(256),
+  assignedTo: z.string().trim().min(1).max(256).optional(),
+  team: z.string().trim().min(1).max(256).optional(),
   dueDate: z.string().datetime(),
   remark: z.string().trim().min(1).max(4000),
   // Any `state`/`currentState` field the caller sends is intentionally NOT
@@ -329,6 +337,27 @@ export const createThirdPartyTicketHandler = factory.createHandlers(
       );
     }
 
+    if (!input.source && !input.assignedTo) {
+      return c.json(
+        {
+          error: "VALIDATION_ERROR",
+          message: "Validation failed",
+          fields: { assignedTo: "assignedTo is required" },
+        },
+        422,
+      );
+    }
+    if (input.source && !input.assignedTo && !input.team) {
+      return c.json(
+        {
+          error: "VALIDATION_ERROR",
+          message: "Validation failed",
+          fields: { assignedTo: "assignedTo or team is required" },
+        },
+        422,
+      );
+    }
+
     const fieldsCheck = validateFieldsPayload(input.fields);
     if (!fieldsCheck.ok) {
       return c.json(
@@ -379,16 +408,24 @@ export const createThirdPartyTicketHandler = factory.createHandlers(
     // something, not that whatever they send is guaranteed to resolve.
     let resolvedAssignedTo: string | undefined;
     let assignedToUnresolved = false;
-    // PR #576 review (PrabhuVijit, F3) -- orgId is optional on AuthContext
-    // (absent when a tenant has no zitadel_org_id mapping); without this
-    // guard, resolveOrgMemberUserId's own `if (!orgId) return { ok: false }`
-    // would silently treat every assignedTo as unresolved for such a
-    // tenant, posting a bogus "couldn't be resolved" system comment on
-    // every ticket regardless of whether the value was actually valid.
-    // Falls back to the pre-this-feature behavior (store verbatim, no
-    // validation) for that narrow case, logged so the gap is observable
-    // rather than silently misfiring.
-    if (!orgId) {
+    let unmatchedAssigneeEmail: string | undefined;
+    if (!input.assignedTo) {
+      // Contract create with `team` only (Decision C3 / Q-3): unassigned to a person.
+      resolvedAssignedTo = undefined;
+    } else if (input.source) {
+      // Integration contract R12 / D7 / T10: match strictly on verified email in org directory.
+      // Never match on an unverified address; never emit a synchronous error on a miss.
+      const verifiedMatch = await findActivePersonByVerifiedEmail(
+        tenantId,
+        input.assignedTo,
+      );
+      if (verifiedMatch.matched) {
+        resolvedAssignedTo = verifiedMatch.userId;
+      } else {
+        assignedToUnresolved = true;
+        unmatchedAssigneeEmail = input.assignedTo;
+      }
+    } else if (!orgId) {
       logger.warn(
         { tenantId },
         "third-party ticket create: assignedTo resolution skipped -- orgId absent from auth context",
@@ -425,6 +462,7 @@ export const createThirdPartyTicketHandler = factory.createHandlers(
         workflowId: input.workflowId,
         fields: input.fields,
         assignedTo: resolvedAssignedTo ?? null,
+        team: input.team ?? null,
         dueDate: input.dueDate,
         remark: input.remark,
         attachmentIds: input.attachmentIds,
@@ -493,6 +531,30 @@ export const createThirdPartyTicketHandler = factory.createHandlers(
                   }
                 : {}),
             });
+            if (unmatchedAssigneeEmail) {
+              let sourceServiceId: string | null = null;
+              if (isService === true && actingPersonId.startsWith("service:")) {
+                const candidateId = actingPersonId.slice("service:".length);
+                const [svc] = await tx
+                  .select({ id: registeredServices.id })
+                  .from(registeredServices)
+                  .where(
+                    and(
+                      eq(registeredServices.tenantId, tenantId),
+                      eq(registeredServices.id, candidateId),
+                    ),
+                  )
+                  .limit(1);
+                sourceServiceId = svc?.id ?? null;
+              }
+              await tx.insert(unmatchedPeople).values({
+                tenantId,
+                email: unmatchedAssigneeEmail,
+                kind: "assignee",
+                sourceServiceId,
+                workItemId: created.id,
+              });
+            }
             // Same transaction as the create above -- a rejected attachment
             // reference rolls back the whole ticket creation, never leaving a
             // ticket with a dangling bad attachmentId (spec R3).

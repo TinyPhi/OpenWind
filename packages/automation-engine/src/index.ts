@@ -18,3 +18,15 @@ export {
   OUTBOUND_HANDOFF_EVENT,
   requestOutboundHandoff,
 } from "./actions/outbound-handoff.js";
+export {
+  FREE_TEXT_FIELD_TYPES,
+  BUILTIN_FREE_TEXT_FIELDS,
+  isFreeTextField,
+  extractTemplateVariables,
+  detectWebhookFreeTextFields,
+  detectConnectorActionFreeTextFields,
+  enforceWebhookFreeTextRegister,
+  syncAutomationRuleRegisterEntry,
+  type AutomationRuleActor,
+  type WebhookRegisterEnforcementResult,
+} from "./free-text-register.js";

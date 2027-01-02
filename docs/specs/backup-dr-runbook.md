@@ -4,7 +4,7 @@
 
 status: implemented (PR #482)
 created: 2026-08-25
-updated: 2026-10-14 (OpenBao addendum, #911)
+updated: 2027-01-02 (complete set and encrypted second copy, #1736)
 
 ---
 
@@ -24,15 +24,15 @@ updated: 2026-10-14 (OpenBao addendum, #911)
 
 ## §C Constraints
 
-| constraint         | value                                                                                                                                                                 |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| stack              | Postgres 16 (docker), local-disk file storage at `FILES_STORAGE_PATH_HOST` (bind-mounted, default `../openwind-files`) — MinIO is fully decommissioned (PR #340)      |
-| RPO                | 24h — nightly backup is sufficient; no intra-day/PITR requirement at this stage                                                                                       |
-| RTO                | no pre-committed number — measured from the first real test restore and documented as the current baseline                                                            |
-| schedule mechanism | host-level cron or systemd timer — the docker compose stack runs on a server (per CLAUDE.md), not inside a container                                                  |
-| out of scope       | point-in-time recovery (WAL shipping/`wal-g`/`barman`), offsite/off-host backup storage, per-tenant selective restore — all explicitly deferred, not silently dropped |
-| off-limits         | `.github/workflows/*` (this is host cron, not CI)                                                                                                                     |
-| OpenBao (#911)     | production OpenBao is a separate server run from a separate operations repository (ADR-023); its snapshots, unseal keys and key custody are owned there, not here     |
+| constraint         | value                                                                                                                                                             |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| stack              | Postgres 16 (docker), local-disk file storage at `FILES_STORAGE_PATH_HOST` (bind-mounted, default `../openwind-files`) — MinIO is fully decommissioned (PR #340)  |
+| RPO                | 24h — nightly backup is sufficient; no intra-day/PITR requirement at this stage                                                                                   |
+| RTO                | no pre-committed number — measured from the first real test restore and documented as the current baseline                                                        |
+| schedule mechanism | host-level cron or systemd timer — the docker compose stack runs on a server (per CLAUDE.md), not inside a container                                              |
+| out of scope       | point-in-time recovery (WAL shipping/`wal-g`/`barman`), per-tenant selective restore — all explicitly deferred, not silently dropped                              |
+| off-limits         | `.github/workflows/*` (this is host cron, not CI)                                                                                                                 |
+| OpenBao (#911)     | production OpenBao is a separate server run from a separate operations repository (ADR-023); its snapshots, unseal keys and key custody are owned there, not here |
 
 ## §I Interfaces
 
@@ -60,13 +60,19 @@ R3: A real restore has been performed and its duration recorded
 
 R4: RPO/RTO policy is stated as policy, not left implicit in a script comment
 ✓ `docs/local-setup.md` states "RPO: 24h" and "RTO: <measured duration>, established <date>" in plain language near the top of the Backup & Disaster Recovery section
-✓ the doc states explicitly what's out of scope (PITR, offsite storage, per-tenant restore) so a reader doesn't assume more coverage than exists
+✓ the doc states explicitly what's out of scope (PITR, per-tenant restore) so a reader doesn't assume more coverage than exists
 
 R5 (addendum, #911): A production restore brings back working connector credentials, not just rows
 ✓ the database and OpenBao are backed up on the same schedule, and each backup set records which OpenBao snapshot belongs to which database dump — `connector_credentials` holds only Transit ciphertext, so a dump restored without the matching Transit key is unreadable for credentials
 ✓ the restore order is written down and followed: (1) OpenBao restored and unsealed, (2) database restored, (3) applications started — apps started before step 1 fail closed at start (ADR-023 Decision 4), apps started before step 2 run against the wrong data
 ✓ one OpenBao restore (snapshot → unseal → a test decrypt of an existing credential) has been performed against a non-production target before go-live, and timed alongside the database restore
 ✓ the doc says where the per-service role files (`OPENWIND_SECRETS_DIR`, mode 0600) and the server's non-secret `.env` live, that neither is in this backup, and how to recreate them (re-onboard the roles; rebuild `.env` from `.env.production.example`)
+
+R6 (addendum, #1736): A backup survives the loss of the server, and is complete or visibly not a backup
+✓ one set holds the OpenWind and Zitadel databases, the uploaded files and the OpenBao snapshot when one is given, with a manifest of the OpenWind version and the snapshot
+✓ a set that failed part-way keeps a `.partial` name, and the script exits with an error
+✓ `scripts/backup-offsite.sh` encrypts each set before it leaves the server, copies it to a second location, removes copies by a retention policy and can restore one
+✓ local sets are deleted only after the new one is copied and the repository is checked
 
 ## §V Invariants
 
@@ -86,7 +92,9 @@ R5 (addendum, #911): A production restore brings back working connector credenti
 | T4  | perform one supervised test restore (`pg_restore` + files-directory restore) against a non-prod target, time it                                                                  | 2     | done   | T1      |
 | T5  | rewrite `docs/local-setup.md`'s Backup & Disaster Recovery section: RPO/RTO policy statement, schedule, exact restore procedure with measured timing, explicit out-of-scope list | 2     | done   | T3,T4   |
 | T6  | (#911) document the joint DB + OpenBao backup set, restore order and role-file recreation in `docs/runbooks/openbao-secrets.md`                                                  | 3     | done   | —       |
-| T7  | (#911) perform and time one OpenBao restore together with a database restore on a non-production target; record the result in the runbook                                        | 3     | open   | T6      |
+| T7  | (#911) perform and time one OpenBao restore together with a database restore on a non-production target; record the result in the runbook                                        | 3     | done   | T6      |
+| T8  | (#1736) complete set, encrypted second copy, retention and schedule                                                                                                              | 4     | done   | T6      |
+| T9  | (#1736) restore all four parts together from the second copy and time it, including sign-in and a test decrypt                                                                   | 4     | done   | T8      |
 
 phase gate: all unit + integration tests pass before advancing to next phase (N/A for shell-script-only changes beyond manual verification — record this explicitly rather than silently skipping the gate)
 

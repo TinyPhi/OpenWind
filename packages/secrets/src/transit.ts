@@ -36,7 +36,7 @@ export function isEncryptionConfigured(): boolean {
 export class StoredCredentialsError extends Error {
   constructor() {
     super(
-      "SECRETS_PROVIDER=none, but connector or WhatsApp credentials are saved and nothing could use them. Set SECRETS_PROVIDER back to the provider that encrypted them, or remove them first: see docs/secrets-options.md, 'Moving from openbao to none'.",
+      "SECRETS_PROVIDER=none, but connector or WhatsApp credentials or event subscriptions are saved and nothing could use them. Set SECRETS_PROVIDER back to the provider that encrypted them, or remove them first: see docs/secrets-options.md, 'Moving from openbao to none'.",
     );
     this.name = "StoredCredentialsError";
   }

@@ -81,6 +81,20 @@ const mockDispatchDurationRecord = vi.fn();
 const mockPolicyMatchAdd = vi.fn();
 vi.mock("@platform/telemetry", () => ({
   currentTraceparent: () => undefined,
+  getTracer: () => ({}),
+  SpanStatusCode: { UNSET: 0, OK: 1, ERROR: 2 },
+  spanErrorMessage: (err: unknown) =>
+    err instanceof Error ? err.message : String(err),
+  withSpan: async (
+    _tracer: unknown,
+    _name: string,
+    _opts: unknown,
+    fn: (span: {
+      setAttribute: () => void;
+      setStatus: () => void;
+      addEvent: () => void;
+    }) => Promise<unknown>,
+  ) => fn({ setAttribute: () => {}, setStatus: () => {}, addEvent: () => {} }),
   notificationDispatchTotal: {
     add: (...args: unknown[]) => mockCounterAdd(...args),
   },

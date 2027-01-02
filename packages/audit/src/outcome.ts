@@ -149,8 +149,19 @@ const ALL_AUDIT_ACTIONS_EXHAUSTIVE: Record<AuditAction, true> = {
   // #1599: recording or retiring an outbound personal-data register entry; never a denial.
   "data_register.entry_written": true,
   "data_register.entry_retired": true,
+  // #1606: resolving an unmatched person entry; never a denial.
+  "unmatched_person.resolved": true,
   // #1592: editing a transition's outcome; never a caller denial.
   "workflow.transition_outcome_updated": true,
+  // #1237: event subscriptions lifecycle; never a caller denial.
+  "event_subscription.created": true,
+  "event_subscription.updated": true,
+  "event_subscription.approved": true,
+  "event_subscription.disabled": true,
+  "event_subscription.enabled": true,
+  "event_subscription.secret_rotated": true,
+  "event_subscription.deleted": true,
+  "event_subscription.tested": true,
 };
 
 // Object.keys() widens to string[] -- safe to narrow back since

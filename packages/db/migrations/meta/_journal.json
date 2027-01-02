@@ -1406,7 +1406,35 @@
       "idx": 200,
       "version": "7",
       "when": 1796774400000,
-      "tag": "0200_stored_credentials_check",
+      "tag": "0200_event_subscriptions",
+      "breakpoints": false
+    },
+    {
+      "idx": 201,
+      "version": "7",
+      "when": 1796860800000,
+      "tag": "0201_email_matching_and_unmatched_people",
+      "breakpoints": false
+    },
+    {
+      "idx": 202,
+      "version": "7",
+      "when": 1796947200000,
+      "tag": "0202_outbound_register_automation_rules",
+      "breakpoints": false
+    },
+    {
+      "idx": 203,
+      "version": "7",
+      "when": 1797033600000,
+      "tag": "0203_outbox_work_item_sequence",
+      "breakpoints": false
+    },
+    {
+      "idx": 204,
+      "version": "7",
+      "when": 1797120000000,
+      "tag": "0204_stored_credentials_check",
       "breakpoints": false
     }
   ]

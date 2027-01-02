@@ -1,5 +1,6 @@
 import {
   pgTable,
+  bigint,
   uuid,
   text,
   boolean,
@@ -7,27 +8,37 @@ import {
   jsonb,
   timestamp,
   index,
+  unique,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
-export const automationRules = pgTable("automation_rules", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  tenantId: uuid("tenant_id").notNull(),
-  name: text("name").notNull(),
-  isEnabled: boolean("is_enabled").default(true).notNull(),
-  triggerType: text("trigger_type").notNull(),
-  triggerConfig: jsonb("trigger_config").notNull(),
-  conditions: jsonb("conditions"),
-  actions: jsonb("actions").notNull(),
-  priority: integer("priority").default(0).notNull(),
-  createdAt: timestamp("created_at", { withTimezone: true })
-    .defaultNow()
-    .notNull(),
-  updatedAt: timestamp("updated_at", { withTimezone: true })
-    .defaultNow()
-    .notNull(),
-});
+export const automationRules = pgTable(
+  "automation_rules",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id").notNull(),
+    name: text("name").notNull(),
+    isEnabled: boolean("is_enabled").default(true).notNull(),
+    triggerType: text("trigger_type").notNull(),
+    triggerConfig: jsonb("trigger_config").notNull(),
+    conditions: jsonb("conditions"),
+    actions: jsonb("actions").notNull(),
+    priority: integer("priority").default(0).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => ({
+    tenantIdIdUnique: unique("automation_rules_tenant_id_id_unique").on(
+      t.tenantId,
+      t.id,
+    ),
+  }),
+);
 
 export const automationExecutions = pgTable(
   "automation_executions",
@@ -100,6 +111,19 @@ export const outboxEvents = pgTable(
     notifiedDeliveredAt: timestamp("notified_delivered_at", {
       withTimezone: true,
     }),
+    /**
+     * Independent fan-out marker for event subscriptions (docs/specs/event-subscriptions.md §I, R4).
+     * Kept separate from `deliveredAt` (automations) and `notifiedDeliveredAt` (notifications).
+     */
+    subscriptionsFannedOutAt: timestamp("subscriptions_fanned_out_at", {
+      withTimezone: true,
+    }),
+    /**
+     * The work item's sequence number for this event, in commit order (docs/specs/event-subscriptions.md
+     * R5). Set only by the outbox_events_assign_sequence trigger (migration 0203), never by code. NULL
+     * for event types that are not published and for rows written before that migration.
+     */
+    workItemSequence: bigint("work_item_sequence", { mode: "number" }),
   },
   (t) => ({
     undeliveredIdx: index("outbox_events_undelivered_idx").on(
@@ -110,6 +134,9 @@ export const outboxEvents = pgTable(
       t.notifiedDeliveredAt,
       t.createdAt,
     ),
+    subscriptionsUnfannedIdx: index("outbox_events_subscriptions_unfanned_idx")
+      .on(t.createdAt)
+      .where(sql`${t.subscriptionsFannedOutAt} IS NULL`),
     instanceIdx: index("outbox_events_instance_idx").on(
       t.tenantId,
       t.eventType,

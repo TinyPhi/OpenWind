@@ -325,6 +325,7 @@ For production, follow the [OpenBao production runbook](runbooks/openbao-secrets
 `.env.production.example` and always starts OpenWind with both Compose files:
 
 ```bash
+source scripts/release-env.sh   # names the images by version
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 ```
 
@@ -468,14 +469,18 @@ compose file `setup.sh` generates (container `zitadel-db`, user and database `zi
 ```bash
 # backup, before the upgrade
 docker exec zitadel-db pg_dump -U zitadel -Fc zitadel > zitadel-backup-$(date +%F).dump
-# restore: stop Zitadel, load the dump over the database, start it again
+# restore: stop Zitadel, put the old database aside, restore into a new one, start it again
 docker stop zitadel
-docker exec -i zitadel-db pg_restore -U zitadel -d zitadel --clean --if-exists < zitadel-backup-<date>.dump
+docker exec zitadel-db psql -U zitadel -d postgres -v ON_ERROR_STOP=1 \
+  -c "ALTER DATABASE zitadel RENAME TO zitadel_before_restore" -c "CREATE DATABASE zitadel"
+docker exec -i zitadel-db pg_restore -U zitadel -d zitadel --exit-on-error --single-transaction \
+  < zitadel-backup-<date>.dump
 docker start zitadel
 ```
 
-These are the standard `pg_dump` and `pg_restore` forms; the restore was not rehearsed against a Zitadel
-database here, so try it on a copy first. A volume snapshot of the database works as well.
+Rehearsed on 2027-01-02 with v4.20.6. Do not use `pg_restore --clean` over the existing database: it ends
+with errors on a real Zitadel database, so you cannot tell whether everything came back. Zitadel must run with the same master key as before. Drop
+`zitadel_before_restore` once sign-in works. A volume snapshot of the database works as well.
 
 Notes from the v4.15.1 to v4.20.6 move (tested 2026-12-09 on a throwaway instance, in place on the same
 volume): the migrations ran, users and the service token survived, and duplicate-name (409) and
@@ -809,22 +814,22 @@ Zitadel's own database lives in the separate `zitadel-db` container (in
   baseline from the last supervised test restore, not a guaranteed SLA — see
   the caveat under "Verified" below before treating it as a production number.
 - **Out of scope, deliberately** (not silently missing): point-in-time
-  recovery / continuous WAL archiving (`wal-g`/`barman`), offsite/off-host
-  backup storage (backups currently live on the same host as the primary —
-  a host-level disk failure takes out both together), and per-tenant
+  recovery / continuous WAL archiving (`wal-g`/`barman`), and per-tenant
   selective restore (this platform's shared-DB-with-RLS model, chosen in
   [ADR-001](decisions/ADR-001-multitenancy.md) partly _for_ backup
   simplicity, means a restore is whole-database, not single-tenant).
 
 ### What gets backed up
 
-| Service                                             | Backed up? | Why                                                                                                                                                                                                                                                                                                      |
-| --------------------------------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Postgres (`postgres` service)                       | Yes        | Primary store — tenant data, entities, workflows, automations. Critical.                                                                                                                                                                                                                                 |
-| Local-disk file storage (`FILES_STORAGE_PATH_HOST`) | Yes        | Uploaded file attachments (`packages/files`; MinIO was decommissioned in PR #340). Critical, and not reconstructable from Postgres.                                                                                                                                                                      |
-| Redis                                               | No         | Queues (BullMQ), rate-limit counters, caches — all rebuildable/ephemeral.                                                                                                                                                                                                                                |
-| Novu's Mongo                                        | No         | Notification delivery state — rebuildable; in-flight notifications may be lost on restore, which is an acceptable tradeoff for a non-critical store.                                                                                                                                                     |
-| Superset metadata database (`superset`)             | No         | Deliberate (spec D5, #728): provisioned dashboards, charts and datasets are rebuilt from `docker/superset/tiles.yaml`; saved queries and charts users authored themselves are not, and are lost on a restore. No backup holds an erased person's Superset data, so nothing is re-erased after a restore. |
+| Service                                             | Backed up?    | Why                                                                                                                                                                                                                                                                                                      |
+| --------------------------------------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Postgres (`postgres` service)                       | Yes           | Primary store — tenant data, entities, workflows, automations. Critical.                                                                                                                                                                                                                                 |
+| Local-disk file storage (`FILES_STORAGE_PATH_HOST`) | Yes           | Uploaded file attachments (`packages/files`; MinIO was decommissioned in PR #340). Critical, and not reconstructable from Postgres.                                                                                                                                                                      |
+| Zitadel's database (`zitadel-db` container)         | Yes           | Accounts, organisations and roles. Its master key is not in the backup, and a restore needs the same one.                                                                                                                                                                                                |
+| OpenBao                                             | Only if given | Its snapshots are made by whoever runs it. With `OPENBAO_SNAPSHOT_FILE` set, the latest one joins the set; without it, stored credentials cannot be restored.                                                                                                                                            |
+| Redis                                               | No            | Queues (BullMQ), rate-limit counters, caches — all rebuildable/ephemeral.                                                                                                                                                                                                                                |
+| Novu's Mongo                                        | No            | Notification delivery state — rebuildable; in-flight notifications may be lost on restore, which is an acceptable tradeoff for a non-critical store.                                                                                                                                                     |
+| Superset metadata database (`superset`)             | No            | Deliberate (spec D5, #728): provisioned dashboards, charts and datasets are rebuilt from `docker/superset/tiles.yaml`; saved queries and charts users authored themselves are not, and are lost on a restore. No backup holds an erased person's Superset data, so nothing is re-erased after a restore. |
 
 ### Running a backup
 
@@ -834,6 +839,9 @@ Zitadel's own database lives in the separate `zitadel-db` container (in
 
 # Output: ./backups/<UTC timestamp>/postgres-platform.dump
 #         ./backups/<UTC timestamp>/files/...
+#         ./backups/<UTC timestamp>/zitadel.dump
+#         ./backups/<UTC timestamp>/openbao.snap   (with OPENBAO_SNAPSHOT_FILE)
+#         ./backups/<UTC timestamp>/manifest.txt   (OpenWind version, and what belongs together)
 
 # Cron-able — override the output directory, everything else has dev defaults:
 BACKUP_DIR=/var/backups/openwind ./scripts/backup.sh
@@ -852,6 +860,52 @@ client version bundled in this repo's pinned `postgres` image (see the
 image-pinning policy above) — a version bump to that image is a deliberate,
 separate change, never silently bundled with an unrelated diff.
 
+A directory that ends in `.partial` is a backup that failed, not a backup.
+
+**If someone else runs your Zitadel**, set `ZITADEL_BACKUP=external`. Otherwise the script fails when it finds no
+`zitadel-db` container, so that a backup without accounts is never taken for a complete one.
+
+### Encrypted copy at a second location
+
+A backup on the same server is lost with the server. `scripts/backup-offsite.sh` takes a backup, encrypts it and copies it
+elsewhere with [restic](https://restic.net), which runs in a container.
+
+1. Create a bucket at **another provider or in another region** than the server, with credentials that can only use that
+   bucket. SFTP and a mounted disk work too.
+2. Write the settings to a file that only the backup user can read (`chmod 600`), one `KEY=value` per line, without quotes:
+
+   ```bash
+   RESTIC_REPOSITORY=s3:https://<endpoint>/<bucket>
+   RESTIC_PASSWORD=<long random value, for example from: openssl rand -base64 32>
+   AWS_ACCESS_KEY_ID=<key>
+   AWS_SECRET_ACCESS_KEY=<secret>
+   ```
+
+3. **Keep `RESTIC_PASSWORD`, Zitadel's `ZITADEL_MASTERKEY` and OpenBao's unseal keys somewhere other than this server and
+   the bucket**, such as a password manager that two people can open. Without them the copies cannot be read or used, and
+   nobody can recover them for you.
+4. Create the repository once, then run it:
+
+   ```bash
+   export OFFSITE_ENV_FILE=/etc/openwind/offsite.env
+   ./scripts/backup-offsite.sh init
+   ./scripts/backup-offsite.sh
+   ./scripts/backup-offsite.sh list
+   ```
+
+It keeps 7 daily and 4 weekly copies (`KEEP_DAILY`, `KEEP_WEEKLY`), and deletes local sets older than 3 days
+(`KEEP_LOCAL_DAYS`) once the new one is safely copied. **Erased or purged personal data stays in these copies until they
+expire**, about four weeks with the defaults, so check that against what you promised your customers.
+
+To fetch a copy, into a new directory:
+
+```bash
+./scripts/backup-offsite.sh restore latest /var/restore
+```
+
+Then follow [Restore the backup](runbooks/upgrade-and-rollback.md#restore-the-backup). Anyone who controls the server can
+also delete the copies. If your storage provider offers versioning or object lock, turn it on.
+
 ### Scheduling (24h RPO)
 
 Not yet wired to a production host — install one of the following on
@@ -861,7 +915,7 @@ whatever host runs the `docker compose` stack:
 
 ```cron
 # Nightly at 02:00 server time — meets 24h RPO
-0 2 * * * cd /path/to/OpenWind && BACKUP_DIR=/var/backups/openwind ./scripts/backup.sh >> /var/log/openwind-backup.log 2>&1
+0 2 * * * cd /path/to/OpenWind && OFFSITE_ENV_FILE=/etc/openwind/offsite.env BACKUP_DIR=/var/backups/openwind ./scripts/backup-offsite.sh >> /var/log/openwind-backup.log 2>&1
 ```
 
 The log file above has no rotation configured and will grow unbounded — add a
@@ -885,7 +939,8 @@ User=<deploy-user>
 Group=<deploy-group>
 WorkingDirectory=/path/to/OpenWind
 Environment=BACKUP_DIR=/var/backups/openwind
-ExecStart=/path/to/OpenWind/scripts/backup.sh
+Environment=OFFSITE_ENV_FILE=/etc/openwind/offsite.env
+ExecStart=/path/to/OpenWind/scripts/backup-offsite.sh
 ```
 
 ```ini
@@ -910,15 +965,16 @@ Either mechanism satisfies the 24h RPO — pick whichever fits the deploy
 host's existing conventions. Neither is installed by this repo automatically;
 a maintainer installs one on the actual production host.
 
-**Retention** is not yet automated — `BACKUP_DIR` grows unbounded run over
-run. A cron/timer wrapper that prunes runs older than N days is a reasonable
-follow-up once there's a real disk-usage number to size N against; tracked as
-a known gap here rather than guessed at.
+**Make a failure reach someone.** Both scripts exit with an error when any part fails, but cron and systemd only log it.
+Set `MAILTO` in the crontab or `OnFailure=` in the unit, and look at `backup-offsite.sh list` from time to time.
 
 ### Restoring
 
-**Postgres** — restore into a scratch database first and verify before
-touching the real one:
+To restore a server, follow [Restore the backup](runbooks/upgrade-and-rollback.md#restore-the-backup). The commands below
+only check that a backup is readable, and restore the uploaded files.
+
+**Postgres** — check a backup in a scratch database. The two flags drop all permissions, so **the application cannot run on
+this copy**:
 
 ```bash
 docker compose exec postgres psql -U platform -d platform -c "CREATE DATABASE platform_restore_check;"
@@ -1034,13 +1090,11 @@ cd ../zitadel && env -u COMPOSE_PROJECT_NAME docker compose logs zitadel --tail=
 
 Common causes: a stale Zitadel database volume left over from a previous run
 with _different_ generated credentials, or Postgres inside that project not yet
-healthy. `setup.sh` stops when it finds such a volume and `.env.local` has no key
-for it, and never deletes it, because it holds every Zitadel user. Restore
-`.env.local` to keep those users, or remove Zitadel's containers and volume as in
-[Resetting everything](#resetting-everything), then re-run setup. **On Windows,
-`setup.bat` does not stop: it tries to delete that volume without asking**, so
-restore `.env.local` before you run it if you need those users. The volume is
-called `<project>_zitadel_db_data`, where `<project>` is the `name:` on the
+healthy. Setup (`setup.sh`, and `setup.bat` on Windows) stops when it finds such a
+volume and `.env.local` has no key for it, and never deletes it, because it holds
+every Zitadel user. Restore `.env.local` to keep those users, or remove Zitadel's
+containers and volume as in [Resetting everything](#resetting-everything), then
+re-run setup. The volume is called `<project>_zitadel_db_data`, where `<project>` is the `name:` on the
 first line of `../zitadel/docker-compose.yml`; other checkouts have their own.
 
 ### Setup fails at "Running OpenWind bootstrap"

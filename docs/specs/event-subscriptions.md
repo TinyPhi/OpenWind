@@ -101,7 +101,7 @@ All four carry `-- analytics: excluded (...)` in their migration and get no `ana
 | column                                                  | notes                                                                                                                                                                                                                     |
 | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `id`, `tenant_id`, `subscription_id`                    | FK to the subscription, on delete cascade                                                                                                                                                                                 |
-| `delivery_id`                                           | uuid, unique; the `X-OpenWind-Delivery-Id`, stable across retries                                                                                                                                                         |
+| `delivery_id`                                           | uuid, unique; the `webhook-id`, stable across retries                                                                                                                                                                     |
 | `event_type`, `work_item_id`, `sequence`, `occurred_at` | as sent                                                                                                                                                                                                                   |
 | `data`                                                  | jsonb, the envelope's `data`; set to null once delivered, or 7 days after `occurred_at`                                                                                                                                   |
 | `subject_user_ids`                                      | text[] (user ids are text, as `entity_instances.assigned_to`), users whose personal data is in `data` (the assignee; evidence authors once evidence-on-close lands). Never sent. Lets erasure find the row (contract R14) |
@@ -122,6 +122,11 @@ it is empty keeps the scan cheap. Outbox retention keeps its existing condition 
 Fan-out sets the marker on **every** row it handles, whether or not any subscription matched (a tenant
 with no subscriptions has its rows marked as soon as fan-out sees them), and the migration that adds the
 column sets it on every existing row, so the index starts empty and history is never fanned out.
+
+A second nullable column, `work_item_sequence` bigint (migration 0203), holds the event's number (R5). The
+`outbox_events_assign_sequence` trigger sets it on insert, for the five outbox types in the catalogue below, whether or
+not the entity has a workflow (a number on an unpublished event is only a gap). Fan-out copies it to the delivery rows
+and never assigns one itself. It is empty on rows written before that migration, which are not published.
 
 **`work_item_event_sequences`**, `-- analytics: excluded (delivery bookkeeping)`: `tenant_id`, `work_item_id` (PK together),
 `last_sequence` bigint.
@@ -173,25 +178,27 @@ The ADR-009 envelope with `subscriptionId` where the connector envelope has `con
 per type by the contract's §I. Envelope ≤ 64 KB serialised.
 
 Headers: `Content-Type: application/json`, `User-Agent: OpenWind-Webhooks/1`,
-`X-OpenWind-Delivery-Id`, `X-OpenWind-Signature: t=<unix>,v1=<hex>[,v1=<hex>]` (a second `v1` during
-the 24 h after a secret rotation, signed with the previous secret). The signed text is
-`` `${deliveryId}.${t}.${rawBody}` ``, as `signOutboundPayload` computes it.
+and the three [Standard Webhooks](https://www.standardwebhooks.com/) headers (#1740): `webhook-id` (the
+delivery id), `webhook-timestamp` (unix seconds) and `webhook-signature: v1,<base64>`, with a second
+` v1,<base64>` during the 24 h after a secret rotation, signed with the previous secret. The signed text is
+`` `${webhook-id}.${webhook-timestamp}.${rawBody}` ``, as `signWebhookRequest` computes it. Secrets are
+`whsec_` plus base64 of 32 random bytes.
 
 ### Routes
 
 Internal (session auth, `requireRole("admin")`, tenant from the session):
 
-| route                                       | does                                                                   |
-| ------------------------------------------- | ---------------------------------------------------------------------- |
-| `POST /api/event-subscriptions`             | create; optional `registeredServiceId`; returns the secret once; 201   |
-| `GET /api/event-subscriptions`, `GET …/:id` | list, read (never the secret)                                          |
-| `PATCH …/:id`                               | URL, event types, contract version                                     |
-| `DELETE …/:id`                              | delete with its deliveries; 204                                        |
-| `POST …/:id/approve`                        | approve a service-registered URL (R3)                                  |
-| `POST …/:id/disable`, `POST …/:id/enable`   | kill switch (R7); enable also resumes a paused one                     |
-| `POST …/:id/rotate-secret`                  | new secret, shown once; previous one signs for 24 h                    |
-| `POST …/:id/test`                           | queue one `subscription.test` delivery                                 |
-| `GET …/:id/deliveries`                      | deliveries with their attempts, newest first; `data` is never returned |
+| route                                       | does                                                                               |
+| ------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `POST /api/event-subscriptions`             | create; optional `registeredServiceId`; returns the secret once; 201               |
+| `GET /api/event-subscriptions`, `GET …/:id` | list, read (never the secret)                                                      |
+| `PATCH …/:id`                               | URL, event types, contract version                                                 |
+| `DELETE …/:id`                              | delete with its deliveries; 204                                                    |
+| `POST …/:id/approve`                        | approve a service-registered URL (R3); needs the `expectedUpdatedAt` the admin saw |
+| `POST …/:id/disable`, `POST …/:id/enable`   | kill switch (R7); enable also resumes a paused one                                 |
+| `POST …/:id/rotate-secret`                  | new secret, shown once; previous one signs for 24 h                                |
+| `POST …/:id/test`                           | queue one `subscription.test` delivery                                             |
+| `GET …/:id/deliveries`                      | deliveries with their attempts, newest first; `data` is never returned             |
 
 Third-party (service key only, `entity:ticket:read` scope; one subscription, so no id in the path):
 
@@ -246,6 +253,11 @@ back into `pending_approval`. So does a `PUT` that adds an event type carrying p
 `work_item.assigned`, Amendment 2 C5): the register entry (R2) is written only when an admin approves it,
 so the register records only flows an admin chose. A `PUT` that adds or removes only other event types,
 or removes `work_item.assigned`, keeps its status.
+✓ A `PUT` that needs a new approval clears `approved_by` and `approved_at`, so disable then enable cannot
+send to what no admin approved (#1817).
+✓ Approve requires the `updatedAt` the admin saw as `expectedUpdatedAt`; if the subscription has changed
+since, it returns 409 `SUBSCRIPTION_APPROVAL_STALE`. Approve, enable and update lock the row, so a change
+made at the same moment is neither approved nor overwritten (#1817).
 ✓ While `pending_approval`, matching events are stored as held (R7) and nothing is sent. A tenant
 admin's approve sends them, in order; tenant admins are notified once when a URL awaits approval.
 ✓ The subscription receives an event only for a work item its service reaches by the Amendment 2 C1
@@ -292,12 +304,10 @@ sees gaps), repeats and decreases never are.
 a subscription registered later continues an item's numbering and never restarts it.
 
 R6: Deliveries are signed and verifiable.
-✓ A receiver holding the secret verifies `X-OpenWind-Signature` over
-`` `${deliveryId}.${t}.${rawBody}` `` with the existing `verifyOutboundSignature`; a body, delivery id or
-timestamp changed by one byte fails verification.
-✓ `t` is the send time of each attempt, so a retry carries a fresh `t` and a fresh signature over the
-same body.
-✓ For 24 h after a rotation, each delivery carries two `v1` values, one per secret; after that, only
+✓ A receiver holding the secret verifies each delivery with a published Standard Webhooks library; a body,
+delivery id or timestamp changed by one byte fails verification (#1740).
+✓ `webhook-timestamp` is the send time of each attempt, so a retry carries a fresh timestamp and signature.
+✓ For 24 h after a rotation, each delivery carries two signatures, one per secret; after that, only
 the new one. The rotate response is the only place the new secret appears.
 ✓ The secret is stored only as Transit ciphertext; no log line, audit entry, error or delivery row
 contains it.
@@ -472,18 +482,18 @@ the status change in ADR-010 on 2026-12-26; the decision is also recorded on #15
 
 ## §T Tasks
 
-| id   | task                                                                                                                                                                                                                                                                                                                           | phase | status | depends                 |
-| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----- | ------ | ----------------------- |
-| ES1  | `/spec-review`; the owner answers Q-1 to Q-7 and signs the spec off as a spec only (2026-12-25), and Q-8 (2026-12-26)                                                                                                                                                                                                          | 0     | done   | —                       |
-| ES2  | A human signs off the #1237 build (3A scope call). The ADR-010 edits (OQ-5 closed, signing note) were placed on 2026-12-26                                                                                                                                                                                                     | 0     | todo   | ES1                     |
-| ES3  | Migration: the four tables, the `outbox_events.subscriptions_fanned_out_at` column, its index and the backfill of existing rows, the retention sweep's third condition, RLS, grants, analytics lines, purge and erasure coverage entries; isolation tests for the tables (R1, R13)                                             | 1     | todo   | ES2                     |
-| ES4  | Sequence assigned in the producer transaction for published outbox events (workflow-engine and entity-engine writers) (R5); a test times a 1,000-item bulk transition with and without the sequence write and records both                                                                                                     | 1     | todo   | ES3                     |
-| ES5  | Admin routes, error codes, audit, limits, register entry; route isolation tests (R2, R6, R10, R11, R13)                                                                                                                                                                                                                        | 1     | todo   | ES3, contract T21       |
-| ES6  | Service routes, approval, the C1 scope check at store and send; service-route isolation tests (R3, R13)                                                                                                                                                                                                                        | 2     | todo   | ES5, contract T3, #1473 |
-| ES7  | Fan-out from the outbox poller on its own marker (automations and notifications unchanged; test: automations succeed, fan-out fails, the row stays not done for subscriptions), its own queue and worker: signing with rotation, pinned delivery, retries, attempts, held events, pause, platform switch (R4, R6–R8, R10, R11) | 2     | todo   | ES4, ES5                |
-| ES8  | Erasure, purge and retention sweep for the new rows; runbook line (R9)                                                                                                                                                                                                                                                         | 2     | todo   | ES7                     |
-| ES9  | Delivery list and the health inputs contract R14 reads (R12); the per-path attempt and outcome counter from Q-1's decision, live before the first subscriber                                                                                                                                                                   | 2     | todo   | ES7                     |
-| ES10 | `docs/third-party-api-design.md`: subscriptions, the envelope, signature verification, receiver rules (dedupe on delivery id, ±5 min on `t`, order by `sequence`), the catalogue (contract T17)                                                                                                                                | 2     | todo   | ES6                     |
+| id   | task                                                                                                                                                                                                                                                                                                                           | phase | status                                                                     | depends                 |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----- | -------------------------------------------------------------------------- | ----------------------- |
+| ES1  | `/spec-review`; the owner answers Q-1 to Q-7 and signs the spec off as a spec only (2026-12-25), and Q-8 (2026-12-26)                                                                                                                                                                                                          | 0     | done                                                                       | —                       |
+| ES2  | A human signs off the #1237 build (3A scope call). The ADR-010 edits (OQ-5 closed, signing note) were placed on 2026-12-26                                                                                                                                                                                                     | 0     | done                                                                       | ES1                     |
+| ES3  | Migration: the four tables, the `outbox_events.subscriptions_fanned_out_at` column, its index and the backfill of existing rows, the retention sweep's third condition, RLS, grants, analytics lines, purge and erasure coverage entries; isolation tests for the tables (R1, R13)                                             | 1     | done                                                                       | ES2                     |
+| ES4  | Sequence assigned in the producer transaction for published outbox events, by a trigger on `outbox_events` that covers every writer (R5). Timed on a 1,000-item bulk state change, 2027-01-02, local Postgres 16: median 497 ms without it, 511 ms with it                                                                     | 1     | done                                                                       | ES3                     |
+| ES5  | Admin routes, error codes, audit, limits, register entry; route isolation tests (R2, R6, R10, R11, R13)                                                                                                                                                                                                                        | 1     | done                                                                       | ES3, contract T21       |
+| ES6  | Service routes, approval, the C1 scope check at store and send; service-route isolation tests (R3, R13)                                                                                                                                                                                                                        | 2     | done                                                                       | ES5, contract T3, #1473 |
+| ES7  | Fan-out from the outbox poller on its own marker (automations and notifications unchanged; test: automations succeed, fan-out fails, the row stays not done for subscriptions), its own queue and worker: signing with rotation, pinned delivery, retries, attempts, held events, pause, platform switch (R4, R6–R8, R10, R11) | 2     | in progress (queue/worker/marker done; `work_item.*` emission in T7 #1604) | ES4, ES5                |
+| ES8  | Erasure, purge and retention sweep for the new rows; runbook line (R9)                                                                                                                                                                                                                                                         | 2     | done                                                                       | ES7                     |
+| ES9  | Delivery list and the health inputs contract R14 reads (R12); the per-path attempt and outcome counter from Q-1's decision, live before the first subscriber                                                                                                                                                                   | 2     | done                                                                       | ES7                     |
+| ES10 | `docs/third-party-api-design.md`: subscriptions, the envelope, signature verification, receiver rules (dedupe on delivery id, ±5 min on `t`, order by `sequence`), the catalogue (contract T17)                                                                                                                                | 2     | done                                                                       | ES6                     |
 
 phase gate: all unit, integration and isolation tests pass before the next phase. Every phase touches
 tables, routes, auth or outbound egress, so every phase gets `/security-review`.

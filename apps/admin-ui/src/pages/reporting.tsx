@@ -382,7 +382,10 @@ export const ReportingPage: React.FC = () => {
                       activeTab === tab.key
                         ? TOKENS.accentPrimary
                         : "transparent",
-                    color: activeTab === tab.key ? "#fff" : TOKENS.textPrimary,
+                    color:
+                      activeTab === tab.key
+                        ? "var(--on-accent)"
+                        : TOKENS.textPrimary,
                     cursor: "pointer",
                     fontSize: 14,
                   }}

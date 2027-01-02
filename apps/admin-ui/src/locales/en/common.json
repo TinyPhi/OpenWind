@@ -457,7 +457,15 @@
     "actionCount_one": "{{count}} action",
     "actionCount_other": "{{count}} actions",
     "clearSearch": "Clear search",
-    "tryDifferentKeyword": "Try a different keyword."
+    "tryDifferentKeyword": "Try a different keyword.",
+    "outcome": "Outcome",
+    "outcomeNone": "None",
+    "outcome_approved": "Approved",
+    "outcome_returned": "Returned",
+    "outcome_rejected": "Rejected",
+    "outcome_cancelled": "Cancelled",
+    "outcome_completed": "Completed",
+    "servicePermittedDeciding": "Not available: deciding transitions (approved or rejected) may only be made by a person."
   },
   "entityTypes": {
     "title": "Entity Types",
@@ -1614,6 +1622,7 @@
     "mayStillBeCreated": "The sandbox may still be created. Its credentials are shown only once, so closing this now means you will not see them. Check the sandbox list afterwards.",
     "createSandbox": "Create sandbox",
     "signedInAs": "Signed in as {{name}} ({{email}})",
+    "runningVersion": "Version {{version}} ({{commit}})",
     "logOut": "Log out",
     "sandboxSummary": "Sandbox summary",
     "totalCount": "{{count}} total",
@@ -2045,7 +2054,9 @@
     "saveDirty": "● Save",
     "discard": "Discard",
     "doubleClickHint": "Double-click canvas to add state",
-    "resetLayout": "Reset layout"
+    "resetLayout": "Reset layout",
+    "outcome": "Outcome",
+    "outcomeNone": "None"
   },
   "workflowDetail": {
     "workflowIdMissing": "Workflow ID missing"

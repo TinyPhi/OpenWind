@@ -24,4 +24,9 @@ RUN pnpm install --frozen-lockfile
 # Build packages that seed.ts imports at runtime (config must have dist/)
 RUN pnpm --filter @platform/config build
 
+# After every other layer, so a new version does not rebuild them. Set by docker-compose.prod.yml (#1737).
+ARG OPENWIND_VERSION=unversioned
+ARG OPENWIND_COMMIT=unknown
+ENV OPENWIND_VERSION=${OPENWIND_VERSION} OPENWIND_COMMIT=${OPENWIND_COMMIT}
+LABEL org.opencontainers.image.version=${OPENWIND_VERSION} org.opencontainers.image.revision=${OPENWIND_COMMIT}
 CMD ["tsx", "scripts/bootstrap.ts"]

@@ -357,6 +357,9 @@ const EnvSchema = z
       .positive()
       .default(15 * 60),
     ZITADEL_ISSUER: z.string().url(),
+    // Which release this is. Baked into the production images (#1737); a source run has neither.
+    OPENWIND_VERSION: z.string().min(1).default("unversioned"),
+    OPENWIND_COMMIT: z.string().min(1).default("unknown"),
     // Which identity provider adapter OpenWind runs against (ADR-032 Decision 6). Zitadel is the only
     // one today. The default is explicit, not a silent fallback: an existing deployment keeps working,
     // and any other value fails startup here instead of selecting a permissive adapter.
@@ -579,6 +582,18 @@ const EnvSchema = z
               .filter(Boolean)
           : [],
       ),
+    // Event subscriptions (#1237, docs/specs/event-subscriptions.md R7, R11):
+    // Platform-wide switch (off by default until launch — holds all deliveries).
+    EVENT_SUBSCRIPTIONS_ENABLED: z
+      .string()
+      .transform((v) => v === "true")
+      .prefault("false"),
+    // Per-subscription send rate limit (deliveries per minute).
+    EVENT_SUBSCRIPTION_SEND_RATE_LIMIT_PER_MIN: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .default(600),
     // ClamAV — virus scanning for uploaded files (2A platform services)
     CLAMAV_HOST: z.string().default("localhost"),
     CLAMAV_PORT: z.coerce.number().int().min(1).max(65535).default(3310),

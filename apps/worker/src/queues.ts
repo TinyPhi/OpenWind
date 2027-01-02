@@ -205,6 +205,20 @@ export const connectorOutboundQueue = new Queue("connector-outbound", {
   },
 });
 
+// Event subscriptions outbound delivery (ADR-010 Decision 3, #1237,
+// docs/specs/event-subscriptions.md R8) — same 12-attempt / 45s exponential
+// retry tail (~25.6h) as connectorOutboundQueue. Job data holds only IDs,
+// never a copy of `data` (R8/R9: erasure between retries reflects on the next attempt).
+export const eventSubscriptionQueue = new Queue("event-subscription", {
+  connection,
+  defaultJobOptions: {
+    attempts: 12,
+    backoff: { type: "exponential", delay: 45_000 },
+    removeOnComplete: true,
+    removeOnFail: { age: 604_800 },
+  },
+});
+
 // Connector inbound gateway (ADR-009 Decision #3, issue #364) — the
 // transformed event from a verified inbound webhook, published here by
 // apps/api's webhook route for downstream processing. Simple internal-job

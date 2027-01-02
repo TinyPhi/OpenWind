@@ -63,7 +63,21 @@ const SECRET_KEYWORDS =
 interface TextRule {
   readonly name: string;
   readonly pattern: RegExp;
-  readonly replacement: string;
+  readonly replacement: string | ((match: string) => string);
+}
+
+// Epoch seconds and milliseconds (2017 on) and YYYYMMDDHHMMSS stamps have as many digits as a phone number, and so can
+// the last group of a UUID. They are left alone, since logs are searched by them.
+const PHONE =
+  /(?<![\w.]|[0-9a-f]{4}-)(?!1[5-9]\d{8}(?:\d{3})?(?!\w)|20\d{12}(?!\w))(?:\+[\d\s().-]{6,18}\d|\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}|\d{10,15})(?!\w)/g;
+
+function maskPhone(match: string): string {
+  const hasPlus = match.startsWith("+");
+  const digits = match.replace(/\D/g, "");
+  if (digits.length < (hasPlus ? 7 : 10) || digits.length > 15) {
+    return match;
+  }
+  return `${hasPlus ? "+" : ""}${"*".repeat(digits.length - 2)}${digits.slice(-2)}`;
 }
 
 export const TEXT_RULES: readonly TextRule[] = [
@@ -99,9 +113,42 @@ export const TEXT_RULES: readonly TextRule[] = [
     ),
     replacement: `$1${REDACTED}`,
   },
+  {
+    // Postgres repeats the value it could not read: invalid input syntax for type uuid: "…".
+    name: "postgres-input",
+    pattern:
+      /\b(invalid input (?:syntax|value) for [^:\n]{1,100}: )"[^\n]{0,1024}"/g,
+    replacement: `$1${REDACTED}`,
+  },
+  // Last, so that a number inside a secret is already gone with the secret.
+  { name: "phone", pattern: PHONE, replacement: maskPhone },
 ];
 
-/** Redacts emails, bearer/JWT tokens and key=value secrets inside free text. */
+const QUERY_ERROR = "Failed query: ";
+const QUERY_VALUES_REMOVED = "\n[query values removed]";
+const STACK_FRAME =
+  /^ {4}at .{1,1000}(?::\d+:\d+\)?|\((?:<anonymous>|native|index \d+)\))$/;
+
+/**
+ * Drizzle puts the bound values in the error's message: "Failed query: <sql>\nparams: <values>". Keeps the SQL and any
+ * stack frames at the very end. Nothing marks where the values stop, so all other text after them goes as well.
+ */
+export function stripQueryValues(text: string): string {
+  const start = text.indexOf(QUERY_ERROR);
+  if (start === -1) return text;
+  const sql = text.slice(start);
+  const params = sql.search(/(?:\n|\\n)params: /);
+  if (params === -1) return text;
+  const lines = sql.slice(params + 1).split("\n");
+  let firstFrame = lines.length;
+  while (firstFrame > 1 && STACK_FRAME.test(lines[firstFrame - 1] ?? "")) {
+    firstFrame--;
+  }
+  const frames = lines.slice(firstFrame).map((line) => `\n${line}`);
+  return text.slice(0, start + params) + QUERY_VALUES_REMOVED + frames.join("");
+}
+
+/** Redacts emails, phone numbers, bearer/JWT tokens, key=value secrets and query values inside free text. */
 export function scrubString(input: string): string {
   let text = input;
   let truncated = false;
@@ -109,8 +156,12 @@ export function scrubString(input: string): string {
     text = text.slice(0, MAX_SCRUB_LENGTH);
     truncated = true;
   }
-  for (const rule of TEXT_RULES) {
-    text = text.replace(rule.pattern, rule.replacement);
+  text = stripQueryValues(text);
+  for (const { pattern, replacement } of TEXT_RULES) {
+    text =
+      typeof replacement === "string"
+        ? text.replace(pattern, replacement)
+        : text.replace(pattern, replacement);
   }
   return truncated ? text + TRUNCATED_SUFFIX : text;
 }

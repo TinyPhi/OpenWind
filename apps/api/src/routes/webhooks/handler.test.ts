@@ -74,7 +74,8 @@ vi.mock("../../lib/connector-inbound-queue.js", () => ({
 }));
 
 const {
-  signOutboundRequest,
+  signOutboundPayload,
+  buildSignatureHeaderValue,
   OUTBOUND_SIGNATURE_HEADER,
   OUTBOUND_DELIVERY_ID_HEADER,
 } = await import("@platform/connector-sdk");
@@ -132,13 +133,22 @@ async function sendWebhook(body: string, headers: Record<string, string> = {}) {
   });
 }
 
-function validHeaders(rawBody: string, timestampUnixSeconds?: number) {
-  return signOutboundRequest(
-    "shared-secret",
-    rawBody,
-    DELIVERY_ID,
-    timestampUnixSeconds,
-  );
+function validHeaders(
+  rawBody: string,
+  timestampUnixSeconds = Math.floor(Date.now() / 1000),
+): Record<string, string> {
+  return {
+    [OUTBOUND_SIGNATURE_HEADER]: buildSignatureHeaderValue(
+      timestampUnixSeconds,
+      signOutboundPayload(
+        "shared-secret",
+        DELIVERY_ID,
+        timestampUnixSeconds,
+        rawBody,
+      ),
+    ),
+    [OUTBOUND_DELIVERY_ID_HEADER]: DELIVERY_ID,
+  };
 }
 
 beforeEach(() => {

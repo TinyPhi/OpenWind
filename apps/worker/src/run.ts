@@ -50,6 +50,7 @@ import {
   stopWhatsAppSummaryWorker,
 } from "./whatsapp-summary.js";
 import { stopConnectorOutboundWorker } from "./connector-outbound-worker.js";
+import { stopEventSubscriptionWorker } from "./event-subscription-worker.js";
 import {
   startConnectorPollScheduler,
   stopConnectorPollScheduler,
@@ -106,12 +107,15 @@ import { logAvScanSkipWarning } from "@platform/files";
 import { isEncryptionConfigured } from "@platform/secrets";
 import { warnIfClamavUnreachable } from "./av-reachability.js";
 
-logger.info({}, "Worker process starting");
+logger.info(
+  { version: env.OPENWIND_VERSION, commit: env.OPENWIND_COMMIT },
+  "Worker process starting",
+);
 logAvScanSkipWarning();
 if (!isEncryptionConfigured()) {
   logger.warn(
     {},
-    "SECRETS_PROVIDER=none: connector and WhatsApp credentials cannot be saved or used; see docs/secrets-options.md",
+    "SECRETS_PROVIDER=none: connector and WhatsApp credentials and event subscriptions cannot be saved or used; see docs/secrets-options.md",
   );
 }
 // Not awaited: the check has a 3 s timeout and must never hold up or break start-up.
@@ -195,6 +199,7 @@ async function shutdown(): Promise<void> {
     stopWhatsAppFlushWorker(),
     stopWhatsAppSummaryWorker(),
     stopConnectorOutboundWorker(),
+    stopEventSubscriptionWorker(),
     stopConnectorPollScheduler(),
     stopConnectorPollWorker(),
     stopMentionResolutionWorker(),

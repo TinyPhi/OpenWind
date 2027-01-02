@@ -17,6 +17,7 @@ import {
   entityFields,
   workflows,
   workflowStates,
+  workflowTransitions,
   workflowEvents,
   entityRelations,
   entityInstanceTags,
@@ -3170,11 +3171,17 @@ export async function bulkUpdateEntities(
   return { updated, errors };
 }
 
+export type StateChangeClassifier = (
+  transitionsBetween: ReadonlyArray<{ outcome: string | null | undefined }>,
+  targetIsTerminal: boolean,
+) => { deciding: boolean; outcome: string | null };
+
 export async function bulkSetState(
   db: DbOrTx,
   tenantId: string,
   items: Array<{ id: string; state: string }>,
   actorId?: string,
+  classifyStateChange?: StateChangeClassifier,
 ): Promise<BulkSetStateResult> {
   if (items.length === 0) return { updatedIds: [], errors: [] };
 
@@ -3264,11 +3271,13 @@ export async function bulkSetState(
     ),
   ];
   const statesByWorkflow = new Map<string, Set<string>>();
+  const terminalByWorkflow = new Map<string, Set<string>>();
   if (workflowIds.length > 0) {
     const stateRows = await db
       .select({
         workflowId: workflowStates.workflowId,
         name: workflowStates.name,
+        isTerminal: workflowStates.isTerminal,
       })
       .from(workflowStates)
       .where(
@@ -3281,6 +3290,12 @@ export async function bulkSetState(
       const set = statesByWorkflow.get(r.workflowId) ?? new Set<string>();
       set.add(r.name);
       statesByWorkflow.set(r.workflowId, set);
+      if (r.isTerminal) {
+        const termSet =
+          terminalByWorkflow.get(r.workflowId) ?? new Set<string>();
+        termSet.add(r.name);
+        terminalByWorkflow.set(r.workflowId, termSet);
+      }
     }
   }
 
@@ -3361,6 +3376,49 @@ export async function bulkSetState(
     byState.set(item.state, bucket);
   }
 
+  // R5: batch-load declared transitions for affected workflows so bulk state changes classify
+  // outcomes the same way overrideWorkflowState does, without N+1 queries.
+  const transitionsByEdge = new Map<
+    string,
+    Array<{ outcome: string | null }>
+  >();
+  if (classifyStateChange) {
+    const changedWorkflowIds = [
+      ...new Set(
+        stateValidatedItems
+          .map((item) => {
+            const prior = foundMap.get(item.id);
+            return prior?.workflowId && prior.currentState !== item.state
+              ? prior.workflowId
+              : null;
+          })
+          .filter((w): w is string => !!w),
+      ),
+    ];
+    if (changedWorkflowIds.length > 0) {
+      const transitionRows = await db
+        .select({
+          workflowId: workflowTransitions.workflowId,
+          fromState: workflowTransitions.fromState,
+          toState: workflowTransitions.toState,
+          outcome: workflowTransitions.outcome,
+        })
+        .from(workflowTransitions)
+        .where(
+          and(
+            inArray(workflowTransitions.workflowId, changedWorkflowIds),
+            eq(workflowTransitions.tenantId, tenantId),
+          ),
+        );
+      for (const t of transitionRows) {
+        const key = `${t.workflowId}\0${t.fromState}\0${t.toState}`;
+        const list = transitionsByEdge.get(key) ?? [];
+        list.push({ outcome: t.outcome ?? null });
+        transitionsByEdge.set(key, list);
+      }
+    }
+  }
+
   const updatedIds: string[] = [];
   const workflowEventRows: Array<typeof workflowEvents.$inferInsert> = [];
   const outboxRows: Array<{
@@ -3390,6 +3448,14 @@ export async function bulkSetState(
       if (!prior?.workflowId || prior.currentState === state) {
         continue;
       }
+      const classified = classifyStateChange
+        ? classifyStateChange(
+            transitionsByEdge.get(
+              `${prior.workflowId}\0${prior.currentState}\0${state}`,
+            ) ?? [],
+            terminalByWorkflow.get(prior.workflowId)?.has(state) ?? false,
+          )
+        : null;
       workflowEventRows.push({
         tenantId,
         instanceId: row.id,
@@ -3399,7 +3465,15 @@ export async function bulkSetState(
         triggeredBy: "user",
         actorId: actorId ?? null,
         comment: `State set directly to ${state}`,
-        metadata: { type: "direct-set" },
+        metadata: {
+          type: "direct-set",
+          ...(classified !== null
+            ? {
+                deciding: classified.deciding,
+                ...(classified.outcome ? { outcome: classified.outcome } : {}),
+              }
+            : {}),
+        },
       });
       outboxRows.push({
         tenantId,
@@ -3417,6 +3491,7 @@ export async function bulkSetState(
           triggeredBy: "user",
           actorId: actorId ?? null,
           occurredAt: occurredAt.toISOString(),
+          ...(classified?.outcome ? { outcome: classified.outcome } : {}),
         },
       });
     }

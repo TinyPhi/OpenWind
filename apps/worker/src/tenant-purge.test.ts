@@ -158,6 +158,10 @@ vi.mock("@platform/db", () => {
     "outboxEvents",
     "deadLetterEvents",
     "connectorDeliveryAttempts",
+    "eventSubscriptions",
+    "eventSubscriptionDeliveries",
+    "eventSubscriptionAttempts",
+    "workItemEventSequences",
     "idempotencyKeys",
     "ticketAlerts",
     "accessRequests",
@@ -185,6 +189,7 @@ vi.mock("@platform/db", () => {
     "tenantPackVersions",
     "outboundDataRegisterNotices",
     "outboundDataRegisterEntries",
+    "unmatchedPeople",
   ];
   return {
     ...Object.fromEntries(tableNames.map((name) => [name, { table: name }])),

@@ -25,6 +25,7 @@ import {
   accessRequests,
   onCallSchedules,
   teams,
+  unmatchedPeople,
 } from "@platform/db";
 import {
   eraseUserFromTenant,
@@ -70,6 +71,9 @@ let erasureResult: UserErasureResult;
 let boundaryCommentId: string;
 let thirdPartyCommentId: string;
 let changeEventId: string;
+let matchedSourceUpdateEventId: string;
+let unmatchedSourceUpdateEventId: string;
+let resolvedUnmatchedRowId: string;
 let bystanderCommentId: string;
 let bystanderInstanceId: string;
 
@@ -265,6 +269,66 @@ beforeAll(async () => {
     fieldType: "user_ref",
     isRequired: false,
   });
+  const [matchedSourceUpdate] = await db
+    .insert(workflowEvents)
+    .values({
+      tenantId: TENANT,
+      instanceId: refInstanceId,
+      workflowId,
+      fromState: "open",
+      toState: "open",
+      triggeredBy: "api",
+      actorId: "service:jira",
+      comment: "reported by Jira",
+      metadata: {
+        type: "source_update",
+        actorType: "service",
+        performedByMatched: true,
+        performedByUserId: TARGET,
+        performedByName: TARGET_NAME,
+      },
+    })
+    .returning();
+  if (!matchedSourceUpdate) throw new Error("seed: matched source update");
+  matchedSourceUpdateEventId = matchedSourceUpdate.id;
+
+  const [unmatchedSourceUpdate] = await db
+    .insert(workflowEvents)
+    .values({
+      tenantId: TENANT,
+      instanceId: refInstanceId,
+      workflowId,
+      fromState: "open",
+      toState: "open",
+      triggeredBy: "api",
+      actorId: "service:jira",
+      comment: "reported by Jira",
+      metadata: {
+        type: "source_update",
+        actorType: "service",
+        performedByMatched: false,
+        performedByEmail: "erin.external@example.com",
+      },
+    })
+    .returning();
+  if (!unmatchedSourceUpdate) throw new Error("seed: unmatched source update");
+  unmatchedSourceUpdateEventId = unmatchedSourceUpdate.id;
+
+  const [resolvedUnmatched] = await db
+    .insert(unmatchedPeople)
+    .values({
+      tenantId: TENANT,
+      email: "erin.external@example.com",
+      kind: "performed_by",
+      workItemId: refInstanceId,
+      resolvedAt: new Date(),
+      resolvedUserId: TARGET,
+      resolvedBy: OTHER,
+    })
+    .returning();
+  if (!resolvedUnmatched) throw new Error("seed: resolved unmatched row");
+  resolvedUnmatchedRowId = resolvedUnmatched.id;
+
   const [bInstance] = await db
     .insert(entityInstances)
     .values({
@@ -710,5 +774,72 @@ describe("per-user erasure anonymizes rather than deletes (#688)", () => {
     // Three rows in TENANT name TARGET: as actor twice and as acting person once. The bystander
     // tenant's row and the other user's row do not count.
     expect(erasureResult.reportingAuditRowsPseudonymised).toBe(3);
+  });
+
+  it("redacts performedBy metadata on source-update events (matched and resolved via unmatched_people) without altering comment", async () => {
+    const [matchedRow] = await db
+      .select({
+        comment: workflowEvents.comment,
+        metadata: workflowEvents.metadata,
+      })
+      .from(workflowEvents)
+      .where(eq(workflowEvents.id, matchedSourceUpdateEventId));
+    expect(matchedRow?.comment).toBe("reported by Jira");
+    expect(matchedRow?.metadata).toMatchObject({
+      performedByUserId: REDACTED,
+      performedByName: REDACTED,
+    });
+
+    const [unmatchedRow] = await db
+      .select({
+        comment: workflowEvents.comment,
+        metadata: workflowEvents.metadata,
+      })
+      .from(workflowEvents)
+      .where(eq(workflowEvents.id, unmatchedSourceUpdateEventId));
+    expect(unmatchedRow?.comment).toBe("reported by Jira");
+    expect(unmatchedRow?.metadata).toMatchObject({
+      performedByEmail: REDACTED,
+    });
+
+    const [personRow] = await db
+      .select({
+        email: unmatchedPeople.email,
+        resolvedUserId: unmatchedPeople.resolvedUserId,
+      })
+      .from(unmatchedPeople)
+      .where(eq(unmatchedPeople.id, resolvedUnmatchedRowId));
+    expect(personRow?.email).toBe(REDACTED);
+    expect(personRow?.resolvedUserId).toBe(REDACTED);
+  });
+
+  it("G-7: workflow_events_metadata_guard refuses non-redaction edits and additions on performedBy keys (42501)", async () => {
+    for (const [eventId, key] of [
+      [matchedSourceUpdateEventId, "performedByUserId"],
+      [matchedSourceUpdateEventId, "performedByName"],
+      [unmatchedSourceUpdateEventId, "performedByEmail"],
+    ] as const) {
+      await expect(
+        withTenantContext(TENANT, (tx) =>
+          tx
+            .update(workflowEvents)
+            .set({
+              metadata: sql`jsonb_set(${workflowEvents.metadata}, ${`{${key}}`}::text[], to_jsonb('tampered'::text))`,
+            })
+            .where(eq(workflowEvents.id, eventId)),
+        ),
+      ).rejects.toThrow();
+
+      await expect(
+        withTenantContext(TENANT, (tx) =>
+          tx
+            .update(workflowEvents)
+            .set({
+              metadata: sql`jsonb_set(${workflowEvents.metadata}, ${`{${key}}`}::text[], to_jsonb(${REDACTED}::text))`,
+            })
+            .where(eq(workflowEvents.id, unmentionedCommentId)),
+        ),
+      ).rejects.toThrow();
+    }
   });
 });

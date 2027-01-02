@@ -1,5 +1,5 @@
 /**
- * stored_credentials_exist() (migration 0200): the startup check of SECRETS_PROVIDER=none. It must
+ * stored_credentials_exist() (migration 0204): the startup check of SECRETS_PROVIDER=none. It must
  * see every tenant although app_user cannot, and tell app_user nothing but yes or no. Everything
  * runs in a transaction that is rolled back, so other suites' rows are only hidden, never changed.
  */
@@ -13,12 +13,13 @@ const CONNECTOR = "aaaaaaaa-1796-4000-a000-000000000002";
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 class Rollback extends Error {}
 
-/** Empties both tables, adds one tenant and connector, runs `work`, then undoes it all. */
+/** Empties the tables, adds one tenant and connector, runs `work`, then undoes it all. */
 async function inRolledBackTx(work: (tx: Tx) => Promise<void>): Promise<void> {
   await db
     .transaction(async (tx) => {
       await tx.execute(sql`DELETE FROM connector_credentials`);
       await tx.execute(sql`DELETE FROM tenant_messaging_credentials`);
+      await tx.execute(sql`DELETE FROM event_subscriptions`);
       await tx.execute(
         sql`INSERT INTO tenants (id, name, slug) VALUES (${TENANT}, 'stored check', 'stored-check-1796')`,
       );
@@ -88,6 +89,15 @@ describe("stored_credentials_exist (#1796)", () => {
     await inRolledBackTx(async (tx) => {
       await tx.execute(
         sql`INSERT INTO tenant_messaging_credentials (tenant_id, provider, api_key_ciphertext, sender_number) VALUES (${TENANT}, 'nms', 'vault:v1:x', '+15550112690')`,
+      );
+      expect(await askAsAppUser(tx)).toBe(true);
+    });
+  });
+
+  it("answers yes for an event subscription, also a disabled one", async () => {
+    await inRolledBackTx(async (tx) => {
+      await tx.execute(
+        sql`INSERT INTO event_subscriptions (tenant_id, url, event_types, secret_ciphertext, status, created_by) VALUES (${TENANT}, 'https://example.com/hook', '{work_item.created}', 'vault:v1:x', 'disabled', 'user-1796')`,
       );
       expect(await askAsAppUser(tx)).toBe(true);
     });

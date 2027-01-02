@@ -171,6 +171,7 @@ export interface IncludeNoticeInput {
         recipientHosts: readonly string[];
         connectorInstallationId?: string | null;
         registeredServiceId?: string | null;
+        automationRuleId?: string | null;
       }
     | undefined;
 }
@@ -241,6 +242,7 @@ export async function includeNoticeCategory(
       connectorInstallationId:
         input.flowSnapshot.connectorInstallationId ?? null,
       registeredServiceId: input.flowSnapshot.registeredServiceId ?? null,
+      automationRuleId: input.flowSnapshot.automationRuleId ?? null,
       recipientName: input.flowSnapshot.recipientName,
       recipientHosts: input.flowSnapshot.recipientHosts,
       categories: [notice.category],

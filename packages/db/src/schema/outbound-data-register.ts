@@ -16,6 +16,8 @@ import {
   connectorCredentials,
   registeredServices,
 } from "./platform.js";
+import { automationRules } from "./automation-engine.js";
+import { eventSubscriptions } from "./event-subscriptions.js";
 
 /**
  * outboundDataRegisterEntries — per-tenant register of flows that send personal data
@@ -35,11 +37,13 @@ export const outboundDataRegisterEntries = pgTable(
       .notNull()
       .references(() => tenants.id, { onDelete: "cascade" }),
     flowKind: text("flow_kind", {
-      enum: ["event_subscription", "connector"],
+      enum: ["event_subscription", "connector", "automation_rule"],
     }).notNull(),
     flowId: uuid("flow_id").notNull(),
+    eventSubscriptionId: uuid("event_subscription_id"),
     connectorInstallationId: uuid("connector_installation_id"),
     registeredServiceId: uuid("registered_service_id"),
+    automationRuleId: uuid("automation_rule_id"),
     recipientName: text("recipient_name").notNull(),
     recipientHosts: text("recipient_hosts").array().notNull(),
     categories: text("categories").array().notNull(),
@@ -89,6 +93,11 @@ export const outboundDataRegisterEntries = pgTable(
     supersedesIdx: index("outbound_data_register_supersedes_idx")
       .on(t.tenantId, t.supersedesId)
       .where(sql`${t.supersedesId} IS NOT NULL`),
+    eventSubscriptionFk: foreignKey({
+      name: "outbound_data_register_subscription_fk",
+      columns: [t.tenantId, t.eventSubscriptionId],
+      foreignColumns: [eventSubscriptions.tenantId, eventSubscriptions.id],
+    }).onDelete("set null"),
     connectorFk: foreignKey({
       name: "outbound_data_register_connector_fk",
       columns: [t.tenantId, t.connectorInstallationId],
@@ -98,6 +107,11 @@ export const outboundDataRegisterEntries = pgTable(
       name: "outbound_data_register_service_fk",
       columns: [t.tenantId, t.registeredServiceId],
       foreignColumns: [registeredServices.tenantId, registeredServices.id],
+    }).onDelete("set null"),
+    automationRuleFk: foreignKey({
+      name: "outbound_data_register_automation_rule_fk",
+      columns: [t.tenantId, t.automationRuleId],
+      foreignColumns: [automationRules.tenantId, automationRules.id],
     }).onDelete("set null"),
     supersedesFk: foreignKey({
       name: "outbound_data_register_supersedes_fk",
@@ -120,7 +134,7 @@ export const outboundDataRegisterNotices = pgTable(
       .notNull()
       .references(() => tenants.id, { onDelete: "cascade" }),
     flowKind: text("flow_kind", {
-      enum: ["event_subscription", "connector"],
+      enum: ["event_subscription", "connector", "automation_rule"],
     }).notNull(),
     flowId: uuid("flow_id").notNull(),
     category: text("category").notNull(),

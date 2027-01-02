@@ -264,9 +264,21 @@ export type AuditAction =
   // Migration 0198 extends the DB CHECK constraint in the same commit.
   | "data_register.entry_written"
   | "data_register.entry_retired"
+  // #1606, contract T10 — admin resolved an unmatched person row.
+  // Migration 0200 extends the DB CHECK constraint in the same commit.
+  | "unmatched_person.resolved"
   // #1592, transition-outcomes — outcome set, changed, or cleared on a transition.
   // Migration 0196 extends the DB CHECK constraint in the same commit.
-  | "workflow.transition_outcome_updated";
+  | "workflow.transition_outcome_updated"
+  // #1237 — event subscriptions lifecycle. Migration 0200 extends the DB CHECK constraint.
+  | "event_subscription.created"
+  | "event_subscription.updated"
+  | "event_subscription.approved"
+  | "event_subscription.disabled"
+  | "event_subscription.enabled"
+  | "event_subscription.secret_rotated"
+  | "event_subscription.deleted"
+  | "event_subscription.tested";
 
 export type AuditEntryInput = {
   tenantId: string;

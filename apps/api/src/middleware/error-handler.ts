@@ -5,6 +5,7 @@ import type { WorkflowError } from "@platform/workflow-engine";
 import type { EntityError, ValidationError } from "@platform/entity-engine";
 import { isEncryptionNotConfiguredError } from "@platform/secrets";
 import type { DataRegisterError } from "../services/outbound-data-register/service.js";
+import type { EventSubscriptionError } from "../services/event-subscriptions/service.js";
 import { isOpenSourceRefViolation } from "../lib/source-ref-violation.js";
 import { logger } from "@platform/logger";
 import { captureException, securityRlsDenialsTotal } from "@platform/telemetry";
@@ -39,6 +40,24 @@ function isValidationError(err: unknown): err is ValidationError {
 function isDataRegisterError(err: unknown): err is DataRegisterError {
   return err instanceof Error && err.name === "DataRegisterError";
 }
+
+function isEventSubscriptionError(err: unknown): err is EventSubscriptionError {
+  return err instanceof Error && err.name === "EventSubscriptionError";
+}
+
+const EVENT_SUBSCRIPTION_STATUS: Record<string, number> = {
+  SUBSCRIPTION_URL_BLOCKED: 422,
+  EVENT_TYPE_UNKNOWN: 422,
+  CONTRACT_VERSION_UNSUPPORTED: 422,
+  WORKFLOW_NOT_FOUND: 422,
+  REGISTERED_SERVICE_NOT_FOUND: 422,
+  SUBSCRIPTION_LIMIT_REACHED: 409,
+  SUBSCRIPTION_DISABLED_BY_ADMIN: 403,
+  SUBSCRIPTION_APPROVAL_STALE: 409,
+  SUBSCRIPTION_PENDING_APPROVAL: 409,
+  SUBSCRIPTION_NOT_FOUND: 404,
+  TEST_RATE_LIMITED: 429,
+};
 
 const DATA_REGISTER_STATUS: Record<string, number> = {
   REGISTER_CONFLICT: 409,
@@ -233,6 +252,24 @@ export function handleError(err: unknown, c: Context): Response {
           "This server is not set up to encrypt credentials, so they cannot be saved or used. Ask the person who runs the server to set up OpenBao.",
       },
       409,
+    );
+  }
+
+  if (isEventSubscriptionError(err)) {
+    const status = (EVENT_SUBSCRIPTION_STATUS[err.code] ?? 500) as
+      | 403
+      | 404
+      | 409
+      | 422
+      | 429
+      | 500;
+    return c.json(
+      {
+        error: err.code,
+        message: err.message,
+        ...(err.details ? { details: err.details } : {}),
+      },
+      status,
     );
   }
 

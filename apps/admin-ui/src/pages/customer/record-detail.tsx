@@ -10,6 +10,7 @@ import {
   type NextStep,
   type NextStepsAnswer,
 } from "../../lib/next-steps.js";
+import { closeListProps } from "../../lib/close-list-props.js";
 import { fetchUsersShared } from "../../lib/use-users.js";
 import { CoverageGapBadge } from "../../components/coverage-gap-badge.js";
 import { NotificationFailureBadge } from "../../components/notification-failure-badge.js";
@@ -343,7 +344,8 @@ function StateBadge({
         color
           ? {
               background: `${color}20`,
-              color,
+              // An admin picks the colour, so it may be too light to read: the dot and the tint carry it.
+              color: "var(--text-primary)",
               borderColor: `${color}55`,
             }
           : undefined
@@ -820,6 +822,7 @@ function AssignDropdown({
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
   const selectedUser = users.find((u) => u.userId === value);
@@ -849,15 +852,25 @@ function AssignDropdown({
     return () => document.removeEventListener("mousedown", onClickOutside);
   }, [open]);
 
-  function select(userId: string): void {
-    onChange(userId);
+  function close(): void {
     setOpen(false);
     setSearch("");
   }
 
+  function select(userId: string): void {
+    onChange(userId);
+    close();
+    triggerRef.current?.focus();
+  }
+
   return (
-    <div ref={containerRef} className={`asgn-drop ${className ?? ""}`}>
+    <div
+      ref={containerRef}
+      className={`asgn-drop ${className ?? ""}`}
+      {...closeListProps(open, close, triggerRef)}
+    >
       <button
+        ref={triggerRef}
         type="button"
         className={`asgn-trigger ${open ? "asgn-trigger-open" : ""}`}
         disabled={disabled}
@@ -1011,6 +1024,7 @@ function StateDropdown({
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   const stateObj = allStates.find((s) => s.name === current);
   const color = stateObj?.color ?? null;
@@ -1033,8 +1047,13 @@ function StateDropdown({
   if (!current) return <span className="rcd-muted">—</span>;
 
   return (
-    <div ref={containerRef} className="asgn-drop">
+    <div
+      ref={containerRef}
+      className="asgn-drop"
+      {...closeListProps(open, () => setOpen(false), triggerRef)}
+    >
       <button
+        ref={triggerRef}
         type="button"
         className={`asgn-trigger asgn-trigger-state ${open ? "asgn-trigger-open" : ""}`}
         disabled={disabled === true || available.length === 0}
@@ -1248,7 +1267,8 @@ function AccessUserRow({
   // Badge text + colors
   let badgeLabel = t("recordDetail.badgeAccess");
   let badgeBg = "#f3f4f6";
-  let badgeColor = "var(--text-muted, #6b7280)";
+  // Fixed like the background: a theme colour turns light in dark mode and becomes unreadable here.
+  let badgeColor = "#4b5563";
   let badgeBorder = "#e5e7eb";
   if (isCreator) {
     badgeLabel = t("recordDetail.badgeCreator");
@@ -1290,7 +1310,7 @@ function AccessUserRow({
           width: "32px",
           height: "32px",
           borderRadius: "50%",
-          background: isCreator ? "#7c3aed" : "var(--accent-color, #6366f1)",
+          background: isCreator ? "#7c3aed" : "var(--accent-color, #4f46e5)",
           color: "#fff",
           display: "flex",
           alignItems: "center",
@@ -4257,11 +4277,21 @@ function RecordDetailPage(): React.ReactElement {
                   ),
                 }}
               />
-              {event.comment && (
-                <div className="rcd-tl-comment" style={{ marginTop: "6px" }}>
-                  "{event.comment}"
-                </div>
-              )}
+              {(() => {
+                const displayComment = formatSourceUpdateComment(event, {
+                  showUnmatchedEmail: isAdminOrAgent,
+                });
+                return (
+                  displayComment && (
+                    <div
+                      className="rcd-tl-comment"
+                      style={{ marginTop: "6px" }}
+                    >
+                      "{displayComment}"
+                    </div>
+                  )
+                );
+              })()}
             </div>
           )}
           <div className="rcd-feed-event-time">
@@ -7529,4 +7559,47 @@ function RecordDetailPage(): React.ReactElement {
       )}
     </div>
   );
+}
+
+/**
+ * Format a `workflow_events` timeline comment for display. For `source_update`
+ * events (integration contract R12), performer attribution lives in `metadata`
+ * (`performedByName` / `performedByEmail`) so `workflow_events.comment` stays
+ * free of personal data and append-only.
+ */
+export function formatSourceUpdateComment(
+  event: {
+    comment: string | null;
+    metadata?: Record<string, unknown>;
+  },
+  options?: { showUnmatchedEmail?: boolean },
+): string | null {
+  const base = event.comment;
+  const meta = event.metadata;
+  if (meta?.type !== "source_update") return base;
+
+  const performedByName =
+    typeof meta.performedByName === "string" ? meta.performedByName : null;
+  const performedByEmail =
+    typeof meta.performedByEmail === "string" ? meta.performedByEmail : null;
+  const performedByUserId =
+    typeof meta.performedByUserId === "string" ? meta.performedByUserId : null;
+
+  let suffix: string | null = null;
+  if (performedByName === "[REDACTED]" || performedByEmail === "[REDACTED]") {
+    suffix = "performed by [REDACTED]";
+  } else if (performedByName) {
+    suffix = `performed by ${performedByName}`;
+  } else if (performedByEmail) {
+    if (meta.performedByMatched === true) {
+      suffix = `performed by ${performedByEmail}`;
+    } else if (options?.showUnmatchedEmail !== false) {
+      suffix = `performed by ${performedByEmail} (unmatched)`;
+    }
+  } else if (performedByUserId === "[REDACTED]") {
+    suffix = "performed by [REDACTED]";
+  }
+
+  if (!suffix) return base;
+  return base ? `${base}, ${suffix}` : suffix;
 }

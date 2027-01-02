@@ -71,7 +71,10 @@ function parseCidrs(cidrs: readonly string[]): ParsedCidr[] {
 
 const BLOCKED_PARSED: ParsedCidr[] = parseCidrs(HARDCODED_BLOCKED_CIDRS);
 
-function isBlockedIp(ipStr: string): { blocked: boolean; reason: string } {
+function isBlockedIp(
+  ipStr: string,
+  extraBlocked: readonly ParsedCidr[] = [],
+): { blocked: boolean; reason: string } {
   let addr: ipaddr.IPv4 | ipaddr.IPv6;
   try {
     addr = ipaddr.parse(ipStr);
@@ -87,7 +90,7 @@ function isBlockedIp(ipStr: string): { blocked: boolean; reason: string } {
       ? (addr as ipaddr.IPv6).toIPv4Address()
       : addr;
 
-  for (const [network, prefix] of BLOCKED_PARSED) {
+  for (const [network, prefix] of [...BLOCKED_PARSED, ...extraBlocked]) {
     try {
       if (
         normalized.kind() === network.kind() &&
@@ -105,10 +108,53 @@ function isBlockedIp(ipStr: string): { blocked: boolean; reason: string } {
 
 const DNS_TIMEOUT_MS = 2_000;
 
+export const MAX_SUBSCRIPTION_URL_LENGTH = 2048;
+
+export type SubscriptionUrlCheck =
+  | { ok: true; url: string; hostname: string }
+  | { ok: false; reason: string };
+
 /**
- * Validates that `url` is safe for a connector to make an outbound HTTP(S)
- * call to: http/https scheme only, an allowed port, and every DNS-resolved
- * address is outside the private/loopback/link-local ranges above.
+ * Validates the syntactic constraints for an event subscription endpoint URL
+ * (docs/specs/event-subscriptions.md §I, R10): https only, no user-info
+ * (username/password), and <= 2048 characters.
+ */
+export function validateSubscriptionUrlSyntax(
+  rawUrl: string,
+): SubscriptionUrlCheck {
+  if (rawUrl.length === 0 || rawUrl.length > MAX_SUBSCRIPTION_URL_LENGTH) {
+    return {
+      ok: false,
+      reason: `URL must be between 1 and ${MAX_SUBSCRIPTION_URL_LENGTH} characters`,
+    };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return { ok: false, reason: "Malformed URL" };
+  }
+  if (parsed.protocol !== "https:") {
+    return { ok: false, reason: "URL must use https" };
+  }
+  if (parsed.username !== "" || parsed.password !== "") {
+    return { ok: false, reason: "URL must not contain user-info" };
+  }
+  if (!parsed.hostname) {
+    return { ok: false, reason: "URL must contain a hostname" };
+  }
+  return { ok: true, url: rawUrl, hostname: parsed.hostname.toLowerCase() };
+}
+
+export interface AssertEgressAllowedOptions {
+  extraBlockedCidrs?: readonly string[];
+}
+
+/**
+ * Validates that `url` is safe for a connector or subscription to make an
+ * outbound HTTP(S) call to: http/https scheme only, an allowed port, and every
+ * DNS-resolved address is outside the private/loopback/link-local ranges and
+ * any operator-configured `extraBlockedCidrs` (`SSRF_BLOCK_CIDRS`).
  *
  * Fails closed: DNS timeout, DNS error, or zero resolved addresses are all
  * treated as blocked, same as automation-engine's webhook guard. Throws a
@@ -119,7 +165,10 @@ const DNS_TIMEOUT_MS = 2_000;
  * guard provides no real protection against DNS rebinding (C1, PR #381
  * review). See runtime.ts's callApi().
  */
-export async function assertEgressAllowed(url: string): Promise<string> {
+export async function assertEgressAllowed(
+  url: string,
+  options?: AssertEgressAllowedOptions,
+): Promise<string> {
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -182,8 +231,13 @@ export async function assertEgressAllowed(url: string): Promise<string> {
     );
   }
 
+  const extraBlocked =
+    options?.extraBlockedCidrs && options.extraBlockedCidrs.length > 0
+      ? parseCidrs(options.extraBlockedCidrs)
+      : [];
+
   for (const ip of addresses) {
-    const { blocked, reason } = isBlockedIp(ip);
+    const { blocked, reason } = isBlockedIp(ip, extraBlocked);
     if (blocked) {
       logger.warn(
         { url, hostname, resolvedIp: ip, reason },

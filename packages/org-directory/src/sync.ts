@@ -247,6 +247,7 @@ async function runLockedSync(
               title: employee.title,
               department: employee.department,
               email: employee.email,
+              emailVerified: employee.emailVerified,
               updatedAt: new Date(),
             })
             .where(
@@ -266,6 +267,7 @@ async function runLockedSync(
               title: employee.title,
               department: employee.department,
               email: employee.email,
+              emailVerified: employee.emailVerified,
             })
             .returning({ id: orgEmployees.id });
           if (!created) {

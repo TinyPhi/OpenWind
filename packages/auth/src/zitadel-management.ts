@@ -37,6 +37,7 @@ interface ZitadelRole {
 export interface OrgUser {
   userId: string;
   email: string;
+  emailVerified?: boolean;
   displayName: string;
   loginName: string;
   /** E.164 phone number from Zitadel's human.phone.phone, if set. */
@@ -1147,7 +1148,7 @@ async function _fetchOrgUsers(
           givenName?: string;
           familyName?: string;
         };
-        email?: { email?: string };
+        email?: { email?: string; isVerified?: boolean };
         phone?: { phone?: string };
       };
     }
@@ -1208,6 +1209,7 @@ async function _fetchOrgUsers(
         return {
           userId: u.userId,
           email: u.human?.email?.email ?? "",
+          emailVerified: u.human?.email?.isVerified === true,
           displayName,
           loginName,
           phone: u.human?.phone?.phone,
@@ -1450,7 +1452,7 @@ export async function getUserById(
             givenName?: string;
             familyName?: string;
           };
-          email?: { email?: string };
+          email?: { email?: string; isVerified?: boolean };
           phone?: { phone?: string };
         };
       };
