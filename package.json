@@ -82,7 +82,7 @@
     "husky": "^9.0.0",
     "lint-staged": "^17.7.1",
     "postgres": "^3.4.12",
-    "prettier": "^3.3.0",
+    "prettier": "^3.10.3",
     "tsx": "^4.23.18",
     "turbo": "^2.11.18",
     "typescript": "^5.5.0"
