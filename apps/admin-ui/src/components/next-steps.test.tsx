@@ -229,4 +229,39 @@ describe("NextSteps", () => {
         .disabled,
     ).toBe(true);
   });
+
+  it("does not highlight or add a checkmark to a terminal rejected step", () => {
+    const onChoose = vi.fn();
+    const approveStep = step({
+      transitionId: "t-approve",
+      label: "Approve",
+      toState: "approved",
+      status: "ready",
+    });
+    const rejectStep = step({
+      transitionId: "t-reject",
+      label: "Reject",
+      toState: "rejected",
+      status: "needs_input",
+      requirements: [{ kind: "comment", satisfied: false }],
+    });
+    render(
+      <NextSteps
+        {...base}
+        answer={answer({ steps: [approveStep, rejectStep] })}
+        onChoose={onChoose}
+      />,
+    );
+
+    const approveBtn = screen.getByRole("button", { name: "Approve" });
+    const rejectBtn = screen.getByRole("button", { name: "Reject" });
+    expect(approveBtn.className).not.toContain("ns-mark-done-btn");
+    expect(rejectBtn.className).not.toContain("ns-mark-done-btn");
+    expect(rejectBtn.querySelector("svg")).toBeNull();
+    expect(approveBtn.querySelector("svg")).toBeNull();
+    expect(screen.getByText("Needs: a comment")).toBeDefined();
+
+    fireEvent.click(rejectBtn);
+    expect(onChoose).toHaveBeenCalledWith(rejectStep);
+  });
 });

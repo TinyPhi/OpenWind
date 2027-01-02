@@ -20,13 +20,6 @@ Found by driving the real admin-ui at 390×844 and 360×800. Evidence is in `doc
 - **Raising a request is not quick.** The create form requires title, due date and remark (severity defaults to
   Medium). Defaults, such as a due date from the SLA or an optional remark, would help residents and floor staff.
   The mandatory-ticket-fields spec owns this.
-- **Phone polish.**
-  - The attachment box says "Click or drag files" on a touch screen.
-  - The file picker has no type hint, so Android may not offer the camera.
-  - Some text is 9 to 11px.
-  - The create form's "Mandate" tab label is jargon to a resident.
-  - Completing work means choosing a state in a dropdown; there is no one-tap "mark done".
-  - The board is a sideways-scrolling set of columns with no list view.
 
 ---
 

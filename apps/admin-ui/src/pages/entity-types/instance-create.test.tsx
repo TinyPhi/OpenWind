@@ -126,7 +126,7 @@ describe("EntityInstanceCreate — Mandate/Other tabs", () => {
     renderAt();
 
     await waitFor(() => {
-      expect(screen.getByText("Mandate")).toBeDefined();
+      expect(screen.getByText("Required")).toBeDefined();
     });
 
     expect(screen.getByText("Title")).toBeDefined();
@@ -182,7 +182,7 @@ describe("EntityInstanceCreate — mandatory assignedTo/dueDate/remark", () => {
     renderAt();
 
     await waitFor(() => {
-      expect(screen.getByText("Mandate")).toBeDefined();
+      expect(screen.getByText("Required")).toBeDefined();
     });
 
     // Fill the required custom field (title) so this test isolates the
@@ -213,7 +213,7 @@ describe("EntityInstanceCreate — mandatory assignedTo/dueDate/remark", () => {
     renderAt();
 
     await waitFor(() => {
-      expect(screen.getByText("Mandate")).toBeDefined();
+      expect(screen.getByText("Required")).toBeDefined();
     });
 
     fetchWithAuth.mockImplementation((url: string, opts?: RequestInit) => {
@@ -287,7 +287,7 @@ describe("EntityInstanceCreate — team_id excluded from Other tab", () => {
     renderAt();
 
     await waitFor(() => {
-      expect(screen.getByText("Mandate")).toBeDefined();
+      expect(screen.getByText("Required")).toBeDefined();
     });
 
     fireEvent.click(screen.getByText("Other"));
@@ -340,7 +340,7 @@ describe("EntityInstanceCreate — User/Team assign-mode toggle", () => {
     renderAt();
 
     await waitFor(() => {
-      expect(screen.getByText("Mandate")).toBeDefined();
+      expect(screen.getByText("Required")).toBeDefined();
     });
 
     const titleLabel = screen.getByText("Title");
@@ -369,7 +369,7 @@ describe("EntityInstanceCreate — User/Team assign-mode toggle", () => {
     renderAt();
 
     await waitFor(() => {
-      expect(screen.getByText("Mandate")).toBeDefined();
+      expect(screen.getByText("Required")).toBeDefined();
     });
 
     fetchWithAuth.mockImplementation((url: string, opts?: RequestInit) => {

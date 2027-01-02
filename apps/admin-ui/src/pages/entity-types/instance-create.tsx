@@ -387,7 +387,7 @@ export function EntityInstanceCreate(): React.ReactElement {
                   : "var(--text-muted)",
             }}
           >
-            {t("entityTypes.mandateTab", { defaultValue: "Mandate" })}
+            {t("entityTypes.mandateTab", { defaultValue: "Required" })}
           </button>
           <button
             type="button"

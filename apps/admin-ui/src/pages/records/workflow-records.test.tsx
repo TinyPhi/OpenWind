@@ -968,3 +968,77 @@ describe("WorkflowRecords — newest first, paging and the 500-record ceiling (#
     expect(notice(container)).toBeUndefined();
   });
 });
+
+describe("WorkflowRecords — Board / List view toggle and mobile default", () => {
+  const initialInnerWidth = window.innerWidth;
+
+  function setViewportWidth(width: number): void {
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: width,
+    });
+  }
+
+  afterEach(() => {
+    setViewportWidth(initialInnerWidth);
+    cleanup();
+    mockFetchWithAuth.mockReset();
+    mockProfileRoles = ["admin"];
+    mockUserId = "admin-1";
+  });
+
+  it("defaults to List view on narrow viewports (<= 640px) and renders grouped list rows", async () => {
+    setViewportWidth(390);
+    mockProfileRoles = ["admin"];
+    mockUserId = "admin-1";
+    mockRoutes([]);
+
+    const container = renderPage();
+
+    await waitFor(() => {
+      expect(container.querySelector(".kb-list-view")).not.toBeNull();
+    });
+    expect(container.querySelector(".kb-board")).toBeNull();
+    expect(container.querySelectorAll(".kb-list-row").length).toBe(2);
+
+    const toggleGroup = screen.getByRole("group", { name: "View mode" });
+    expect(toggleGroup).toBeDefined();
+    const listBtn = screen.getByRole("button", { name: "List" });
+    const boardBtn = screen.getByRole("button", { name: "Board" });
+    expect(listBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(boardBtn.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("defaults to Board view on desktop and switches cleanly between Board and List view", async () => {
+    setViewportWidth(1024);
+    mockProfileRoles = ["admin"];
+    mockUserId = "admin-1";
+    mockRoutes([]);
+
+    const container = renderPage();
+
+    await waitFor(() => {
+      expect(cardCount(container)).toBe(2);
+    });
+    expect(container.querySelector(".kb-board")).not.toBeNull();
+    expect(container.querySelector(".kb-list-view")).toBeNull();
+
+    const boardBtn = screen.getByRole("button", { name: "Board" });
+    const listBtn = screen.getByRole("button", { name: "List" });
+    expect(boardBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(listBtn.getAttribute("aria-pressed")).toBe("false");
+
+    fireEvent.click(listBtn);
+    expect(container.querySelector(".kb-list-view")).not.toBeNull();
+    expect(container.querySelector(".kb-board")).toBeNull();
+    expect(container.querySelectorAll(".kb-list-row").length).toBe(2);
+    expect(listBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(boardBtn.getAttribute("aria-pressed")).toBe("false");
+
+    fireEvent.click(boardBtn);
+    expect(container.querySelector(".kb-board")).not.toBeNull();
+    expect(container.querySelector(".kb-list-view")).toBeNull();
+    expect(cardCount(container)).toBe(2);
+  });
+});

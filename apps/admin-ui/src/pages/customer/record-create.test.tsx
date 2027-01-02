@@ -223,7 +223,7 @@ describe("CustomerRecordCreate — Mandate/Other tabs", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText("Mandate")).toBeDefined();
+      expect(screen.getByText("Required")).toBeDefined();
     });
 
     expect(screen.getByText("Title")).toBeDefined();
@@ -255,7 +255,7 @@ describe("CustomerRecordCreate — Mandate/Other tabs", () => {
     renderAt({ entityTypeId: "et-1", workflowId: "wf-1" }, FIELDS_WITH_TEAM_ID);
 
     await waitFor(() => {
-      expect(screen.getByText("Mandate")).toBeDefined();
+      expect(screen.getByText("Required")).toBeDefined();
     });
 
     fireEvent.click(screen.getByText("Other"));
@@ -283,7 +283,7 @@ describe("CustomerRecordCreate — Mandate/Other tabs", () => {
     ]);
 
     await waitFor(() => {
-      expect(screen.getByText("Mandate")).toBeDefined();
+      expect(screen.getByText("Required")).toBeDefined();
     });
     fireEvent.click(screen.getByText("Other"));
     await waitFor(() => {

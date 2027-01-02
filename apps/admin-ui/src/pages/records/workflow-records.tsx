@@ -106,6 +106,30 @@ let _activeDragCol: string | null = null;
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
+function recordTitle(
+  record: EntityInstance,
+  fields: EntityField[],
+  t: TFunction,
+): string {
+  for (const f of fields) {
+    const v = fieldDisplay(record.fields[f.name], f.fieldType, t);
+    if (v) return v;
+  }
+  return `#${record.id.slice(0, 8)}`;
+}
+
+function resolveAssigneeLabel(
+  assignedTo: string | null | undefined,
+  users: OrgUser[],
+  t: TFunction,
+): string {
+  if (!assignedTo) return t("workflowRecords.unassigned");
+  const assignee = users.find((u) => u.userId === assignedTo) ?? null;
+  return (
+    assignee?.displayName ?? assignee?.email ?? t("workflowRecords.unknown")
+  );
+}
+
 function fieldDisplay(value: unknown, fieldType: string, t: TFunction): string {
   if (value === null || value === undefined) return "";
   if (fieldType === "boolean")
@@ -283,12 +307,7 @@ function ChildTicketCard({
     ).trim() || `#${ticket.id.slice(0, 8)}`;
   const isDone = String(ticket.fields.child_status ?? "open") === "done";
 
-  const assignee = ticket.assignedTo
-    ? (users.find((u) => u.userId === ticket.assignedTo) ?? null)
-    : null;
-  const assigneeLabel = ticket.assignedTo
-    ? (assignee?.displayName ?? assignee?.email ?? t("workflowRecords.unknown"))
-    : t("workflowRecords.unassigned");
+  const assigneeLabel = resolveAssigneeLabel(ticket.assignedTo, users, t);
 
   return (
     <div
@@ -306,7 +325,7 @@ function ChildTicketCard({
 
       <div
         className="kb-card-title"
-        style={ticket.origin ? { paddingRight: "58px" } : undefined}
+        style={ticket.origin ? { paddingRight: "74px" } : undefined}
       >
         {title}
       </div>
@@ -362,19 +381,8 @@ function RecordCard({
   const navigate = useNavigate();
   const divRef = useRef<HTMLDivElement>(null);
 
-  const preview: Array<{ field: EntityField; value: string }> = [];
-  for (const f of fields) {
-    if (preview.length >= 1) break;
-    const v = fieldDisplay(record.fields[f.name], f.fieldType, t);
-    if (v) preview.push({ field: f, value: v });
-  }
-
-  const assignee = record.assignedTo
-    ? (users.find((u) => u.userId === record.assignedTo) ?? null)
-    : null;
-  const assigneeLabel = record.assignedTo
-    ? (assignee?.displayName ?? assignee?.email ?? t("workflowRecords.unknown"))
-    : t("workflowRecords.unassigned");
+  const title = recordTitle(record, fields, t);
+  const assigneeLabel = resolveAssigneeLabel(record.assignedTo, users, t);
 
   return (
     <div
@@ -409,9 +417,9 @@ function RecordCard({
 
       <div
         className="kb-card-title"
-        style={record.origin ? { paddingRight: "58px" } : undefined}
+        style={record.origin ? { paddingRight: "74px" } : undefined}
       >
-        {preview[0]?.value ?? `#${record.id.slice(0, 8)}`}
+        {title}
       </div>
 
       {stateLabel && (
@@ -747,6 +755,11 @@ export function WorkflowRecords(): React.ReactElement {
   const [transError, setTransError] = useState<string | null>(null);
 
   const [users, setUsers] = useState<OrgUser[]>([]);
+  const [viewMode, setViewMode] = useState<"board" | "list">(() =>
+    typeof window !== "undefined" && window.innerWidth <= 640
+      ? "list"
+      : "board",
+  );
   const [searchText, setSearchText] = useState("");
   const [searchExpanded, setSearchExpanded] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -1466,6 +1479,29 @@ export function WorkflowRecords(): React.ReactElement {
 
         {/* Right-aligned toolbar */}
         <div className="kb-topbar-right">
+          <div
+            className="kb-view-toggle"
+            role="group"
+            aria-label={t("records.viewMode", { defaultValue: "View mode" })}
+          >
+            <button
+              type="button"
+              className={`kb-view-toggle-btn ${viewMode === "board" ? "kb-view-toggle-btn--active" : ""}`}
+              aria-pressed={viewMode === "board"}
+              onClick={() => setViewMode("board")}
+            >
+              {t("records.viewBoard", { defaultValue: "Board" })}
+            </button>
+            <button
+              type="button"
+              className={`kb-view-toggle-btn ${viewMode === "list" ? "kb-view-toggle-btn--active" : ""}`}
+              aria-pressed={viewMode === "list"}
+              onClick={() => setViewMode("list")}
+            >
+              {t("records.viewList", { defaultValue: "List" })}
+            </button>
+          </div>
+
           {transitioning && (
             <span className="kb-status-pill kb-status-pill--saving">
               <span className="kb-status-dot" />
@@ -2110,7 +2146,7 @@ export function WorkflowRecords(): React.ReactElement {
 
       <div className="kb-divider" />
 
-      {/* Board */}
+      {/* Board / List */}
       {records.length === 0 && states.length === 0 ? (
         <div className="kb-empty-state">
           <div className="kb-empty-icon">📋</div>
@@ -2131,6 +2167,179 @@ export function WorkflowRecords(): React.ReactElement {
               {t("workflowRecords.createFirst")}
             </Link>
           )}
+        </div>
+      ) : viewMode === "list" ? (
+        <div className="kb-list-scroll">
+          {recordsTruncated && (
+            <div className="kb-truncated-notice" role="note">
+              {t("workflowRecords.truncatedNotice", { count: records.length })}
+            </div>
+          )}
+          {recordsRefreshing && (
+            <div className="kb-records-refreshing-pill">
+              {t("workflowRecords.updating")}
+            </div>
+          )}
+          <div
+            className={`kb-list-view ${recordsRefreshing ? "kb-board--refreshing" : ""}`}
+          >
+            {columns.every(
+              (col) => col.recs.length === 0 && col.children.length === 0,
+            ) ? (
+              <div className="kb-col-empty">{t("workflowRecords.noItems")}</div>
+            ) : (
+              columns
+                .filter((col) => col.recs.length > 0 || col.children.length > 0)
+                .map(({ state, recs, children }) => {
+                  const accentColor = state?.color ?? "var(--accent-primary)";
+                  const groupLabel =
+                    state?.label ?? t("workflowRecords.unassigned");
+                  return (
+                    <section
+                      key={state?.name ?? "__unassigned__"}
+                      className="kb-list-group"
+                    >
+                      <div className="kb-list-group-header">
+                        <div className="kb-col-header-left">
+                          <span
+                            className="kb-col-dot"
+                            style={{ background: accentColor }}
+                          />
+                          <span className="kb-col-title">{groupLabel}</span>
+                        </div>
+                        <span className="kb-col-count">
+                          {recs.length + children.length}
+                        </span>
+                      </div>
+                      <div className="kb-list-group-rows">
+                        {recs.map((rec) => {
+                          const title = recordTitle(rec, fields, t);
+                          const assigneeLabel = resolveAssigneeLabel(
+                            rec.assignedTo,
+                            users,
+                            t,
+                          );
+                          return (
+                            <div
+                              key={rec.id}
+                              className="kb-list-row"
+                              {...cardLinkProps(
+                                () =>
+                                  void navigate(
+                                    `/records/${typeSlug}/${rec.id}`,
+                                  ),
+                              )}
+                              style={
+                                rec.severity
+                                  ? {
+                                      borderLeft: `3px solid ${SEVERITY_COLOR[rec.severity]}`,
+                                    }
+                                  : undefined
+                              }
+                            >
+                              <div className="kb-list-row-top">
+                                <span className="kb-list-row-title">
+                                  {title}
+                                </span>
+                                <span className="kb-list-state-badge">
+                                  <span
+                                    className="kb-col-dot"
+                                    style={{ background: accentColor }}
+                                  />
+                                  {groupLabel}
+                                </span>
+                              </div>
+                              <div className="kb-list-row-meta">
+                                <OriginCornerBadge origin={rec.origin} />
+                                <span
+                                  className="kb-list-row-assignee"
+                                  title={assigneeLabel}
+                                >
+                                  {rec.assignedTo ? (
+                                    <span className="kb-card-avatar">
+                                      {assigneeLabel.slice(0, 1).toUpperCase()}
+                                    </span>
+                                  ) : null}
+                                  {assigneeLabel}
+                                </span>
+                                <span className="kb-list-row-time">
+                                  {relativeTime(rec.updatedAt || rec.createdAt)}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                        {children.map((ct) => {
+                          const ctTitle =
+                            String(
+                              ct.fields.title ??
+                                ct.fields.subject ??
+                                ct.fields.name ??
+                                "",
+                            ).trim() || `#${ct.id.slice(0, 8)}`;
+                          const ctDone =
+                            String(ct.fields.child_status ?? "open") === "done";
+                          const ctAssignee = resolveAssigneeLabel(
+                            ct.assignedTo,
+                            users,
+                            t,
+                          );
+                          return (
+                            <div
+                              key={ct.id}
+                              className="kb-list-row kb-list-row--child"
+                              {...cardLinkProps(
+                                () =>
+                                  void navigate(
+                                    `/records/${typeSlug}/${ct.id}`,
+                                  ),
+                              )}
+                              style={
+                                ct.severity
+                                  ? {
+                                      borderLeft: `3px solid ${SEVERITY_COLOR[ct.severity]}`,
+                                    }
+                                  : undefined
+                              }
+                            >
+                              <div className="kb-list-row-top">
+                                <span className="kb-list-row-title">
+                                  {ctTitle}
+                                </span>
+                                <span
+                                  className={`kb-child-status-badge ${ctDone ? "kb-child-status-badge--done" : ""}`}
+                                >
+                                  {ctDone
+                                    ? t("workflowRecords.stateClosed")
+                                    : t("workflowRecords.stateOpen")}
+                                </span>
+                              </div>
+                              <div className="kb-list-row-meta">
+                                <OriginCornerBadge origin={ct.origin} />
+                                <span
+                                  className="kb-list-row-assignee"
+                                  title={ctAssignee}
+                                >
+                                  {ct.assignedTo ? (
+                                    <span className="kb-card-avatar kb-subtask-avatar">
+                                      {ctAssignee.slice(0, 1).toUpperCase()}
+                                    </span>
+                                  ) : null}
+                                  {ctAssignee}
+                                </span>
+                                <span className="kb-list-row-time">
+                                  {relativeTime(ct.createdAt)}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  );
+                })
+            )}
+          </div>
         </div>
       ) : (
         <div className="kb-board-scroll">
@@ -2250,10 +2459,10 @@ export function WorkflowRecords(): React.ReactElement {
         .kb-circ-btn-primary { background: var(--accent-primary); border-color: var(--accent-primary); color: var(--on-accent); }
         .kb-circ-btn-primary:hover { opacity: .88; background: var(--accent-primary); color: var(--on-accent); }
         .kb-circ-badge {
-          position: absolute; top: -3px; right: -3px;
-          width: 14px; height: 14px; border-radius: 50%;
+          position: absolute; top: -4px; right: -4px;
+          min-width: 18px; height: 18px; padding: 0 4px; border-radius: 999px;
           background: var(--accent-primary); color: var(--on-accent);
-          font-size: 8px; font-weight: 700; line-height: 1;
+          font-size: 12px; font-weight: 700; line-height: 1;
           display: flex; align-items: center; justify-content: center;
           border: 1.5px solid var(--bg-primary);
         }
@@ -2299,7 +2508,7 @@ export function WorkflowRecords(): React.ReactElement {
           padding: 4px 12px; border-radius: 999px;
           background: var(--bg-secondary); border: 1px solid var(--border-color);
           box-shadow: 0 4px 16px rgba(0,0,0,.3);
-          font-size: 11.5px; font-weight: 600; color: var(--text-secondary);
+          font-size: 12px; font-weight: 600; color: var(--text-secondary);
           animation: kb-fadein .1s ease;
         }
 
@@ -2347,7 +2556,7 @@ export function WorkflowRecords(): React.ReactElement {
           color: var(--text-secondary); pointer-events: none;
         }
         .kb-col-count {
-          font-size: 11px; font-weight: 600;
+          font-size: 12px; font-weight: 600;
           color: var(--text-muted); background: var(--bg-tertiary);
           border: 1px solid var(--border-subtle);
           border-radius: 20px; padding: 1px 7px;
@@ -2398,7 +2607,7 @@ export function WorkflowRecords(): React.ReactElement {
           padding: 0 2px;
         }
         .kb-subtasks-label {
-          font-size: 10px; font-weight: 700; letter-spacing: .06em;
+          font-size: 12px; font-weight: 700; letter-spacing: .06em;
           color: var(--text-muted); text-transform: uppercase; white-space: nowrap;
           display: flex; align-items: center; gap: 5px;
         }
@@ -2413,7 +2622,7 @@ export function WorkflowRecords(): React.ReactElement {
           border-left: 3px solid var(--accent-primary);
         }
         .kb-child-status-badge {
-          font-size: 10px; font-weight: 500;
+          font-size: 12px; font-weight: 500;
           padding: 1px 6px; border-radius: 10px;
           background: var(--bg-tertiary);
           border: 1px solid var(--border-color);
@@ -2426,9 +2635,9 @@ export function WorkflowRecords(): React.ReactElement {
           color: hsl(142,60%,40%);
         }
         .kb-subtask-avatar {
-          width: 18px; height: 18px; border-radius: 50%;
+          width: 20px; height: 20px; border-radius: 50%;
           background: var(--accent-primary); color: var(--on-accent);
-          font-size: 10px; font-weight: 600;
+          font-size: 12px; font-weight: 600;
           display: flex; align-items: center; justify-content: center;
           flex-shrink: 0;
         }
@@ -2470,7 +2679,7 @@ export function WorkflowRecords(): React.ReactElement {
           align-items: center;
           padding: 2px 7px;
           border-radius: 999px;
-          font-size: 9.5px;
+          font-size: 12px;
           font-weight: 700;
           letter-spacing: 0.03em;
           text-transform: uppercase;
@@ -2500,7 +2709,7 @@ export function WorkflowRecords(): React.ReactElement {
           pointer-events: none;
         }
         .kb-card-meta-label {
-          font-size: 10px; text-transform: uppercase; letter-spacing: .04em;
+          font-size: 12px; text-transform: uppercase; letter-spacing: .04em;
           color: var(--text-muted); flex-shrink: 0;
         }
         .kb-card-meta-value {
@@ -2512,19 +2721,20 @@ export function WorkflowRecords(): React.ReactElement {
           margin-top: 8px; padding-top: 7px;
           border-top: 1px solid var(--border-subtle);
           pointer-events: none;
+          gap: 6px;
         }
-        .kb-card-id   { font-size:10px; font-family:monospace; color:var(--text-muted); }
-        .kb-card-time { font-size:10px; color:var(--text-muted); }
+        .kb-card-id   { font-size:12px; font-family:monospace; color:var(--text-muted); }
+        .kb-card-time { font-size:12px; color:var(--text-muted); }
         .kb-card-assignee {
           display: flex; align-items: center; gap: 5px;
-          font-size: 10px; color: var(--text-muted);
+          font-size: 12px; color: var(--text-muted);
           overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 120px;
         }
         .kb-card-avatar {
-          width: 16px; height: 16px; border-radius: 50%; flex-shrink: 0;
+          width: 20px; height: 20px; border-radius: 50%; flex-shrink: 0;
           background: var(--accent-primary); color: var(--on-accent);
           display: flex; align-items: center; justify-content: center;
-          font-size: 9px; font-weight: 600;
+          font-size: 12px; font-weight: 600;
         }
 
         .kb-empty-state {
@@ -2616,14 +2826,14 @@ export function WorkflowRecords(): React.ReactElement {
         .kb-filter-section-toggle:hover { background: var(--bg-tertiary); }
         .kb-filter-section-label {
           display: flex; align-items: center; gap: 6px;
-          font-size: 11px; font-weight: 600; color: var(--text-muted);
+          font-size: 12px; font-weight: 600; color: var(--text-muted);
           text-transform: uppercase; letter-spacing: .05em;
         }
         .kb-filter-section-count {
           display: inline-flex; align-items: center; justify-content: center;
-          min-width: 15px; height: 15px; padding: 0 3px;
+          min-width: 18px; height: 18px; padding: 0 4px;
           border-radius: 999px; background: var(--accent-primary); color: var(--on-accent);
-          font-size: 10px; font-weight: 700; text-transform: none; letter-spacing: 0;
+          font-size: 12px; font-weight: 700; text-transform: none; letter-spacing: 0;
         }
         .kb-filter-chevron { color: var(--text-muted); flex-shrink: 0; transition: transform .12s; }
         .kb-filter-chevron-open { transform: rotate(180deg); }
@@ -2686,7 +2896,7 @@ export function WorkflowRecords(): React.ReactElement {
         .kb-filter-assignee-avatar {
           width: 24px; height: 24px; border-radius: 50%;
           background: hsla(250,84%,60%,.2); color: var(--accent-primary);
-          font-size: 11px; font-weight: 700;
+          font-size: 12px; font-weight: 700;
           display: flex; align-items: center; justify-content: center;
           flex-shrink: 0;
         }
@@ -2774,6 +2984,163 @@ export function WorkflowRecords(): React.ReactElement {
         .tm-btn-confirm:hover:not(:disabled) { opacity: .88; }
         .tm-btn-confirm:disabled { opacity: .45; cursor: not-allowed; }
 
+        /* ── Segmented Board / List toggle ── */
+        .kb-view-toggle {
+          display: inline-flex;
+          align-items: center;
+          background: var(--bg-secondary);
+          border: 1px solid var(--border-color);
+          border-radius: 999px;
+          padding: 2px;
+          gap: 2px;
+          flex-shrink: 0;
+        }
+        .kb-view-toggle-btn {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          height: 28px;
+          padding: 0 11px;
+          border-radius: 999px;
+          border: none;
+          background: transparent;
+          color: var(--text-primary);
+          font-size: 12px;
+          font-weight: 600;
+          cursor: pointer;
+          white-space: nowrap;
+          transition: background var(--transition-fast), color var(--transition-fast);
+        }
+        .kb-view-toggle-btn:hover {
+          color: var(--text-primary);
+        }
+        .kb-view-toggle-btn--active {
+          background: #0f766e;
+          color: #ffffff;
+        }
+        .kb-view-toggle-btn--active:hover {
+          color: #ffffff;
+        }
+
+        /* ── List view ── */
+        .kb-list-scroll {
+          flex: 1;
+          overflow-y: auto;
+          overflow-x: hidden;
+          padding: 20px 28px 24px;
+          position: relative;
+        }
+        .kb-list-view {
+          display: flex;
+          flex-direction: column;
+          gap: 16px;
+          width: 100%;
+          max-width: 100%;
+        }
+        .kb-list-group {
+          display: flex;
+          flex-direction: column;
+          background: var(--bg-secondary);
+          border: 1px solid var(--border-color);
+          border-radius: var(--radius-md);
+          overflow: hidden;
+          min-width: 0;
+        }
+        .kb-list-group-header {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          padding: 10px 14px;
+          border-bottom: 1px solid var(--border-subtle);
+          background: var(--bg-tertiary);
+        }
+        .kb-list-group-rows {
+          display: flex;
+          flex-direction: column;
+        }
+        .kb-list-row {
+          display: flex;
+          flex-direction: column;
+          gap: 6px;
+          padding: 12px 14px;
+          min-height: 44px;
+          min-width: 0;
+          background: var(--bg-card);
+          border-bottom: 1px solid var(--border-subtle);
+          cursor: pointer;
+          transition: background var(--transition-fast);
+        }
+        .kb-list-row:last-child {
+          border-bottom: none;
+        }
+        .kb-list-row:hover {
+          background: var(--bg-tertiary);
+        }
+        .kb-list-row--child {
+          border-left: 3px solid var(--accent-primary);
+        }
+        .kb-list-row-top {
+          display: flex;
+          align-items: flex-start;
+          justify-content: space-between;
+          gap: 8px;
+          min-width: 0;
+        }
+        .kb-list-row-title {
+          font-size: 14px;
+          font-weight: 600;
+          color: var(--text-primary);
+          line-height: 1.4;
+          min-width: 0;
+          flex: 1;
+          overflow-wrap: anywhere;
+        }
+        .kb-list-state-badge {
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          font-size: 12px;
+          font-weight: 600;
+          padding: 2px 8px;
+          border-radius: 999px;
+          background: var(--bg-tertiary);
+          border: 1px solid var(--border-color);
+          color: var(--text-secondary);
+          white-space: nowrap;
+          flex-shrink: 0;
+        }
+        .kb-list-row-meta {
+          display: flex;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 8px 12px;
+          font-size: 12px;
+          color: var(--text-muted);
+          min-width: 0;
+        }
+        .kb-list-row-meta .kb-card-origin-corner {
+          position: static;
+          box-shadow: none;
+        }
+        .kb-list-row-assignee {
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          font-size: 12px;
+          color: var(--text-secondary);
+          min-width: 0;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+          max-width: 100%;
+        }
+        .kb-list-row-time {
+          font-size: 12px;
+          color: var(--text-muted);
+          margin-left: auto;
+          white-space: nowrap;
+        }
+
         /* ── Mobile responsiveness ──────────────────────────────────────
            Topbar-left (back + heading + count) and topbar-right (search,
            filter, settings, new) both had flex-shrink:0 with no wrap —
@@ -2802,13 +3169,22 @@ export function WorkflowRecords(): React.ReactElement {
           }
           .kb-divider { margin: 0 16px; }
           .kb-board-scroll { padding: 16px 16px 20px; }
+          .kb-list-scroll { padding: 16px 16px 20px; }
           .kb-error { margin: 20px 16px; }
+        }
+
+        @media (max-width: 640px) and (pointer: coarse) {
+          .kb-view-toggle-btn {
+            min-height: 44px;
+            padding: 0 14px;
+          }
         }
 
         @media (max-width: 480px) {
           .kb-topbar { padding: 14px 14px 10px; }
           .kb-search-wrap-open { width: 150px; }
           .kb-board-scroll { padding: 14px 14px 18px; }
+          .kb-list-scroll { padding: 14px 14px 18px; }
           .kb-col { width: 240px; }
           .kb-filter-panel { max-width: calc(100vw - 24px); }
         }
