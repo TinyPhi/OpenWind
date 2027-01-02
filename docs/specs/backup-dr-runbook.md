@@ -92,9 +92,9 @@ R6 (addendum, #1736): A backup survives the loss of the server, and is complete 
 | T4  | perform one supervised test restore (`pg_restore` + files-directory restore) against a non-prod target, time it                                                                  | 2     | done   | T1      |
 | T5  | rewrite `docs/local-setup.md`'s Backup & Disaster Recovery section: RPO/RTO policy statement, schedule, exact restore procedure with measured timing, explicit out-of-scope list | 2     | done   | T3,T4   |
 | T6  | (#911) document the joint DB + OpenBao backup set, restore order and role-file recreation in `docs/runbooks/openbao-secrets.md`                                                  | 3     | done   | —       |
-| T7  | (#911) perform and time one OpenBao restore together with a database restore on a non-production target; record the result in the runbook                                        | 3     | open   | T6      |
+| T7  | (#911) perform and time one OpenBao restore together with a database restore on a non-production target; record the result in the runbook                                        | 3     | done   | T6      |
 | T8  | (#1736) complete set, encrypted second copy, retention and schedule                                                                                                              | 4     | done   | T6      |
-| T9  | (#1736) restore all four parts together from the second copy and time it, including sign-in and a test decrypt                                                                   | 4     | open   | T8      |
+| T9  | (#1736) restore all four parts together from the second copy and time it, including sign-in and a test decrypt                                                                   | 4     | done   | T8      |
 
 phase gate: all unit + integration tests pass before advancing to next phase (N/A for shell-script-only changes beyond manual verification — record this explicitly rather than silently skipping the gate)
 

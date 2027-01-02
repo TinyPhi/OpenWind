@@ -468,14 +468,18 @@ compose file `setup.sh` generates (container `zitadel-db`, user and database `zi
 ```bash
 # backup, before the upgrade
 docker exec zitadel-db pg_dump -U zitadel -Fc zitadel > zitadel-backup-$(date +%F).dump
-# restore: stop Zitadel, load the dump over the database, start it again
+# restore: stop Zitadel, put the old database aside, restore into a new one, start it again
 docker stop zitadel
-docker exec -i zitadel-db pg_restore -U zitadel -d zitadel --clean --if-exists < zitadel-backup-<date>.dump
+docker exec zitadel-db psql -U zitadel -d postgres -v ON_ERROR_STOP=1 \
+  -c "ALTER DATABASE zitadel RENAME TO zitadel_before_restore" -c "CREATE DATABASE zitadel"
+docker exec -i zitadel-db pg_restore -U zitadel -d zitadel --exit-on-error --single-transaction \
+  < zitadel-backup-<date>.dump
 docker start zitadel
 ```
 
-These are the standard `pg_dump` and `pg_restore` forms; the restore was not rehearsed against a Zitadel
-database here, so try it on a copy first. A volume snapshot of the database works as well.
+Rehearsed on 2027-01-02 with v4.20.6. Do not use `pg_restore --clean` over the existing database: it ends
+with errors on a real Zitadel database, so you cannot tell whether everything came back. Zitadel must run with the same master key as before. Drop
+`zitadel_before_restore` once sign-in works. A volume snapshot of the database works as well.
 
 Notes from the v4.15.1 to v4.20.6 move (tested 2026-12-09 on a throwaway instance, in place on the same
 volume): the migrations ran, users and the service token survived, and duplicate-name (409) and

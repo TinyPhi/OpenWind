@@ -1,5 +1,10 @@
 import { trace } from "@opentelemetry/api";
-import { NodeSDK, tracing } from "@opentelemetry/sdk-node";
+import { NodeSDK } from "@opentelemetry/sdk-node";
+import {
+  InMemorySpanExporter,
+  SimpleSpanProcessor,
+  TracerProvider,
+} from "@opentelemetry/sdk-trace";
 import {
   describe,
   it,
@@ -13,12 +18,12 @@ import { SpanStatusCode } from "@platform/telemetry";
 import type { TriggerEvent } from "../event-schemas.js";
 
 function setupInMemoryTracing() {
-  const exporter = new tracing.InMemorySpanExporter();
+  const exporter = new InMemorySpanExporter();
   const sdk = new NodeSDK({ instrumentations: [] });
   sdk.start();
   trace.disable();
-  const provider = new tracing.BasicTracerProvider({
-    spanProcessors: [new tracing.SimpleSpanProcessor(exporter)],
+  const provider = new TracerProvider({
+    spanProcessors: [new SimpleSpanProcessor({ exporter })],
   });
   trace.setGlobalTracerProvider(provider);
   return {

@@ -161,6 +161,3 @@ overrides:
   # - cron-parser 4.9.0, GHSA-r9w7-75q6-r884 (2026-12-22, unbounded field expansion): pinned
   #   exactly by bullmq 5.x, the fix is 5.10.1. OpenWind parses user-written schedules with its own
   #   cron-parser 5.10.1 (packages/scheduler). Revisit with a bullmq major upgrade.
-  # - glob 10.5.0, GHSA-3g3m-2fjr-6pw4, and minimatch 9/10, GHSA-g3hv-75wg-m249 +
-  #   GHSA-c859-jr93-m5j4: the fixes are new majors (glob 13, minimatch 11) that rimraf 5 and
-  #   typescript-estree do not declare. They run over our own file paths, not user input.
