@@ -125,8 +125,9 @@ vi.mock("@platform/workflow-engine", () => ({
   getWorkflowByEntityTypeId: vi.fn().mockResolvedValue(null),
 }));
 
+const mockWriteAuditEntry = vi.fn().mockResolvedValue(undefined);
 vi.mock("@platform/audit", () => ({
-  writeAuditEntry: vi.fn().mockResolvedValue(undefined),
+  writeAuditEntry: (...args: unknown[]) => mockWriteAuditEntry(...args),
 }));
 
 vi.mock("@platform/logger", async () => {
@@ -381,5 +382,47 @@ describe("OTel spans for dispatch_severity_notification", () => {
     expect(emailSpan?.attributes["outcome"]).toBe("ok");
     expect(insertedNotifications).toHaveLength(1);
     expect(insertedNotifications[0]?.channel).toBe("email");
+
+    const failure = mockWriteAuditEntry.mock.calls
+      .map(
+        ([, entry]) =>
+          entry as { action: string; metadata: { errorSummary?: string } }, // mock args are unknown
+      )
+      .find((entry) => entry.action === "notification.channel_failed");
+    expect(failure?.metadata.errorSummary).toBe(smsSpan?.status.message);
+  });
+
+  it("masks a phone number that crosses the 200-character limit", async () => {
+    entityRow = { assignedTo: "user-1", fields: {}, severity: "high" };
+    policyCandidates = [
+      {
+        id: "policy-3",
+        teamId: null,
+        workflowTypeId: null,
+        channels: ["sms"],
+        notifyBackup: false,
+        notifyEscalationManager: false,
+      },
+    ];
+    failChannelErrorByChannel.set("sms", `${"x".repeat(191)} +919876543210`);
+
+    await executeDispatchSeverityNotificationAction(
+      dbMock as never,
+      "tenant-1",
+      {
+        eventType: "entity.updated",
+        tenantId: "tenant-1",
+        instanceId: "ticket-10",
+        entityTypeId: "et-ticket",
+        changed: { severity: { old: "low", new: "high" } },
+      },
+      {},
+    );
+
+    const smsSpan = tracingHandle.exporter
+      .getFinishedSpans()
+      .find((s) => s.name === "notification.send_channel");
+    expect(smsSpan?.status.code).toBe(SpanStatusCode.ERROR);
+    expect(smsSpan?.status.message).not.toMatch(/\d/);
   });
 });

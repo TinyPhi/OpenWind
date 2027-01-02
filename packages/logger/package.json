@@ -14,7 +14,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "pino": "^9.0.0",
+    "pino": "^10.4.0",
     "pino-pretty": "^11.0.0"
   },
   "devDependencies": {

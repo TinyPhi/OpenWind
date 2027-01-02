@@ -580,7 +580,7 @@ function WorkflowPerfRow({
                   padding: "1px 6px",
                   borderRadius: "3px",
                   background: st.color ? `${st.color}1a` : "var(--bg-tertiary)",
-                  color: st.color ?? "var(--text-muted)",
+                  color: st.color ? "var(--text-primary)" : "var(--text-muted)",
                   border: `1px solid ${st.color ?? "var(--border-color)"}33`,
                 }}
               >
@@ -1500,7 +1500,7 @@ export function Analytics(): React.ReactElement {
                       padding: "2px 8px",
                       borderRadius: "20px",
                       background: "hsla(350,80%,60%,.12)",
-                      color: "hsl(350,80%,60%)",
+                      color: "var(--danger)",
                       border: "1px solid hsla(350,80%,60%,.25)",
                     }}
                   >
@@ -1573,7 +1573,7 @@ export function Analytics(): React.ReactElement {
                       style={{
                         fontSize: "11px",
                         fontWeight: 700,
-                        color: "hsl(350,80%,60%)",
+                        color: "var(--danger)",
                         whiteSpace: "nowrap",
                         flexShrink: 0,
                       }}

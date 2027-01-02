@@ -65,6 +65,12 @@ Each migration file must include:
 - `-- analytics: excluded (reason)` OR `-- analytics: included(col1,col2,...)` on every `CREATE TABLE`
 - Runs in a transaction — partial migrations are a production incident
 
+**The previous release must still run on the new schema (#1737).** A rollback starts the previous images on the same database,
+so a migration must not drop or rename anything the last release uses, add a required column without a default, or add a
+check that the last release's writes fail. Split such a change over two releases: stop using it in one, remove it in the
+next. If that is impossible, say so at the top of the migration and in the changelog fragment, because that release cannot
+be rolled back (`docs/runbooks/upgrade-and-rollback.md`).
+
 **Strong locks on large tables (#1311).** The runner applies every pending migration in one transaction, so a statement that
 takes a strong lock keeps it until the whole run commits, and every later query on that table queues behind a waiting
 lock. `CREATE INDEX CONCURRENTLY` and `NOT VALID` then `VALIDATE` do not help: this runner cannot split them into
@@ -96,6 +102,7 @@ Migration PR checklist:
 - [ ] Index on `tenant_id`
 - [ ] Index on primary query pattern
 - [ ] Down migration (rollback SQL) at the top as a comment
+- [ ] The previous release still runs on the new schema, or the migration and changelog say it does not
 - [ ] Analytics annotation on every `CREATE TABLE`
 - [ ] Wired into tenant purge + per-user erasure (or exempted with a reason)
 - [ ] A strong lock on a large table has `SET LOCAL lock_timeout` and a `-- Locking:` comment

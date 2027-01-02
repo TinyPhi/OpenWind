@@ -16,7 +16,7 @@ import {
   notificationDispatchTotal,
   notificationDispatchDurationSeconds,
   notificationPolicyMatchTotal,
-  sanitizeSpanErrorMessage,
+  spanErrorMessage,
   SpanStatusCode,
   withSpan,
 } from "@platform/telemetry";
@@ -409,13 +409,8 @@ export async function executeDispatchSeverityNotificationAction(
                   }
                 });
               } catch (err: unknown) {
-                // The driver's own message, not the query wrapper's: that one carries SQL and parameters,
-                // and this summary is shown to tenant admins in the audit log.
-                const cause =
-                  err instanceof Error && err.cause ? err.cause : err;
-                const message =
-                  cause instanceof Error ? cause.message : String(cause);
-                channelFailure ??= message.slice(0, 200);
+                // Also shown to tenant admins in the audit log, so it must not carry SQL or parameters.
+                channelFailure ??= spanErrorMessage(err);
                 logger.warn(
                   { err, tenantId, instanceId, channel, recipientId },
                   "Automation: dispatch_severity_notification recipient insert failed",
@@ -434,7 +429,7 @@ export async function executeDispatchSeverityNotificationAction(
               channelSpan.setAttribute("outcome", "channel_failed");
               channelSpan.setStatus({
                 code: SpanStatusCode.ERROR,
-                message: sanitizeSpanErrorMessage(channelFailure),
+                message: channelFailure,
               });
               await writeAuditEntry(db, {
                 tenantId,

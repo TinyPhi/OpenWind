@@ -33,7 +33,7 @@ describe("Button", () => {
   it("renders the primary variant's gradient background", () => {
     render(<Button variant="primary">Create</Button>);
     const button = screen.getByRole("button", { name: "Create" });
-    expect(button.style.color).toBe("white");
+    expect(button.style.color).toBe("var(--on-accent, hsl(0, 0%, 100%))");
     expect(button.style.borderStyle).toBe("none");
   });
 
@@ -181,7 +181,7 @@ describe("Button", () => {
       </Button>,
     );
     const link = screen.getByRole("link", { name: "Back" });
-    expect(link.style.color).toBe("white");
+    expect(link.style.color).toBe("var(--on-accent, hsl(0, 0%, 100%))");
   });
 
   it("forwards the child's own props (e.g. onClick) when asChild is set", () => {

@@ -1,6 +1,7 @@
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { closeListProps } from "../lib/close-list-props.js";
 import { withAlpha } from "../lib/theme.js";
 
 // docs/specs/ticket-severity-and-tags.md §I — fixed, global, rank-ordered.
@@ -100,6 +101,7 @@ export function SeverityDropdown({
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -119,8 +121,13 @@ export function SeverityDropdown({
   const isUnset = value === null;
 
   return (
-    <div ref={containerRef} className="asgn-drop asgn-drop-full">
+    <div
+      ref={containerRef}
+      className="asgn-drop asgn-drop-full"
+      {...closeListProps(open, () => setOpen(false), triggerRef)}
+    >
       <button
+        ref={triggerRef}
         type="button"
         className={`asgn-trigger asgn-trigger-state ${open ? "asgn-trigger-open" : ""}`}
         disabled={disabled}
@@ -176,6 +183,7 @@ export function SeverityDropdown({
                   className={`asgn-option ${value === level ? "asgn-option-selected" : ""}`}
                   onClick={() => {
                     setOpen(false);
+                    triggerRef.current?.focus();
                     onChange(level);
                   }}
                 >

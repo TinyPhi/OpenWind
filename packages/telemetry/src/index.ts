@@ -32,6 +32,7 @@ export {
   getTracer,
   withSpan,
   sanitizeSpanErrorMessage,
+  spanErrorMessage,
   SpanKind,
   SpanStatusCode,
 } from "./tracing.js";
