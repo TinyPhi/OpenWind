@@ -212,6 +212,7 @@ describe("event-subscriptions admin routes", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           expectedUrl: "https://hooks.example.com/old",
+          expectedUpdatedAt: "2027-01-01T10:00:00.000Z",
         }),
       },
     );
@@ -222,9 +223,30 @@ describe("event-subscriptions admin routes", () => {
       mockAuth.userId,
       {
         expectedUrl: "https://hooks.example.com/old",
-        expectedUpdatedAt: undefined,
+        expectedUpdatedAt: "2027-01-01T10:00:00.000Z",
       },
     );
+  });
+
+  it.each([
+    ["no body", undefined],
+    ["an empty body", "{}"],
+    [
+      "only the URL",
+      JSON.stringify({ expectedUrl: "https://hooks.example.com/old" }),
+    ],
+  ])("rejects /approve with %s (#1817)", async (_what, body) => {
+    mockService.approveSubscription.mockClear();
+    const res = await createTestApp().request(
+      "/event-subscriptions/11111111-1111-4111-8111-111111111111/approve",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        ...(body === undefined ? {} : { body }),
+      },
+    );
+    expect(res.status).toBe(400);
+    expect(mockService.approveSubscription).not.toHaveBeenCalled();
   });
 
   it("maps SUBSCRIPTION_PENDING_APPROVAL to 409 on /enable (G-4)", async () => {

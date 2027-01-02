@@ -181,17 +181,17 @@ the 24 h after a secret rotation, signed with the previous secret). The signed t
 
 Internal (session auth, `requireRole("admin")`, tenant from the session):
 
-| route                                       | does                                                                   |
-| ------------------------------------------- | ---------------------------------------------------------------------- |
-| `POST /api/event-subscriptions`             | create; optional `registeredServiceId`; returns the secret once; 201   |
-| `GET /api/event-subscriptions`, `GET …/:id` | list, read (never the secret)                                          |
-| `PATCH …/:id`                               | URL, event types, contract version                                     |
-| `DELETE …/:id`                              | delete with its deliveries; 204                                        |
-| `POST …/:id/approve`                        | approve a service-registered URL (R3)                                  |
-| `POST …/:id/disable`, `POST …/:id/enable`   | kill switch (R7); enable also resumes a paused one                     |
-| `POST …/:id/rotate-secret`                  | new secret, shown once; previous one signs for 24 h                    |
-| `POST …/:id/test`                           | queue one `subscription.test` delivery                                 |
-| `GET …/:id/deliveries`                      | deliveries with their attempts, newest first; `data` is never returned |
+| route                                       | does                                                                               |
+| ------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `POST /api/event-subscriptions`             | create; optional `registeredServiceId`; returns the secret once; 201               |
+| `GET /api/event-subscriptions`, `GET …/:id` | list, read (never the secret)                                                      |
+| `PATCH …/:id`                               | URL, event types, contract version                                                 |
+| `DELETE …/:id`                              | delete with its deliveries; 204                                                    |
+| `POST …/:id/approve`                        | approve a service-registered URL (R3); needs the `expectedUpdatedAt` the admin saw |
+| `POST …/:id/disable`, `POST …/:id/enable`   | kill switch (R7); enable also resumes a paused one                                 |
+| `POST …/:id/rotate-secret`                  | new secret, shown once; previous one signs for 24 h                                |
+| `POST …/:id/test`                           | queue one `subscription.test` delivery                                             |
+| `GET …/:id/deliveries`                      | deliveries with their attempts, newest first; `data` is never returned             |
 
 Third-party (service key only, `entity:ticket:read` scope; one subscription, so no id in the path):
 
@@ -246,6 +246,11 @@ back into `pending_approval`. So does a `PUT` that adds an event type carrying p
 `work_item.assigned`, Amendment 2 C5): the register entry (R2) is written only when an admin approves it,
 so the register records only flows an admin chose. A `PUT` that adds or removes only other event types,
 or removes `work_item.assigned`, keeps its status.
+✓ A `PUT` that needs a new approval clears `approved_by` and `approved_at`, so disable then enable cannot
+send to what no admin approved (#1817).
+✓ Approve requires the `updatedAt` the admin saw as `expectedUpdatedAt`; if the subscription has changed
+since, it returns 409 `SUBSCRIPTION_APPROVAL_STALE`. Approve, enable and update lock the row, so a change
+made at the same moment is neither approved nor overwritten (#1817).
 ✓ While `pending_approval`, matching events are stored as held (R7) and nothing is sent. A tenant
 admin's approve sends them, in order; tenant admins are notified once when a URL awaits approval.
 ✓ The subscription receives an event only for a work item its service reaches by the Amendment 2 C1
