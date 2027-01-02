@@ -17,7 +17,7 @@
   },
   "dependencies": {
     "@hono/node-server": "^2.2.0",
-    "@hono/zod-validator": "^0.9.2",
+    "@hono/zod-validator": "^0.9.3",
     "@platform/audit": "workspace:*",
     "@platform/auth": "workspace:*",
     "@platform/automation-engine": "workspace:*",
@@ -36,7 +36,7 @@
     "@platform/teams": "workspace:*",
     "@platform/telemetry": "workspace:*",
     "@platform/workflow-engine": "workspace:*",
-    "@types/pdfkit": "^0.17.6",
+    "@types/pdfkit": "^0.17.7",
     "bullmq": "^5.0.0",
     "canonicalize": "^5.1.0",
     "csv-stringify": "^6.9.0",
@@ -54,7 +54,7 @@
     "@types/node": "^25.7.0",
     "@types/ws": "^8.18.2",
     "postgres": "^3.4.12",
-    "tsx": "^4.23.16",
+    "tsx": "^4.23.18",
     "typescript": "^5.5.0",
     "vitest": "^4.1.12"
   }
