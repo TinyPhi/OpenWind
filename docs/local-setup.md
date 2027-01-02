@@ -917,8 +917,11 @@ a known gap here rather than guessed at.
 
 ### Restoring
 
-**Postgres** — restore into a scratch database first and verify before
-touching the real one:
+To restore a server, follow [Restore the backup](runbooks/upgrade-and-rollback.md#restore-the-backup). The commands below
+only check that a backup is readable, and restore the uploaded files.
+
+**Postgres** — check a backup in a scratch database. The two flags drop all permissions, so **the application cannot run on
+this copy**:
 
 ```bash
 docker compose exec postgres psql -U platform -d platform -c "CREATE DATABASE platform_restore_check;"

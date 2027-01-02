@@ -522,7 +522,7 @@ snapshot as one backup set. See [backup-dr-runbook](../specs/backup-dr-runbook.m
   and key custody). Record which snapshot goes with which dump.
 - **Restore order:**
   1. OpenBao restored and **unsealed** (**[ops repo]**).
-  2. Database restored.
+  2. Database restored ([steps](upgrade-and-rollback.md#restore-the-backup)).
   3. Applications started (`$DC up -d`).
 - **Test before go-live:** restore both into a non-production target, start the apps, and decrypt
   one existing credential (for example, run a connector that uses it). Time it.
