@@ -70,3 +70,43 @@ export function assemble(
     .join("\n");
   return `${changelog.slice(0, at)}${block}\n${changelog.slice(at)}`;
 }
+
+const VERSION_SECTION = /^## \[\d+\.\d+\.\d+\]/;
+
+/**
+ * Turns everything unreleased into one `## [0.1.0] - 2027-01-05` section. Each unreleased section becomes a `###`
+ * heading inside it, and the headings below move down one level with it. Released sections are left alone.
+ */
+export function releaseChangelog(
+  changelog: string,
+  version: string,
+  date: string,
+): string {
+  const lines = changelog.split("\n");
+  const start = lines.findIndex((line) => HEADING.test(line));
+  if (start === -1 || VERSION_SECTION.test(lines[start] ?? "")) {
+    throw new Error("CHANGELOG.md has nothing unreleased");
+  }
+  const released = lines.findIndex((line) => VERSION_SECTION.test(line));
+  const end = released === -1 ? lines.length : released;
+  let inFence = false;
+  const body = lines.slice(start, end).map((line) => {
+    if (/^\s*(```|~~~)/.test(line)) inFence = !inFence;
+    if (inFence || !/^#{2,5} /.test(line)) return line;
+    const unreleased =
+      /^## \[Unreleased(?:\s*[—–-]\s*(.+))?\](?:\s*[—–-]\s*(.+))?\s*$/.exec(
+        line,
+      );
+    if (unreleased) {
+      return `### ${unreleased[1] ?? unreleased[2] ?? "Other changes"}`;
+    }
+    return `#${line}`;
+  });
+  return [
+    ...lines.slice(0, start),
+    `## [${version}] - ${date}`,
+    "",
+    ...body,
+    ...lines.slice(end),
+  ].join("\n");
+}

@@ -22,7 +22,8 @@ first line, then the usual `### Added` / `### Changed` / `### Fixed` lists.
 ## Publish them
 
 `pnpm changelog:build` puts the fragments into `CHANGELOG.md`, newest first, above the first existing section, and
-deletes them. Run it when you cut a release (or any time you want `CHANGELOG.md` to show what is pending). Until
+deletes them. Cutting a release does this for you: `pnpm release:prepare` ([releasing](../docs/runbooks/releasing.md)). Run it
+yourself any time you want `CHANGELOG.md` to show what is pending). Until
 then, the pending changes are the files in this directory.
 
 Do not edit `CHANGELOG.md` directly in a PR: that brings the conflicts back. The contribution guardrails print a

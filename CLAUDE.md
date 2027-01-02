@@ -160,6 +160,7 @@ pnpm pr:preflight     # before the first push: commit messages, prettier, guardr
 pnpm typecheck:scripts  # scripts/ typecheck (turbo does not cover it)
 pnpm changelog:check  # validate changelog.d/ fragments; a PR adds a fragment, never edits CHANGELOG.md
 pnpm changelog:build  # release time: put the fragments into CHANGELOG.md and delete them
+pnpm release:prepare 0.1.0  # start a release: version heading in CHANGELOG.md, on a branch (docs/runbooks/releasing.md)
 pnpm check-module-names  # engines and apps must not name a module; today's exceptions are in scripts/module-name-baseline.json
 ```
 

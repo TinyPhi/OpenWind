@@ -562,7 +562,8 @@ export async function updateAdminSubscription(params: {
           eq(eventSubscriptions.id, params.id),
         ),
       )
-      .limit(1);
+      .limit(1)
+      .for("update");
     if (!existing) {
       throw new EventSubscriptionError(
         "SUBSCRIPTION_NOT_FOUND",
@@ -697,9 +698,9 @@ export async function approveSubscription(
   tenantId: string,
   id: string,
   actorId: string,
-  expected?: {
+  expected: {
     expectedUrl?: string | undefined;
-    expectedUpdatedAt?: string | undefined;
+    expectedUpdatedAt: string;
   },
 ): Promise<EventSubscriptionView> {
   const { view, toQueue } = await withTenantContext(tenantId, async (tx) => {
@@ -712,7 +713,8 @@ export async function approveSubscription(
           eq(eventSubscriptions.id, id),
         ),
       )
-      .limit(1);
+      .limit(1)
+      .for("update");
     if (!existing) {
       throw new EventSubscriptionError(
         "SUBSCRIPTION_NOT_FOUND",
@@ -720,7 +722,7 @@ export async function approveSubscription(
       );
     }
     if (
-      expected?.expectedUrl !== undefined &&
+      expected.expectedUrl !== undefined &&
       existing.url !== expected.expectedUrl
     ) {
       throw new EventSubscriptionError(
@@ -729,9 +731,8 @@ export async function approveSubscription(
       );
     }
     if (
-      expected?.expectedUpdatedAt !== undefined &&
       existing.updatedAt.toISOString() !==
-        new Date(expected.expectedUpdatedAt).toISOString()
+      new Date(expected.expectedUpdatedAt).toISOString()
     ) {
       throw new EventSubscriptionError(
         "SUBSCRIPTION_APPROVAL_STALE",
@@ -918,7 +919,8 @@ export async function enableSubscription(
           eq(eventSubscriptions.id, id),
         ),
       )
-      .limit(1);
+      .limit(1)
+      .for("update");
     if (!existing) {
       throw new EventSubscriptionError(
         "SUBSCRIPTION_NOT_FOUND",
@@ -1405,7 +1407,8 @@ export async function upsertServiceSubscription(params: {
           eq(eventSubscriptions.registeredServiceId, params.serviceId),
         ),
       )
-      .limit(1);
+      .limit(1)
+      .for("update");
 
     if (!existing) {
       const secret = generateWebhookSecret();
@@ -1471,9 +1474,12 @@ export async function upsertServiceSubscription(params: {
       categoriesForEventTypes(existing.eventTypes),
     );
     const nextCategories = categoriesForEventTypes(uniqueEventTypes);
-    const addedPersonalData = nextCategories.some(
-      (c) => !prevCategories.has(c),
-    );
+    // By event type, not category: created and assigned share a category, but only assigned
+    // sends the assignee's email (spec R3).
+    const addedPersonalData =
+      categoriesForEventTypes(
+        uniqueEventTypes.filter((t) => !existing.eventTypes.includes(t)),
+      ).length > 0;
 
     const needsReapproval = urlChanged || addedPersonalData;
     const nextStatus: EventSubscriptionStatus = needsReapproval
@@ -1490,6 +1496,9 @@ export async function upsertServiceSubscription(params: {
         approvalNotifiedAt: needsReapproval
           ? null
           : existing.approvalNotifiedAt,
+        // enableSubscription trusts approvedAt, so it must not outlive what was approved.
+        approvedAt: needsReapproval ? null : existing.approvedAt,
+        approvedBy: needsReapproval ? null : existing.approvedBy,
         updatedAt: new Date(),
       })
       .where(

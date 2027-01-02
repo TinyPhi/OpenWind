@@ -808,7 +808,7 @@ const btnPrimaryStyle: React.CSSProperties = {
   fontSize: "12px",
   fontWeight: 600,
   background: "var(--accent-primary, #6366f1)",
-  color: "#fff",
+  color: "var(--on-accent)",
   border: "none",
   borderRadius: "6px",
   cursor: "pointer",

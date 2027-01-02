@@ -81,6 +81,7 @@ export function FieldInput({
       return (
         <input
           className={`${classPrefix}-input`}
+          aria-label={field.label}
           type="text"
           value={
             value === null || value === undefined
@@ -96,6 +97,7 @@ export function FieldInput({
       return (
         <input
           className={`${classPrefix}-input`}
+          aria-label={field.label}
           type="text"
           value={formatReadOnlyValue(value)}
           disabled
@@ -149,6 +151,7 @@ export function FieldInput({
       return (
         <input
           className={`${classPrefix}-input`}
+          aria-label={field.label}
           type="number"
           value={strVal}
           required={req}
@@ -178,6 +181,7 @@ export function FieldInput({
         <div style={{ display: "flex", gap: "8px" }}>
           <input
             className={`${classPrefix}-input`}
+            aria-label={field.label}
             type="number"
             placeholder="0.00"
             value={amountStr}
@@ -192,6 +196,7 @@ export function FieldInput({
           />
           <select
             className={`${classPrefix}-input`}
+            aria-label={t("entityTypes.fieldTypeCurrency")}
             value={currencyStr || currencies[0]}
             style={{ width: "90px" }}
             onChange={(e) =>
@@ -215,6 +220,7 @@ export function FieldInput({
       return (
         <input
           className={`${classPrefix}-input`}
+          aria-label={field.label}
           type="date"
           value={strVal}
           required={req}
@@ -226,6 +232,7 @@ export function FieldInput({
       return (
         <input
           className={`${classPrefix}-input`}
+          aria-label={field.label}
           type="datetime-local"
           value={strVal}
           required={req}
@@ -244,6 +251,7 @@ export function FieldInput({
       return (
         <select
           className={`${classPrefix}-input`}
+          aria-label={field.label}
           value={strVal}
           required={req}
           onChange={(e) => onChange(e.target.value || null)}
@@ -261,6 +269,7 @@ export function FieldInput({
     case "longtext":
       return (
         <textarea
+          aria-label={field.label}
           className={
             classPrefix === "portal"
               ? "portal-input portal-textarea"
@@ -278,6 +287,7 @@ export function FieldInput({
       return (
         <input
           className={`${classPrefix}-input`}
+          aria-label={field.label}
           type="text"
           value={strVal}
           required={req}

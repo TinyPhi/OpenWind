@@ -69,7 +69,7 @@ function UserOptionRow({
           background: isSelected
             ? "var(--accent-primary)"
             : "var(--bg-tertiary)",
-          color: isSelected ? "#fff" : "var(--text-secondary)",
+          color: isSelected ? "var(--on-accent)" : "var(--text-secondary)",
           fontSize: "10px",
           fontWeight: 700,
           flexShrink: 0,
@@ -206,7 +206,7 @@ export function UserPicker({
                 height: "22px",
                 borderRadius: "50%",
                 background: "var(--accent-primary)",
-                color: "#fff",
+                color: "var(--on-accent)",
                 fontSize: "10px",
                 fontWeight: 700,
                 flexShrink: 0,
@@ -459,7 +459,7 @@ function MultiUserOptionRow({
           background: isChecked
             ? "var(--accent-primary)"
             : "var(--bg-tertiary)",
-          color: isChecked ? "#fff" : "var(--text-secondary)",
+          color: isChecked ? "var(--on-accent)" : "var(--text-secondary)",
           fontSize: "10px",
           fontWeight: 700,
           flexShrink: 0,

@@ -248,6 +248,27 @@ describe.skipIf(!hasCompose)("docker-compose.prod.yml", () => {
     ).toEqual([]);
   });
 
+  // #1737: an unnamed or shared image name would overwrite the version a rollback needs.
+  it("names every image we build by version, and stamps the version into it", () => {
+    const services = render().services ?? {};
+    for (const [service, name] of [
+      ["ow-backend", "api"],
+      ["ow-worker", "worker"],
+      ["ow-frontend", "web"],
+      ["bootstrap", "bootstrap"],
+    ] as const) {
+      expect(services[service], service).toMatchObject({
+        image: `openwind-${name}:\${OPENWIND_VERSION:-unversioned}`,
+        build: {
+          args: {
+            OPENWIND_VERSION: "${OPENWIND_VERSION:-unversioned}",
+            OPENWIND_COMMIT: "${OPENWIND_COMMIT:-unknown}",
+          },
+        },
+      });
+    }
+  });
+
   // #1266: the one-shot migration runner of the dev stack carries the dev migration credential.
   it("keeps the dev migration runner out of production, and the checker refuses it if it leaks", () => {
     const prod = render();

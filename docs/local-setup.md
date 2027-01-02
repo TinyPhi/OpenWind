@@ -324,6 +324,7 @@ For production, follow the [OpenBao production runbook](runbooks/openbao-secrets
 `.env.production.example` and always starts OpenWind with both Compose files:
 
 ```bash
+source scripts/release-env.sh   # names the images by version
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 ```
 
@@ -916,8 +917,11 @@ a known gap here rather than guessed at.
 
 ### Restoring
 
-**Postgres** — restore into a scratch database first and verify before
-touching the real one:
+To restore a server, follow [Restore the backup](runbooks/upgrade-and-rollback.md#restore-the-backup). The commands below
+only check that a backup is readable, and restore the uploaded files.
+
+**Postgres** — check a backup in a scratch database. The two flags drop all permissions, so **the application cannot run on
+this copy**:
 
 ```bash
 docker compose exec postgres psql -U platform -d platform -c "CREATE DATABASE platform_restore_check;"
@@ -1033,13 +1037,11 @@ cd ../zitadel && env -u COMPOSE_PROJECT_NAME docker compose logs zitadel --tail=
 
 Common causes: a stale Zitadel database volume left over from a previous run
 with _different_ generated credentials, or Postgres inside that project not yet
-healthy. `setup.sh` stops when it finds such a volume and `.env.local` has no key
-for it, and never deletes it, because it holds every Zitadel user. Restore
-`.env.local` to keep those users, or remove Zitadel's containers and volume as in
-[Resetting everything](#resetting-everything), then re-run setup. **On Windows,
-`setup.bat` does not stop: it tries to delete that volume without asking**, so
-restore `.env.local` before you run it if you need those users. The volume is
-called `<project>_zitadel_db_data`, where `<project>` is the `name:` on the
+healthy. Setup (`setup.sh`, and `setup.bat` on Windows) stops when it finds such a
+volume and `.env.local` has no key for it, and never deletes it, because it holds
+every Zitadel user. Restore `.env.local` to keep those users, or remove Zitadel's
+containers and volume as in [Resetting everything](#resetting-everything), then
+re-run setup. The volume is called `<project>_zitadel_db_data`, where `<project>` is the `name:` on the
 first line of `../zitadel/docker-compose.yml`; other checkouts have their own.
 
 ### Setup fails at "Running OpenWind bootstrap"

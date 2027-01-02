@@ -5,6 +5,7 @@ import { describe, it } from "node:test";
 import {
   assemble,
   fragmentProblems,
+  releaseChangelog,
   sortFragments,
   type Fragment,
 } from "./changelog-fragments.js";
@@ -131,5 +132,82 @@ describe("changelog.d in this repository", () => {
         fragmentProblems({ name, text: readFileSync(join(dir, name), "utf8") }),
       );
     assert.deepEqual(problems, []);
+  });
+});
+
+describe("releaseChangelog", () => {
+  const before = [
+    "# Changelog",
+    "",
+    "## [Unreleased — a change (#1)]",
+    "",
+    "### Fixed",
+    "",
+    "- x",
+    "",
+    "```sh",
+    "## not a heading",
+    "```",
+    "",
+    "## [Unreleased]",
+    "",
+    "### Added",
+    "",
+    "- y",
+    "",
+  ];
+
+  it("puts every unreleased section under one version, one level down", () => {
+    assert.equal(
+      releaseChangelog(before.join("\n"), "0.1.0", "2027-01-05"),
+      [
+        "# Changelog",
+        "",
+        "## [0.1.0] - 2027-01-05",
+        "",
+        "### a change (#1)",
+        "",
+        "#### Fixed",
+        "",
+        "- x",
+        "",
+        "```sh",
+        "## not a heading",
+        "```",
+        "",
+        "### Other changes",
+        "",
+        "#### Added",
+        "",
+        "- y",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("keeps the title when it follows the bracket", () => {
+    assert.match(
+      releaseChangelog("## [Unreleased] — a title\n", "0.1.0", "2027-01-05"),
+      /^### a title$/m,
+    );
+  });
+
+  it("leaves earlier releases alone, and the next fragments go above them", () => {
+    const first = releaseChangelog(before.join("\n"), "0.1.0", "2027-01-05");
+    const second = releaseChangelog(
+      assemble(first, [GOOD]),
+      "0.2.0",
+      "2027-02-05",
+    );
+    assert.ok(second.endsWith(first.slice(first.indexOf("## [0.1.0]"))));
+    assert.match(second, /## \[0\.2\.0\] - 2027-02-05\n\n### a change \(#1\)/);
+  });
+
+  it("refuses when nothing is unreleased", () => {
+    const released = releaseChangelog(before.join("\n"), "0.1.0", "2027-01-05");
+    assert.throws(
+      () => releaseChangelog(released, "0.2.0", "2027-02-05"),
+      /nothing unreleased/,
+    );
   });
 });
