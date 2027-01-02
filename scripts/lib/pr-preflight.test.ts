@@ -19,6 +19,8 @@ const FOOTER_TRAP = `Refs #1399: ${"x".repeat(100)}`;
 let repo = "";
 const env = {
   ...process.env,
+  // commitlint colours its output when CI is set; the script has to recognise a failure either way.
+  CI: "true",
   GIT_CONFIG_GLOBAL: "/dev/null",
   GIT_CONFIG_SYSTEM: "/dev/null",
   // The throwaway repo has no node_modules; the tools and the config come from the project checkout, as in a worktree.

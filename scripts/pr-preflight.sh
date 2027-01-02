@@ -100,7 +100,7 @@ elif CR="$(tool_root commitlint)"; then
   [ -f "$CFG" ] || CFG="$REPO/commitlint.config.ts"
   n=0
   for c in $COMMITS; do
-    if OUT="$(git log -1 --format=%B "$c" | "$CL" --config "$CFG" 2>&1)"; then
+    if OUT="$(git log -1 --format=%B "$c" | "$CL" --no-color --config "$CFG" 2>&1)"; then
       n=$((n + 1))
     elif printf '%s\n' "$OUT" | grep -qE '^✖'; then
       bad "commit $(git rev-parse --short "$c") fails commitlint; reword it BEFORE pushing (a pushed commit needs a force-push):"
