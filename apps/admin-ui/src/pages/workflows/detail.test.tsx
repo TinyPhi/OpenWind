@@ -35,6 +35,7 @@ vi.mock("../../components/workflow-canvas.js", () => ({
   ],
 }));
 
+const { clearUsersCache } = await import("../../lib/use-users.js");
 const { WorkflowDetail } = await import("./detail.js");
 
 const WORKFLOW = {
@@ -58,6 +59,7 @@ let refusal: Error | null = null;
 
 describe("WorkflowDetail settings — a refused save", () => {
   beforeEach(() => {
+    clearUsersCache();
     refusal = new Error("You may not change this workflow");
     mockFetchWithAuth.mockReset();
     mockFetchWithAuth.mockImplementation((url, init) => {
@@ -135,6 +137,10 @@ describe("WorkflowDetail settings — a refused save", () => {
 });
 
 describe("WorkflowDetail transitions — R6 outcome edit", () => {
+  beforeEach(() => {
+    clearUsersCache();
+  });
+
   afterEach(() => {
     cleanup();
   });

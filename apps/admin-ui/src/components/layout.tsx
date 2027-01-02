@@ -490,13 +490,13 @@ export function Layout({
   //   admin  = super admin — full access including Users page
   //   agent  = workflow admin — Workflows + Templates + Records, no Users/Dashboard
   //   user   = record assignee — Records only, no Templates (portal-like view)
-  const memberDetailsVisible = useMemberDetailsVisible();
   const isAdmin = roles.includes("admin");
   const isAgent = roles.includes("agent") && !isAdmin;
   const isCustomer =
     (roles.includes("user") || roles.includes("customer")) &&
     !isAdmin &&
     !isAgent;
+  const memberDetailsVisible = useMemberDetailsVisible({ enabled: isCustomer });
   const isPlainUser = isCustomer && roles.includes("user");
   const roleLabel = isAdmin
     ? t("layout.roleAdmin")

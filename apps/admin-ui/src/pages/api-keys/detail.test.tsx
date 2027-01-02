@@ -23,6 +23,7 @@ vi.mock("../../components/global-alert-dialog.js", () => ({
   showAlert: (message: string) => mockShowAlert(message),
 }));
 
+const { clearUsersCache } = await import("../../lib/use-users.js");
 const { ApiKeyApplicationDetail } = await import("./detail.js");
 
 const ACME_SLUG = encodeURIComponent("acme helpdesk sync");
@@ -80,6 +81,7 @@ function stubAccessLogsFetch(): void {
 
 describe("ApiKeyApplicationDetail (admin-ui API Keys restructuring)", () => {
   beforeEach(() => {
+    clearUsersCache();
     mockFetchWithAuth.mockReset();
     mockShowAlert.mockReset();
   });

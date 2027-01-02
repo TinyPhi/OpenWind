@@ -11,6 +11,7 @@ import {
   DIALOG_CONTENT_RESET,
 } from "@platform/ui";
 import { fetchWithAuth, API_URL } from "../../lib/api.js";
+import { fetchUsersShared } from "../../lib/use-users.js";
 import { UserPicker } from "../../components/user-picker.js";
 import { FieldInput } from "../../components/field-input.js";
 import { useEntityTypes } from "../../entity-type-context.js";
@@ -82,7 +83,7 @@ export function EntityInstanceDetail(): React.ReactElement {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [currentState, setCurrentState] = useState("");
   const [users, setUsers] = useState<
-    Array<{ userId: string; email: string; displayName: string | null }>
+    Array<{ userId: string; email: string | null; displayName: string | null }>
   >([]);
 
   const getFieldLabel = (fieldName: string): string => {
@@ -176,9 +177,9 @@ export function EntityInstanceDetail(): React.ReactElement {
       fetchWithAuth(
         `${API_URL}/entities/${instanceId}/transitions/history`,
       ).catch(() => ({ data: [] })),
-      fetchWithAuth(`${API_URL}/users`).catch(() => ({ data: [] })),
+      fetchUsersShared().catch(() => []),
     ])
-      .then(([fieldsRes, recRes, histRes, usersRes]) => {
+      .then(([fieldsRes, recRes, histRes, usersList]) => {
         setFields(
           ((fieldsRes as { data?: EntityField[] }).data ?? []).filter(
             (f) => !f.isSystem,
@@ -187,17 +188,7 @@ export function EntityInstanceDetail(): React.ReactElement {
         const rec = (recRes as { data: EntityInstance }).data;
         setRecord(rec);
         setHistory((histRes as { data?: WorkflowEvent[] }).data ?? []);
-        setUsers(
-          (
-            usersRes as {
-              data?: Array<{
-                userId: string;
-                email: string;
-                displayName: string | null;
-              }>;
-            }
-          ).data ?? [],
-        );
+        setUsers(usersList);
       })
       .catch((err: unknown) =>
         setError(err instanceof Error ? err.message : "Failed to load"),
@@ -425,8 +416,8 @@ export function EntityInstanceDetail(): React.ReactElement {
         <UserPicker
           users={users.map((u) => ({
             userId: u.userId,
-            displayName: u.displayName ?? u.email,
-            email: u.email,
+            displayName: u.displayName ?? u.email ?? "",
+            email: u.email ?? "",
           }))}
           value={record.assignedTo}
           onChange={(uid) => void handleAssign(uid)}

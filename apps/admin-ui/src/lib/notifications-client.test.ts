@@ -53,6 +53,7 @@ function lastInstance(): FakeWebSocket {
 }
 
 const {
+  INITIAL_LIST_TTL_MS,
   listNotifications,
   getUnreadCount,
   clearNotificationsInFlight,
@@ -96,6 +97,130 @@ describe("listNotifications", () => {
     expect(res1.data).toHaveLength(1);
     expect(res2.data).toHaveLength(1);
     expect(mockFetchWithAuth).toHaveBeenCalledTimes(1);
+  });
+
+  it("reuses the settled initial list within INITIAL_LIST_TTL_MS and refetches after expiry", async () => {
+    vi.useFakeTimers();
+    try {
+      mockFetchWithAuth
+        .mockResolvedValueOnce({
+          data: [{ id: "n1", title: "First" }],
+          nextCursor: null,
+        })
+        .mockResolvedValueOnce({
+          data: [{ id: "n2", title: "Refreshed" }],
+          nextCursor: null,
+        });
+
+      const first = await listNotifications();
+      const second = await listNotifications();
+      expect(first.data[0]?.id).toBe("n1");
+      expect(second.data[0]?.id).toBe("n1");
+      expect(mockFetchWithAuth).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(INITIAL_LIST_TTL_MS);
+      const third = await listNotifications();
+      expect(third.data[0]?.id).toBe("n2");
+      expect(mockFetchWithAuth).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("invalidates the post-settlement initial list cache on markNotificationRead and markAllNotificationsRead", async () => {
+    mockFetchWithAuth
+      .mockResolvedValueOnce({
+        data: [{ id: "n1", read: false }],
+        nextCursor: null,
+      })
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({
+        data: [{ id: "n1", read: true }],
+        nextCursor: null,
+      })
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({
+        data: [{ id: "n1", read: true }],
+        nextCursor: null,
+      });
+
+    await listNotifications();
+    await listNotifications();
+    expect(mockFetchWithAuth).toHaveBeenCalledTimes(1);
+
+    await markNotificationRead("n1");
+    const afterSingle = await listNotifications();
+    expect(afterSingle.data[0]?.read).toBe(true);
+    expect(mockFetchWithAuth).toHaveBeenCalledTimes(3);
+
+    await markAllNotificationsRead();
+    await listNotifications();
+    expect(mockFetchWithAuth).toHaveBeenCalledTimes(5);
+  });
+
+  it("invalidates the post-settlement initial list cache when WebSocket notification or read events arrive", async () => {
+    instances = [];
+    mockGetUser.mockResolvedValue({ access_token: "tok" });
+    mockFetchWithAuth
+      .mockResolvedValueOnce({
+        data: [{ id: "n1", read: false }],
+        nextCursor: null,
+      })
+      .mockResolvedValueOnce({
+        data: [
+          { id: "n2", read: false },
+          { id: "n1", read: false },
+        ],
+        nextCursor: null,
+      })
+      .mockResolvedValueOnce({
+        data: [
+          { id: "n2", read: true },
+          { id: "n1", read: true },
+        ],
+        nextCursor: null,
+      });
+
+    const unsub = subscribeToNotifications(() => {});
+    try {
+      await Promise.resolve();
+      await Promise.resolve();
+      const ws = lastInstance();
+      ws.open();
+
+      await listNotifications();
+      // Unrelated room push does not clear the initial list cache.
+      ws.receive({
+        type: "comment.created",
+        instanceId: "inst-1",
+        comment: { id: "c1", body: "hi", authorId: "u1", createdAt: "now" },
+      });
+      await listNotifications();
+      expect(mockFetchWithAuth).toHaveBeenCalledTimes(1);
+
+      ws.receive({
+        type: "notification",
+        notification: {
+          id: "n2",
+          type: "info",
+          title: "New",
+          body: "Body",
+          link: null,
+          createdAt: "now",
+          read: false,
+        },
+      });
+      const afterNotif = await listNotifications();
+      expect(afterNotif.data).toHaveLength(2);
+      expect(mockFetchWithAuth).toHaveBeenCalledTimes(2);
+
+      ws.receive({ type: "read", notificationIds: "all" });
+      const afterRead = await listNotifications();
+      expect(afterRead.data[0]?.read).toBe(true);
+      expect(mockFetchWithAuth).toHaveBeenCalledTimes(3);
+    } finally {
+      unsub();
+    }
   });
 });
 

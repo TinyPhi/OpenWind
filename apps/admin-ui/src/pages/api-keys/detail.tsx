@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { useNavigate, useParams } from "react-router-dom";
 import { Button } from "@platform/ui";
 import { fetchWithAuth, API_URL } from "../../lib/api.js";
+import { fetchUsersShared } from "../../lib/use-users.js";
 import { ConfirmDeleteDialog } from "../../components/confirm-delete-dialog.js";
 import { showAlert } from "../../components/global-alert-dialog.js";
 import { AccessLogsPanel } from "../../components/access-logs-panel.js";
@@ -168,20 +169,12 @@ export function ApiKeyApplicationDetail(): React.ReactElement {
   }, [refresh]);
 
   useEffect(() => {
-    fetchWithAuth(`${API_URL}/users`)
-      .then((res) => {
-        const list =
-          (
-            res as {
-              data?: Array<{
-                userId: string;
-                email: string;
-                displayName: string | null;
-              }>;
-            }
-          ).data ?? [];
+    fetchUsersShared()
+      .then((list) => {
         const map: Record<string, string> = {};
-        for (const u of list) map[u.userId] = u.displayName ?? u.email;
+        for (const u of list) {
+          map[u.userId] = u.displayName ?? u.email ?? u.userId;
+        }
         setUserNames(map);
       })
       .catch(() => {

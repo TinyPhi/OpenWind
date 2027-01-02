@@ -1092,15 +1092,26 @@ export function Dashboard(): React.ReactElement {
       setUnreadCount(0);
       return;
     }
-    Promise.all([listNotifications(), getUnreadCount()])
-      .then(([list, count]) => {
+    let cancelled = false;
+    listNotifications()
+      .then(async (list) => {
+        const count =
+          list.nextCursor === null
+            ? list.data.filter((n) => !n.read).length
+            : await getUnreadCount();
+        if (cancelled) return;
         setRecentNotifications(list.data.slice(0, 5));
         setUnreadCount(count);
       })
       .catch(() => {
-        setRecentNotifications([]);
-        setUnreadCount(0);
+        if (!cancelled) {
+          setRecentNotifications([]);
+          setUnreadCount(0);
+        }
       });
+    return () => {
+      cancelled = true;
+    };
   }, [isViewingAs]);
 
   const firstName = (identity?.name ?? "there").split(" ")[0] ?? "there";

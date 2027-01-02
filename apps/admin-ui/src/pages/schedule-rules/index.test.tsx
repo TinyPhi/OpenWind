@@ -42,6 +42,7 @@ vi.mock("../../entity-type-context.js", () => ({
   useEntityTypes: () => mockUseEntityTypes(),
 }));
 
+const { clearUsersCache } = await import("../../lib/use-users.js");
 const { ScheduleRulesPage } = await import("./index.js");
 
 const ENTITY_TYPE_A = {
@@ -76,12 +77,32 @@ const RULE_A = {
   },
 };
 
-// Every refresh() fires 4 fetches in this order: rules, workflows, users, teams.
+// Every refresh() fetches rules, workflows, users (via fetchUsersShared, cached
+// on subsequent refreshes), and teams — route by URL so cached refreshes don't
+// shift sequential mock queues.
+let currentRulesData: unknown = [];
 function queueRefresh(rulesData: unknown): void {
-  mockFetchWithAuth.mockResolvedValueOnce({ data: rulesData });
-  mockFetchWithAuth.mockResolvedValueOnce({ data: [WORKFLOW_A] });
-  mockFetchWithAuth.mockResolvedValueOnce({ data: [USER_A] });
-  mockFetchWithAuth.mockResolvedValueOnce({ data: [TEAM_A] });
+  currentRulesData = rulesData;
+  mockFetchWithAuth.mockImplementation((url: unknown, init?: unknown) => {
+    const u = String(url);
+    const method = (init as { method?: string } | undefined)?.method;
+    if (
+      u.startsWith("/api/admin/schedule-rules") &&
+      (!method || method === "GET")
+    ) {
+      return Promise.resolve({ data: currentRulesData });
+    }
+    if (u.startsWith("/api/workflows")) {
+      return Promise.resolve({ data: [WORKFLOW_A] });
+    }
+    if (u.startsWith("/api/users")) {
+      return Promise.resolve({ data: [USER_A] });
+    }
+    if (u.startsWith("/api/admin/teams")) {
+      return Promise.resolve({ data: [TEAM_A] });
+    }
+    return Promise.resolve({ data: {} });
+  });
 }
 
 function renderPage(): ReturnType<typeof render> {
@@ -96,6 +117,7 @@ describe("ScheduleRulesPage", () => {
   beforeEach(() => {
     mockFetchWithAuth.mockReset();
     mockShowAlert.mockReset();
+    clearUsersCache();
     mockUseEntityTypes.mockReturnValue({
       entityTypes: [ENTITY_TYPE_A],
       modules: [],
@@ -497,14 +519,14 @@ describe("ScheduleRulesPage", () => {
 
   it("defaults a new rule to tenant default timezone when configured (#1158)", async () => {
     queueRefresh([]);
-    mockFetchWithAuth.mockResolvedValueOnce({
-      data: { defaultTimezone: "America/New_York" },
-    });
     renderPage();
     await waitFor(() =>
       expect(screen.getByText("No schedule rules yet")).toBeTruthy(),
     );
 
+    mockFetchWithAuth.mockResolvedValueOnce({
+      data: { defaultTimezone: "America/New_York" },
+    });
     fireEvent.click(screen.getByText("New Rule"));
 
     await waitFor(() =>
@@ -534,13 +556,13 @@ describe("ScheduleRulesPage", () => {
     const settingsPromise = new Promise((resolve) => {
       resolveSettings = resolve;
     });
-    mockFetchWithAuth.mockReturnValueOnce(settingsPromise);
 
     renderPage();
     await waitFor(() =>
       expect(screen.getByText("No schedule rules yet")).toBeTruthy(),
     );
 
+    mockFetchWithAuth.mockReturnValueOnce(settingsPromise);
     fireEvent.click(screen.getByText("New Rule"));
     const tzSelect = screen.getByLabelText(/Timezone/) as HTMLSelectElement;
     expect(tzSelect.value).toBe("UTC");

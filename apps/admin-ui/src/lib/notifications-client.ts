@@ -17,14 +17,29 @@ interface ListResponse {
   nextCursor: string | null;
 }
 
+export const INITIAL_LIST_TTL_MS = 15_000;
+
 let inFlightInitialListPromise: Promise<ListResponse> | null = null;
 let inFlightUnreadCountPromise: Promise<number> | null = null;
+let cachedInitialList: ListResponse | null = null;
+let cachedInitialListAt = 0;
+// Bumped on clear so an in-flight request started before a mutation or
+// WebSocket invalidation cannot repopulate the TTL cache with stale data.
+let generation = 0;
 
 export async function listNotifications(
   cursor?: string,
 ): Promise<ListResponse> {
-  if (!cursor && inFlightInitialListPromise !== null) {
-    return inFlightInitialListPromise;
+  if (!cursor) {
+    if (
+      cachedInitialList !== null &&
+      Date.now() - cachedInitialListAt < INITIAL_LIST_TTL_MS
+    ) {
+      return cachedInitialList;
+    }
+    if (inFlightInitialListPromise !== null) {
+      return inFlightInitialListPromise;
+    }
   }
 
   const params = new URLSearchParams({ limit: "10" });
@@ -38,11 +53,20 @@ export async function listNotifications(
   });
 
   if (!cursor) {
-    const request: Promise<ListResponse> = fetchPromise.finally(() => {
-      if (inFlightInitialListPromise === request) {
-        inFlightInitialListPromise = null;
-      }
-    });
+    const gen = generation;
+    const request: Promise<ListResponse> = fetchPromise
+      .then((list) => {
+        if (gen === generation) {
+          cachedInitialList = list;
+          cachedInitialListAt = Date.now();
+        }
+        return list;
+      })
+      .finally(() => {
+        if (inFlightInitialListPromise === request) {
+          inFlightInitialListPromise = null;
+        }
+      });
     inFlightInitialListPromise = request;
     return request;
   }
@@ -73,6 +97,9 @@ export async function getUnreadCount(): Promise<number> {
 }
 
 export function clearNotificationsInFlight(): void {
+  generation += 1;
+  cachedInitialList = null;
+  cachedInitialListAt = 0;
   inFlightInitialListPromise = null;
   inFlightUnreadCountPromise = null;
 }
@@ -192,6 +219,9 @@ async function connect(): Promise<void> {
       // Trusted server-sent payload over our own authenticated socket — cast
       // rather than re-validate with Zod on every push message.
       const parsed = JSON.parse(event.data as string) as PushMessage;
+      if (parsed.type === "notification" || parsed.type === "read") {
+        clearNotificationsInFlight();
+      }
       for (const listener of listeners) listener(parsed);
     } catch {
       // ignore malformed push messages

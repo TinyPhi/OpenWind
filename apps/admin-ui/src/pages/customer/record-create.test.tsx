@@ -58,6 +58,7 @@ vi.mock("../../hooks/use-file-upload.js", () => ({
   }),
 }));
 
+const { clearUsersCache } = await import("../../lib/use-users.js");
 const { CustomerRecordCreate } = await import("./record-create.js");
 
 const FIELDS = [
@@ -159,6 +160,7 @@ async function fillMandatoryFields(pickUser = true): Promise<void> {
 describe("CustomerRecordCreate — hosted ticket-create handoff prefill", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clearUsersCache();
   });
 
   afterEach(() => {
@@ -210,6 +212,7 @@ describe("CustomerRecordCreate — hosted ticket-create handoff prefill", () => 
 describe("CustomerRecordCreate — Mandate/Other tabs", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clearUsersCache();
   });
 
   afterEach(() => {
@@ -300,6 +303,7 @@ describe("CustomerRecordCreate — Mandate/Other tabs", () => {
 describe("CustomerRecordCreate — User/Team assign-mode toggle", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clearUsersCache();
   });
 
   afterEach(() => {
@@ -412,6 +416,7 @@ describe("CustomerRecordCreate — User/Team assign-mode toggle", () => {
 describe("CustomerRecordCreate — mandatory assignedTo/dueDate", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clearUsersCache();
   });
 
   afterEach(() => {
@@ -519,6 +524,7 @@ describe("CustomerRecordCreate — mandatory assignedTo/dueDate", () => {
 describe("CustomerRecordCreate — severity field", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clearUsersCache();
   });
 
   afterEach(() => {
@@ -610,6 +616,7 @@ describe("CustomerRecordCreate — severity field", () => {
 describe("CustomerRecordCreate — remark warning after create", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clearUsersCache();
   });
 
   afterEach(() => {

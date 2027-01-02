@@ -28,9 +28,27 @@ vi.mock("../entity-type-context.js", () => ({
   toTypeSlug: (s: string) => s,
 }));
 
+const mockListNotifications = vi.fn<
+  () => Promise<{
+    data: Array<{
+      id: string;
+      type: string;
+      title: string;
+      body: string;
+      link: string | null;
+      createdAt: string;
+      read: boolean;
+    }>;
+    nextCursor: string | null;
+  }>
+>(() => Promise.resolve({ data: [], nextCursor: null }));
+const mockGetUnreadCount = vi.fn<() => Promise<number>>(() =>
+  Promise.resolve(0),
+);
+
 vi.mock("../lib/notifications-client.js", () => ({
-  listNotifications: () => Promise.resolve({ data: [] }),
-  getUnreadCount: () => Promise.resolve(0),
+  listNotifications: () => mockListNotifications(),
+  getUnreadCount: () => mockGetUnreadCount(),
   markNotificationRead: () => Promise.resolve(),
 }));
 
@@ -58,6 +76,10 @@ describe("Dashboard — KPI tiles filter the My Tickets list", () => {
   afterEach(() => {
     cleanup();
     mockFetchWithAuth.mockReset();
+    mockListNotifications.mockReset();
+    mockListNotifications.mockResolvedValue({ data: [], nextCursor: null });
+    mockGetUnreadCount.mockReset();
+    mockGetUnreadCount.mockResolvedValue(0);
   });
 
   const overdueTicket = {
@@ -245,5 +267,70 @@ describe("Dashboard — KPI tiles filter the My Tickets list", () => {
       target: { value: "Ticket 0" },
     });
     expect(within(ticketTable()).getByText("Ticket 00")).toBeDefined();
+  });
+
+  it("derives unread count from list.data and skips getUnreadCount when nextCursor is null", async () => {
+    mockMyView();
+    mockListNotifications.mockResolvedValue({
+      data: [
+        {
+          id: "n1",
+          type: "assigned",
+          title: "Assigned 1",
+          body: "",
+          link: null,
+          createdAt: new Date().toISOString(),
+          read: false,
+        },
+        {
+          id: "n2",
+          type: "assigned",
+          title: "Assigned 2",
+          body: "",
+          link: null,
+          createdAt: new Date().toISOString(),
+          read: true,
+        },
+        {
+          id: "n3",
+          type: "assigned",
+          title: "Assigned 3",
+          body: "",
+          link: null,
+          createdAt: new Date().toISOString(),
+          read: false,
+        },
+      ],
+      nextCursor: null,
+    });
+
+    render(<Dashboard />);
+
+    await waitFor(() => expect(screen.getByText("2 unread")).toBeDefined());
+    expect(mockGetUnreadCount).not.toHaveBeenCalled();
+  });
+
+  it("calls getUnreadCount and uses its count when nextCursor is not null", async () => {
+    mockMyView();
+    mockListNotifications.mockResolvedValue({
+      data: [
+        {
+          id: "n1",
+          type: "assigned",
+          title: "Assigned 1",
+          body: "",
+          link: null,
+          createdAt: new Date().toISOString(),
+          read: false,
+        },
+      ],
+      nextCursor: "cursor-page-2",
+    });
+    mockGetUnreadCount.mockResolvedValue(17);
+
+    render(<Dashboard />);
+
+    await waitFor(() => expect(screen.getByText("17 unread")).toBeDefined());
+    expect(mockGetUnreadCount).toHaveBeenCalledTimes(1);
   });
 });

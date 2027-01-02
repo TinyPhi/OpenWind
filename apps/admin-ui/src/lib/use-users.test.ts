@@ -10,8 +10,13 @@ vi.mock("./api.js", () => ({
 
 const api = await import("./api.js");
 const fetchWithAuth = vi.mocked(api.fetchWithAuth);
-const { fetchUsersShared, useUsers, clearUsersCache, USERS_CACHE_TTL_MS } =
-  await import("./use-users.js");
+const {
+  fetchUsersShared,
+  useUsers,
+  toUserOption,
+  clearUsersCache,
+  USERS_CACHE_TTL_MS,
+} = await import("./use-users.js");
 const { emitSessionEnd } = await import("./session-events.js");
 
 function createMockUser(
@@ -409,5 +414,62 @@ describe("use-users and fetchUsersShared", () => {
       expect(session2.current.loading).toBe(false);
     });
     expect(session2.current.users[0]?.userId).toBe("u2");
+  });
+
+  it("toUserOption normalizes displayName, email, and loginName fallbacks", () => {
+    expect(
+      toUserOption(
+        createMockUser("u1", {
+          displayName: "Alice",
+          email: "alice@example.com",
+          loginName: "alice",
+        }),
+      ),
+    ).toEqual({
+      userId: "u1",
+      displayName: "Alice",
+      email: "alice@example.com",
+      loginName: "alice",
+    });
+
+    expect(
+      toUserOption(createMockUser("u2", { email: "bob@example.com" })),
+    ).toEqual({
+      userId: "u2",
+      displayName: "bob@example.com",
+      email: "bob@example.com",
+      loginName: "bob@example.com",
+    });
+
+    expect(toUserOption(createMockUser("u3"))).toEqual({
+      userId: "u3",
+      displayName: "u3",
+      email: "",
+      loginName: "",
+    });
+  });
+
+  it("useUsers does not get stuck loading if a sibling fetch resolves before useEffect", async () => {
+    const u1 = createMockUser("u1", { displayName: "Sibling User" });
+    let resolveFetch!: (v: { data: TenantUser[] }) => void;
+    fetchWithAuth.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveFetch = resolve as typeof resolveFetch;
+      }),
+    );
+
+    // Start sibling fetch while cache is still cold, then mount hook before it resolves
+    const sibling = fetchUsersShared();
+    const { result } = renderHook(() => useUsers());
+    expect(result.current.loading).toBe(true);
+
+    resolveFetch({ data: [u1] });
+    await sibling;
+
+    await waitFor(() => {
+      expect(result.current.loading).toBe(false);
+    });
+    expect(result.current.users).toEqual([u1]);
+    expect(fetchWithAuth).toHaveBeenCalledTimes(1);
   });
 });

@@ -369,3 +369,45 @@ describe("Layout header brand (R12)", () => {
     expect(header().textContent).toContain("OpenWind");
   });
 });
+
+describe("Layout member-details visibility", () => {
+  afterEach(() => {
+    cleanup();
+    mockFetchWithAuth.mockReset();
+    mockFetchWithAuth.mockResolvedValue({ data: null });
+  });
+
+  it("does NOT call /admin/tenant-settings for admin role", async () => {
+    mockUserWithRoles(["admin"]);
+    renderLayout();
+
+    await waitFor(() => expect(screen.getByText("Admin")).not.toBeNull());
+    await waitFor(() =>
+      expect(mockFetchWithAuth).toHaveBeenCalledWith("/api/me/org"),
+    );
+
+    const calledUrls = mockFetchWithAuth.mock.calls.map(([url]) => url);
+    expect(calledUrls).not.toContain("/api/admin/tenant-settings");
+  });
+
+  it.each(["customer", "user"])(
+    "calls /admin/tenant-settings for %s role and hides Users nav link when memberDetailsVisible is false",
+    async (role) => {
+      mockFetchWithAuth.mockImplementation((url: string) => {
+        if (url === "/api/admin/tenant-settings") {
+          return Promise.resolve({ data: { memberDetailsVisible: false } });
+        }
+        return Promise.resolve({ data: null });
+      });
+      mockUserWithRoles([role]);
+      renderLayout();
+
+      await waitFor(() =>
+        expect(mockFetchWithAuth).toHaveBeenCalledWith(
+          "/api/admin/tenant-settings",
+        ),
+      );
+      await waitFor(() => expect(screen.queryByText("Users")).toBeNull());
+    },
+  );
+});

@@ -6,6 +6,7 @@ export type TenantUser = {
   userId: string;
   email: string | null;
   displayName: string | null;
+  loginName?: string | null;
   createdAt: string;
   roles?: string[];
 };
@@ -74,18 +75,34 @@ export function clearUsersCache(): void {
 // previous identity's user list.
 onSessionEnd(clearUsersCache);
 
+export interface UserOption {
+  userId: string;
+  displayName: string;
+  email: string;
+  loginName: string;
+}
+
+export function toUserOption(u: TenantUser): UserOption {
+  return {
+    userId: u.userId,
+    displayName: u.displayName ?? u.email ?? u.userId,
+    email: u.email ?? "",
+    loginName: u.loginName ?? u.email ?? "",
+  };
+}
+
 export function useUsers(): {
   users: TenantUser[];
   loading: boolean;
   error: boolean;
 } {
-  const [users, setUsers] = useState<TenantUser[]>(getFreshUsers() ?? []);
-  const [loading, setLoading] = useState(getFreshUsers() === null);
+  const [initial] = useState(() => getFreshUsers());
+  const [users, setUsers] = useState<TenantUser[]>(() => initial ?? []);
+  const [loading, setLoading] = useState(initial === null);
   const [error, setError] = useState(false);
 
   useEffect(() => {
-    const fresh = getFreshUsers();
-    if (fresh !== null) {
+    if (initial !== null) {
       return;
     }
 
@@ -108,7 +125,7 @@ export function useUsers(): {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [initial]);
 
   return { users, loading, error };
 }

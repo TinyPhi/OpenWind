@@ -1,0 +1,6 @@
+## [Unreleased — smaller admin UI entry bundle and fewer redundant page-load API calls]
+
+### Changed
+
+- **Smaller initial admin UI bundle.** Lazy-loaded the Radix `AlertDialog` UI inside `GlobalAlertDialog` and `WhatsAppConsentGate` (with local fail-safe error boundaries, loaded only when an alert or consent prompt actually opens) and moved `AccessDenied` to `lazy-routes.ts`. The entry chunk drops from `624.43 kB` (`192.7 kB` gzip) to `556.09 kB` (`171.0 kB` gzip) — `-68.34 kB` raw / `-21.7 kB` gzip (`-11.3%`), doubling headroom under the `215 kB` CI budget.
+- **Fewer redundant API calls on page load and navigation.** Added a 15-second WebSocket/mutation-invalidated cache for the initial notification list so `NotificationBell` and `Dashboard` do not fire duplicate `GET /api/notifications?limit=10` requests, derived `Dashboard` unread count directly when all notifications fit on page 1, gated `useMemberDetailsVisible()` on customer roles so staff loads skip `GET /api/admin/tenant-settings`, and routed 7 user-picker/lookup screens through `fetchUsersShared()`. Staff `/dashboard` loads drop from `13` to `10` requests (`-23%`), and multi-screen `/api/users` traffic drops from `3` calls to `1` (`-67%`).

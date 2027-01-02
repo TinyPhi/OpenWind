@@ -4,6 +4,11 @@ import { useTranslation } from "react-i18next";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { fetchWithAuth, API_URL } from "../../lib/api.js";
 import { fetchAllPages } from "../../lib/fetch-all-pages.js";
+import {
+  fetchUsersShared,
+  toUserOption,
+  type UserOption,
+} from "../../lib/use-users.js";
 import { useEntityTypes, toTypeSlug } from "../../entity-type-context.js";
 import { FieldInput } from "../../components/field-input.js";
 import { UserPicker } from "../../components/user-picker.js";
@@ -86,14 +91,7 @@ export function EntityInstanceCreate(): React.ReactElement {
   const [entityType, setEntityType] = useState<EntityTypeMeta | null>(null);
   const [fields, setFields] = useState<EntityField[]>([]);
   const [workflows, setWorkflows] = useState<WorkflowDef[]>([]);
-  const [users, setUsers] = useState<
-    Array<{
-      userId: string;
-      displayName: string;
-      loginName: string;
-      email: string;
-    }>
-  >([]);
+  const [users, setUsers] = useState<UserOption[]>([]);
   const [teams, setTeams] = useState<TeamOption[]>([]);
   const [formData, setFormData] =
     useState<InstanceCreateFormData>(INITIAL_FORM_DATA);
@@ -172,10 +170,10 @@ export function EntityInstanceCreate(): React.ReactElement {
       fetchWithAuth(
         `${API_URL}/workflows?${new URLSearchParams({ entityTypeId }).toString()}`,
       ),
-      fetchWithAuth(`${API_URL}/users`),
+      fetchUsersShared(),
       fetchAllPages<TeamOption>("/admin/teams"),
     ])
-      .then(([etRes, fieldsRes, wfRes, usersRes, allTeams]) => {
+      .then(([etRes, fieldsRes, wfRes, usersList, allTeams]) => {
         setEntityType((etRes as { data: EntityTypeMeta }).data);
         // isSystem means protected, not hidden (docs/specs/mandatory-ticket-fields.md R2);
         // engine-written fields are never filled in by hand, and virtual fields (helpdesk's
@@ -190,18 +188,7 @@ export function EntityInstanceCreate(): React.ReactElement {
         if (wfs.length === 1 && wfs[0])
           updateFormField("workflowId", wfs[0].id);
 
-        const usrs =
-          (
-            usersRes as {
-              data?: Array<{
-                userId: string;
-                displayName: string;
-                loginName: string;
-                email: string;
-              }>;
-            }
-          ).data ?? [];
-        setUsers(usrs);
+        setUsers(usersList.map(toUserOption));
         setTeams(allTeams);
       })
       .catch((err: unknown) =>

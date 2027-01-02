@@ -4,6 +4,11 @@ import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { fetchWithAuth, API_URL } from "../../lib/api.js";
 import { fetchAllPages } from "../../lib/fetch-all-pages.js";
+import {
+  fetchUsersShared,
+  toUserOption,
+  type UserOption,
+} from "../../lib/use-users.js";
 import { FieldInput } from "../../components/field-input.js";
 import { useEntityTypes } from "../../entity-type-context.js";
 import { useFileUpload } from "../../hooks/use-file-upload.js";
@@ -20,13 +25,6 @@ import {
   type Severity,
 } from "../../components/severity-tag.js";
 import { showAlert } from "../../components/global-alert-dialog.js";
-
-type UserOption = {
-  userId: string;
-  displayName: string;
-  loginName: string;
-  email?: string;
-};
 
 // docs/specs/team-assign-oncall-fallback.md R1/§I.
 type TeamOption = {
@@ -174,7 +172,7 @@ function UserPicker({
         return (
           u.displayName.toLowerCase().includes(q) ||
           u.loginName.toLowerCase().includes(q) ||
-          (u.email ?? "").toLowerCase().includes(q)
+          u.email.toLowerCase().includes(q)
         );
       })
     : users;
@@ -641,10 +639,10 @@ export function CustomerRecordCreate(): React.ReactElement {
       fetchWithAuth(
         `${API_URL}/workflows?${new URLSearchParams({ entityTypeId }).toString()}`,
       ),
-      fetchWithAuth(`${API_URL}/users`),
+      fetchUsersShared(),
       fetchAllPages<TeamOption>("/admin/teams"),
     ])
-      .then(([fieldsRes, wfRes, usersRes, allTeams]) => {
+      .then(([fieldsRes, wfRes, usersList, allTeams]) => {
         if (cancelled) return;
         // Engine-written fields are never filled in by hand, and virtual fields (helpdesk's
         // severity) have their own built-in control.
@@ -672,8 +670,7 @@ export function CustomerRecordCreate(): React.ReactElement {
         } else if (wfs.length === 1 && wfs[0]) {
           updateFormField("workflowId", wfs[0].id);
         }
-        const usrs = (usersRes as { data?: UserOption[] }).data ?? [];
-        setUsers(usrs);
+        setUsers(usersList.map(toUserOption));
         setTeams(allTeams);
       })
       .catch((err: unknown) => {
